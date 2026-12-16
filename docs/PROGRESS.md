@@ -248,3 +248,9 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Fixed after two reviews:** a turn could hang about 30 minutes, or keep a truncated answer, after a failed stream; `uninstall --purge` erased foreign files in the veloce directory; uninstalling a second copy removed the first one's service; a fresh install exited 1 for lack of a key; `service install` did not warn about keys missing from `env` nor detect a service that keeps failing; `update` could install a binary that does not start.
 - **Verified:** 96 tests, clippy clean, install tests; a real haiku turn reading and writing files, and a refused write under `strict` (before the review fixes).
 - **Not verified:** `smart` judge and `ask` with claude-code; approvals lasting several minutes; older Claude Code versions.
+
+## 2026-12-16 — Providers and bots from the command line
+- **Done:** built-in providers (anthropic, claude-code, gemini, ollama, openai, openrouter) usable by every bot without any config; `veloce provider list|models|key|add|remove`; `bot new` asks for provider then model (listed by the provider), `bot model`, `bot set` (options or menu), `bot show`; `init` asks them in a terminal; `/model` and `/set` in a chat; `veloce chat` without a name offers the bots; `bot_create` and `bot_configure` accept a provider.
+- **Changed:** a bot created on the command line gets the usual tools by default (`--tools none` for none).
+- **Verified:** 97 tests, clippy clean; interactive flows in a pseudo-terminal against a fake OpenAI-compatible server.
+- **Not verified:** model listing against the real Anthropic, Gemini, OpenAI and OpenRouter APIs. The `claude-code` list is fixed in the code.

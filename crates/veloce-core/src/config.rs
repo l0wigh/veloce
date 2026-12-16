@@ -11,8 +11,12 @@ use serde::{Deserialize, Serialize};
 use veloce_policy::Policy;
 use veloce_proto::{BotSpec, Profile};
 use veloce_providers::{
-    Anthropic, ClaudeCode, Gemini, MockProvider, OpenAiCompat, Provider, ProviderError,
+    Anthropic, CLAUDE_CODE_MODELS, ClaudeCode, Gemini, MockProvider, ModelApi, OpenAiCompat,
+    Provider, ProviderError, list_models,
 };
+
+const ANTHROPIC_URL: &str = "https://api.anthropic.com";
+const GEMINI_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -211,6 +215,42 @@ fn read(path: &Path) -> Result<Option<String>, ConfigError> {
     }
 }
 
+/// Providers every bot can use without declaring anything.
+pub fn built_in_providers() -> BTreeMap<String, ProviderConfig> {
+    use ProviderKind::{Anthropic, ClaudeCode, Gemini, OpenAi};
+    [
+        ("anthropic", Anthropic, None, Some("ANTHROPIC_API_KEY")),
+        ("claude-code", ClaudeCode, None, None),
+        ("gemini", Gemini, None, Some("GEMINI_API_KEY")),
+        ("ollama", OpenAi, Some("http://localhost:11434/v1"), None),
+        (
+            "openai",
+            OpenAi,
+            Some("https://api.openai.com/v1"),
+            Some("OPENAI_API_KEY"),
+        ),
+        (
+            "openrouter",
+            OpenAi,
+            Some("https://openrouter.ai/api/v1"),
+            Some("OPENROUTER_API_KEY"),
+        ),
+    ]
+    .into_iter()
+    .map(|(name, kind, url, key)| {
+        let provider = ProviderConfig {
+            kind,
+            base_url: url.map(str::to_owned),
+            api_key_env: key.map(str::to_owned),
+            session_header: None,
+            requests_per_minute: None,
+            command: None,
+        };
+        (name.to_owned(), provider)
+    })
+    .collect()
+}
+
 /// Release source compiled in by `scripts/release.sh`, if any.
 fn built_in_update() -> Option<UpdateConfig> {
     Some(UpdateConfig {
@@ -228,12 +268,16 @@ fn parse<T: serde::de::DeserializeOwned>(path: &Path, text: &str) -> Result<T, C
 
 impl Config {
     pub fn load(global: &Path, project: Option<&Path>) -> Result<Self, ConfigError> {
-        let mut config = Config::default();
+        let mut config = Config {
+            providers: built_in_providers(),
+            ..Config::default()
+        };
 
         let file = global.join("config.toml");
         if let Some(text) = read(&file)? {
             let parsed: GlobalFile = parse(&file, &text)?;
-            config.providers = parsed.providers;
+            // A declared provider replaces the built-in one of the same name.
+            config.providers.extend(parsed.providers);
             config.lang = parsed.lang;
             config.update = parsed.update;
             config.default_folder = parsed.default_folder;
@@ -298,6 +342,47 @@ impl Config {
             .map(|r| r.join("bots").join(format!("{name}.toml")))
             .find(|p| p.is_file())
             .ok_or_else(|| ConfigError::UnknownBot(name.to_owned()))
+    }
+
+    /// The definition as written, without the limits applied on load: what a
+    /// change must start from.
+    pub fn stored_bot(&self, name: &str) -> Result<BotSpec, ConfigError> {
+        let file = self.bot_file(name)?;
+        let text = read(&file)?.ok_or_else(|| ConfigError::UnknownBot(name.to_owned()))?;
+        parse(&file, &text)
+    }
+
+    /// Models the provider offers. Fails when it cannot be reached or has no key.
+    pub async fn models(&self, name: &str) -> Result<Vec<String>, ConfigError> {
+        let config = self
+            .providers
+            .get(name)
+            .ok_or_else(|| ConfigError::UnknownProvider(name.to_owned()))?;
+        let api = match config.kind {
+            ProviderKind::OpenAi => ModelApi::OpenAi,
+            ProviderKind::Anthropic => ModelApi::Anthropic,
+            ProviderKind::Gemini => ModelApi::Gemini,
+            ProviderKind::ClaudeCode => {
+                return Ok(CLAUDE_CODE_MODELS.iter().map(|m| (*m).to_owned()).collect());
+            }
+            ProviderKind::Mock => return Ok(vec!["mock".into()]),
+        };
+        let url = match (&config.base_url, config.kind) {
+            (Some(url), _) => url.as_str(),
+            (None, ProviderKind::Anthropic) => ANTHROPIC_URL,
+            (None, ProviderKind::Gemini) => GEMINI_URL,
+            (None, _) => return Err(ConfigError::MissingUrl(name.into())),
+        };
+        let key = match &config.api_key_env {
+            Some(var) => Some(
+                std::env::var(var)
+                    .ok()
+                    .filter(|k| !k.is_empty())
+                    .ok_or_else(|| ConfigError::MissingKey(var.clone()))?,
+            ),
+            None => None,
+        };
+        Ok(list_models(api, url, key.as_deref()).await?)
     }
 
     /// A persona named after the bot that no other bot uses.
@@ -504,20 +589,14 @@ impl Config {
             }
             ProviderKind::Anthropic => Arc::new(
                 Anthropic::new(
-                    config
-                        .base_url
-                        .as_deref()
-                        .unwrap_or("https://api.anthropic.com"),
+                    config.base_url.as_deref().unwrap_or(ANTHROPIC_URL),
                     key.ok_or_else(|| ConfigError::MissingKeyName(name.into()))?,
                 )?
                 .with_rate_limit(limit),
             ),
             ProviderKind::Gemini => Arc::new(
                 Gemini::new(
-                    config
-                        .base_url
-                        .as_deref()
-                        .unwrap_or("https://generativelanguage.googleapis.com/v1beta"),
+                    config.base_url.as_deref().unwrap_or(GEMINI_URL),
                     key.ok_or_else(|| ConfigError::MissingKeyName(name.into()))?,
                 )?
                 .with_rate_limit(limit),

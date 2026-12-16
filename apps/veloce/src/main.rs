@@ -6,6 +6,7 @@ mod login;
 mod mcp_bridge;
 mod serve;
 mod service;
+mod setup;
 mod uninstall;
 mod update;
 
@@ -16,7 +17,7 @@ use veloce_core::hub::Hub;
 use veloce_core::{Config, MemoryStore, Room, RoomMode, RoomSpec, Session, Team, config};
 use veloce_i18n::t;
 use veloce_policy::Checkpoints;
-use veloce_proto::{BotSpec, Profile};
+use veloce_proto::Profile;
 
 #[derive(Parser)]
 #[command(name = "veloce", version, about = "Multi-bot AI harness")]
@@ -64,9 +65,12 @@ enum Cmd {
     /// Manages bots.
     #[command(subcommand)]
     Bot(BotCmd),
+    /// Manages providers: keys, models, custom endpoints.
+    #[command(subcommand)]
+    Provider(ProviderCmd),
     /// Chats with a bot.
     Chat {
-        bot: String,
+        bot: Option<String>,
         /// Prints the raw event stream, one JSON per line.
         #[arg(long)]
         json: bool,
@@ -170,6 +174,37 @@ enum ServiceCmd {
 enum LoginCmd {
     /// Claude subscription, through the installed `claude` program.
     Claude,
+}
+
+#[derive(Subcommand)]
+enum ProviderCmd {
+    /// Lists the providers and whether they are ready.
+    List,
+    /// Lists the models of a provider.
+    Models { name: String },
+    /// Saves the API key of a provider (asked, or read from stdin).
+    Key { name: String },
+    /// Adds a provider, such as another OpenAI-compatible endpoint.
+    Add {
+        name: String,
+        /// Base URL of the API.
+        #[arg(long)]
+        url: Option<String>,
+        /// openai, anthropic or gemini.
+        #[arg(long, default_value = "openai")]
+        kind: String,
+        /// Name of the variable holding the key.
+        #[arg(long)]
+        key_env: Option<String>,
+        /// The endpoint needs no key.
+        #[arg(long, conflicts_with = "key_env")]
+        no_key: bool,
+        /// Header carrying the conversation id.
+        #[arg(long)]
+        session_header: Option<String>,
+    },
+    /// Removes a declared provider.
+    Remove { name: String },
 }
 
 #[derive(Subcommand)]
@@ -285,20 +320,55 @@ struct RoomOptions {
 enum BotCmd {
     /// Lists available bots.
     List,
-    /// Creates a bot.
+    /// Creates a bot; asks for what is not given.
     New {
-        name: String,
+        name: Option<String>,
         #[arg(long)]
-        provider: String,
+        provider: Option<String>,
         #[arg(long)]
-        model: String,
+        model: Option<String>,
         /// Personality, in one or a few sentences.
-        #[arg(long, default_value = "")]
-        persona: String,
-        /// Allowed tools, separated by commas.
+        #[arg(long)]
+        persona: Option<String>,
+        /// Allowed tools, separated by commas; `none` for none.
         #[arg(long, value_delimiter = ',')]
-        tools: Vec<String>,
+        tools: Option<Vec<String>>,
+        /// strict, auto, smart or yolo.
+        #[arg(long, value_parser = parse_profile)]
+        policy: Option<Profile>,
     },
+    /// Changes the provider and model of a bot.
+    Model {
+        name: Option<String>,
+        #[arg(long)]
+        provider: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+    },
+    /// Changes the settings of a bot; with no option, through a menu.
+    Set {
+        name: Option<String>,
+        /// Personality, in one or a few sentences.
+        #[arg(long)]
+        persona: Option<String>,
+        /// Allowed tools, separated by commas; `none` for none.
+        #[arg(long, value_delimiter = ',')]
+        tools: Option<Vec<String>>,
+        /// strict, auto, smart or yolo.
+        #[arg(long, value_parser = parse_profile)]
+        policy: Option<Profile>,
+        /// Model for summaries, empty for the default.
+        #[arg(long)]
+        light_model: Option<String>,
+        /// Model that judges calls in the smart profile, empty for the default.
+        #[arg(long)]
+        judge_model: Option<String>,
+        /// Whether the bot may create bots: true or false.
+        #[arg(long)]
+        can_create_bots: Option<bool>,
+    },
+    /// Shows the definition of a bot.
+    Show { name: String },
     /// Opens the definition of a bot in `$EDITOR`.
     Edit { name: String },
     /// Deletes a bot.
@@ -573,7 +643,7 @@ fn chat_session(
         }
         None => team.conversation(bot, new)?,
     };
-    let session = Session::resume(team, &conversation)?;
+    let session = Session::resume(team.clone(), &conversation)?;
     if !json {
         let default = t!("app.folder.default");
         let folder = conversation.folder.as_deref().unwrap_or(&default);
@@ -587,7 +657,25 @@ fn chat_session(
             )
         );
     }
-    block_on(chat::run(session, conversation.id, json))
+    let mut session = session;
+    loop {
+        let exit = block_on(chat::run(session, conversation.id, json))?;
+        // The session is closed by now: change the bot, then reopen.
+        let changed = match exit {
+            chat::Exit::Quit => return Ok(()),
+            chat::Exit::Model => setup::model(&team, bot, None, None),
+            chat::Exit::Settings => setup::menu(&team, bot),
+        };
+        // Leaving a menu with Esc must not end the chat.
+        if let Err(e) = changed {
+            eprintln!("{e:#}");
+        }
+        session = Session::resume(team.clone(), &conversation)?;
+    }
+}
+
+fn named(name: Option<String>, config: &Config) -> Result<String> {
+    name.map_or_else(|| setup::pick_bot(config), Ok)
 }
 
 fn bot(command: BotCmd) -> Result<()> {
@@ -608,33 +696,47 @@ fn bot(command: BotCmd) -> Result<()> {
             model,
             persona,
             tools,
-        } => {
-            anyhow::ensure!(
-                config.providers.contains_key(&provider),
-                t!("app.bot.unknown_provider", provider = provider)
-            );
-            let spec = BotSpec {
-                persona: Some(name.clone()),
+            policy,
+        } => setup::new_bot(
+            &team,
+            setup::New {
                 name,
                 provider,
                 model,
-                max_tokens: None,
+                persona,
                 tools,
-                policy: Profile::default(),
-                judge_model: None,
-                can_create_bots: false,
-                parent: None,
-                context_window: None,
-                light_model: None,
-                reflect_every: None,
-            };
-            let root = team.project.as_ref().unwrap_or(&team.global);
-            config.create_bot(root, &spec, &persona)?;
-            println!(
-                "{}",
-                t!("app.bot.created", name = spec.name, path = root.display())
-            );
+                policy,
+            },
+        )?,
+        BotCmd::Model {
+            name,
+            provider,
+            model,
+        } => {
+            let name = named(name, &config)?;
+            setup::model(&team, &name, provider, model)?;
         }
+        BotCmd::Set {
+            name,
+            persona,
+            tools,
+            policy,
+            light_model,
+            judge_model,
+            can_create_bots,
+        } => {
+            let name = named(name, &config)?;
+            let change = setup::Change {
+                persona,
+                tools,
+                policy,
+                light_model,
+                judge_model,
+                can_create_bots,
+            };
+            setup::set(&team, &name, change)?;
+        }
+        BotCmd::Show { name } => setup::show(&team, &name)?,
         BotCmd::Edit { name } => {
             let file = config.bot_file(&name)?;
             let editor = std::env::var("EDITOR").unwrap_or_else(|_| "vi".into());
@@ -892,6 +994,26 @@ fn localize(mut command: clap::Command, path: &str) -> clap::Command {
     command
 }
 
+/// `init`, asking for the provider of a first bot when someone is there.
+fn initialise(mut provider: Option<String>, mut model: Option<String>, yes: bool) -> Result<()> {
+    let global = config::global_dir().context(t!("app.no_home"))?;
+    let first = !global.join("bots/atlas.toml").exists();
+    if first && !yes && provider.is_none() && model.is_none() && setup::interactive() {
+        let config = Config::load(&global, None)?;
+        let name = setup::pick_provider(&config, Some("anthropic"))?;
+        model = Some(setup::pick_model(&config, &name, None)?);
+        provider = Some(name);
+    }
+    init::run(
+        &global,
+        init::Options {
+            provider,
+            model,
+            yes,
+        },
+    )
+}
+
 fn main() -> Result<()> {
     // The bridge only copies bytes: it needs neither the keys nor the language.
     if std::env::args_os().nth(1).is_none_or(|a| a != "mcp-bridge") {
@@ -908,14 +1030,7 @@ fn main() -> Result<()> {
             provider,
             model,
             yes,
-        } => init::run(
-            &config::global_dir().context(t!("app.no_home"))?,
-            init::Options {
-                provider,
-                model,
-                yes,
-            },
-        ),
+        } => initialise(provider, model, yes),
         Cmd::Service(ServiceCmd::Install) => service::install(),
         Cmd::Service(ServiceCmd::Uninstall) => service::uninstall(),
         Cmd::Service(ServiceCmd::Status) => service::status(),
@@ -976,7 +1091,32 @@ fn main() -> Result<()> {
             conv,
             no_folder,
             folder,
-        } => chat_session(&bot, profile, new, conv, no_folder, folder, json),
+        } => {
+            let bot = match bot {
+                Some(bot) => bot,
+                None => setup::pick_bot(&load()?)?,
+            };
+            chat_session(&bot, profile, new, conv, no_folder, folder, json)
+        }
+        Cmd::Provider(ProviderCmd::List) => setup::providers(),
+        Cmd::Provider(ProviderCmd::Models { name }) => setup::models(&name),
+        Cmd::Provider(ProviderCmd::Key { name }) => setup::key(&name),
+        Cmd::Provider(ProviderCmd::Add {
+            name,
+            url,
+            kind,
+            key_env,
+            no_key,
+            session_header,
+        }) => setup::add_provider(setup::Custom {
+            name,
+            url,
+            kind,
+            key_env,
+            no_key,
+            session_header,
+        }),
+        Cmd::Provider(ProviderCmd::Remove { name }) => setup::remove_provider(&name),
     }
 }
 

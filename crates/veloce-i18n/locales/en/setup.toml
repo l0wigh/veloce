@@ -1,0 +1,58 @@
+[setup]
+name = "Name of the bot:"
+persona = "Personality, in a sentence or two (may be empty):"
+policy = "Permission profile:"
+pick_bot = "Bot:"
+saved = "{name}: saved"
+exists = "bot {name} already exists"
+need_name = "give the name of the bot (or run in a terminal)"
+need_flags = "give --provider and --model (or run in a terminal)"
+nothing_to_set = "give what to change, such as --tools (or run in a terminal)"
+unknown_tool = "unknown tool: {tool} (choose among: {choices})"
+
+[setup.provider]
+pick = "Provider:"
+ready = "key set"
+no_key = "needs {var}"
+keyless = "no key needed"
+subscription = "subscription (veloce login claude)"
+url = "Base URL of the API:"
+need_url = "give --url"
+bad_name = "a provider name has only letters, digits, - and _"
+bad_kind = "--kind is openai, anthropic or gemini"
+bad_config = "cannot read {path}"
+declared = "provider {name} is already declared: remove it first"
+added = "Provider {name} added"
+removed = "Provider {name} removed"
+built_in = "{name} is built in: there is nothing to remove"
+in_use = "provider {name} is used by: {bots}"
+
+[setup.key]
+ask = "{var} (empty to skip):"
+saved = "Key saved in {path}"
+empty = "no key on stdin"
+not_needed = "{provider} needs no key"
+
+[setup.model]
+pick = "Model (type to filter):"
+type = "Model id:"
+other = "other…"
+no_list = "cannot list the models: {error}"
+side = "Second model:"
+default = "default"
+choose = "choose a model"
+side_reset = "The light and judge models belonged to the previous provider: back to default."
+
+[setup.tools]
+pick = "Tools:"
+
+[setup.menu]
+title = "Settings of {name}:"
+model = "Model: {value}"
+persona = "Personality"
+tools = "Tools: {value}"
+policy = "Permissions: {value}"
+light = "Light model (summaries): {value}"
+judge = "Judge model (smart): {value}"
+create = "Can create bots: {value}"
+done = "Done"

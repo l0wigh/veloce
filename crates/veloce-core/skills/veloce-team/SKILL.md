@@ -27,7 +27,7 @@ In a room, several bots and the human read the same messages.
 ## Managing bots
 Only if you were given these tools.
 - `bot_list` shows the existing bots. Reuse one before creating another.
-- `bot_create(name, persona, tools, model)`: a persona states the role, the expected output and
+- `bot_create(name, persona, tools, provider, model)`: any provider, with one of its models; a persona states the role, the expected output and
   the limits; its first line describes the bot to the others. Give only the tools needed, never
   more than yours.
 - `bot_configure` changes, and `bot_retire` deletes, only bots that you created.

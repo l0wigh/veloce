@@ -4,10 +4,10 @@
 //! `export`, without any expansion.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write as _};
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use veloce_i18n::t;
 
 /// Sets the variables of the file that the environment does not already have.
@@ -25,6 +25,37 @@ pub fn load(global: &Path) -> Result<()> {
             unsafe { std::env::set_var(name, value) };
         }
     }
+    Ok(())
+}
+
+/// Writes `name=value`, replacing an earlier line for it. The file stays private.
+pub(crate) fn set(global: &Path, name: &str, value: &str) -> Result<()> {
+    let line = match value {
+        v if !v.contains([' ', '#', '"', '\'', '\n', '\r', '\0']) => format!("{name}={v}"),
+        v if !v.contains(['"', '\n', '\r', '\0']) => format!("{name}=\"{v}\""),
+        _ => bail!(t!("envfile.bad_value", name = name)),
+    };
+    let path = global.join("env");
+    let old = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e.into()),
+    };
+    let mut lines: Vec<&str> = old
+        .lines()
+        .filter(|l| !matches!(parse(l), Ok(Some((n, _))) if n == name))
+        .collect();
+    lines.push(&line);
+    std::fs::create_dir_all(global)?;
+    // Written aside, so that the keys are never exposed nor half written.
+    let staged = global.join("env.new");
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&staged)?;
+    file.write_all(format!("{}\n", lines.join("\n")).as_bytes())?;
+    std::fs::rename(&staged, &path)?;
     Ok(())
 }
 

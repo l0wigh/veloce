@@ -4,6 +4,7 @@ use std::path::Path;
 
 use anyhow::{Result, bail};
 use veloce_core::Config;
+use veloce_core::config::built_in_providers;
 use veloce_i18n::t;
 
 /// Providers of the config template that `--provider` accepts, each with the
@@ -83,7 +84,7 @@ model = "mock"
 pub struct Options {
     pub provider: Option<String>,
     pub model: Option<String>,
-    /// Only accepted, for scripts.
+    /// Read by the caller: nothing is asked here.
     #[allow(dead_code)]
     pub yes: bool,
 }
@@ -98,15 +99,23 @@ pub fn run(root: &Path, options: Options) -> Result<()> {
     } = options;
     // Checked before anything is written.
     let name = provider.as_deref().unwrap_or("anthropic");
-    let Some((_, default_model)) = PROVIDERS.iter().find(|(p, _)| *p == name) else {
-        let choices: Vec<&str> = PROVIDERS.iter().map(|(p, _)| *p).collect();
+    let providers = Config::load(root, None)
+        .map(|config| config.providers)
+        .unwrap_or_else(|_| built_in_providers());
+    if !providers.contains_key(name) {
+        let choices: Vec<&str> = providers.keys().map(String::as_str).collect();
         bail!(t!(
             "app.init.unknown_provider",
             provider = name,
             choices = choices.join(", ")
         ));
-    };
-    let chosen = model.as_deref().unwrap_or(default_model).trim();
+    }
+    let default_model = PROVIDERS.iter().find(|(p, _)| *p == name).map(|(_, m)| *m);
+    let chosen = model
+        .as_deref()
+        .or(default_model)
+        .unwrap_or_default()
+        .trim();
     if chosen.is_empty() {
         bail!(t!("app.init.empty_model"));
     }
@@ -127,20 +136,6 @@ pub fn run(root: &Path, options: Options) -> Result<()> {
     }
     create(&root.join("env"), ENV, 0o600)?;
 
-    // A config kept from before may lack the section of the chosen provider.
-    if provider.is_some()
-        && let Ok(config) = Config::load(root, None)
-        && !config.providers.contains_key(name)
-    {
-        eprintln!(
-            "{}",
-            t!(
-                "app.init.missing_provider",
-                path = root.join("config.toml").display(),
-                provider = name
-            )
-        );
-    }
     println!("\n{}", t!("app.init.next"));
     Ok(())
 }

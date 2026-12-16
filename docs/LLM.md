@@ -115,7 +115,6 @@ markdown. Names starting with `veloce-` are reserved for the built-in skills.
 |---|---|
 | `veloce init` | creates the global config and example bots, never overwrites |
 | `veloce bot list` | names and models |
-| `veloce bot new <name> --provider p --model m [--persona "..."] [--tools a,b]` | creates a bot |
 | `veloce bot edit <name>` | opens `$EDITOR` (human) |
 | `veloce bot rm <name> [--data\|--keep-data] [--yes]` | `--yes` alone keeps the data |
 | `veloce chat <bot> [--new] [--conv N] [--folder d\|--no-folder] [--profile p] [--json]` | chat |
@@ -134,6 +133,13 @@ markdown. Names starting with `veloce-` are reserved for the built-in skills.
 | `veloce serve [--stdio] [--listen addr]` | JSON-RPC for interfaces |
 | `veloce update [--check]` | installs the latest signed release |
 | `veloce docs` | prints this document |
+| `veloce provider list`, `veloce provider models <p>` | providers (built-in ones need no config) and their models |
+| `veloce provider add <p> --url u [--kind k] [--key-env V\|--no-key]`, `veloce provider remove <p>` | custom endpoints |
+| `veloce provider key <p>` | saves a key in `env`; asked, or read from stdin |
+| `veloce bot new [n] [--provider p --model m] [--persona t] [--tools a,b] [--policy x]` | creates a bot; a human is asked for what is missing |
+| `veloce bot model [n] [--provider p] [--model m]` | changes provider and model |
+| `veloce bot set [n] [--tools a,b] [--policy x] [--persona t] [--light-model m] [--judge-model m] [--can-create-bots true]` | changes settings; a menu without options |
+| `veloce bot show <n>` | prints a bot's definition |
 | `veloce init [--provider p] [--model m] [--yes]` | global config and example bots; never overwrites |
 | `veloce service install`, `veloce service uninstall`, `veloce service status` | `serve` as a systemd user service |
 | `veloce doctor [--json]` | checks the installation; non-zero exit on error |

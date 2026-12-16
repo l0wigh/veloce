@@ -1,0 +1,58 @@
+[setup]
+name = "Nom du bot :"
+persona = "Personnalité, en une ou deux phrases (facultatif) :"
+policy = "Profil de permissions :"
+pick_bot = "Bot :"
+saved = "{name} : enregistré"
+exists = "le bot {name} existe déjà"
+need_name = "donner le nom du bot (ou lancer dans un terminal)"
+need_flags = "donner --provider et --model (ou lancer dans un terminal)"
+nothing_to_set = "donner ce qu'il faut changer, par exemple --tools (ou lancer dans un terminal)"
+unknown_tool = "outil inconnu : {tool} (au choix : {choices})"
+
+[setup.provider]
+pick = "Provider :"
+ready = "clé définie"
+no_key = "demande {var}"
+keyless = "sans clé"
+subscription = "abonnement (veloce login claude)"
+url = "Adresse de base de l'API :"
+need_url = "donner --url"
+bad_name = "un nom de provider n'a que des lettres, chiffres, - et _"
+bad_kind = "--kind vaut openai, anthropic ou gemini"
+bad_config = "lecture impossible de {path}"
+declared = "le provider {name} est déjà déclaré : le retirer d'abord"
+added = "Provider {name} ajouté"
+removed = "Provider {name} retiré"
+built_in = "{name} est intégré : il n'y a rien à retirer"
+in_use = "le provider {name} est utilisé par : {bots}"
+
+[setup.key]
+ask = "{var} (vide pour passer) :"
+saved = "Clé enregistrée dans {path}"
+empty = "aucune clé sur stdin"
+not_needed = "{provider} ne demande pas de clé"
+
+[setup.model]
+pick = "Modèle (taper pour filtrer) :"
+type = "Identifiant du modèle :"
+other = "autre…"
+no_list = "liste des modèles indisponible : {error}"
+side = "Second modèle :"
+default = "par défaut"
+choose = "choisir un modèle"
+side_reset = "Les modèles léger et juge étaient ceux de l'ancien provider : retour au défaut."
+
+[setup.tools]
+pick = "Outils :"
+
+[setup.menu]
+title = "Réglages de {name} :"
+model = "Modèle : {value}"
+persona = "Personnalité"
+tools = "Outils : {value}"
+policy = "Permissions : {value}"
+light = "Modèle léger (résumés) : {value}"
+judge = "Modèle juge (smart) : {value}"
+create = "Peut créer des bots : {value}"
+done = "Terminé"

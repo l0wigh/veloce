@@ -17,6 +17,9 @@ reqwest.workspace = true
 self-replace.workspace = true
 tokio-tungstenite.workspace = true
 clap.workspace = true
+inquire.workspace = true
+toml.workspace = true
+toml_edit.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 

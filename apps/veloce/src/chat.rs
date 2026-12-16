@@ -8,17 +8,57 @@ use veloce_core::{Handle, Session};
 use veloce_i18n::t;
 use veloce_proto::{Command, Envelope, Event};
 
-/// Reads stdin in a separate thread so as never to block the runtime.
-fn stdin_lines() -> mpsc::Receiver<std::io::Result<String>> {
-    let (tx, rx) = mpsc::channel(1);
-    std::thread::spawn(move || {
-        for line in std::io::stdin().lock().lines() {
-            if tx.blocking_send(line).is_err() {
-                break;
+/// Reads stdin in a separate thread so as never to block the runtime. A line is
+/// only read when asked for, so that menus can have the terminal meanwhile.
+struct Lines {
+    ask: std::sync::mpsc::Sender<()>,
+    lines: mpsc::Receiver<std::io::Result<String>>,
+    asked: bool,
+}
+
+impl Lines {
+    fn new() -> Self {
+        let (ask, wanted) = std::sync::mpsc::channel();
+        let (sender, lines) = mpsc::channel(1);
+        std::thread::spawn(move || {
+            while wanted.recv().is_ok() {
+                let mut line = String::new();
+                let read = std::io::stdin().lock().read_line(&mut line);
+                let sent = match read {
+                    Ok(0) => break,
+                    Ok(_) => Ok(line),
+                    Err(e) => Err(e),
+                };
+                if sender.blocking_send(sent).is_err() {
+                    break;
+                }
             }
+        });
+        Self {
+            ask,
+            lines,
+            asked: false,
         }
-    });
-    rx
+    }
+
+    /// Cancel safe: a line asked for and not received stays pending.
+    async fn recv(&mut self) -> Option<std::io::Result<String>> {
+        if !self.asked {
+            self.asked = self.ask.send(()).is_ok();
+        }
+        let line = self.lines.recv().await;
+        self.asked = false;
+        line
+    }
+}
+
+/// Why the chat stopped.
+pub enum Exit {
+    Quit,
+    /// `/model`: choose another provider and model, then resume.
+    Model,
+    /// `/set`: the settings menu, then resume.
+    Settings,
 }
 
 /// Strips control characters: a model reply must not drive the terminal.
@@ -163,7 +203,7 @@ fn asked(event: &Event) -> Option<&str> {
 /// Asks for the human's approval. With no human at the terminal, it is a no.
 async fn answer(
     commands: &mpsc::Sender<Command>,
-    lines: &mut mpsc::Receiver<std::io::Result<String>>,
+    lines: &mut Lines,
     call_id: &str,
     interactive: bool,
 ) -> Result<()> {
@@ -192,7 +232,7 @@ pub async fn room(handle: Handle, task: Option<String>, join: bool, json: bool) 
         mut events,
     } = handle;
     let interactive = join && std::io::stdin().is_terminal() && !json;
-    let mut lines = stdin_lines();
+    let mut lines = Lines::new();
     let (mut open, mut failed, mut busy) = (join, false, false);
     if let Some(text) = task {
         commands.send(Command::SendMessage { text }).await?;
@@ -237,13 +277,13 @@ pub async fn room(handle: Handle, task: Option<String>, join: bool, json: bool) 
     Ok(())
 }
 
-pub async fn run(session: Session, conversation: i64, json: bool) -> Result<()> {
+pub async fn run(session: Session, conversation: i64, json: bool) -> Result<Exit> {
     let Handle {
         commands,
         mut events,
     } = session.spawn();
     let interactive = std::io::stdin().is_terminal() && !json;
-    let mut lines = stdin_lines();
+    let mut lines = Lines::new();
     let mut failed = false;
 
     loop {
@@ -260,6 +300,12 @@ pub async fn run(session: Session, conversation: i64, json: bool) -> Result<()> 
         match text.as_str() {
             "" => continue,
             "/quit" | "/exit" => break,
+            "/model" if interactive => return Ok(Exit::Model),
+            "/set" if interactive => return Ok(Exit::Settings),
+            "/help" if interactive => {
+                println!("{}", t!("app.chat.commands"));
+                continue;
+            }
             _ => {}
         }
         commands.send(Command::SendMessage { text }).await?;
@@ -286,5 +332,5 @@ pub async fn run(session: Session, conversation: i64, json: bool) -> Result<()> 
     if failed && !interactive {
         bail!(t!("app.chat.turn_failed"));
     }
-    Ok(())
+    Ok(Exit::Quit)
 }

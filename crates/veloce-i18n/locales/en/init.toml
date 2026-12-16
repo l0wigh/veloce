@@ -1,4 +1,5 @@
 [envfile]
+bad_value = "{name}: this value cannot be written in the env file"
 exposed = "warning: {path} is ignored: others can read or write it (chmod 600)"
 not_a_file = "warning: {path} is ignored: it is not a file"
 unreadable = "warning: {path} is ignored: {error}"

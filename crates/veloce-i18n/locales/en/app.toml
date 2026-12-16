@@ -21,7 +21,6 @@ next = "Try: veloce chat echo"
 unknown_provider = "unknown provider: {provider} (choose one of: {choices})"
 empty_model = "--model is empty"
 not_applied = "warning: {path} already exists and was kept: --provider/--model were NOT applied. Edit that file to change them."
-missing_provider = "warning: {path} has no [providers.{provider}] section: add it before using this provider."
 
 [app.room]
 created = "Room {name} created in {path}"
@@ -87,6 +86,7 @@ not_written = "{path} not written"
 written = "Written: {path}"
 
 [app.chat]
+commands = "/model  provider and model   /set  settings   /quit"
 judge = "judge: {verdict}"
 allowed = "allowed"
 your_call = "your call"

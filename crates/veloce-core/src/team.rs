@@ -695,6 +695,14 @@ struct BotTool {
 
 impl Tool for BotTool {
     fn def(&self) -> ToolDef {
+        let providers = self.team.config().map(|config| {
+            let names: Vec<String> = config.providers.into_keys().collect();
+            names.join(", ")
+        });
+        let provider = json!({"type": "string", "description": format!(
+            "one of: {}; default: yours. Give `model` with it",
+            providers.unwrap_or_default()
+        )});
         let name = json!({"type": "string"});
         match self.kind {
             Manage::Create => def(
@@ -702,7 +710,7 @@ impl Tool for BotTool {
                 "Create a bot. It cannot have more tools or rights than you.",
                 json!({"name": name, "persona": {"type": "string"},
                        "tools": {"type": "array", "items": {"type": "string"}},
-                       "model": {"type": "string"}}),
+                       "provider": provider, "model": {"type": "string"}}),
                 &["name", "persona"],
             ),
             Manage::Configure => def(
@@ -710,7 +718,7 @@ impl Tool for BotTool {
                 "Change a bot you created.",
                 json!({"name": name, "persona": {"type": "string"},
                        "tools": {"type": "array", "items": {"type": "string"}},
-                       "model": {"type": "string"}}),
+                       "provider": provider, "model": {"type": "string"}}),
                 &["name"],
             ),
             Manage::List => def("bot_list", "List the bots.", json!({}), &[]),
@@ -787,6 +795,11 @@ fn configure(config: &Config, parent: &BotSpec, args: &Value) -> Result<String, 
     if let Some(model) = args["model"].as_str() {
         bot.model = model.to_owned();
     }
+    if let Some(provider) = chosen_provider(config, &bot.provider, args)? {
+        bot.provider = provider;
+        // Models of the previous provider mean nothing to the new one.
+        (bot.light_model, bot.judge_model, bot.context_window) = (None, None, None);
+    }
     bot.policy = bot.policy.min(parent.policy);
     config
         .update_bot(&bot, args["persona"].as_str())
@@ -794,11 +807,30 @@ fn configure(config: &Config, parent: &BotSpec, args: &Value) -> Result<String, 
     Ok(format!("{name} updated"))
 }
 
+/// The `provider` argument, if it names another one than `current`. A model of
+/// that provider must come with it.
+fn chosen_provider(config: &Config, current: &str, args: &Value) -> Result<Option<String>, String> {
+    let Some(name) = args["provider"].as_str().filter(|name| *name != current) else {
+        return Ok(None);
+    };
+    if !config.providers.contains_key(name) {
+        let known: Vec<&str> = config.providers.keys().map(String::as_str).collect();
+        return Err(format!(
+            "unknown provider {name}; available: {}",
+            known.join(", ")
+        ));
+    }
+    if args["model"].as_str().is_none() {
+        return Err(format!("give the model of {name} to use"));
+    }
+    Ok(Some(name.to_owned()))
+}
+
 /// The child receives a subset of the parent's rights.
 fn create(team: &Team, config: &Config, parent: &BotSpec, args: &Value) -> Result<String, String> {
     let name = arg(args, "name")?;
     let tools = granted(parent, args)?.unwrap_or_default();
-    let bot = BotSpec {
+    let mut bot = BotSpec {
         name: name.clone(),
         provider: parent.provider.clone(),
         model: args["model"].as_str().unwrap_or(&parent.model).to_owned(),
@@ -813,6 +845,10 @@ fn create(team: &Team, config: &Config, parent: &BotSpec, args: &Value) -> Resul
         reflect_every: parent.reflect_every,
         judge_model: parent.judge_model.clone(),
     };
+    if let Some(provider) = chosen_provider(config, &parent.provider, args)? {
+        bot.provider = provider;
+        (bot.light_model, bot.judge_model, bot.context_window) = (None, None, None);
+    }
     let root = team.project.as_ref().unwrap_or(&team.global);
     config
         .create_bot(root, &bot, &arg(args, "persona")?)
