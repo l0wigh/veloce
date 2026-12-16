@@ -285,3 +285,10 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Verified:** `cargo test --offline -p veloce-policy` (5 tests, 4 new: cap of 50 keeps the newest, a turn older than 30 days is removed, `undo` after a purge, the newest old turn is kept); clippy `-D warnings` and `cargo fmt --check` clean.
 - **Not verified:** the write-does-not-fail path when the purge errors; concurrent write and undo; disk usage on a real history.
 - **Limits:** the purge runs only when a new turn starts, so a workspace with old turns keeps them until its next turn. Turn directories whose names are not numbers are never purged.
+
+## 2026-12-16 — Prices and `veloce usage` (cost tracking, step B)
+- **Done:** each model call gets its cost when recorded: `[prices."provider/model"]` from the global `config.toml` first, else the `cost` object of OpenCode's `/models` (hourly and daily factors, UTC). Published prices are kept in `prices/<provider>.json`, written by any model listing and refreshed in the background at the start of a turn (OpenCode only, after 24 h; ignored after 7 days): no network at startup and no turn waits. New command `veloce usage` (`--since`, `--bot`, `--room`, `--conv`, `--by`, `--json`), partial totals marked.
+- **Unknown cost (NULL):** no price, a condition or key that is not understood, two factors matching at once, cache tokens without a cache price, a call reporting no tokens, `claude-code`.
+- **Verified:** 124 tests, clippy and fmt clean; price parsing, config override, cache deduction, background fetch and `provider models` against a fake local server, `veloce usage` on a test database.
+- **Not verified:** no real call to OpenCode; that a factor applies to cache reads as to the rest.
+- **Limits:** OpenRouter's published prices are not read (the billed price depends on the route taken): use `[prices]`. Calls made before the first successful fetch keep no cost. `clean` leaves `prices/`. A `config.toml` with `[prices]` is refused by 0.1.0.

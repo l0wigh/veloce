@@ -15,7 +15,7 @@ pub use anthropic::Anthropic;
 pub use claude_code::{CLAUDE_HIDDEN_ENV, ClaudeCode, ClaudeError};
 pub use gemini::Gemini;
 pub use mock::MockProvider;
-pub use models::{CLAUDE_CODE_MODELS, ModelApi, list_models};
+pub use models::{CLAUDE_CODE_MODELS, ModelApi, Rates, list_models, list_priced, rates};
 pub use openai::OpenAiCompat;
 pub use opencode::OpencodeZen;
 use responses::Responses;

@@ -7,6 +7,7 @@ pub mod data;
 mod docs;
 pub mod hub;
 mod judge;
+mod pricing;
 pub mod room;
 pub mod session;
 pub mod skills;

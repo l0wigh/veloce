@@ -11,6 +11,8 @@ use veloce_proto::{BotSpec, ContentPart, Event, Message, Profile, Role, ToolCall
 use veloce_providers::{Chunk, Provider, Request};
 use veloce_tools::{Call, Context, Tool, truncate};
 
+use crate::pricing::{self, Pricing};
+
 use crate::context::{Archive, RECALL, recall_def};
 use crate::judge::{Case, judge};
 use crate::team::{ASK, Delegate};
@@ -74,6 +76,8 @@ pub struct Agent {
     pub(crate) delegate: Option<Delegate>,
     /// Where consumption is recorded; absent, it is not.
     pub(crate) ledger: Option<Arc<Store>>,
+    /// Absent, the calls have no cost.
+    pub(crate) pricing: Option<Pricing>,
     pub(crate) origin: Origin,
     /// Turn of the requesting bot: `undo` then reverts all the work at once.
     checkpoint: Option<String>,
@@ -148,6 +152,7 @@ impl Agent {
             archive: None,
             delegate: None,
             ledger: None,
+            pricing: None,
             origin: Origin::default(),
             checkpoint: None,
             delegated: Usage::default(),
@@ -266,6 +271,10 @@ impl Agent {
         let _ = events.send(start).await;
         let checkpoint = self.checkpoint.clone().unwrap_or_else(turn_id);
         let mut total = Usage::default();
+        // In the background: the prices are only read once a call has ended.
+        if let (Some(_), Some(pricing)) = (&self.ledger, &self.pricing) {
+            pricing.refresh();
+        }
         self.shrink(id, &checkpoint, &mut total, events).await;
 
         for _ in 0..MAX_STEPS {
@@ -405,6 +414,9 @@ impl Agent {
             ..UsageRow::default()
         };
         row.count(usage);
+        // The same date for the price, which may depend on the hour, and the row.
+        row.created = pricing::now();
+        row.cost_microusd = self.pricing.as_ref().and_then(|p| p.cost(model, &row));
         if let Err(e) = ledger.record_usage(&row) {
             let message = veloce_i18n::t!("core.agent.usage_not_recorded", error = e);
             let _ = events.send(Event::Warning { message }).await;

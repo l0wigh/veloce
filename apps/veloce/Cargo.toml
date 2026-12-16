@@ -9,6 +9,7 @@ veloce-proto.workspace = true
 veloce-policy.workspace = true
 veloce-core.workspace = true
 veloce-providers.workspace = true
+veloce-memory.workspace = true
 anyhow.workspace = true
 futures = { workspace = true, features = ["std"] }
 getrandom.workspace = true

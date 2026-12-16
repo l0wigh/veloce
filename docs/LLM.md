@@ -43,6 +43,22 @@ the key `OPENCODE_API_KEY`. `opencode` has kind `opencode-zen`: `claude-*` model
 `/messages`, `gpt-*` to `/responses`, the others to `/chat/completions`. A `[providers.opencode]`
 declared with `kind = "openai"` only reaches the latter.
 
+### Prices
+The cost of each model call is computed when it is recorded, in US dollars. OpenCode publishes
+its prices in `/models` (hourly factors included): they are kept in `~/.veloce/prices/`,
+refreshed in the background after a day and ignored after a week. For another provider, or to
+override them, in `config.toml`:
+```toml
+[prices."openrouter/anthropic/claude-sonnet-5-5"]   # "provider/model"
+input = 3.0          # $ per million tokens
+output = 15.0
+cache_read = 0.3     # optional; without it, a call that reads the cache has no cost
+cache_write = 3.75   # optional; same for writes
+```
+An entry replaces the published price entirely. A call without a known price (or reporting no
+tokens, or through `claude-code`) has no cost: `veloce usage` then marks the total as partial.
+Calls already recorded are never priced again.
+
 ### Claude with a subscription (`claude-code`)
 ```toml
 [providers.claude-code]
@@ -131,6 +147,7 @@ markdown. Names starting with `veloce-` are reserved for the built-in skills.
 | `veloce room join <name>` | follow and take part (human) |
 | `veloce memory list`, `veloce memory search <q>`, `veloce memory forget <id>` | memory |
 | `veloce skill list`, `veloce skill show <n>`, `veloce skill diff <n>`, `veloce skill rollback <n>` | skills |
+| `veloce usage [--since 7d] [--bot b] [--room r] [--conv N] [--by bot\|model\|provider\|room\|conv\|day] [--json]` | tokens and cost; 30 days by bot and model |
 | `veloce undo` | reverts `write`/`edit` of the last turn in this folder, not shell commands |
 | `veloce export <file> [--bots a,b [--skills x] [--level bot\|memory\|full]]` | backup, or bot pack |
 | `veloce import <file> [--folder d] [--yes]` | restores a backup (empty install only) or adds a pack |

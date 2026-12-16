@@ -9,6 +9,7 @@ mod service;
 mod setup;
 mod uninstall;
 mod update;
+mod usage;
 
 use anyhow::{Context as _, Result};
 use clap::{CommandFactory as _, FromArgMatches as _, Parser, Subcommand};
@@ -145,6 +146,8 @@ enum Cmd {
     /// Manages and runs rooms.
     #[command(subcommand)]
     Room(RoomCmd),
+    /// Shows the tokens and dollars spent.
+    Usage(usage::Args),
     /// Reverts the file writes of the last turn, in this folder.
     Undo,
     /// Prints the documentation meant for models.
@@ -1035,6 +1038,7 @@ fn main() -> Result<()> {
         Cmd::Service(ServiceCmd::Uninstall) => service::uninstall(),
         Cmd::Service(ServiceCmd::Status) => service::status(),
         Cmd::Doctor { json } => doctor::run(json),
+        Cmd::Usage(args) => usage::run(args),
         Cmd::Uninstall { purge, yes } => uninstall::run(purge, yes),
         Cmd::Login(LoginCmd::Claude) => login::claude(),
         Cmd::Bot(command) => bot(command),

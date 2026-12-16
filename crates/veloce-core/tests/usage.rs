@@ -196,3 +196,55 @@ async fn a_failed_write_only_warns() {
     assert!(events.iter().any(|e| matches!(e, Event::Warning { .. })));
     assert!(matches!(events.last(), Some(Event::MessageEnd { .. })));
 }
+
+/// Answers every request with the model list of OpenCode.
+async fn fake_models() -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let _ = socket.read(&mut [0; 4096]).await;
+            let body = json!({"data": [{"id": "m", "cost": {"text": {
+                "input": {"price": 3.0, "cache": {"read": 0.3}},
+                "output": {"price": 15.0}
+            }}}]})
+            .to_string();
+            let head = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\
+                 connection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = socket.write_all((head + &body).as_bytes()).await;
+        }
+    });
+    url
+}
+
+#[tokio::test]
+async fn published_prices_are_fetched_in_the_background_and_applied() {
+    let (team, _, store) = team("price", "");
+    let url = fake_models().await;
+    let config = format!("[providers.s]\nkind='opencode-zen'\nbase_url='{url}'\n");
+    std::fs::write(team.global.join("config.toml"), config).unwrap();
+    let cache = team.global.join("prices/s.json");
+    let mut handle = Session::from_team(team.clone(), "a").unwrap().spawn();
+    say(&mut handle, "hello").await;
+    for _ in 0..500 {
+        if cache.exists() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    say(&mut handle, "again").await;
+    // The script reports cache writes, for which nothing is published.
+    assert_eq!(store.usage().unwrap()[1].cost_microusd, None);
+
+    let set = "[prices.\"s/m\"]\ninput=3\noutput=15\ncache_read=0.3\ncache_write=4\n";
+    let config = format!("[providers.s]\nkind='mock'\n{set}");
+    std::fs::write(team.global.join("config.toml"), config).unwrap();
+    let mut handle = Session::from_team(team, "b").unwrap().spawn();
+    say(&mut handle, "priced").await;
+    // 55 × 3 + 10 × 15 + 40 × 0.3 + 5 × 4
+    assert_eq!(store.usage().unwrap()[2].cost_microusd, Some(347));
+}

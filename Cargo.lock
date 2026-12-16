@@ -2310,6 +2310,7 @@ dependencies = [
  "toml_edit",
  "veloce-core",
  "veloce-i18n",
+ "veloce-memory",
  "veloce-policy",
  "veloce-proto",
  "veloce-providers",

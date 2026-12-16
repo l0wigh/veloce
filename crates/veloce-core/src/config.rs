@@ -12,8 +12,10 @@ use veloce_policy::Policy;
 use veloce_proto::{BotSpec, Profile};
 use veloce_providers::{
     Anthropic, CLAUDE_CODE_MODELS, ClaudeCode, Gemini, MockProvider, ModelApi, OpenAiCompat,
-    OpencodeZen, Provider, ProviderError, list_models,
+    OpencodeZen, Provider, ProviderError, list_priced,
 };
+
+use crate::pricing::{self, Pricing};
 
 const ANTHROPIC_URL: &str = "https://api.anthropic.com";
 const GEMINI_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
@@ -106,9 +108,38 @@ pub struct ProviderConfig {
     pub command: Option<String>,
 }
 
+/// `[prices."provider/model"]`, in dollars per million tokens. It replaces what
+/// the provider publishes.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Price {
+    #[serde(deserialize_with = "amount")]
+    pub input: f64,
+    #[serde(deserialize_with = "amount")]
+    pub output: f64,
+    #[serde(default, deserialize_with = "optional_amount")]
+    pub cache_read: Option<f64>,
+    #[serde(default, deserialize_with = "optional_amount")]
+    pub cache_write: Option<f64>,
+}
+
+fn amount<'de, D: serde::Deserializer<'de>>(from: D) -> Result<f64, D::Error> {
+    // TOML writes `3` as an integer, which `f64` accepts.
+    let value = f64::deserialize(from)?;
+    (value.is_finite() && value >= 0.0)
+        .then_some(value)
+        .ok_or_else(|| serde::de::Error::custom("a price cannot be negative"))
+}
+
+fn optional_amount<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<f64>, D::Error> {
+    amount(from).map(Some)
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GlobalFile {
+    #[serde(default)]
+    prices: BTreeMap<String, Price>,
     #[serde(default)]
     providers: BTreeMap<String, ProviderConfig>,
     #[serde(default)]
@@ -123,6 +154,8 @@ struct GlobalFile {
 pub struct Config {
     pub providers: BTreeMap<String, ProviderConfig>,
     pub bots: BTreeMap<String, BotSpec>,
+    /// By `provider/model`; global config only.
+    pub prices: BTreeMap<String, Price>,
     pub update: Option<UpdateConfig>,
     /// Language of the text shown to people; global config only.
     pub lang: Option<String>,
@@ -309,6 +342,7 @@ impl Config {
             let parsed: GlobalFile = parse(&file, &text)?;
             // A declared provider replaces the built-in one of the same name.
             config.providers.extend(parsed.providers);
+            config.prices = parsed.prices;
             config.lang = parsed.lang;
             config.update = parsed.update;
             config.default_folder = parsed.default_folder;
@@ -413,7 +447,38 @@ impl Config {
             ),
             None => None,
         };
-        Ok(list_models(api, url, key.as_deref()).await?)
+        let (models, costs) = list_priced(api, url, key.as_deref()).await?;
+        // The list is at hand: keep the prices it carries.
+        if let Some(global) = self.roots.first()
+            && !costs.is_empty()
+        {
+            pricing::save(global, name, url, &costs);
+        }
+        Ok(models)
+    }
+
+    /// How to price the calls to a provider; None if they have no price.
+    pub(crate) fn pricing(&self, name: &str, global: &Path) -> Option<Pricing> {
+        let config = self.providers.get(name)?;
+        // A subscription: nothing is billed by the token.
+        if config.kind == ProviderKind::ClaudeCode {
+            return None;
+        }
+        let prefix = format!("{name}/");
+        let prices = self
+            .prices
+            .iter()
+            .filter_map(|(key, price)| Some((key.strip_prefix(&prefix)?.to_owned(), *price)))
+            .collect();
+        let url = config.base_url.clone();
+        let published = url.map(|url| {
+            // Only OpenCode is known to publish prices: the others are not
+            // asked in the background.
+            let refresh =
+                config.kind == ProviderKind::OpencodeZen || url.starts_with("https://opencode.ai/");
+            pricing::Published::new(global, name, url, config.api_key_env.clone(), refresh)
+        });
+        Some(Pricing::new(prices, published))
     }
 
     /// A persona named after the bot that no other bot uses.

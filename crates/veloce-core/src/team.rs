@@ -197,6 +197,7 @@ impl Team {
         let mut tools = builtins(&plain).map_err(ConfigError::Tool)?;
         let mut agent = Agent::new(bot.clone(), &persona, provider);
         agent.ledger = self.store.clone();
+        agent.pricing = config.pricing(&bot.provider, &self.global);
         let memory = self
             .store
             .as_ref()
