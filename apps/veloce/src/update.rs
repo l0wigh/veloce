@@ -102,6 +102,10 @@ pub async fn run(config: Option<UpdateConfig>, check: bool) -> Result<()> {
         "{}",
         t!("app.update.done", current = current, offered = offered)
     );
+    // The update is done: a service that does not restart is only a warning.
+    if let Err(e) = crate::service::restart_if_running() {
+        eprintln!("{}", t!("service.restart_failed", error = e));
+    }
     Ok(())
 }
 

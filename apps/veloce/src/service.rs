@@ -1,6 +1,13 @@
 //! `veloce serve` as a systemd user service.
 
-use anyhow::{Result, bail};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use anyhow::{Context, Result, bail, ensure};
+use veloce_i18n::t;
+
+const UNIT: &str = "veloce.service";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -9,23 +16,213 @@ pub enum State {
     Running,
 }
 
+/// `$XDG_CONFIG_HOME/systemd/user`, else `~/.config/systemd/user`.
+fn unit_dir() -> Result<PathBuf> {
+    let absolute = |name: &str| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+    };
+    let config = absolute("XDG_CONFIG_HOME")
+        .or_else(|| absolute("HOME").map(|home| home.join(".config")))
+        .context(t!("app.no_home"))?;
+    Ok(config.join("systemd/user"))
+}
+
+fn run(args: &[&str]) -> std::io::Result<Output> {
+    Command::new("systemctl").arg("--user").args(args).output()
+}
+
+fn systemctl(args: &[&str]) -> Result<()> {
+    let output = run(args).map_err(|e| anyhow::anyhow!(t!("service.no_systemd", reason = e)))?;
+    ensure!(
+        output.status.success(),
+        t!(
+            "service.command_failed",
+            args = args.join(" "),
+            error = String::from_utf8_lossy(&output.stderr).trim()
+        )
+    );
+    Ok(())
+}
+
+/// Fails when there is no user systemd to talk to: no systemd at all, or a
+/// shell without a session bus (`su`, `sudo`, containers).
+fn reachable() -> Result<()> {
+    let reason = match run(&["show-environment"]) {
+        Ok(output) if output.status.success() => return Ok(()),
+        Ok(output) => String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+        Err(e) => e.to_string(),
+    };
+    bail!(t!("service.no_systemd", reason = reason))
+}
+
 pub fn state() -> State {
-    State::NotInstalled
+    if !unit_dir().is_ok_and(|dir| dir.join(UNIT).is_file()) {
+        return State::NotInstalled;
+    }
+    let active = run(&["is-active", UNIT]).is_ok_and(|output| {
+        // `activating` also covers the pause before an automatic restart.
+        matches!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            "active" | "activating" | "reloading"
+        )
+    });
+    if active {
+        State::Running
+    } else {
+        State::Stopped
+    }
+}
+
+/// Quoted word of a unit file. `%` starts a specifier.
+fn quote(text: &str) -> Result<String> {
+    ensure!(
+        !text.chars().any(char::is_control),
+        t!("service.bad_path", path = text.escape_debug())
+    );
+    let escaped = text
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('%', "%%");
+    Ok(format!("\"{escaped}\""))
+}
+
+fn utf8(value: &std::ffi::OsStr) -> Result<&str> {
+    value
+        .to_str()
+        .with_context(|| t!("service.bad_path", path = value.to_string_lossy()))
+}
+
+fn unit(exe: &Path, environment: &[(&str, OsString)]) -> Result<String> {
+    let exe = utf8(exe.as_os_str())?;
+    // systemd refuses these in the name of a program, however they are quoted.
+    ensure!(
+        !exe.contains(['"', '\'', '\\']),
+        t!("service.bad_path", path = exe)
+    );
+    let mut lines = String::new();
+    for (name, value) in environment {
+        let assignment = format!("{name}={}", utf8(value)?);
+        lines.push_str(&format!("Environment={}\n", quote(&assignment)?));
+    }
+    // `:` keeps `$` literal.
+    Ok(format!(
+        "# Written by `veloce service install`.\n\
+         [Unit]\n\
+         Description=veloce serve\n\n\
+         [Service]\n\
+         ExecStart=:{} serve\n\
+         {lines}\
+         Restart=on-failure\n\n\
+         [Install]\n\
+         WantedBy=default.target\n",
+        quote(exe)?
+    ))
+}
+
+/// What the service needs from this shell. The PATH of user services is short:
+/// without it, bots would not find the programs of the user, `claude` included.
+fn environment() -> Result<Vec<(&'static str, OsString)>> {
+    let mut out = Vec::new();
+    if let Some(dir) = std::env::var_os("VELOCE_HOME") {
+        out.push(("VELOCE_HOME", std::path::absolute(dir)?.into_os_string()));
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+        if let Some(home) = std::env::var_os("HOME") {
+            let local = PathBuf::from(home).join(".local/bin");
+            if !dirs.contains(&local) {
+                dirs.push(local);
+            }
+        }
+        out.push(("PATH", std::env::join_paths(dirs)?));
+    }
+    Ok(out)
 }
 
 pub fn install() -> Result<()> {
-    bail!("not implemented")
+    reachable()?;
+    let content = unit(&std::env::current_exe()?, &environment()?)?;
+    let was_running = state() == State::Running;
+    let dir = unit_dir()?;
+    let path = dir.join(UNIT);
+    std::fs::create_dir_all(&dir)
+        .and_then(|()| std::fs::write(&path, content))
+        .with_context(|| t!("service.not_written", path = path.display()))?;
+    systemctl(&["daemon-reload"])?;
+    systemctl(&["enable", "--now", UNIT])?;
+    if was_running {
+        systemctl(&["restart", UNIT])?;
+    }
+    println!("{}", t!("service.installed", path = path.display()));
+    println!("{}", t!("service.logs"));
+    println!("{}", t!("service.linger"));
+    Ok(())
 }
 
 pub fn uninstall() -> Result<()> {
-    bail!("not implemented")
+    if state() == State::NotInstalled {
+        println!("{}", t!("service.not_installed"));
+        return Ok(());
+    }
+    let dir = unit_dir()?;
+    let path = dir.join(UNIT);
+    // Without a user systemd, removing the files is all there is to do.
+    if let Err(e) = systemctl(&["disable", "--now", UNIT]) {
+        if reachable().is_ok() {
+            return Err(e);
+        }
+        eprintln!("{}", t!("service.not_stopped", error = e));
+    }
+    let _ = std::fs::remove_file(dir.join("default.target.wants").join(UNIT));
+    std::fs::remove_file(&path)
+        .with_context(|| t!("service.not_removed", path = path.display()))?;
+    let _ = run(&["daemon-reload"]);
+    println!("{}", t!("service.removed", path = path.display()));
+    Ok(())
 }
 
 pub fn status() -> Result<()> {
-    bail!("not implemented")
+    let message = match state() {
+        State::NotInstalled => t!("service.not_installed"),
+        State::Stopped => t!("service.stopped", path = unit_dir()?.join(UNIT).display()),
+        State::Running => t!("service.running", path = unit_dir()?.join(UNIT).display()),
+    };
+    println!("{message}");
+    Ok(())
 }
 
 /// Restarts the service if it is running, after an update.
 pub fn restart_if_running() -> Result<()> {
+    if state() == State::Running {
+        systemctl(&["try-restart", UNIT])?;
+        println!("{}", t!("service.restarted"));
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unit_quotes_paths() {
+        let text = unit(
+            Path::new("/opt/my tools/100%/$x/veloce"),
+            &[("VELOCE_HOME", "/srv/a \"b\"\\c".into())],
+        )
+        .unwrap();
+        assert!(text.contains("\nExecStart=:\"/opt/my tools/100%%/$x/veloce\" serve\n"));
+        assert!(text.contains("\nEnvironment=\"VELOCE_HOME=/srv/a \\\"b\\\"\\\\c\"\n"));
+        assert!(text.contains("\nRestart=on-failure\n"));
+    }
+
+    #[test]
+    fn unit_refuses_what_systemd_cannot_run() {
+        for path in ["/a\nb/veloce", "/a\"b/veloce", "/a'b/veloce"] {
+            assert!(unit(Path::new(path), &[]).is_err(), "{path}");
+        }
+        assert!(unit(Path::new("/veloce"), &[("PATH", "/a\nb".into())]).is_err());
+    }
 }
