@@ -2,6 +2,7 @@ import { describe as suite, expect, it } from "vitest";
 import { prefs } from "../../lib/stores/prefs.svelte";
 import { apply, empty, type ToolBlock, type Turn } from "../../lib/stores/transcript";
 import { cost, tokens, truncated } from "./format";
+import { pasted } from "./files";
 import { sends } from "./keys";
 import { follows } from "./scroll";
 import { describe, lastChange, status, title } from "./tools";
@@ -97,5 +98,23 @@ suite("autoscroll", () => {
     expect(follows(false, 550, box(580))).toBe(true);
     // Content that grew is not the user scrolling.
     expect(follows(true, 600, box(600, 1400))).toBe(true);
+  });
+});
+
+suite("pasted files", () => {
+  const data = (text: string, ...names: string[]) =>
+    ({
+      files: names.map((name) => new File(["x"], name, { type: "image/png" })),
+      getData: () => text,
+    }) as unknown as DataTransfer;
+
+  it("takes a screenshot or a copied file", () => {
+    expect(pasted(data("", "image.png"))).toHaveLength(1);
+    expect(pasted(data("/home/u/a.png", "a.png"))).toHaveLength(1);
+  });
+
+  it("leaves text copied with its picture to the field", () => {
+    expect(pasted(data("Total\t12", "image.png"))).toEqual([]);
+    expect(pasted(null)).toEqual([]);
   });
 });

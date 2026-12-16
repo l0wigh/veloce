@@ -1,5 +1,6 @@
 // Turns the history and the events of one conversation into what the chat shows.
 // Plain functions that mutate, so that they work on a `$state` object.
+import type { ContentPart } from "../proto/ContentPart";
 import type { Event } from "../proto/Event";
 import type { JsonValue } from "../proto/serde_json/JsonValue";
 import type { Message } from "../proto/Message";
@@ -55,8 +56,19 @@ export interface Turn {
   split?: boolean;
 }
 
+/** A file of a user message. */
+export interface SentFile {
+  name: string;
+  image: boolean;
+  /** To load it: only images are kept by reference in the history. */
+  id?: string;
+  size?: number;
+  /** Deleted from the server's cache since. */
+  missing?: boolean;
+}
+
 export type Item =
-  | { kind: "user"; key: string; text: string; live?: boolean }
+  | { kind: "user"; key: string; text: string; files?: SentFile[]; live?: boolean }
   | Turn
   | { kind: "warning" | "error"; key: string; message: string };
 
@@ -78,16 +90,44 @@ function newTurn(t: Transcript, bot: string, id?: number): Turn {
   return { kind: "turn", key: key(t), id, bot, status: "running", blocks: [] };
 }
 
+// The lines the server writes for the model (crates/veloce-core/src/attachments.rs).
+const ATTACHED = /^Attached file: (?:\/|[A-Za-z]:\\|\\\\)(.*) \((\d+) bytes\)$/;
+const MISSING = /^\[attachment missing: (.*)\]$/;
+
+/** The file a part of a user message stands for, `null` for typed text. */
+function sentFile(part: ContentPart): SentFile | null {
+  if (part.type === "image") return { id: part.id, name: part.name, image: true };
+  if (part.type !== "text") return null;
+  const attached = ATTACHED.exec(part.text);
+  if (attached) {
+    const name = attached[1].split(/[\\/]/).pop()!;
+    return { name, size: Number(attached[2]), image: false };
+  }
+  const missing = MISSING.exec(part.text);
+  return missing ? { name: missing[1], image: false, missing: true } : null;
+}
+
+function userItem(t: Transcript, text: string, files: SentFile[]): Item {
+  return { kind: "user", key: key(t), text, ...(files.length ? { files } : {}) };
+}
+
 /** The history never holds the turn that is running: it is saved at its end. */
 export function fromHistory(bot: string, history: Message[]): Transcript {
   const t = empty(bot);
   let turn: Turn | null = null;
   for (const message of history) {
-    // Sent while the tools ran, stored beside their results.
-    const meanwhile: string[] = [];
+    // Sent while the tools ran, stored beside their results: each typed text
+    // starts a message, the files that follow it are its own.
+    const meanwhile: { text: string; files: SentFile[] }[] = [];
     if (message.role === "user") {
-      const text = message.content.map((p) => (p.type === "text" ? p.text : "")).join("");
-      t.items.push({ kind: "user", key: key(t), text });
+      let text = "";
+      const files: SentFile[] = [];
+      for (const part of message.content) {
+        const file = sentFile(part);
+        if (file) files.push(file);
+        else if (part.type === "text") text += part.text;
+      }
+      t.items.push(userItem(t, text, files));
       turn = null;
       continue;
     }
@@ -97,8 +137,13 @@ export function fromHistory(bot: string, history: Message[]): Transcript {
       t.items.push(turn);
     }
     for (const part of message.content) {
-      if (part.type === "text" && message.role === "tool") {
-        meanwhile.push(part.text);
+      if (message.role === "tool" && (part.type === "text" || part.type === "image")) {
+        const file = sentFile(part);
+        if (!file) meanwhile.push({ text: (part as { text: string }).text, files: [] });
+        else {
+          if (!meanwhile.length) meanwhile.push({ text: "", files: [] });
+          meanwhile.at(-1)!.files.push(file);
+        }
       } else if (part.type === "text" && part.text) {
         turn.blocks.push({ kind: "text", text: part.text });
       } else if (part.type === "reasoning" && part.text) {
@@ -112,7 +157,7 @@ export function fromHistory(bot: string, history: Message[]): Transcript {
     }
     if (meanwhile.length) {
       turn.split = true;
-      for (const text of meanwhile) t.items.push({ kind: "user", key: key(t), text });
+      for (const { text, files } of meanwhile) t.items.push(userItem(t, text, files));
       turn = null;
     }
   }
@@ -276,10 +321,17 @@ export function lastReply(t: Transcript): Turn | undefined {
 
 export function apply(t: Transcript, event: Event) {
   switch (event.type) {
-    case "user_message":
-      t.items.push({ kind: "user", key: key(t), text: event.text, live: true });
+    case "user_message": {
+      const files = (event.attachments ?? []).map((a) => ({
+        id: a.id,
+        name: a.name,
+        size: a.size,
+        image: a.media_type.startsWith("image/"),
+      }));
+      t.items.push({ ...userItem(t, event.text, files), live: true } as Item);
       t.running = true;
       return;
+    }
     case "idle":
       t.running = false;
       return;

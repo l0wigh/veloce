@@ -6,15 +6,19 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import type { Effort } from "../../lib/proto/Effort";
-  import { bots, chats, conversations, session } from "../../lib/stores";
+  import { attachmentUrl, MAX_FILES } from "../../lib/files/upload";
+  import { bots, chats, conversations, drafts as draftFiles, session } from "../../lib/stores";
   import {
     EffortSelect,
     Icon,
     ModelSelect,
     showError,
     Spinner,
+    toasts,
     type ModelChoice,
   } from "../../lib/ui";
+  import { fileSize } from "./format";
+  import { pasted } from "./files";
   import { sends } from "./keys";
   import { t } from "./messages";
 
@@ -39,9 +43,15 @@
   let sending = $state(false);
   let stopping = $state(false);
   const connected = $derived(session.status === "open");
-  const ready = $derived(connected && !sending && text.trim() !== "");
+  const files = $derived(draftFiles.of(id));
+  // Sending waits for the uploads; a failed one is removed by hand, never dropped unsaid.
+  const ready = $derived(
+    connected && !sending && (text.trim() !== "" || files.length > 0) && files.every((f) => f.id),
+  );
   // One button for both: it sends what is typed, else stops the reply under way.
-  const stoppable = $derived(running && text.trim() === "" && session.can("turn.cancel"));
+  const stoppable = $derived(
+    running && text.trim() === "" && files.length === 0 && session.can("turn.cancel"),
+  );
   const busy = $derived(stoppable ? stopping : sending);
   const touch = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 
@@ -82,16 +92,38 @@
   async function send() {
     if (!ready) return;
     sending = true;
+    // More may be attached while this one leaves.
+    const sent = [...files];
     try {
-      await chats.send(id, text.trim());
+      const ids = sent.length ? sent.map((f) => f.id!) : undefined;
+      await chats.send(id, text.trim(), undefined, ids);
       text = "";
       drafts.delete(id);
+      draftFiles.remove(
+        id,
+        sent.map((f) => f.key),
+      );
       onsent();
     } catch (e) {
       showError(e);
     } finally {
       sending = false;
     }
+  }
+
+  let picker: HTMLInputElement;
+
+  export function add(list: Iterable<File>) {
+    if (!draftFiles.add(id, list)) toasts.show(t("too_many_files", { n: MAX_FILES }), "danger");
+  }
+
+  function paste(e: ClipboardEvent) {
+    // A dialog over the chat has its own fields.
+    if ((e.target as Element).closest?.("dialog")) return;
+    const found = pasted(e.clipboardData);
+    if (!found.length) return;
+    e.preventDefault();
+    add(found);
   }
 
   function stop() {
@@ -103,12 +135,56 @@
   }
 </script>
 
+<svelte:window onpaste={paste} />
+
 <form
   onsubmit={(e) => {
     e.preventDefault();
     void send();
   }}
 >
+  {#if files.length}
+    <ul class="files" aria-label={t("attached")}>
+      {#each files as file (file.key)}
+        <li class:failed={file.error}>
+          {#if file.image && file.id}
+            <img src={attachmentUrl(file.id)} alt="" />
+          {:else if !file.id && !file.error}
+            <Spinner size={16} />
+          {:else}
+            <Icon name="file" />
+          {/if}
+          <span class="meta">
+            <span class="name">{file.name}</span>
+            {#if file.error}
+              <small role="alert">{t(`upload_${file.error}`)}</small>
+            {:else if file.id}
+              <small>{fileSize(file.size)}</small>
+            {:else}
+              <progress
+                max="1"
+                value={file.progress}
+                aria-label={t("uploading", {
+                  name: file.name,
+                  percent: Math.round(file.progress * 100),
+                })}
+              ></progress>
+            {/if}
+          </span>
+          <button
+            type="button"
+            class="remove"
+            aria-label={t("remove_file", { name: file.name })}
+            title={t("remove_file", { name: file.name })}
+            disabled={sending}
+            onclick={() => draftFiles.remove(id, [file.key])}
+          >
+            <Icon name="close" size={14} />
+          </button>
+        </li>
+      {/each}
+    </ul>
+  {/if}
   <textarea
     bind:value={text}
     {@attach grow}
@@ -139,6 +215,26 @@
         onchange={(v) => conversations.setReasoning(id, v ?? null).catch(showError)}
       />
     {/if}
+    <input
+      bind:this={picker}
+      type="file"
+      multiple
+      hidden
+      onchange={(e) => {
+        add(e.currentTarget.files ?? []);
+        // The same file may be chosen again.
+        e.currentTarget.value = "";
+      }}
+    />
+    <button
+      type="button"
+      class="attach"
+      aria-label={t("attach")}
+      title={t("attach")}
+      onclick={() => picker.click()}
+    >
+      <Icon name="paperclip" />
+    </button>
     <button
       class="action"
       class:stoppable
@@ -214,13 +310,81 @@
     flex-shrink: 0;
     width: 36px;
     height: 36px;
-    margin-left: auto;
     padding: 0;
     border: 0;
     border-radius: var(--v-radius-control);
     background: var(--v-accent);
     color: var(--v-accent-ink);
     cursor: pointer;
+  }
+  .attach,
+  .remove {
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--v-radius-control);
+    background: none;
+    color: var(--v-muted);
+    cursor: pointer;
+  }
+  .attach {
+    width: 36px;
+    height: 36px;
+    margin-left: auto;
+  }
+  .remove {
+    width: 28px;
+    height: 28px;
+  }
+  .files {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--v-space-2);
+    max-height: 132px;
+    overflow-y: auto;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .files li {
+    display: flex;
+    align-items: center;
+    gap: var(--v-space-2);
+    max-width: 100%;
+    padding: var(--v-space-1);
+    padding-left: var(--v-space-2);
+    border: 1px solid var(--v-border);
+    border-radius: var(--v-radius-sm);
+    background: var(--v-surface-2);
+    font-size: var(--v-text-sm);
+  }
+  .files img {
+    width: 40px;
+    height: 40px;
+    border-radius: var(--v-radius-sm);
+    object-fit: cover;
+  }
+  .files .failed {
+    background: var(--v-danger-soft);
+    color: var(--v-danger);
+  }
+  .meta {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .name {
+    max-width: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  progress {
+    width: 100%;
+    height: 4px;
+    accent-color: var(--v-accent);
   }
   .action:disabled {
     opacity: 0.5;
@@ -251,7 +415,8 @@
       gap: var(--v-space-2);
       padding: var(--v-space-3);
     }
-    .action {
+    .action,
+    .attach {
       width: 32px;
       height: 32px;
     }

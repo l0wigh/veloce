@@ -114,8 +114,8 @@ export class ChatStore {
   }
 
   /** The message appears through the `user_message` event. */
-  async send(id: number, text: string, reasoning?: Effort) {
-    await this.client.call("message.send", { conversation: id, text, reasoning });
+  async send(id: number, text: string, reasoning?: Effort, attachments?: string[]) {
+    await this.client.call("message.send", { conversation: id, text, reasoning, attachments });
   }
 
   async cancel(id: number) {

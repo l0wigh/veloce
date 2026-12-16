@@ -7,6 +7,7 @@ import {
   carryOver,
   empty,
   fromHistory,
+  type Item,
   lastReply,
   pendingPermissions,
   type ToolBlock,
@@ -224,5 +225,54 @@ describe("messages sent while working", () => {
     const fresh = empty("coder");
     carryOver(previous, fresh);
     expect(kinds(fresh)).toEqual(["user", "turn", "user", "turn"]);
+  });
+});
+
+describe("attached files", () => {
+  const id = "a".repeat(64);
+  const image = { type: "image" as const, id, media_type: "image/png", name: "shot.png" };
+  const text = (text: string) => ({ type: "text" as const, text });
+  const line = (name: string) => text(`Attached file: /home/u/.cache/veloce/conv-1/${name} (12 bytes)`);
+  const users = (t: { items: Item[] }) =>
+    t.items.flatMap((i) => (i.kind === "user" ? [{ text: i.text, files: i.files }] : []));
+
+  it("reads them from the history without their technical lines", () => {
+    const t = fromHistory("atlas", [
+      { role: "user", content: [text("look"), image, line("a_b.txt"), text("[attachment missing: c.txt]")] },
+      { role: "user", content: [image] },
+    ]);
+    expect(users(t)).toEqual([
+      {
+        text: "look",
+        files: [
+          { id, name: "shot.png", image: true },
+          { name: "a_b.txt", size: 12, image: false },
+          { name: "c.txt", image: false, missing: true },
+        ],
+      },
+      { text: "", files: [{ id, name: "shot.png", image: true }] },
+    ]);
+  });
+
+  it("splits the messages read during a turn, each with its files", () => {
+    const result = { type: "tool_result" as const, call_id: "1", content: "ok", is_error: false };
+    const t = fromHistory("atlas", [
+      { role: "user", content: [text("go")] },
+      { role: "tool", content: [result, image, text("and this"), line("d.txt")] },
+    ]);
+    expect(users(t).slice(1)).toEqual([
+      { text: "", files: [{ id, name: "shot.png", image: true }] },
+      { text: "and this", files: [{ name: "d.txt", size: 12, image: false }] },
+    ]);
+  });
+
+  it("takes them from the event, for the other windows", () => {
+    const t = empty("atlas");
+    apply(t, {
+      type: "user_message",
+      text: "",
+      attachments: [{ id, name: "shot.png", media_type: "image/png", size: 5 }],
+    });
+    expect(users(t)).toEqual([{ text: "", files: [{ id, name: "shot.png", size: 5, image: true }] }]);
   });
 });

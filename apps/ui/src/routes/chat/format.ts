@@ -29,3 +29,14 @@ export const tokens = (usage: Usage) => ({
 /** The reply was cut off by the model's length limit. */
 export const truncated = (stopReason?: string) =>
   ["max_tokens", "length", "MAX_TOKENS", "max_output_tokens"].includes(stopReason ?? "");
+
+/** In the decimal units of file managers. */
+export function fileSize(bytes: number): string {
+  const step = bytes < 1000 ? 0 : bytes < 999_500 ? 1 : 2;
+  return new Intl.NumberFormat(prefs.locale, {
+    style: "unit",
+    unit: ["byte", "kilobyte", "megabyte"][step],
+    unitDisplay: "short",
+    maximumFractionDigits: step === 2 ? 1 : 0,
+  }).format(bytes / 1000 ** step);
+}

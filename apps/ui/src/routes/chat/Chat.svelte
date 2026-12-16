@@ -19,11 +19,13 @@
   import type { Undone } from "../../lib/proto/Undone";
   import { visible } from "../permissions/visible";
   import Composer from "./Composer.svelte";
+  import { carriesFiles } from "./files";
   import { t } from "./messages";
   import { follows } from "./scroll";
   import { lastChange } from "./tools";
   import TurnView from "./TurnView.svelte";
   import { undone } from "./undone.svelte";
+  import UserFiles from "./UserFiles.svelte";
 
   let { params }: { params: { id: string } } = $props();
   const id = $derived(Number(params.id));
@@ -87,6 +89,24 @@
     }
   }
 
+  // Files may be dropped anywhere on the conversation, once it can be answered.
+  let composer = $state<ReturnType<typeof Composer>>();
+  let dragging = $state(false);
+
+  function over(e: DragEvent) {
+    if (!composer || !carriesFiles(e.dataTransfer)) return;
+    e.preventDefault();
+    dragging = true;
+  }
+  function drop(e: DragEvent) {
+    dragging = false;
+    if (!composer || !carriesFiles(e.dataTransfer)) return;
+    e.preventDefault();
+    composer.add(e.dataTransfer!.files);
+  }
+  /** A file that misses the zone must not replace the page. */
+  const keep = (e: DragEvent) => carriesFiles(e.dataTransfer) && e.preventDefault();
+
   let pinned = $state(true);
   let lastTop = 0;
   let scroller: HTMLElement | undefined;
@@ -124,88 +144,107 @@
   {/snippet}
 </PageHeader>
 
-<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div
-  class="scroll"
-  {@attach autoscroll}
-  onscroll={(e) => {
-    const box = e.currentTarget;
-    pinned = follows(pinned, lastTop, box);
-    lastTop = box.scrollTop;
-  }}
-  onclick={(e) => {
-    // Opening details is reading: stay there.
-    if ((e.target as Element).closest("summary")) pinned = false;
-  }}
->
-  <div class="column">
-    {#if !view || (view.loading && view.items.length === 0)}
-      <div class="center"><Spinner size={28} /></div>
-    {:else if view.error}
-      <EmptyState title={t("load_failed")} message={view.error}>
-        <Button variant="primary" onclick={() => chats.open(id)}>{t("retry")}</Button>
-        <!-- A provider removed since it was chosen must not lock the conversation. -->
-        {#if conversations.get(id)?.model && session.can("conversation.set_model")}
-          <Button onclick={useBotModel}>{t("use_bot_model")}</Button>
-        {/if}
-        <a href="/" onclick={router.follow}>{t("back_list")}</a>
-      </EmptyState>
-    {:else}
-      {#if bot}<p class="where muted mono">{bot} · {folder}</p>{/if}
-      {#if view.summary}
-        <details class="summary">
-          <summary>{t("summarized")}</summary>
-          <Markdown source={view.summary} />
-        </details>
-      {/if}
-      {#each view.items as item (item.key)}
-        {#if item.kind === "user"}
-          <div class="user">{item.text}</div>
-        {:else if item.kind === "turn"}
-          <TurnView turn={item} />
-        {:else}
-          <p class="notice" class:error={item.kind === "error"} role="status">
-            {item.kind === "error" ? t("failed_turn") : t("warning")} : {visible(item.message)}
-          </p>
-        {/if}
-      {:else}
-        <EmptyState title={t("ready")} message={t("ready_folder", { bot, folder })}>
-          <Avatar {bot} size={56} />
-        </EmptyState>
-      {/each}
-      {#if running && lastItem?.kind === "user" && !answering}
-        <p class="muted row"><Spinner size={12} />{t("thinking_wait", { bot })}</p>
-      {/if}
-      {#if undoable}
-        <div><Button small busy={undoing} onclick={undo}>{t("undo")}</Button></div>
-      {/if}
-    {/if}
-  </div>
-</div>
+<svelte:window ondragover={keep} ondrop={keep} ondragend={() => (dragging = false)} />
 
-<div class="footer">
-  <div class="column">
-    {#if !pinned}
-      <div class="latest"><Button small onclick={toLatest}>↓ {t("latest")}</Button></div>
-    {/if}
-    {#if session.status !== "open"}
-      <div class="offline" role="status">
-        <Spinner size={14} />
-        <span>{t("offline")}</span>
-        <Button small onclick={() => client.wake()}>{t("retry_now")}</Button>
-      </div>
-    {/if}
-    {#if conversation && !view.error && session.can("message.send")}
-      <Composer
-        {id}
-        {bot}
-        {running}
-        reasoning={conversation.reasoning}
-        model={chosen(conversation)}
-        onsent={toLatest}
-      />
-    {/if}
+<!-- The button of the composer does the same without a pointer. -->
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div
+  class="zone"
+  ondragover={over}
+  ondragleave={(e) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) dragging = false;
+  }}
+  ondrop={drop}
+>
+  {#if dragging}
+    <div class="drop" role="status">{t("drop_here")}</div>
+  {/if}
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <div
+    class="scroll"
+    {@attach autoscroll}
+    onscroll={(e) => {
+      const box = e.currentTarget;
+      pinned = follows(pinned, lastTop, box);
+      lastTop = box.scrollTop;
+    }}
+    onclick={(e) => {
+      // Opening details is reading: stay there.
+      if ((e.target as Element).closest("summary")) pinned = false;
+    }}
+  >
+    <div class="column">
+      {#if !view || (view.loading && view.items.length === 0)}
+        <div class="center"><Spinner size={28} /></div>
+      {:else if view.error}
+        <EmptyState title={t("load_failed")} message={view.error}>
+          <Button variant="primary" onclick={() => chats.open(id)}>{t("retry")}</Button>
+          <!-- A provider removed since it was chosen must not lock the conversation. -->
+          {#if conversations.get(id)?.model && session.can("conversation.set_model")}
+            <Button onclick={useBotModel}>{t("use_bot_model")}</Button>
+          {/if}
+          <a href="/" onclick={router.follow}>{t("back_list")}</a>
+        </EmptyState>
+      {:else}
+        {#if bot}<p class="where muted mono">{bot} · {folder}</p>{/if}
+        {#if view.summary}
+          <details class="summary">
+            <summary>{t("summarized")}</summary>
+            <Markdown source={view.summary} />
+          </details>
+        {/if}
+        {#each view.items as item (item.key)}
+          {#if item.kind === "user"}
+            {#if item.files}<UserFiles files={item.files} />{/if}
+            {#if item.text}<div class="user">{item.text}</div>{/if}
+          {:else if item.kind === "turn"}
+            <TurnView turn={item} />
+          {:else}
+            <p class="notice" class:error={item.kind === "error"} role="status">
+              {item.kind === "error" ? t("failed_turn") : t("warning")} : {visible(item.message)}
+            </p>
+          {/if}
+        {:else}
+          <EmptyState title={t("ready")} message={t("ready_folder", { bot, folder })}>
+            <Avatar {bot} size={56} />
+          </EmptyState>
+        {/each}
+        {#if running && lastItem?.kind === "user" && !answering}
+          <p class="muted row"><Spinner size={12} />{t("thinking_wait", { bot })}</p>
+        {/if}
+        {#if undoable}
+          <div><Button small busy={undoing} onclick={undo}>{t("undo")}</Button></div>
+        {/if}
+      {/if}
+    </div>
   </div>
+
+  <div class="footer">
+    <div class="column">
+      {#if !pinned}
+        <div class="latest"><Button small onclick={toLatest}>↓ {t("latest")}</Button></div>
+      {/if}
+      {#if session.status !== "open"}
+        <div class="offline" role="status">
+          <Spinner size={14} />
+          <span>{t("offline")}</span>
+          <Button small onclick={() => client.wake()}>{t("retry_now")}</Button>
+        </div>
+      {/if}
+      {#if conversation && !view.error && session.can("message.send")}
+        <Composer
+          bind:this={composer}
+          {id}
+          {bot}
+          {running}
+          reasoning={conversation.reasoning}
+          model={chosen(conversation)}
+          onsent={toLatest}
+        />
+      {/if}
+    </div>
+  </div>
+
 </div>
 
 {#if report}
@@ -227,6 +266,25 @@
 {/if}
 
 <style>
+  .zone {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+  }
+  .drop {
+    position: absolute;
+    inset: var(--v-space-2);
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    border: 2px dashed var(--v-accent);
+    border-radius: var(--v-radius-lg);
+    background: var(--v-accent-soft);
+    font-size: var(--v-text-lg);
+    pointer-events: none;
+  }
   .scroll {
     flex: 1;
     min-height: 0;

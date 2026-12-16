@@ -8,7 +8,14 @@
     onclose,
     children,
     actions,
-  }: { title: string; onclose: () => void; children: Snippet; actions?: Snippet } = $props();
+    wide = false,
+  }: {
+    title: string;
+    onclose: () => void;
+    children: Snippet;
+    actions?: Snippet;
+    wide?: boolean;
+  } = $props();
 
   // The dialog element traps the focus and closes on Escape.
   const show = (dialog: HTMLDialogElement) => {
@@ -19,6 +26,7 @@
 
 <dialog
   {@attach show}
+  class:wide
   aria-label={title}
   oncancel={(e) => {
     e.preventDefault();
@@ -49,6 +57,9 @@
     color: var(--v-ink);
     box-shadow: var(--v-shadow);
   }
+  dialog.wide {
+    width: min(1100px, calc(100% - 2 * var(--v-space-4)));
+  }
   dialog::backdrop {
     background: var(--v-backdrop);
     backdrop-filter: blur(5px);
@@ -58,6 +69,10 @@
     flex-direction: column;
     gap: var(--v-space-4);
     padding: var(--v-space-5);
+  }
+  h2 {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   header {
     display: flex;

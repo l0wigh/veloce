@@ -74,7 +74,10 @@ export interface Methods {
   >;
   "conversation.delete": M<{ conversation: number }, null>;
   "activity.subscribe": M<None, Activity[]>;
-  "message.send": M<{ conversation: number; text: string; reasoning?: Effort }, null>;
+  "message.send": M<
+    { conversation: number; text: string; reasoning?: Effort; attachments?: string[] },
+    null
+  >;
   "turn.cancel": M<{ conversation: number }, null>;
   "turn.undo": M<{ conversation: number }, Undone>;
   "permission.answer": M<{ conversation: number; call_id: string; allow: boolean }, boolean>;
