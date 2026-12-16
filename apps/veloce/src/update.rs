@@ -48,7 +48,10 @@ async fn download(client: &reqwest::Client, url: &str, max: usize) -> Result<Vec
 }
 
 /// Returns the available version and the verified binary, if it is newer.
-async fn fetch(config: &UpdateConfig, current: &str) -> Result<Option<(String, Vec<u8>)>> {
+pub(crate) async fn fetch(
+    config: &UpdateConfig,
+    current: &str,
+) -> Result<Option<(String, Vec<u8>)>> {
     let base = config.url.trim_end_matches('/');
     ensure!(
         base.starts_with("https://") || base.starts_with("http://127.0.0.1"),

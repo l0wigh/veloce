@@ -10,7 +10,9 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use veloce_policy::Policy;
 use veloce_proto::{BotSpec, Profile};
-use veloce_providers::{Anthropic, Gemini, MockProvider, OpenAiCompat, Provider, ProviderError};
+use veloce_providers::{
+    Anthropic, ClaudeCode, Gemini, MockProvider, OpenAiCompat, Provider, ProviderError,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -63,6 +65,9 @@ pub enum ProviderKind {
     OpenAi,
     Anthropic,
     Gemini,
+    /// The installed `claude` program, signed in with a subscription.
+    #[serde(rename = "claude-code")]
+    ClaudeCode,
     Mock,
 }
 
@@ -89,6 +94,9 @@ pub struct ProviderConfig {
     /// Optional cap, shared by all the bots of this provider.
     #[serde(default)]
     pub requests_per_minute: Option<u32>,
+    /// Program to run (type `claude-code`), `claude` by default.
+    #[serde(default)]
+    pub command: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -203,6 +211,14 @@ fn read(path: &Path) -> Result<Option<String>, ConfigError> {
     }
 }
 
+/// Release source compiled in by `scripts/release.sh`, if any.
+fn built_in_update() -> Option<UpdateConfig> {
+    Some(UpdateConfig {
+        url: option_env!("VELOCE_UPDATE_URL")?.to_owned(),
+        public_key: option_env!("VELOCE_UPDATE_PUBKEY")?.to_owned(),
+    })
+}
+
 fn parse<T: serde::de::DeserializeOwned>(path: &Path, text: &str) -> Result<T, ConfigError> {
     toml::from_str(text).map_err(|source| ConfigError::Parse {
         path: path.to_owned(),
@@ -222,6 +238,8 @@ impl Config {
             config.update = parsed.update;
             config.default_folder = parsed.default_folder;
         }
+
+        config.update = config.update.or_else(built_in_update);
 
         config.roots = std::iter::once(global)
             .chain(project)
@@ -504,6 +522,13 @@ impl Config {
                 )?
                 .with_rate_limit(limit),
             ),
+            ProviderKind::ClaudeCode => Arc::new(ClaudeCode::new(
+                config.command.as_deref().unwrap_or("claude"),
+                self.roots
+                    .first()
+                    .map(|global| global.join("claude-code"))
+                    .ok_or_else(|| ConfigError::UnknownProvider(name.into()))?,
+            )),
             ProviderKind::Mock => Arc::new(MockProvider::default()),
         })
     }

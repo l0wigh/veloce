@@ -1,6 +1,11 @@
 mod chat;
+mod doctor;
+mod envfile;
 mod init;
+mod login;
 mod serve;
+mod service;
+mod uninstall;
 mod update;
 
 use anyhow::{Context as _, Result};
@@ -22,7 +27,39 @@ struct Cli {
 #[derive(Subcommand)]
 enum Cmd {
     /// Creates the global configuration and example bots.
-    Init,
+    Init {
+        /// Provider of the default bot: anthropic, openai, openrouter, ollama
+        /// or claude-code.
+        #[arg(long)]
+        provider: Option<String>,
+        /// Model of the default bot.
+        #[arg(long)]
+        model: Option<String>,
+        /// Never asks anything, for scripts.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Runs `veloce serve` as a systemd user service.
+    #[command(subcommand)]
+    Service(ServiceCmd),
+    /// Checks the installation.
+    Doctor {
+        /// Prints the results as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Removes the service and the binary; keeps the data.
+    Uninstall {
+        /// Also erases the veloce directory: config, bots, conversations.
+        #[arg(long)]
+        purge: bool,
+        /// Without asking for confirmation.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Signs in to a subscription account, through its own program.
+    #[command(subcommand)]
+    Login(LoginCmd),
     /// Manages bots.
     #[command(subcommand)]
     Bot(BotCmd),
@@ -110,6 +147,22 @@ enum Cmd {
     /// Manages translations.
     #[command(subcommand)]
     Lang(LangCmd),
+}
+
+#[derive(Subcommand)]
+enum ServiceCmd {
+    /// Installs, enables and starts the service.
+    Install,
+    /// Stops and removes the service.
+    Uninstall,
+    /// Shows whether the service is installed and running.
+    Status,
+}
+
+#[derive(Subcommand)]
+enum LoginCmd {
+    /// Claude subscription, through the installed `claude` program.
+    Claude,
 }
 
 #[derive(Subcommand)]
@@ -833,11 +886,32 @@ fn localize(mut command: clap::Command, path: &str) -> clap::Command {
 }
 
 fn main() -> Result<()> {
+    // Before any thread exists: it sets environment variables.
+    if let Some(global) = config::global_dir() {
+        envfile::load(&global)?;
+    }
     init_language();
     let matches = localize(Cli::command(), "cli").get_matches();
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     match cli.command {
-        Cmd::Init => init::run(&config::global_dir().context(t!("app.no_home"))?),
+        Cmd::Init {
+            provider,
+            model,
+            yes,
+        } => init::run(
+            &config::global_dir().context(t!("app.no_home"))?,
+            init::Options {
+                provider,
+                model,
+                yes,
+            },
+        ),
+        Cmd::Service(ServiceCmd::Install) => service::install(),
+        Cmd::Service(ServiceCmd::Uninstall) => service::uninstall(),
+        Cmd::Service(ServiceCmd::Status) => service::status(),
+        Cmd::Doctor { json } => doctor::run(json),
+        Cmd::Uninstall { purge, yes } => uninstall::run(purge, yes),
+        Cmd::Login(LoginCmd::Claude) => login::claude(),
         Cmd::Bot(command) => bot(command),
         Cmd::Undo => {
             let global = config::global_dir().context(t!("app.no_home"))?;

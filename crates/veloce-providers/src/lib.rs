@@ -1,12 +1,14 @@
 //! Inference adapters. Unified internal format, streaming end to end.
 
 mod anthropic;
+mod claude_code;
 mod gemini;
 mod mock;
 mod openai;
 mod retry;
 
 pub use anthropic::Anthropic;
+pub use claude_code::ClaudeCode;
 pub use gemini::Gemini;
 pub use mock::MockProvider;
 pub use openai::OpenAiCompat;

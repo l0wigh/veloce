@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use tokio::sync::{broadcast, mpsc};
-use veloce_memory::{Store, chat_key};
+use veloce_memory::chat_key;
 use veloce_proto::{Command, Conversation, Event, Message};
 
 use crate::config::ConfigError;

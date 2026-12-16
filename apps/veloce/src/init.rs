@@ -57,8 +57,14 @@ model = "mock"
     ),
 ];
 
+pub struct Options {
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub yes: bool,
+}
+
 /// Never rewrites an existing file.
-pub fn run(root: &Path) -> Result<()> {
+pub fn run(root: &Path, _options: Options) -> Result<()> {
     for (name, content) in FILES {
         let path = root.join(name);
         if let Some(parent) = path.parent() {

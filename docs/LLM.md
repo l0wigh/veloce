@@ -120,6 +120,11 @@ markdown. Names starting with `veloce-` are reserved for the built-in skills.
 | `veloce serve [--stdio] [--listen addr]` | JSON-RPC for interfaces |
 | `veloce update [--check]` | installs the latest signed release |
 | `veloce docs` | prints this document |
+| `veloce init [--provider p] [--model m] [--yes]` | global config and example bots; never overwrites |
+| `veloce service install`, `veloce service uninstall`, `veloce service status` | `serve` as a systemd user service |
+| `veloce doctor [--json]` | checks the installation; non-zero exit on error |
+| `veloce uninstall [--purge] [--yes]` | removes service and binary; data kept unless `--purge` |
+| `veloce login claude` | human only: signs in with the installed `claude` program |
 | `veloce lang list`, `veloce lang template <code>` | translations of the interface (human) |
 
 ## Driving Veloce from a program
