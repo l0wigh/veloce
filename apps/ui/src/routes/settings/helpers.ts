@@ -1,0 +1,112 @@
+// What the settings screens compute, apart from their markup.
+import type { ProviderInfo } from "../../lib/proto/ProviderInfo";
+
+/** Offered in this order, the easiest to get started with first. */
+export const KNOWN = [
+  "anthropic",
+  "claude-code",
+  "openai",
+  "gemini",
+  "openrouter",
+  "ollama",
+  "opencode-go",
+  "opencode",
+] as const;
+export type Known = (typeof KNOWN)[number];
+
+const LABELS: Record<Known, string> = {
+  anthropic: "Anthropic (Claude)",
+  "claude-code": "Claude (subscription)",
+  openai: "OpenAI",
+  gemini: "Google Gemini",
+  openrouter: "OpenRouter",
+  ollama: "Ollama",
+  "opencode-go": "OpenCode Go",
+  opencode: "OpenCode Zen",
+};
+
+/** As `veloce init` suggests them. */
+const DEFAULT_MODELS: Record<Known, string> = {
+  anthropic: "claude-sonnet-5-5",
+  "claude-code": "claude-sonnet-5-5",
+  openai: "gpt-6.1-sol",
+  gemini: "",
+  openrouter: "anthropic/claude-sonnet-5.5",
+  ollama: "qwen3",
+  "opencode-go": "deepseek-v4.1-flash",
+  opencode: "deepseek-v4.1-flash",
+};
+
+/** As `veloce bot new` gives them. */
+export const TOOLS = [
+  "read",
+  "write",
+  "edit",
+  "glob",
+  "grep",
+  "shell",
+  "http_fetch",
+  "ask",
+  "memory",
+  "skills",
+];
+
+export const isKnown = (name: string): name is Known => (KNOWN as readonly string[]).includes(name);
+
+export const label = (name: string) => (isKnown(name) ? LABELS[name] : name);
+
+/** Without the trial provider; the known ones first. */
+export function sortProviders(providers: ProviderInfo[]): ProviderInfo[] {
+  const rank = (p: ProviderInfo) => (isKnown(p.name) ? KNOWN.indexOf(p.name) : KNOWN.length);
+  return providers
+    .filter((p) => p.kind !== "mock")
+    .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+}
+
+export type KeyState = "saved" | "missing" | "subscription" | "none";
+
+export function keyState(provider: ProviderInfo): KeyState {
+  if (provider.kind === "claude-code") return "subscription";
+  if (!provider.key_env) return "none";
+  return provider.has_key ? "saved" : "missing";
+}
+
+/** The model to preselect among those the provider lists. */
+export function defaultModel(provider: string, models: string[]): string {
+  const suggested = isKnown(provider) ? DEFAULT_MODELS[provider] : "";
+  if (models.length === 0) return suggested;
+  if (models.includes(suggested)) return suggested;
+  // Ollama names its models with a tag: `qwen3:8b`.
+  return models.find((m) => suggested && m.startsWith(`${suggested}:`)) ?? models[0];
+}
+
+/** Names of bots and providers: letters, digits, `-`, `_`. */
+export function toName(text: string): string {
+  return text
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .trim()
+    .replace(/\s+/g, "-")
+    .replace(/[^A-Za-z0-9_-]/g, "");
+}
+
+/** The variable that will hold the key of a custom provider. */
+export function keyVariable(name: string): string {
+  const base = name.toUpperCase().replace(/[^A-Z0-9]/g, "_");
+  return `${/^[0-9]/.test(base) ? "_" : ""}${base}_API_KEY`;
+}
+
+export function money(usd: number, locale: string): string {
+  return new Intl.NumberFormat(locale, {
+    style: "currency",
+    currency: "USD",
+    currencyDisplay: "narrowSymbol",
+    maximumFractionDigits: usd !== 0 && Math.abs(usd) < 1 ? 4 : 2,
+  }).format(usd);
+}
+
+export function count(value: number, locale: string): string {
+  return new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 }).format(
+    value,
+  );
+}
