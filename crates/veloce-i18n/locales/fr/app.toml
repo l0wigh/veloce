@@ -1,0 +1,176 @@
+[app]
+no_home = "HOME introuvable ; définir VELOCE_HOME"
+
+[app.parse]
+profile = "strict, auto, smart ou yolo"
+mode = "mention, round_robin, free ou orchestrated"
+
+[app.confirm]
+prompt = "{question} [o/N]"
+answers = "o oui"
+
+[app.folder]
+not_found = "dossier {path} introuvable"
+not_a_folder = "{path} n'est pas un dossier"
+default = "dossier par défaut"
+
+[app.init]
+created = "créé     {path}"
+kept = "conservé {path}"
+next = "Essayer : veloce chat echo"
+
+[app.room]
+created = "Salon {name} créé dans {path}"
+
+[app.skill]
+builtin = "intégré"
+project = "projet"
+global = "global"
+restored = "{name} : restauré (version {version})"
+
+[app.memory]
+not_found = "souvenir {id} introuvable ici"
+forgotten = "Oublié : {id}"
+pinned = "(épinglé)"
+
+[app.conv]
+not_found = "conversation {id} introuvable"
+other_bot = "la conversation {id} est celle du bot {bot}"
+header = "(conversation {id} ; {folder} ; {messages} messages)"
+delete_confirm = "Effacer définitivement la conversation {id} ({bot}, « {title} ») ?"
+deleted = "Conversation {id} effacée."
+
+[app.bot]
+none = "Aucun bot. Lancer `veloce init`."
+unknown_provider = "provider inconnu : {provider}"
+created = "Bot {name} créé dans {path}"
+editor_empty = "EDITOR vide"
+editor_failed = "l'éditeur a échoué"
+invalid_file = "le fichier est invalide : relancer `veloce bot edit`"
+delete_confirm = "Supprimer {path} ?"
+delete_data_confirm = "Effacer aussi ses conversations et souvenirs ?"
+deleted_with_data = "Bot {name} supprimé et ses données."
+deleted_data_kept = "Bot {name} supprimé (données conservées)."
+
+[app.clean]
+warning = "Tout sera effacé dans {path} : bots, personas, salons, skills, souvenirs, conversations et points d'undo. La config et la policy restent."
+ask_backup = "Sauvegarder d'abord ? Chemin du fichier, ou Entrée pour aucun :"
+backup_written = "Sauvegarde écrite : {path}"
+word = "effacer"
+ask_word = "Taper « {word} » pour confirmer :"
+nothing = "Rien n'a été effacé."
+done = "Effacé. `veloce init` recrée les bots d'exemple."
+invalid_path = "chemin invalide"
+choose_outside = "choisir un dossier hors de {path}"
+
+[app.export]
+written = "Écrit : {path}"
+conversations = "Ce fichier contient des conversations, non chiffrées."
+memories = "Ce fichier contient des souvenirs, non chiffrés : à relire avant de le partager."
+
+[app.import]
+confirm = "Importer ?"
+done = "Importé."
+
+[app.undo]
+nothing = "Rien à annuler dans ce dossier."
+restored = "restauré  {path}"
+kept = "conservé (modifié depuis)  {path}"
+
+[app.lang]
+invalid_code = "code de langue invalide : {code} (deux ou trois lettres minuscules)"
+not_written = "{path} non écrit"
+written = "Écrit : {path}"
+
+[app.chat]
+judge = "juge : {verdict}"
+allowed = "autorisé"
+your_call = "à vous de voir"
+usage = "[{input} tokens en entrée ({cached} en cache), {output} en sortie]"
+cancelled = "[interrompu]"
+passed = "(passe)"
+working = "{bot} travaille"
+done = "{bot} a fini"
+compacted = "(historique compacté : {messages} messages)"
+learned = "retenu : {summary}"
+warning = "attention : {message}"
+error = "erreur : {message}"
+allow = "autoriser ? [o/N]"
+join_hint = "Écris un message. Ctrl-C met en pause, /quit sort."
+room_stopped = "le salon s'est arrêté"
+session_stopped = "la session s'est arrêtée"
+turn_failed = "au moins un tour a échoué"
+
+[app.update]
+unexpected_comment = "commentaire signé inattendu : {comment}"
+wrong_target = "binaire destiné à {target}"
+bad_version = "version illisible"
+too_big = "{url} : trop gros"
+https_required = "l'adresse de mise à jour doit être en https"
+bad_key = "clé publique invalide"
+bad_signature = "signature refusée : rien n'a été modifié"
+no_source = "aucune source de mise à jour : ajouter `[update]` (url, public_key) à la config globale"
+up_to_date = "Déjà à jour ({current})."
+available = "Version {offered} disponible (actuelle : {current})."
+done = "Mis à jour : {current} → {offered}. Relancer `veloce serve` s'il tourne."
+
+# Command help; its English text lives in the code.
+[cli]
+"about" = "Harnais IA multi-bots"
+"init" = "Crée la configuration globale et des bots d'exemple."
+"bot" = "Gère les bots."
+"bot.list" = "Liste les bots disponibles."
+"bot.new" = "Crée un bot."
+"bot.new.persona" = "Personnalité, en une ou quelques phrases."
+"bot.new.tools" = "Outils autorisés, séparés par des virgules."
+"bot.edit" = "Ouvre la définition d'un bot dans `$EDITOR`."
+"bot.rm" = "Supprime un bot."
+"bot.rm.data" = "Efface aussi ses conversations et souvenirs."
+"bot.rm.keep_data" = "Les conserve sans le demander."
+"bot.rm.yes" = "Sans demander confirmation."
+"chat" = "Discute avec un bot."
+"chat.json" = "Sort le flux d'événements brut, un JSON par ligne."
+"chat.profile" = "Remplace le profil du bot : strict, auto, smart ou yolo."
+"chat.new" = "Ouvre une nouvelle conversation ; les autres sont conservées."
+"chat.conv" = "Reprend la conversation de ce numéro, dans son dossier."
+"chat.no_folder" = "Travaille dans le dossier par défaut plutôt que dans le dossier courant."
+"chat.folder" = "Dossier de travail, au lieu du dossier courant. Les bots sollicités y travaillent aussi."
+"conv" = "Liste les conversations, en supprime une ou change son dossier."
+"conv.folder" = "Change le dossier de travail d'une conversation."
+"conv.folder.default" = "Revient au dossier par défaut."
+"conv.rm" = "Efface définitivement une conversation."
+"conv.rm.yes" = "Sans demander confirmation."
+"clean" = "Efface tout sauf la config, la policy et le jeton."
+"export" = "Sauvegarde tout, ou fait un pack de bots avec `--bots`."
+"export.skills" = "Skills globaux à joindre au pack."
+"export.level" = "Contenu du pack : bot, memoire (ses souvenirs) ou complet (et ses conversations)."
+"import" = "Restaure une sauvegarde ou installe un pack."
+"import.yes" = "Sans demander confirmation."
+"import.folder" = "Dossier de travail des conversations d'un pack."
+"serve" = "Sert les conversations aux interfaces (JSON-RPC)."
+"serve.listen" = "Adresse d'écoute WebSocket."
+"serve.stdio" = "Parle sur stdin/stdout au lieu d'ouvrir un port."
+"update" = "Installe la dernière version signée."
+"update.check" = "Vérifie sans installer."
+"memory" = "Consulte la mémoire des bots."
+"memory.list" = "Souvenirs de ce projet, des bots et globaux."
+"skill" = "Consulte et annule les skills."
+"skill.list" = "Skills visibles depuis ce dossier."
+"skill.diff" = "Ce que la dernière version a changé."
+"skill.rollback" = "Revient à la version précédente, ou à celle demandée."
+"room" = "Gère et anime les salons."
+"room.new" = "Crée un salon."
+"room.new.mode" = "mention, round_robin, free ou orchestrated."
+"room.new.lead" = "Chef, pour `orchestrated`."
+"room.run" = "Lance les bots sur une tâche, sans humain."
+"room.run.max_turns" = "Plafond de tours de bots par message. Sans limite par défaut."
+"room.run.folder" = "Dossier de travail des bots, au lieu du dossier courant."
+"room.join" = "Suit un salon et y intervient."
+"room.join.max_turns" = "Plafond de tours de bots par message. Sans limite par défaut."
+"room.join.folder" = "Dossier de travail des bots, au lieu du dossier courant."
+"undo" = "Annule les écritures de fichiers du dernier tour, dans ce dossier."
+"docs" = "Affiche la documentation destinée aux modèles."
+"lang" = "Gère les traductions."
+"lang.list" = "Liste les langues et leur couverture."
+"lang.template" = "Écrit un fichier de traduction à remplir, sans jamais en écraser."
+"lang.template.code" = "Code de langue, comme `de`."

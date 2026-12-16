@@ -119,6 +119,7 @@ markdown. Names starting with `veloce-` are reserved for the built-in skills.
 | `veloce serve [--stdio] [--listen addr]` | JSON-RPC for interfaces |
 | `veloce update [--check]` | installs the latest signed release |
 | `veloce docs` | prints this document |
+| `veloce lang list`, `veloce lang template <code>` | translations of the interface (human) |
 
 ## Driving Veloce from a program
 - One-shot: `echo "question" | veloce chat <bot> --new --json --folder <dir>`. Each input line

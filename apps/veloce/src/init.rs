@@ -3,11 +3,12 @@ use std::io::{ErrorKind, Write};
 use std::path::Path;
 
 use anyhow::Result;
+use veloce_i18n::t;
 
 const FILES: &[(&str, &str)] = &[
     (
         "config.toml",
-        r#"# Les clés API sont lues dans l'environnement, jamais écrites ici.
+        r#"# API keys are read from the environment, never written here.
 
 [providers.anthropic]
 kind = "anthropic"
@@ -44,7 +45,7 @@ policy = "smart"
     ),
     (
         "bots/echo.toml",
-        r#"# Bot sans réseau, pour essayer la CLI.
+        r#"# Bot without network access, to try the CLI.
 name = "echo"
 provider = "mock"
 model = "mock"
@@ -56,7 +57,7 @@ model = "mock"
     ),
 ];
 
-/// Ne réécrit jamais un fichier existant.
+/// Never rewrites an existing file.
 pub fn run(root: &Path) -> Result<()> {
     for (name, content) in FILES {
         let path = root.join(name);
@@ -66,14 +67,14 @@ pub fn run(root: &Path) -> Result<()> {
         match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(mut file) => {
                 file.write_all(content.as_bytes())?;
-                println!("créé     {}", path.display());
+                println!("{}", t!("app.init.created", path = path.display()));
             }
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-                println!("conservé {}", path.display());
+                println!("{}", t!("app.init.kept", path = path.display()));
             }
             Err(e) => return Err(e.into()),
         }
     }
-    println!("\nEssayer : veloce chat echo");
+    println!("\n{}", t!("app.init.next"));
     Ok(())
 }

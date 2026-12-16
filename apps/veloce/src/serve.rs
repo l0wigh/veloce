@@ -1,7 +1,7 @@
-//! `veloce serve` : JSON-RPC 2.0 sur WebSocket ou sur stdin/stdout.
+//! `veloce serve`: JSON-RPC 2.0 over WebSocket or over stdin/stdout.
 //!
-//! Ce serveur peut lancer des commandes : il n'écoute qu'en local par défaut et
-//! chaque connexion WebSocket doit d'abord présenter le jeton.
+//! This server can run commands: it only listens locally by default and each
+//! WebSocket connection must first present the token.
 
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
@@ -22,16 +22,16 @@ use veloce_proto::{Envelope, Event};
 
 const MAX_REQUEST: usize = 1_000_000;
 
-/// Jeton d'accès, créé au premier lancement et lisible par le seul utilisateur.
+/// Access token, created on first launch and readable by the user only.
 pub fn token(global: &Path) -> Result<String> {
     let path = global.join("serve.token");
     if let Ok(token) = std::fs::read_to_string(&path) {
         let token = token.trim().to_owned();
-        anyhow::ensure!(token.len() >= 32, "{} est trop court", path.display());
+        anyhow::ensure!(token.len() >= 32, "{} is too short", path.display());
         return Ok(token);
     }
     let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes).context("générateur aléatoire indisponible")?;
+    getrandom::fill(&mut bytes).context("random generator unavailable")?;
     let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     std::fs::create_dir_all(global)?;
     let mut options = std::fs::OpenOptions::new();
@@ -42,7 +42,7 @@ pub fn token(global: &Path) -> Result<String> {
     Ok(token)
 }
 
-/// Comparaison en temps constant.
+/// Constant-time comparison.
 fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |d, (x, y)| d | (x ^ y)) == 0
 }
@@ -64,11 +64,11 @@ async fn relay(id: i64, mut events: broadcast::Receiver<Event>, out: mpsc::Sende
     loop {
         let line = match events.recv().await {
             Ok(e) => event(id, e),
-            // Interface trop lente : à elle de rouvrir la conversation.
+            // Interface too slow: it is up to it to reopen the conversation.
             Err(broadcast::error::RecvError::Lagged(_)) => {
                 notification("lagged", json!({"conversation": id}))
             }
-            // Conversation fermée, par exemple supprimée depuis une autre fenêtre.
+            // Conversation closed, for instance deleted from another window.
             Err(broadcast::error::RecvError::Closed) => {
                 let _ = out
                     .send(notification("closed", json!({"conversation": id})))
@@ -96,8 +96,12 @@ impl Drop for Client {
 
 impl Client {
     async fn call(&mut self, method: &str, p: &Value) -> Result<(Value, Option<String>)> {
-        let id = || p["conversation"].as_i64().context("`conversation` requis");
-        let text = |k: &str| p[k].as_str().with_context(|| format!("`{k}` requis"));
+        let id = || {
+            p["conversation"]
+                .as_i64()
+                .context("`conversation` is required")
+        };
+        let text = |k: &str| p[k].as_str().with_context(|| format!("`{k}` is required"));
         let mut after = None;
         let result = match method {
             "bot.list" => json!(self.hub.bots()?),
@@ -119,7 +123,7 @@ impl Client {
             "conversation.set_folder" => {
                 let folder = match &p["folder"] {
                     Value::Null => None,
-                    value => Some(value.as_str().context("`folder` : texte ou null")?),
+                    value => Some(value.as_str().context("`folder`: string or null")?),
                 };
                 json!(self.hub.set_folder(id()?, folder).await?)
             }
@@ -128,7 +132,7 @@ impl Client {
                 Value::Null
             }
             "bot.delete" => {
-                let data = p["data"].as_bool().context("`data` requis")?;
+                let data = p["data"].as_bool().context("`data` is required")?;
                 json!(self.hub.delete_bot(text("bot")?, data).await?)
             }
             "message.send" => {
@@ -140,11 +144,11 @@ impl Client {
                 Value::Null
             }
             "permission.answer" => {
-                let allow = p["allow"].as_bool().context("`allow` requis")?;
+                let allow = p["allow"].as_bool().context("`allow` is required")?;
                 let call = text("call_id")?.to_owned();
                 json!(self.hub.answer(id()?, call, allow).await?)
             }
-            _ => bail!("méthode inconnue : {method}"),
+            _ => bail!("unknown method: {method}"),
         };
         Ok((result, after))
     }
@@ -178,7 +182,7 @@ async fn connection(stream: TcpStream, hub: Arc<Hub>, token: Arc<str>) -> Result
     let socket = tokio::time::timeout(Duration::from_secs(10), handshake).await??;
     let (mut sink, mut source) = socket.split();
 
-    // Premier message : {"method":"auth","params":{"token":…}}.
+    // First message: {"method":"auth","params":{"token":…}}.
     let first = tokio::time::timeout(Duration::from_secs(10), source.next()).await?;
     let auth: Value = match first {
         Some(Ok(Frame::Text(text))) => serde_json::from_str(&text).unwrap_or_default(),
@@ -187,7 +191,7 @@ async fn connection(stream: TcpStream, hub: Arc<Hub>, token: Arc<str>) -> Result
     let given = auth["params"]["token"].as_str().unwrap_or_default();
     if auth["method"] != "auth" || !same(given, &token) {
         sink.close().await?;
-        bail!("connexion refusée : jeton absent ou faux");
+        bail!("connection refused: missing or wrong token");
     }
     let ok = json!({"jsonrpc": "2.0", "id": auth["id"], "result": true});
     sink.send(Frame::text(ok.to_string())).await?;
@@ -223,11 +227,11 @@ async fn connection(stream: TcpStream, hub: Arc<Hub>, token: Arc<str>) -> Result
 
 pub async fn listen(hub: Arc<Hub>, address: SocketAddr, token: String) -> Result<()> {
     let listener = TcpListener::bind(address).await?;
-    eprintln!("veloce serve : ws://{}", listener.local_addr()?);
+    eprintln!("veloce serve: ws://{}", listener.local_addr()?);
     if !address.ip().is_loopback() {
         eprintln!(
-            "attention : écoute hors de cette machine, sans chiffrement. Le jeton et les \
-             conversations circulent en clair ; préférer un tunnel SSH ou un proxy TLS."
+            "warning: listening beyond this machine, without encryption. The token and the \
+             conversations travel in clear text; prefer an SSH tunnel or a TLS proxy."
         );
     }
     let token: Arc<str> = token.into();
@@ -236,14 +240,14 @@ pub async fn listen(hub: Arc<Hub>, address: SocketAddr, token: String) -> Result
         let (hub, token) = (hub.clone(), token.clone());
         tokio::spawn(async move {
             if let Err(e) = connection(stream, hub, token).await {
-                eprintln!("{peer} : {e}");
+                eprintln!("{peer}: {e}");
             }
         });
     }
 }
 
-/// Pour une application qui lance Veloce comme sous-processus : une ligne par
-/// message, sans jeton, le parent ayant déjà tous les droits de l'utilisateur.
+/// For an application that runs Veloce as a subprocess: one line per message,
+/// without a token, the parent already having all the user's rights.
 pub async fn stdio(hub: Arc<Hub>) -> Result<()> {
     let (input, mut requests) = mpsc::channel::<std::io::Result<String>>(16);
     std::thread::spawn(move || {

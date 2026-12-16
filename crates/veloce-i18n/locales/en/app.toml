@@ -1,0 +1,115 @@
+[app]
+no_home = "HOME not found; set VELOCE_HOME"
+
+[app.parse]
+profile = "strict, auto, smart or yolo"
+mode = "mention, round_robin, free or orchestrated"
+
+[app.confirm]
+prompt = "{question} [y/N]"
+answers = "y yes"
+
+[app.folder]
+not_found = "folder {path} not found"
+not_a_folder = "{path} is not a folder"
+default = "default folder"
+
+[app.init]
+created = "created  {path}"
+kept = "kept     {path}"
+next = "Try: veloce chat echo"
+
+[app.room]
+created = "Room {name} created in {path}"
+
+[app.skill]
+builtin = "built-in"
+project = "project"
+global = "global"
+restored = "{name}: restored (version {version})"
+
+[app.memory]
+not_found = "memory {id} not found here"
+forgotten = "Forgotten: {id}"
+pinned = "(pinned)"
+
+[app.conv]
+not_found = "conversation {id} not found"
+other_bot = "conversation {id} belongs to bot {bot}"
+header = "(conversation {id}; {folder}; {messages} messages)"
+delete_confirm = "Permanently erase conversation {id} ({bot}, “{title}”)?"
+deleted = "Conversation {id} erased."
+
+[app.bot]
+none = "No bots. Run `veloce init`."
+unknown_provider = "unknown provider: {provider}"
+created = "Bot {name} created in {path}"
+editor_empty = "EDITOR is empty"
+editor_failed = "the editor failed"
+invalid_file = "the file is invalid: run `veloce bot edit` again"
+delete_confirm = "Delete {path}?"
+delete_data_confirm = "Also erase its conversations and memories?"
+deleted_with_data = "Bot {name} and its data deleted."
+deleted_data_kept = "Bot {name} deleted (data kept)."
+
+[app.clean]
+warning = "Everything will be erased in {path}: bots, personas, rooms, skills, memories, conversations and undo points. The config and the policy stay."
+ask_backup = "Back up first? File path, or Enter for none:"
+backup_written = "Backup written: {path}"
+word = "erase"
+ask_word = "Type “{word}” to confirm:"
+nothing = "Nothing was erased."
+done = "Erased. `veloce init` recreates the example bots."
+invalid_path = "invalid path"
+choose_outside = "choose a folder outside {path}"
+
+[app.export]
+written = "Written: {path}"
+conversations = "This file contains conversations, unencrypted."
+memories = "This file contains memories, unencrypted: read it over before sharing it."
+
+[app.import]
+confirm = "Import?"
+done = "Imported."
+
+[app.undo]
+nothing = "Nothing to undo in this folder."
+restored = "restored  {path}"
+kept = "kept (modified since)  {path}"
+
+[app.lang]
+invalid_code = "invalid language code: {code} (two or three lowercase letters)"
+not_written = "{path} not written"
+written = "Written: {path}"
+
+[app.chat]
+judge = "judge: {verdict}"
+allowed = "allowed"
+your_call = "your call"
+usage = "[{input} tokens in ({cached} cached), {output} out]"
+cancelled = "[interrupted]"
+passed = "(passes)"
+working = "{bot} is working"
+done = "{bot} is done"
+compacted = "(history compacted: {messages} messages)"
+learned = "noted: {summary}"
+warning = "warning: {message}"
+error = "error: {message}"
+allow = "allow? [y/N]"
+join_hint = "Type a message. Ctrl-C pauses, /quit leaves."
+room_stopped = "the room has stopped"
+session_stopped = "the session has stopped"
+turn_failed = "at least one turn failed"
+
+[app.update]
+unexpected_comment = "unexpected signed comment: {comment}"
+wrong_target = "binary built for {target}"
+bad_version = "unreadable version"
+too_big = "{url}: too big"
+https_required = "the update address must use https"
+bad_key = "invalid public key"
+bad_signature = "signature rejected: nothing was changed"
+no_source = "no update source: add `[update]` (url, public_key) to the global config"
+up_to_date = "Already up to date ({current})."
+available = "Version {offered} available (current: {current})."
+done = "Updated: {current} → {offered}. Restart `veloce serve` if it is running."

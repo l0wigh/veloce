@@ -1,13 +1,14 @@
-//! REPL : un simple client du protocole.
+//! REPL: a plain client of the protocol.
 
 use std::io::{BufRead, IsTerminal, Write};
 
 use anyhow::{Result, bail};
 use tokio::sync::mpsc;
 use veloce_core::{Handle, Session};
+use veloce_i18n::t;
 use veloce_proto::{Command, Envelope, Event};
 
-/// Lit stdin dans un thread à part pour ne jamais bloquer le runtime.
+/// Reads stdin in a separate thread so as never to block the runtime.
 fn stdin_lines() -> mpsc::Receiver<std::io::Result<String>> {
     let (tx, rx) = mpsc::channel(1);
     std::thread::spawn(move || {
@@ -20,7 +21,7 @@ fn stdin_lines() -> mpsc::Receiver<std::io::Result<String>> {
     rx
 }
 
-/// Retire les caractères de contrôle : une réponse de modèle ne doit pas piloter le terminal.
+/// Strips control characters: a model reply must not drive the terminal.
 fn sanitize(text: &str) -> String {
     text.chars()
         .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
@@ -59,25 +60,28 @@ fn render(event: &Event, conversation: Option<i64>, json: bool) -> Result<()> {
             } => writeln!(out, "  ? {} [{reason}]", sanitize(summary))?,
             Event::Judged {
                 allowed, reason, ..
-            } => {
-                let verdict = if *allowed {
-                    "autorisé"
-                } else {
-                    "à vous de voir"
-                };
-                writeln!(out, "  ⚖ juge : {verdict} — {}", sanitize(reason))?
-            }
+            } => writeln!(
+                out,
+                "  ⚖ {} — {}",
+                t!("app.chat.judge", verdict = verdict(*allowed)),
+                sanitize(reason)
+            )?,
             Event::MessageEnd { usage, .. } => {
                 writeln!(out)?;
                 if usage.output_tokens > 0 {
                     eprintln!(
-                        "[{} tokens en entrée ({} en cache), {} en sortie]",
-                        usage.input_tokens, usage.cache_read_tokens, usage.output_tokens
+                        "{}",
+                        t!(
+                            "app.chat.usage",
+                            input = usage.input_tokens,
+                            cached = usage.cache_read_tokens,
+                            output = usage.output_tokens
+                        )
                     );
                 }
             }
-            Event::Cancelled { .. } => writeln!(out, " [interrompu]")?,
-            Event::Passed { .. } => writeln!(out, " (passe)")?,
+            Event::Cancelled { .. } => writeln!(out, " {}", t!("app.chat.cancelled"))?,
+            Event::Passed { .. } => writeln!(out, " {}", t!("app.chat.passed"))?,
             Event::Idle => {}
             Event::Delegated { bot, event, .. } => {
                 let bot = sanitize(bot);
@@ -98,15 +102,15 @@ fn render(event: &Event, conversation: Option<i64>, json: bool) -> Result<()> {
                     Event::Judged {
                         allowed, reason, ..
                     } => {
-                        let verdict = if *allowed {
-                            "autorisé"
-                        } else {
-                            "à vous de voir"
-                        };
+                        let verdict = verdict(*allowed);
                         writeln!(out, "    {bot} ⚖ {verdict} — {}", sanitize(reason))?
                     }
-                    Event::MessageStart { .. } => writeln!(out, "  → {bot} travaille")?,
-                    Event::MessageEnd { .. } => writeln!(out, "\n  ← {bot} a fini")?,
+                    Event::MessageStart { .. } => {
+                        writeln!(out, "  → {}", t!("app.chat.working", bot = bot))?
+                    }
+                    Event::MessageEnd { .. } => {
+                        writeln!(out, "\n  ← {}", t!("app.chat.done", bot = bot))?
+                    }
                     Event::ToolResult {
                         content, is_error, ..
                     } if *is_error => {
@@ -118,16 +122,20 @@ fn render(event: &Event, conversation: Option<i64>, json: bool) -> Result<()> {
                 }
             }
             Event::Compacted { messages, .. } => {
-                writeln!(out, "(historique compacté : {messages} messages)")?
+                writeln!(out, "{}", t!("app.chat.compacted", messages = messages))?
             }
             Event::UserMessage { text } => writeln!(out, "> {}", sanitize(text))?,
-            Event::Learned { summary, .. } => {
-                writeln!(out, "\n  ✎ retenu : {}", sanitize(summary))?
+            Event::Learned { summary, .. } => writeln!(
+                out,
+                "\n  ✎ {}",
+                t!("app.chat.learned", summary = sanitize(summary))
+            )?,
+            Event::Warning { message } => {
+                eprintln!("{}", t!("app.chat.warning", message = sanitize(message)))
             }
-            Event::Warning { message } => eprintln!("attention : {}", sanitize(message)),
             Event::Error { message } => {
                 writeln!(out)?;
-                eprintln!("erreur : {}", sanitize(message));
+                eprintln!("{}", t!("app.chat.error", message = sanitize(message)));
             }
         }
     }
@@ -135,7 +143,15 @@ fn render(event: &Event, conversation: Option<i64>, json: bool) -> Result<()> {
     Ok(())
 }
 
-/// La demande de permission d'un événement, même venue d'un bot sollicité.
+fn verdict(allowed: bool) -> String {
+    if allowed {
+        t!("app.chat.allowed")
+    } else {
+        t!("app.chat.your_call")
+    }
+}
+
+/// The permission request of an event, even one coming from a consulted bot.
 fn asked(event: &Event) -> Option<&str> {
     match event {
         Event::PermissionAsked { call_id, .. } => Some(call_id),
@@ -144,7 +160,7 @@ fn asked(event: &Event) -> Option<&str> {
     }
 }
 
-/// Demande l'accord de l'humain. Sans humain devant le terminal, c'est non.
+/// Asks for the human's approval. With no human at the terminal, it is a no.
 async fn answer(
     commands: &mpsc::Sender<Command>,
     lines: &mut mpsc::Receiver<std::io::Result<String>>,
@@ -153,11 +169,11 @@ async fn answer(
 ) -> Result<()> {
     let mut allow = false;
     if interactive {
-        print!("    autoriser ? [o/N] ");
+        print!("    {} ", t!("app.chat.allow"));
         std::io::stdout().flush()?;
         tokio::select! {
             line = lines.recv() => if let Some(line) = line {
-                allow = matches!(line?.trim(), "o" | "oui" | "y" | "yes");
+                allow = crate::is_yes(line?.trim());
             },
             _ = tokio::signal::ctrl_c() => commands.send(Command::Cancel).await?,
         }
@@ -169,7 +185,7 @@ async fn answer(
     Ok(())
 }
 
-/// Salon : la tâche, puis, en mode `join`, les interventions à tout moment.
+/// Room: the task, then, in `join` mode, messages at any time.
 pub async fn room(handle: Handle, task: Option<String>, join: bool, json: bool) -> Result<()> {
     let Handle {
         commands,
@@ -182,13 +198,13 @@ pub async fn room(handle: Handle, task: Option<String>, join: bool, json: bool) 
         commands.send(Command::SendMessage { text }).await?;
         busy = true;
     } else if interactive {
-        println!("Écris un message. Ctrl-C met en pause, /quit sort.");
+        println!("{}", t!("app.chat.join_hint"));
     }
 
     while open || busy {
         tokio::select! {
             event = events.recv() => {
-                let Some(event) = event else { bail!("le salon s'est arrêté") };
+                let Some(event) = event else { bail!(t!("app.chat.room_stopped")) };
                 render(&event, None, json)?;
                 failed |= matches!(event, Event::Error { .. });
                 if event == Event::Idle {
@@ -216,7 +232,7 @@ pub async fn room(handle: Handle, task: Option<String>, join: bool, json: bool) 
         }
     }
     if failed && !interactive {
-        bail!("au moins un tour a échoué");
+        bail!(t!("app.chat.turn_failed"));
     }
     Ok(())
 }
@@ -251,7 +267,7 @@ pub async fn run(session: Session, conversation: i64, json: bool) -> Result<()> 
         loop {
             tokio::select! {
                 event = events.recv() => {
-                    let Some(event) = event else { bail!("la session s'est arrêtée") };
+                    let Some(event) = event else { bail!(t!("app.chat.session_stopped")) };
                     render(&event, Some(conversation), json)?;
                     if let Some(call_id) = asked(&event) {
                         answer(&commands, &mut lines, call_id, interactive).await?;
@@ -266,9 +282,9 @@ pub async fn run(session: Session, conversation: i64, json: bool) -> Result<()> 
         }
     }
 
-    // En mode script, une erreur doit donner un code de sortie non nul.
+    // In script mode, an error must give a non-zero exit code.
     if failed && !interactive {
-        bail!("au moins un tour a échoué");
+        bail!(t!("app.chat.turn_failed"));
     }
     Ok(())
 }

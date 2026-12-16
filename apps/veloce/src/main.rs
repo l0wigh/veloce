@@ -4,15 +4,16 @@ mod serve;
 mod update;
 
 use anyhow::{Context as _, Result};
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory as _, FromArgMatches as _, Parser, Subcommand};
 use veloce_core::data::{self, Export, Import, Level};
 use veloce_core::hub::Hub;
 use veloce_core::{Config, MemoryStore, Room, RoomMode, RoomSpec, Session, Team, config};
+use veloce_i18n::t;
 use veloce_policy::Checkpoints;
 use veloce_proto::{BotSpec, Profile};
 
 #[derive(Parser)]
-#[command(name = "veloce", version, about = "Harnais IA multi-bots")]
+#[command(name = "veloce", version, about = "Multi-bot AI harness")]
 struct Cli {
     #[command(subcommand)]
     command: Cmd,
@@ -20,109 +21,123 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Crée la configuration globale et des bots d'exemple.
+    /// Creates the global configuration and example bots.
     Init,
-    /// Gère les bots.
+    /// Manages bots.
     #[command(subcommand)]
     Bot(BotCmd),
-    /// Discute avec un bot.
+    /// Chats with a bot.
     Chat {
         bot: String,
-        /// Sort le flux d'événements brut, un JSON par ligne.
+        /// Prints the raw event stream, one JSON per line.
         #[arg(long)]
         json: bool,
-        /// Remplace le profil du bot : strict, auto, smart ou yolo.
+        /// Overrides the bot's profile: strict, auto, smart or yolo.
         #[arg(long, value_parser = parse_profile)]
         profile: Option<Profile>,
-        /// Ouvre une nouvelle conversation ; les autres sont conservées.
+        /// Opens a new conversation; the others are kept.
         #[arg(long)]
         new: bool,
-        /// Reprend la conversation de ce numéro, dans son dossier.
+        /// Resumes the conversation with this number, in its folder.
         #[arg(long, conflicts_with_all = ["new", "no_folder"])]
         conv: Option<i64>,
-        /// Travaille dans le dossier par défaut plutôt que dans le dossier courant.
+        /// Works in the default folder instead of the current one.
         #[arg(long)]
         no_folder: bool,
-        /// Dossier de travail, au lieu du dossier courant. Les bots sollicités
-        /// y travaillent aussi.
+        /// Working folder, instead of the current one. Consulted bots work there
+        /// too.
         #[arg(long, conflicts_with_all = ["conv", "no_folder"])]
         folder: Option<std::path::PathBuf>,
     },
-    /// Liste les conversations, en supprime une ou change son dossier.
+    /// Lists conversations, deletes one or changes its folder.
     Conv {
         #[command(subcommand)]
         command: Option<ConvCmd>,
     },
-    /// Efface tout sauf la config, la policy et le jeton.
+    /// Erases everything except the config, the policy and the token.
     Clean,
-    /// Sauvegarde tout, ou fait un pack de bots avec `--bots`.
+    /// Backs up everything, or makes a pack of bots with `--bots`.
     Export {
         file: std::path::PathBuf,
         #[arg(long, value_delimiter = ',')]
         bots: Vec<String>,
-        /// Skills globaux à joindre au pack.
+        /// Global skills to add to the pack.
         #[arg(long, value_delimiter = ',', requires = "bots")]
         skills: Vec<String>,
-        /// Contenu du pack : bot, memoire (ses souvenirs) ou complet (et ses
+        /// Content of the pack: bot, memoire (its memories) or complet (and its
         /// conversations).
         #[arg(long, default_value = "bot", requires = "bots")]
         level: Level,
     },
-    /// Restaure une sauvegarde ou installe un pack.
+    /// Restores a backup or installs a pack.
     Import {
         file: std::path::PathBuf,
-        /// Sans demander confirmation.
+        /// Without asking for confirmation.
         #[arg(long)]
         yes: bool,
-        /// Dossier de travail des conversations d'un pack.
+        /// Working folder of the conversations of a pack.
         #[arg(long)]
         folder: Option<std::path::PathBuf>,
     },
-    /// Sert les conversations aux interfaces (JSON-RPC).
+    /// Serves conversations to interfaces (JSON-RPC).
     Serve {
-        /// Adresse d'écoute WebSocket.
+        /// WebSocket listening address.
         #[arg(long, default_value = "127.0.0.1:7878")]
         listen: std::net::SocketAddr,
-        /// Parle sur stdin/stdout au lieu d'ouvrir un port.
+        /// Talks over stdin/stdout instead of opening a port.
         #[arg(long, conflicts_with = "listen")]
         stdio: bool,
     },
-    /// Installe la dernière version signée.
+    /// Installs the latest signed release.
     Update {
-        /// Vérifie sans installer.
+        /// Checks without installing.
         #[arg(long)]
         check: bool,
     },
-    /// Consulte la mémoire des bots.
+    /// Browses the bots' memory.
     #[command(subcommand)]
     Memory(MemoryCmd),
-    /// Consulte et annule les skills.
+    /// Browses and reverts skills.
     #[command(subcommand)]
     Skill(SkillCmd),
-    /// Gère et anime les salons.
+    /// Manages and runs rooms.
     #[command(subcommand)]
     Room(RoomCmd),
-    /// Annule les écritures de fichiers du dernier tour, dans ce dossier.
+    /// Reverts the file writes of the last turn, in this folder.
     Undo,
-    /// Affiche la documentation destinée aux modèles.
+    /// Prints the documentation meant for models.
     Docs,
+    /// Manages translations.
+    #[command(subcommand)]
+    Lang(LangCmd),
 }
 
-/// Embarquée, pour qu'un agent l'obtienne sans le dépôt.
+#[derive(Subcommand)]
+enum LangCmd {
+    /// Lists languages and their coverage.
+    List,
+    /// Writes a translation file to fill in, without overwriting any.
+    Template {
+        /// Language code, such as `de`.
+        code: String,
+    },
+}
+
+/// Embedded, so that an agent gets it without the repository.
 const DOCS: &str = include_str!("../../../docs/LLM.md");
 
 #[derive(Subcommand)]
 enum SkillCmd {
-    /// Skills visibles depuis ce dossier.
+    /// Skills visible from this folder.
     List,
     Show {
         name: String,
     },
-    /// Ce que la dernière version a changé.
+    /// What the latest version changed.
     Diff {
         name: String,
     },
-    /// Revient à la version précédente, ou à celle demandée.
+    /// Goes back to the previous version, or to the requested one.
     Rollback {
         name: String,
         #[arg(long)]
@@ -132,19 +147,19 @@ enum SkillCmd {
 
 #[derive(Subcommand)]
 enum ConvCmd {
-    /// Change le dossier de travail d'une conversation.
+    /// Changes the working folder of a conversation.
     Folder {
         id: i64,
         #[arg(required_unless_present = "default", conflicts_with = "default")]
         folder: Option<std::path::PathBuf>,
-        /// Revient au dossier par défaut.
+        /// Goes back to the default folder.
         #[arg(long)]
         default: bool,
     },
-    /// Efface définitivement une conversation.
+    /// Permanently erases a conversation.
     Rm {
         id: i64,
-        /// Sans demander confirmation.
+        /// Without asking for confirmation.
         #[arg(long)]
         yes: bool,
     },
@@ -152,7 +167,7 @@ enum ConvCmd {
 
 #[derive(Subcommand)]
 enum MemoryCmd {
-    /// Souvenirs de ce projet, des bots et globaux.
+    /// Memories of this project, of the bots and global ones.
     List,
     Search {
         query: String,
@@ -164,19 +179,19 @@ enum MemoryCmd {
 
 #[derive(Subcommand)]
 enum RoomCmd {
-    /// Crée un salon.
+    /// Creates a room.
     New {
         name: String,
         #[arg(long, value_delimiter = ',', required = true)]
         bots: Vec<String>,
-        /// mention, round_robin, free ou orchestrated.
+        /// mention, round_robin, free or orchestrated.
         #[arg(long, default_value = "free", value_parser = parse_mode)]
         mode: RoomMode,
-        /// Chef, pour `orchestrated`.
+        /// Lead, for `orchestrated`.
         #[arg(long)]
         lead: Option<String>,
     },
-    /// Lance les bots sur une tâche, sans humain.
+    /// Sets the bots on a task, without a human.
     Run {
         name: String,
         #[arg(long)]
@@ -184,7 +199,7 @@ enum RoomCmd {
         #[command(flatten)]
         options: RoomOptions,
     },
-    /// Suit un salon et y intervient.
+    /// Follows a room and takes part in it.
     Join {
         name: String,
         #[command(flatten)]
@@ -194,10 +209,10 @@ enum RoomCmd {
 
 #[derive(clap::Args)]
 struct RoomOptions {
-    /// Plafond de tours de bots par message. Sans limite par défaut.
+    /// Cap on bot turns per message. No limit by default.
     #[arg(long)]
     max_turns: Option<usize>,
-    /// Dossier de travail des bots, au lieu du dossier courant.
+    /// Working folder of the bots, instead of the current one.
     #[arg(long)]
     folder: Option<std::path::PathBuf>,
     #[arg(long)]
@@ -208,41 +223,41 @@ struct RoomOptions {
 
 #[derive(Subcommand)]
 enum BotCmd {
-    /// Liste les bots disponibles.
+    /// Lists available bots.
     List,
-    /// Crée un bot.
+    /// Creates a bot.
     New {
         name: String,
         #[arg(long)]
         provider: String,
         #[arg(long)]
         model: String,
-        /// Personnalité, en une ou quelques phrases.
+        /// Personality, in one or a few sentences.
         #[arg(long, default_value = "")]
         persona: String,
-        /// Outils autorisés, séparés par des virgules.
+        /// Allowed tools, separated by commas.
         #[arg(long, value_delimiter = ',')]
         tools: Vec<String>,
     },
-    /// Ouvre la définition d'un bot dans `$EDITOR`.
+    /// Opens the definition of a bot in `$EDITOR`.
     Edit { name: String },
-    /// Supprime un bot.
+    /// Deletes a bot.
     Rm {
         name: String,
-        /// Efface aussi ses conversations et souvenirs.
+        /// Also erases its conversations and memories.
         #[arg(long, conflicts_with = "keep_data")]
         data: bool,
-        /// Les conserve sans le demander.
+        /// Keeps them without asking.
         #[arg(long)]
         keep_data: bool,
-        /// Sans demander confirmation.
+        /// Without asking for confirmation.
         #[arg(long)]
         yes: bool,
     },
 }
 
 fn load() -> Result<Config> {
-    let global = config::global_dir().context("HOME introuvable ; définir VELOCE_HOME")?;
+    let global = config::global_dir().context(t!("app.no_home"))?;
     let project = config::project_dir(&std::env::current_dir()?, &global);
     Ok(Config::load(&global, project.as_deref())?)
 }
@@ -253,7 +268,7 @@ fn parse_profile(name: &str) -> Result<Profile, String> {
         "auto" => Ok(Profile::Auto),
         "smart" => Ok(Profile::Smart),
         "yolo" => Ok(Profile::Yolo),
-        _ => Err("strict, auto, smart ou yolo".into()),
+        _ => Err(t!("app.parse.profile")),
     }
 }
 
@@ -263,12 +278,12 @@ fn parse_mode(name: &str) -> Result<RoomMode, String> {
         "round_robin" => Ok(RoomMode::RoundRobin),
         "free" => Ok(RoomMode::Free),
         "orchestrated" => Ok(RoomMode::Orchestrated),
-        _ => Err("mention, round_robin, free ou orchestrated".into()),
+        _ => Err(t!("app.parse.mode")),
     }
 }
 
 fn team(profile: Option<Profile>) -> Result<Team> {
-    let global = config::global_dir().context("HOME introuvable ; définir VELOCE_HOME")?;
+    let global = config::global_dir().context(t!("app.no_home"))?;
     let cwd = std::env::current_dir()?;
     let project = config::project_dir(&cwd, &global);
     let mut team = Team::new(global, project, Some(cwd.canonicalize()?));
@@ -276,12 +291,15 @@ fn team(profile: Option<Profile>) -> Result<Team> {
     Ok(team)
 }
 
-/// Place l'équipe dans `folder`, avec la config de projet qui s'y trouve.
+/// Puts the team in `folder`, with the project config found there.
 fn enter(team: &mut Team, folder: &std::path::Path) -> Result<()> {
     let folder = folder
         .canonicalize()
-        .with_context(|| format!("dossier {} introuvable", folder.display()))?;
-    anyhow::ensure!(folder.is_dir(), "{} n'est pas un dossier", folder.display());
+        .with_context(|| t!("app.folder.not_found", path = folder.display()))?;
+    anyhow::ensure!(
+        folder.is_dir(),
+        t!("app.folder.not_a_folder", path = folder.display())
+    );
     team.project = config::project_dir(&folder, &team.global);
     team.folder = Some(folder);
     Ok(())
@@ -319,7 +337,10 @@ fn room(command: RoomCmd) -> Result<()> {
             let root = team.project.as_ref().unwrap_or(&team.global);
             let spec = RoomSpec { bots, mode, lead };
             team.config()?.create_room(root, &name, &spec)?;
-            println!("Salon {name} créé dans {}", root.display());
+            println!(
+                "{}",
+                t!("app.room.created", name = name, path = root.display())
+            );
             Ok(())
         }
         RoomCmd::Run {
@@ -344,9 +365,9 @@ fn skill(command: SkillCmd) -> Result<()> {
         SkillCmd::List => {
             for s in skills.list() {
                 let scope = match (s.core, s.project) {
-                    (true, _) => "intégré",
-                    (_, true) => "projet",
-                    _ => "global",
+                    (true, _) => t!("app.skill.builtin"),
+                    (_, true) => t!("app.skill.project"),
+                    _ => t!("app.skill.global"),
                 };
                 println!("{}\t{scope}\t{}", s.name, clean(&s.description));
             }
@@ -363,7 +384,7 @@ fn skill(command: SkillCmd) -> Result<()> {
             let new = skills
                 .rollback(&store, &name, version)
                 .map_err(anyhow::Error::msg)?;
-            println!("{name} : restauré (version {new})");
+            println!("{}", t!("app.skill.restored", name = name, version = new));
         }
     }
     Ok(())
@@ -380,14 +401,18 @@ fn memory(command: MemoryCmd) -> Result<()> {
         MemoryCmd::Search { query } => store.search(&query, &scopes, 20),
         MemoryCmd::Forget { id } => {
             if !store.forget(id, &scopes).map_err(anyhow::Error::msg)? {
-                anyhow::bail!("souvenir {id} introuvable ici");
+                anyhow::bail!(t!("app.memory.not_found", id = id));
             }
-            println!("Oublié : {id}");
+            println!("{}", t!("app.memory.forgotten", id = id));
             return Ok(());
         }
     };
     for m in found.map_err(anyhow::Error::msg)? {
-        let pin = if m.pinned { " (épinglé)" } else { "" };
+        let pin = if m.pinned {
+            format!(" {}", t!("app.memory.pinned"))
+        } else {
+            String::new()
+        };
         let text: String = m.text.chars().filter(|c| !c.is_control()).collect();
         println!("{}\t{}{pin}\t{text}", m.id, m.scope);
     }
@@ -400,13 +425,13 @@ fn clean(text: &str) -> String {
 
 fn server(listen: std::net::SocketAddr, stdio: bool) -> Result<()> {
     let mut team = team(None)?;
-    // Chaque conversation apporte son dossier.
+    // Each conversation brings its own folder.
     (team.folder, team.project) = (None, None);
     team.open_store()?;
     let token = serve::token(&team.global)?;
     let token_file = team.global.join("serve.token");
     let hub = std::sync::Arc::new(Hub::new(team));
-    // Plusieurs threads : un outil lent ne doit pas figer les autres fenêtres.
+    // Several threads: a slow tool must not freeze the other windows.
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -415,7 +440,7 @@ fn server(listen: std::net::SocketAddr, stdio: bool) -> Result<()> {
             if stdio {
                 serve::stdio(hub).await
             } else {
-                eprintln!("jeton dans {}", token_file.display());
+                eprintln!("token in {}", token_file.display());
                 serve::listen(hub, listen, token).await
             }
         })
@@ -424,9 +449,10 @@ fn server(listen: std::net::SocketAddr, stdio: bool) -> Result<()> {
 fn conversations() -> Result<()> {
     let store = team(None)?.open_store()?;
     for c in store.conversations().map_err(anyhow::Error::msg)? {
-        // Une conversation ouverte puis quittée sans message n'a pas de titre.
+        // A conversation opened then left without a message has no title.
         if !c.title.is_empty() {
-            let folder = c.folder.as_deref().unwrap_or("(dossier par défaut)");
+            let default = format!("({})", t!("app.folder.default"));
+            let folder = c.folder.as_deref().unwrap_or(&default);
             println!(
                 "{}\t{}\t{}\t{}",
                 c.id,
@@ -473,13 +499,12 @@ fn chat_session(
     let conversation = match conv {
         Some(id) => {
             let found = store.conversation(id).map_err(anyhow::Error::msg)?;
-            let found = found.with_context(|| format!("conversation {id} introuvable"))?;
+            let found = found.with_context(|| t!("app.conv.not_found", id = id))?;
             anyhow::ensure!(
                 found.bot == bot,
-                "la conversation {id} est celle du bot {}",
-                found.bot
+                t!("app.conv.other_bot", id = id, bot = found.bot)
             );
-            // Les outils et la config projet suivent le dossier de la conversation.
+            // Tools and project config follow the folder of the conversation.
             match &found.folder {
                 Some(folder) => enter(&mut team, std::path::Path::new(folder))?,
                 None => (team.folder, team.project) = (None, None),
@@ -490,15 +515,16 @@ fn chat_session(
     };
     let session = Session::resume(team, &conversation)?;
     if !json {
-        let folder = conversation
-            .folder
-            .as_deref()
-            .unwrap_or("dossier par défaut");
+        let default = t!("app.folder.default");
+        let folder = conversation.folder.as_deref().unwrap_or(&default);
         eprintln!(
-            "(conversation {} ; {} ; {} messages)",
-            conversation.id,
-            clean(folder),
-            session.remembered()
+            "{}",
+            t!(
+                "app.conv.header",
+                id = conversation.id,
+                folder = clean(folder),
+                messages = session.remembered()
+            )
         );
     }
     block_on(chat::run(session, conversation.id, json))
@@ -510,7 +536,7 @@ fn bot(command: BotCmd) -> Result<()> {
     match command {
         BotCmd::List => {
             if config.bots.is_empty() {
-                println!("Aucun bot. Lancer `veloce init`.");
+                println!("{}", t!("app.bot.none"));
             }
             for bot in config.bots.values() {
                 println!("{}\t{}/{}", bot.name, bot.provider, bot.model);
@@ -525,7 +551,7 @@ fn bot(command: BotCmd) -> Result<()> {
         } => {
             anyhow::ensure!(
                 config.providers.contains_key(&provider),
-                "provider inconnu : {provider}"
+                t!("app.bot.unknown_provider", provider = provider)
             );
             let spec = BotSpec {
                 persona: Some(name.clone()),
@@ -544,20 +570,23 @@ fn bot(command: BotCmd) -> Result<()> {
             };
             let root = team.project.as_ref().unwrap_or(&team.global);
             config.create_bot(root, &spec, &persona)?;
-            println!("Bot {} créé dans {}", spec.name, root.display());
+            println!(
+                "{}",
+                t!("app.bot.created", name = spec.name, path = root.display())
+            );
         }
         BotCmd::Edit { name } => {
             let file = config.bot_file(&name)?;
             let editor = std::env::var("EDITOR").unwrap_or_else(|_| "vi".into());
-            // `EDITOR` peut porter des options, comme `code --wait`.
+            // `EDITOR` may carry options, such as `code --wait`.
             let mut words = editor.split_whitespace();
-            let status = std::process::Command::new(words.next().context("EDITOR vide")?)
-                .args(words)
-                .arg(&file)
-                .status()?;
-            anyhow::ensure!(status.success(), "l'éditeur a échoué");
-            team.config()
-                .context("le fichier est invalide : relancer `veloce bot edit`")?;
+            let status =
+                std::process::Command::new(words.next().context(t!("app.bot.editor_empty"))?)
+                    .args(words)
+                    .arg(&file)
+                    .status()?;
+            anyhow::ensure!(status.success(), t!("app.bot.editor_failed"));
+            team.config().context(t!("app.bot.invalid_file"))?;
         }
         BotCmd::Rm {
             name,
@@ -566,25 +595,22 @@ fn bot(command: BotCmd) -> Result<()> {
             keep_data,
         } => {
             let file = config.bot_file(&name)?;
-            if !yes && !confirm(&format!("Supprimer {} ?", file.display()))? {
+            if !yes && !confirm(&t!("app.bot.delete_confirm", path = file.display()))? {
                 return Ok(());
             }
-            // Sans réponse explicite, les données sont conservées.
-            let data = data
-                || (!keep_data
-                    && !yes
-                    && confirm("Effacer aussi ses conversations et souvenirs ?")?);
+            // Without an explicit answer, the data is kept.
+            let data = data || (!keep_data && !yes && confirm(&t!("app.bot.delete_data_confirm"))?);
             let store = Team::new(team.global.clone(), None, None).open_store()?;
             let changes =
                 data::delete_bot(&team.global, team.project.as_deref(), &store, &name, data)
                     .map_err(anyhow::Error::msg)?;
             changes.iter().for_each(|c| println!("{c}"));
-            let kept = if data {
-                "et ses données"
+            let message = if data {
+                t!("app.bot.deleted_with_data", name = name)
             } else {
-                "(données conservées)"
+                t!("app.bot.deleted_data_kept", name = name)
             };
-            println!("Bot {name} supprimé {kept}.");
+            println!("{message}");
         }
     }
     Ok(())
@@ -599,69 +625,74 @@ fn ask_line(question: &str) -> Result<String> {
 }
 
 fn confirm(question: &str) -> Result<bool> {
-    let answer = ask_line(&format!("{question} [o/N]"))?;
-    Ok(matches!(answer.as_str(), "o" | "oui" | "y" | "yes"))
+    let answer = ask_line(&t!("app.confirm.prompt", question = question))?;
+    Ok(is_yes(&answer))
+}
+
+/// `y` and `yes` work in every language, as do the translated answers.
+fn is_yes(answer: &str) -> bool {
+    matches!(answer, "y" | "yes")
+        || t!("app.confirm.answers")
+            .split_whitespace()
+            .any(|word| word == answer)
 }
 
 fn remove_conversation(id: i64, yes: bool) -> Result<()> {
     let store = team(None)?.open_store()?;
     let found = store.conversation(id).map_err(anyhow::Error::msg)?;
-    let found = found.with_context(|| format!("conversation {id} introuvable"))?;
-    let question = format!(
-        "Effacer définitivement la conversation {id} ({}, « {} ») ?",
-        found.bot,
-        clean(&found.title)
+    let found = found.with_context(|| t!("app.conv.not_found", id = id))?;
+    let question = t!(
+        "app.conv.delete_confirm",
+        id = id,
+        bot = found.bot,
+        title = clean(&found.title)
     );
     if !yes && !confirm(&question)? {
         return Ok(());
     }
     store.delete_conversation(id).map_err(anyhow::Error::msg)?;
-    println!("Conversation {id} effacée.");
+    println!("{}", t!("app.conv.deleted", id = id));
     Ok(())
 }
 
 fn wipe() -> Result<()> {
     let mut team = team(None)?;
     let store = team.open_store()?;
-    println!(
-        "Tout sera effacé dans {} : bots, personas, salons, skills, souvenirs, \
-         conversations et points d'undo. La config et la policy restent.",
-        team.global.display()
-    );
-    let backup = ask_line("Sauvegarder d'abord ? Chemin du fichier, ou Entrée pour aucun :")?;
+    println!("{}", t!("app.clean.warning", path = team.global.display()));
+    let backup = ask_line(&t!("app.clean.ask_backup"))?;
     if !backup.is_empty() {
         let path = backup_path(&backup, &team.global)?;
         Export::backup(&team.global, &store)
             .and_then(|e| e.write(&path))
             .map_err(anyhow::Error::msg)?;
-        println!("Sauvegarde écrite : {}", path.display());
+        println!("{}", t!("app.clean.backup_written", path = path.display()));
     }
-    if ask_line("Taper « effacer » pour confirmer :")? != "effacer" {
-        println!("Rien n'a été effacé.");
+    let word = t!("app.clean.word");
+    if ask_line(&t!("app.clean.ask_word", word = word))? != word {
+        println!("{}", t!("app.clean.nothing"));
         return Ok(());
     }
     data::clean(&team.global, &store).map_err(anyhow::Error::msg)?;
-    println!("Effacé. `veloce init` recrée les bots d'exemple.");
+    println!("{}", t!("app.clean.done"));
     Ok(())
 }
 
-/// Chemin tapé à une invite : `~` est développé, et il ne doit pas se trouver
-/// dans ce que `clean` va effacer.
+/// Path typed at a prompt: `~` is expanded, and it must not lie inside what
+/// `clean` is about to erase.
 fn backup_path(typed: &str, global: &std::path::Path) -> Result<std::path::PathBuf> {
     let path = match (typed.strip_prefix("~/"), std::env::var_os("HOME")) {
         (Some(rest), Some(home)) => std::path::PathBuf::from(home).join(rest),
         _ => std::path::PathBuf::from(typed),
     };
     let parent = std::path::absolute(&path)?;
-    let parent = parent.parent().context("chemin invalide")?;
+    let parent = parent.parent().context(t!("app.clean.invalid_path"))?;
     let parent = parent
         .canonicalize()
-        .with_context(|| format!("dossier {} introuvable", parent.display()))?;
+        .with_context(|| t!("app.folder.not_found", path = parent.display()))?;
     let global = global.canonicalize()?;
     anyhow::ensure!(
         !parent.starts_with(&global),
-        "choisir un dossier hors de {}",
-        global.display()
+        t!("app.clean.choose_outside", path = global.display())
     );
     Ok(path)
 }
@@ -682,13 +713,11 @@ fn export(
     export
         .and_then(|e| e.write(&file))
         .map_err(anyhow::Error::msg)?;
-    println!("Écrit : {}", file.display());
+    println!("{}", t!("app.export.written", path = file.display()));
     if bots.is_empty() || level == Level::Full {
-        println!("Ce fichier contient des conversations, non chiffrées.");
+        println!("{}", t!("app.export.conversations"));
     } else if level == Level::Memory {
-        println!(
-            "Ce fichier contient des souvenirs, non chiffrés : à relire avant de le partager."
-        );
+        println!("{}", t!("app.export.memories"));
     }
     Ok(())
 }
@@ -699,7 +728,7 @@ fn import(file: std::path::PathBuf, yes: bool, folder: Option<std::path::PathBuf
     let prepared = Export::read(&file)
         .and_then(|e| Import::prepare(&team.global, &store, e, folder.as_deref()))
         .map_err(anyhow::Error::msg)?;
-    // Le fichier peut venir d'un tiers : pas de caractères de contrôle à l'écran.
+    // The file may come from a third party: no control characters on screen.
     let printable = |text: &str| {
         text.chars()
             .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
@@ -711,36 +740,122 @@ fn import(file: std::path::PathBuf, yes: bool, folder: Option<std::path::PathBuf
     for note in &prepared.notes {
         println!("{}", printable(note));
     }
-    if !yes && !confirm("Importer ?")? {
+    if !yes && !confirm(&t!("app.import.confirm"))? {
         return Ok(());
     }
     prepared
         .apply(&team.global, &store)
         .map_err(anyhow::Error::msg)?;
-    println!("Importé.");
+    println!("{}", t!("app.import.done"));
     Ok(())
 }
 
+fn lang(command: LangCmd) -> Result<()> {
+    let global = config::global_dir().context(t!("app.no_home"))?;
+    let dir = global.join("locales");
+    match command {
+        LangCmd::List => {
+            for l in veloce_i18n::languages(Some(&dir)) {
+                let mark = if l.code == veloce_i18n::language() {
+                    '*'
+                } else {
+                    ' '
+                };
+                let percent = l.translated * 100 / l.total.max(1);
+                println!(
+                    "{mark} {}\t{}/{} ({percent}%)",
+                    l.code, l.translated, l.total
+                );
+            }
+        }
+        LangCmd::Template { code } => {
+            // The code becomes a file name, and only such codes are loaded.
+            anyhow::ensure!(
+                (2..=3).contains(&code.len()) && code.chars().all(|c| c.is_ascii_lowercase()),
+                t!("app.lang.invalid_code", code = clean(&code))
+            );
+            std::fs::create_dir_all(&dir)?;
+            let path = dir.join(format!("{code}.toml"));
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .with_context(|| t!("app.lang.not_written", path = path.display()))?;
+            std::io::Write::write_all(&mut file, veloce_i18n::template().as_bytes())?;
+            println!("{}", t!("app.lang.written", path = path.display()));
+        }
+    }
+    Ok(())
+}
+
+/// Sets the language before anything is shown, the help included. `serve` talks
+/// to programs: it leaves the language unset, which means English.
+fn init_language() {
+    if std::env::args_os().nth(1).is_some_and(|a| a == "serve") {
+        return;
+    }
+    let global = config::global_dir();
+    // A missing or broken config must not stop `--help` or `init`.
+    let lang = global
+        .as_deref()
+        .and_then(|g| Config::load(g, None).ok()?.lang);
+    let dir = global.map(|g| g.join("locales"));
+    if let Some(warning) = veloce_i18n::init(lang.as_deref(), dir.as_deref()) {
+        eprintln!("{warning}");
+    }
+}
+
+/// Key of the help of a command (`cli.room.new`) in the translations.
+fn about_key(path: &str) -> &str {
+    if path == "cli" { "cli.about" } else { path }
+}
+
+/// Replaces the English help with the translation, where there is one.
+fn localize(mut command: clap::Command, path: &str) -> clap::Command {
+    if let Some(about) = veloce_i18n::translation(about_key(path)) {
+        command = command.about(about).long_about(None);
+    }
+    command = command.mut_args(|arg| {
+        match veloce_i18n::translation(&format!("{path}.{}", arg.get_id())) {
+            Some(help) => arg.help(help).long_help(None),
+            None => arg,
+        }
+    });
+    let names: Vec<String> = command
+        .get_subcommands()
+        .map(|c| c.get_name().to_owned())
+        .collect();
+    for name in names {
+        let path = format!("{path}.{name}");
+        command = command.mut_subcommand(name, |sub| localize(sub, &path));
+    }
+    command
+}
+
 fn main() -> Result<()> {
-    match Cli::parse().command {
-        Cmd::Init => init::run(&config::global_dir().context("HOME introuvable")?),
+    init_language();
+    let matches = localize(Cli::command(), "cli").get_matches();
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    match cli.command {
+        Cmd::Init => init::run(&config::global_dir().context(t!("app.no_home"))?),
         Cmd::Bot(command) => bot(command),
         Cmd::Undo => {
-            let global = config::global_dir().context("HOME introuvable")?;
+            let global = config::global_dir().context(t!("app.no_home"))?;
             let workspace = std::env::current_dir()?.canonicalize()?;
             match Checkpoints::new(&global, &workspace).undo()? {
-                None => println!("Rien à annuler dans ce dossier."),
+                None => println!("{}", t!("app.undo.nothing")),
                 Some(undone) => {
                     for path in undone.restored {
-                        println!("restauré  {}", path.display());
+                        println!("{}", t!("app.undo.restored", path = path.display()));
                     }
                     for path in undone.skipped {
-                        println!("conservé (modifié depuis)  {}", path.display());
+                        println!("{}", t!("app.undo.kept", path = path.display()));
                     }
                 }
             }
             Ok(())
         }
+        Cmd::Lang(command) => lang(command),
         Cmd::Room(command) => room(command),
         Cmd::Memory(command) => memory(command),
         Cmd::Skill(command) => skill(command),
@@ -782,11 +897,35 @@ fn main() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use clap::CommandFactory;
+    use std::collections::BTreeSet;
 
     use super::*;
 
-    /// Une commande ajoutée sans être documentée fait échouer les tests.
+    /// Keys under `cli.` that `localize` looks up, for what has an English help.
+    fn help_keys(command: &clap::Command, path: &str, out: &mut BTreeSet<String>) {
+        if command.get_about().is_some() {
+            out.insert(about_key(path).to_owned());
+        }
+        for arg in command.get_arguments().filter(|a| a.get_help().is_some()) {
+            out.insert(format!("{path}.{}", arg.get_id()));
+        }
+        for sub in command.get_subcommands() {
+            help_keys(sub, &format!("{path}.{}", sub.get_name()), out);
+        }
+    }
+
+    #[test]
+    fn french_help_matches_the_commands() {
+        let mut expected = BTreeSet::new();
+        help_keys(&Cli::command(), "cli", &mut expected);
+        let found: BTreeSet<String> = veloce_i18n::embedded("fr")
+            .into_keys()
+            .filter(|k| k.starts_with("cli."))
+            .collect();
+        assert_eq!(found, expected);
+    }
+
+    /// A command added without being documented makes the tests fail.
     #[test]
     fn every_command_is_documented() {
         let cli = Cli::command();
