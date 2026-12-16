@@ -38,6 +38,8 @@ struct Status {
     turns: usize,
     /// Pending request, given again to an interface that arrives.
     pending: Option<(String, Event)>,
+    /// Latest tool call asked by the model, delegations included.
+    call: Option<Event>,
     /// Last state published.
     told: Option<ConversationState>,
 }
@@ -65,7 +67,9 @@ pub struct Opened {
     pub summary: Option<String>,
     pub history: Vec<Message>,
     pub events: broadcast::Receiver<Event>,
-    pub pending: Option<Event>,
+    /// The waiting permission request, preceded by the call it is about:
+    /// without it, a window arriving now could not show what it approves.
+    pub pending: Vec<Event>,
 }
 
 pub struct Hub {
@@ -90,14 +94,20 @@ fn dated(mut event: Event, expires: u64) -> Event {
     match &mut event {
         Event::PermissionAsked { expires_at, .. } => *expires_at = Some(expires),
         Event::Delegated { event: inner, .. } => {
-            *inner = Box::new(dated(
-                std::mem::replace(inner.as_mut(), Event::Idle),
-                expires,
-            ));
+            **inner = dated(std::mem::replace(inner.as_mut(), Event::Idle), expires);
         }
         _ => {}
     }
     event
+}
+
+/// The id of the tool call an event announces, delegations included.
+fn requested(event: &Event) -> Option<&str> {
+    match event {
+        Event::ToolCallRequested { call, .. } => Some(&call.id),
+        Event::Delegated { event, .. } => requested(event),
+        _ => None,
+    }
 }
 
 fn not_found(id: i64) -> String {
@@ -123,6 +133,9 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
         let Some(live) = live.upgrade() else {
             return;
         };
+        if requested(&event).is_some() {
+            live.update(|s| s.call = Some(event.clone()));
+        }
         if let Some(call_id) = asked(&event) {
             let call_id = call_id.to_owned();
             let now = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
@@ -424,7 +437,16 @@ impl Hub {
             .store()?
             .load(&chat_key(id))
             .map_err(Self::memory)?;
-        let pending = lock(&live.status).pending.as_ref().map(|p| p.1.clone());
+        let pending = {
+            let status = lock(&live.status);
+            let asked = status.pending.as_ref();
+            let call =
+                asked.and_then(|(id, _)| status.call.as_ref().filter(|c| requested(c) == Some(id)));
+            call.into_iter()
+                .chain(asked.map(|(_, event)| event))
+                .cloned()
+                .collect()
+        };
         Ok(Opened {
             conversation: self.stated(conversation),
             summary,

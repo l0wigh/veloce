@@ -47,7 +47,7 @@ Errors: `-32601` unknown method (also a method of this document that this versio
 | `provider.remove` | `provider` | `null`; custom providers only |
 | `conversation.list` | | `[Conversation]` `{id, bot, folder, title, updated_at?, preview?, reasoning?, state?}`, most recent first |
 | `conversation.create` | `bot`, `folder?` | `Conversation` |
-| `conversation.open` | `conversation` | `{conversation, summary, history}`, then the events arrive |
+| `conversation.open` | `conversation` | `{conversation, summary, history}`, then the events arrive; a waiting permission request is replayed, preceded by its `tool_call_requested` |
 | `conversation.rename` | `conversation`, `title` | `Conversation` |
 | `conversation.set_folder` | `conversation`, `folder` (or `null`: default folder) | `Conversation`; clients receive `closed` and the current turn is abandoned |
 | `conversation.set_reasoning` | `conversation`, `reasoning` (`Effort` or `null`: the bot's) | `Conversation` |

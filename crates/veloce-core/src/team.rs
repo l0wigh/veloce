@@ -110,7 +110,14 @@ impl Team {
         let mut team = self.clone();
         (team.folder, team.project) = (None, None);
         if let Some(folder) = folder {
-            let path = std::fs::canonicalize(folder)
+            // A person types `~/…`, which only a shell expands.
+            let typed = match (folder.strip_prefix('~'), std::env::var_os("HOME")) {
+                (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with('/') => {
+                    PathBuf::from(home).join(rest.trim_start_matches('/'))
+                }
+                _ => PathBuf::from(folder),
+            };
+            let path = std::fs::canonicalize(typed)
                 .ok()
                 .filter(|p| p.is_dir())
                 .ok_or_else(|| {

@@ -41,7 +41,7 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
             Ok(Reply {
                 result: json!({"conversation": opened.conversation, "summary": opened.summary,
                                "history": opened.history}),
-                after: opened.pending.map(|e| event(id, e)),
+                after: opened.pending.into_iter().map(|e| event(id, e)).collect(),
             })
         }
         "conversation.set_folder" => reply(

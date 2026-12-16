@@ -1,11 +1,284 @@
 <script lang="ts">
-  // Stub: the "chat" track replaces this folder.
-  import Page from "../../lib/ui/Page.svelte";
+  import { untrack } from "svelte";
+  import { chats, client, conversations, session } from "../../lib/stores";
+  import type { Turn } from "../../lib/stores/transcript";
+  import {
+    Avatar,
+    Button,
+    Chip,
+    confirm,
+    EmptyState,
+    Markdown,
+    Modal,
+    PageHeader,
+    showError,
+    Spinner,
+  } from "../../lib/ui";
+  import { router } from "../../lib/router/router.svelte";
+  import type { Undone } from "../../lib/proto/Undone";
+  import { visible } from "../permissions/visible";
+  import Composer from "./Composer.svelte";
   import { t } from "./messages";
+  import { follows } from "./scroll";
+  import { lastChange } from "./tools";
+  import TurnView from "./TurnView.svelte";
+  import { undone } from "./undone.svelte";
 
   let { params }: { params: { id: string } } = $props();
+  const id = $derived(Number(params.id));
+
+  $effect(() => void chats.open(id));
+  const view = $derived(chats.views[id]);
+  const conversation = $derived(view?.conversation);
+  const bot = $derived(conversation?.bot ?? "");
+  const running = $derived(view?.running ?? false);
+  const waiting = $derived(chats.pending.some((p) => p.conversation === id));
+  const heading = $derived(
+    conversations.get(id)?.title || conversation?.title || t("untitled"),
+  );
+  const folder = $derived(conversation?.folder ?? session.info?.default_folder ?? "");
+  const lastItem = $derived(view?.items.at(-1));
+
+  // Only the last reply can be undone, and only if it changed files.
+  const change = $derived.by(() => {
+    const turn = view?.items.findLast((i): i is Turn => i.kind === "turn");
+    return turn ? lastChange(turn) : null;
+  });
+  const undoable = $derived(
+    !running && change !== null && !undone.has(id, change) && session.can("turn.undo"),
+  );
+  let undoing = $state(false);
+  let report = $state.raw<Undone | null>(null);
+
+  async function undo() {
+    const key = change;
+    if (key === null) return;
+    const ok = await confirm({
+      title: t("undo_title"),
+      message: t("undo_message"),
+      confirmLabel: t("undo_confirm"),
+      danger: true,
+    });
+    if (!ok) return;
+    undoing = true;
+    try {
+      report = await chats.undo(id);
+      undone.add(id, key);
+    } catch (e) {
+      showError(e);
+    } finally {
+      undoing = false;
+    }
+  }
+
+  let pinned = $state(true);
+  let lastTop = 0;
+  let scroller: HTMLElement | undefined;
+
+  const bottom = () => {
+    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+  };
+  function toLatest() {
+    pinned = true;
+    bottom();
+  }
+
+  const autoscroll = (box: HTMLElement) => {
+    scroller = box;
+    // The content grows as the reply streams in, the box shrinks with the keyboard.
+    const observer = new ResizeObserver(() => untrack(() => pinned) && bottom());
+    observer.observe(box);
+    observer.observe(box.firstElementChild!);
+    return () => observer.disconnect();
+  };
 </script>
 
-<Page title={t("title")} back="/">
-  <p class="muted">{t("soon")} #{params.id}</p>
-</Page>
+<PageHeader title={heading} back="/">
+  {#snippet leading()}
+    {#if bot}
+      <Avatar {bot} state={waiting ? "permission" : running ? "stream" : "idle"} />
+    {/if}
+  {/snippet}
+  {#snippet actions()}
+    {#if waiting}
+      <Chip tone="accent">{t("waiting_you")}</Chip>
+    {:else if running}
+      <Chip tone="accent">{t("working")}</Chip>
+    {/if}
+  {/snippet}
+</PageHeader>
+
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+<div
+  class="scroll"
+  {@attach autoscroll}
+  onscroll={(e) => {
+    const box = e.currentTarget;
+    pinned = follows(pinned, lastTop, box);
+    lastTop = box.scrollTop;
+  }}
+  onclick={(e) => {
+    // Opening details is reading: stay there.
+    if ((e.target as Element).closest("summary")) pinned = false;
+  }}
+>
+  <div class="column">
+    {#if !view || (view.loading && view.items.length === 0)}
+      <div class="center"><Spinner size={28} /></div>
+    {:else if view.error}
+      <EmptyState title={t("load_failed")} message={view.error}>
+        <Button variant="primary" onclick={() => chats.open(id)}>{t("retry")}</Button>
+        <a href="/" onclick={router.follow}>{t("back_list")}</a>
+      </EmptyState>
+    {:else}
+      {#if bot}<p class="where muted mono">{bot} · {folder}</p>{/if}
+      {#if view.summary}
+        <details class="summary">
+          <summary>{t("summarized")}</summary>
+          <Markdown source={view.summary} />
+        </details>
+      {/if}
+      {#each view.items as item (item.key)}
+        {#if item.kind === "user"}
+          <div class="user">{item.text}</div>
+        {:else if item.kind === "turn"}
+          <TurnView turn={item} />
+        {:else}
+          <p class="notice" class:error={item.kind === "error"} role="status">
+            {item.kind === "error" ? t("failed_turn") : t("warning")} : {visible(item.message)}
+          </p>
+        {/if}
+      {:else}
+        <EmptyState title={t("ready")} message={t("ready_folder", { bot, folder })}>
+          <Avatar {bot} size={56} />
+        </EmptyState>
+      {/each}
+      {#if running && lastItem?.kind === "user"}
+        <p class="muted row"><Spinner size={12} />{t("thinking_wait", { bot })}</p>
+      {/if}
+      {#if undoable}
+        <div><Button small busy={undoing} onclick={undo}>{t("undo")}</Button></div>
+      {/if}
+    {/if}
+  </div>
+</div>
+
+<div class="footer">
+  <div class="column">
+    {#if !pinned}
+      <div class="latest"><Button small onclick={toLatest}>↓ {t("latest")}</Button></div>
+    {/if}
+    {#if session.status !== "open"}
+      <div class="offline" role="status">
+        <Spinner size={14} />
+        <span>{t("offline")}</span>
+        <Button small onclick={() => client.wake()}>{t("retry_now")}</Button>
+      </div>
+    {/if}
+    {#if conversation && !view.error && session.can("message.send")}
+      <Composer {id} {bot} {running} reasoning={conversation.reasoning} onsent={toLatest} />
+    {/if}
+  </div>
+</div>
+
+{#if report}
+  <Modal title={t("undo_report")} onclose={() => (report = null)}>
+    <div class="stack report">
+      {#if report.restored.length === 0 && report.skipped.length === 0}
+        <p>{t("nothing_undone")}</p>
+      {/if}
+      {#each ["restored", "skipped"] as const as kind (kind)}
+        {#if report[kind].length}
+          <h3>{t(kind)}</h3>
+          <ul class="mono">
+            {#each report[kind] as path (path)}<li>{visible(path)}</li>{/each}
+          </ul>
+        {/if}
+      {/each}
+    </div>
+  </Modal>
+{/if}
+
+<style>
+  .scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: var(--v-space-4);
+  }
+  .column {
+    display: flex;
+    flex-direction: column;
+    gap: var(--v-space-4);
+    width: 100%;
+    max-width: 780px;
+    margin: 0 auto;
+  }
+  .footer {
+    flex-shrink: 0;
+    padding: var(--v-space-2) var(--v-space-4) max(var(--v-space-3), env(safe-area-inset-bottom));
+  }
+  .footer .column {
+    gap: var(--v-space-2);
+  }
+  .latest {
+    display: flex;
+    justify-content: center;
+  }
+  .offline {
+    display: flex;
+    align-items: center;
+    gap: var(--v-space-2);
+    font-size: var(--v-text-sm);
+    color: var(--v-danger);
+  }
+  .offline span {
+    flex: 1;
+  }
+  .center {
+    display: flex;
+    justify-content: center;
+    padding: var(--v-space-6);
+  }
+  .where {
+    font-size: var(--v-text-xs);
+    overflow-wrap: anywhere;
+    text-align: center;
+  }
+  .summary summary {
+    min-height: var(--v-touch);
+    cursor: pointer;
+    color: var(--v-subtle);
+    font-size: var(--v-text-xs);
+    text-align: center;
+  }
+  .user {
+    align-self: flex-end;
+    max-width: 88%;
+    padding: var(--v-space-3) var(--v-space-4);
+    border-radius: var(--v-radius-md);
+    background: var(--v-surface-2);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .notice {
+    padding: var(--v-space-3);
+    border-radius: var(--v-radius-sm);
+    background: var(--v-accent-soft);
+    overflow-wrap: anywhere;
+  }
+  .error {
+    background: var(--v-danger-soft);
+    color: var(--v-danger);
+  }
+  .report h3 {
+    font-size: var(--v-text-sm);
+  }
+  .report ul {
+    margin: 0;
+    padding-left: var(--v-space-5);
+    font-size: var(--v-text-sm);
+    overflow-wrap: anywhere;
+  }
+</style>

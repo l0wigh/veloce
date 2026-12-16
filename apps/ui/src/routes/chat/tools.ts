@@ -1,0 +1,83 @@
+// Tool calls in plain words.
+import type { JsonValue } from "../../lib/proto/serde_json/JsonValue";
+import type { ToolBlock, Turn } from "../../lib/stores/transcript";
+import { t } from "./messages";
+
+/** The tool, and the argument that says what it works on. */
+const TOOLS = {
+  read: "path",
+  write: "path",
+  edit: "path",
+  glob: "pattern",
+  grep: "pattern",
+  shell: "command",
+  http_fetch: "url",
+  ask: "question",
+  doc_read: "name",
+  memory_save: "text",
+  memory_search: "query",
+  memory_forget: "",
+  skill_write: "name",
+  skill_load: "name",
+  send: "to",
+  pass: "",
+  recall: "",
+  bot_create: "name",
+  bot_configure: "name",
+  bot_list: "",
+  bot_retire: "name",
+} as const;
+
+export interface Described {
+  tool: keyof typeof TOOLS | null;
+  name: string;
+  /** Untrusted text. */
+  target: string;
+  /** The consulted bot, for `ask`. */
+  bot: string;
+}
+
+export function describe(name: string, args: JsonValue): Described {
+  const tool = Object.hasOwn(TOOLS, name) ? (name as keyof typeof TOOLS) : null;
+  const object = args && typeof args === "object" && !Array.isArray(args) ? args : {};
+  const string = (key: string) => {
+    const value = object[key];
+    return typeof value === "string" ? value : "";
+  };
+  return { tool, name, target: tool ? string(TOOLS[tool]) : "", bot: string("bot") };
+}
+
+export function title(d: Described): string {
+  if (!d.tool) return t("tool_other", { name: d.name || "?" });
+  if (d.tool === "ask") return t("tool_ask", { bot: d.bot || "?" });
+  return t(`tool_${d.tool}`);
+}
+
+export type ToolStatus = "running" | "waiting" | "done" | "failed" | "refused" | "stopped";
+
+export function status(block: ToolBlock, turnRunning: boolean): ToolStatus {
+  if (block.result) {
+    if (!block.result.isError) return "done";
+    return /^refused by (the user|policy)/.test(block.result.content) ? "refused" : "failed";
+  }
+  if (block.permission?.waiting) return "waiting";
+  // The history keeps no result for a call that never finished.
+  return turnRunning ? "running" : "stopped";
+}
+
+/**
+ * The last file written or edited by a turn, consulted bots included; `null`
+ * if the turn changed none. Its call id stays the same after a reload.
+ */
+export function lastChange(turn: Turn): string | null {
+  let found: string | null = null;
+  for (const block of turn.blocks) {
+    if (block.kind === "delegated") found = lastChange(block.turn) ?? found;
+    if (block.kind !== "tool") continue;
+    if (block.delegated) found = lastChange(block.delegated) ?? found;
+    if ((block.name === "write" || block.name === "edit") && block.result?.isError === false) {
+      found = block.callId;
+    }
+  }
+  return found;
+}

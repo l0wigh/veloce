@@ -32,7 +32,7 @@ impl<E: Into<anyhow::Error>> From<E> for RpcError {
 /// The result, then possibly a notification that must follow it.
 pub struct Reply {
     pub result: Value,
-    pub after: Option<String>,
+    pub after: Vec<String>,
 }
 
 pub type Outcome = Result<Reply, RpcError>;
@@ -40,7 +40,7 @@ pub type Outcome = Result<Reply, RpcError>;
 pub fn reply(result: impl serde::Serialize) -> Outcome {
     Ok(Reply {
         result: serde_json::to_value(result).map_err(|e| anyhow!(e))?,
-        after: None,
+        after: Vec::new(),
     })
 }
 
@@ -210,16 +210,21 @@ impl Client {
             ),
             Err(e) => {
                 let error = json!({"code": e.code, "message": e.message});
-                (json!({"jsonrpc": "2.0", "id": id, "error": error}), None)
+                (
+                    json!({"jsonrpc": "2.0", "id": id, "error": error}),
+                    Vec::new(),
+                )
             }
         };
         if self.out.send(answer.to_string()).await.is_err() {
             return false;
         }
         self.answered = None;
-        match after {
-            Some(line) => self.out.send(line).await.is_ok(),
-            None => true,
+        for line in after {
+            if self.out.send(line).await.is_err() {
+                return false;
+            }
         }
+        true
     }
 }
