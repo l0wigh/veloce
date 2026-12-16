@@ -114,6 +114,7 @@ pub fn run(purge: bool, yes: bool) -> Result<()> {
     } else if global.exists() {
         println!("{}", t!("uninstall.data_kept", path = global.display()));
     }
+    crate::web::remove_shortcut(&exe);
     // Last, so that a failure above can be retried. The binary may have been
     // inside the erased directory.
     if exe.exists() {

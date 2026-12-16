@@ -12,7 +12,7 @@ use veloce_core::Config;
 use veloce_core::config::{self, ProviderKind, UpdateConfig};
 use veloce_i18n::t;
 
-use crate::{service, update};
+use crate::{service, update, web};
 
 const UPDATE_TIMEOUT: Duration = Duration::from_secs(10);
 const CLAUDE_TIMEOUT: Duration = Duration::from_secs(20);
@@ -107,6 +107,7 @@ pub fn run(json: bool) -> Result<()> {
     }
     check_permissions(&mut report, &global);
     check_service(&mut report);
+    check_web(&mut report, &global, &web::local_url(web::DEFAULT_PORT))?;
 
     if json {
         println!("{}", serde_json::to_string_pretty(&report.json())?);
@@ -366,6 +367,49 @@ fn check_service(report: &mut Report) {
     report.add("service", None, status, message);
 }
 
+/// The web interface: the local server, then the way in from elsewhere.
+fn check_web(report: &mut Report, global: &Path, local: &str) -> Result<()> {
+    let answer = crate::block_on(async { Ok(web::health(local).await) })?;
+    let (status, message) = match answer {
+        Ok(_) => (Status::Ok, t!("doctor.web.answering", address = local)),
+        Err(error) => {
+            let message = t!("doctor.web.silent", address = local, error = error);
+            match service::state() {
+                service::State::Running => (Status::Error, message),
+                service::State::Stopped => (Status::Warning, message),
+                // Without the service, nothing is expected to listen.
+                service::State::NotInstalled => {
+                    (Status::Ok, t!("doctor.web.not_started", address = local))
+                }
+            }
+        }
+    };
+    report.add("web", None, status, message);
+
+    // A broken config is already reported.
+    let Ok(config) = Config::load(global, None) else {
+        return Ok(());
+    };
+    let Some(url) = config.web.public_url.filter(|url| !url.is_empty()) else {
+        report.add("public_url", None, Status::Ok, t!("doctor.web.local_only"));
+        return Ok(());
+    };
+    if !url.starts_with("https://") {
+        let message = t!("doctor.web.not_https", url = url);
+        report.add("public_url", None, Status::Warning, message);
+    }
+    let answer = crate::block_on(async { Ok(web::health(&url).await) })?;
+    let (status, message) = match answer {
+        Ok(_) => (Status::Ok, t!("doctor.web.public_ok", url = url)),
+        Err(error) => (
+            Status::Error,
+            t!("doctor.web.public_failed", url = url, error = error),
+        ),
+    };
+    report.add("public_url", None, status, message);
+    Ok(())
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use std::os::unix::fs::PermissionsExt as _;
@@ -412,6 +456,26 @@ mod tests {
             assert_eq!(status, expected, "{body}");
             assert!(!detail.contains("a@b.c"));
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_public_address_that_does_not_answer_is_an_error() {
+        let dir = temp("web");
+        let public = "[web]\npublic_url = \"http://127.0.0.1:1\"\n";
+        write(&dir.join("config.toml"), public, 0o600);
+        let mut report = Report::default();
+        check_web(&mut report, &dir, "http://127.0.0.1:1").unwrap();
+        let found: Vec<_> = report.0.iter().map(|c| (c.id, c.status)).collect();
+        // Not https, then unreachable.
+        assert_eq!(found[1], ("public_url", Status::Warning));
+        assert_eq!(found[2], ("public_url", Status::Error));
+
+        write(&dir.join("config.toml"), "", 0o600);
+        let mut report = Report::default();
+        check_web(&mut report, &dir, "http://127.0.0.1:1").unwrap();
+        assert_eq!(report.0.len(), 2);
+        assert_eq!(report.0[1].status, Status::Ok);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

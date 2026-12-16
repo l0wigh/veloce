@@ -1,0 +1,38 @@
+[web]
+not_veloce = "what answers there is not veloce"
+
+[web.server]
+starting = "Starting the veloce service…"
+not_installed = "Veloce is not running ({address}). Run `veloce service install`, then this command again."
+silent = "Veloce does not answer on {address}. Run `veloce serve --listen 127.0.0.1:{port}` in another terminal, then this command again."
+service_silent = "The veloce service does not answer on {address}. See why with: journalctl --user -u veloce"
+
+[web.open]
+opened = "Veloce is opening in your browser."
+visit = "Open this link in the browser of this computer (valid 60 seconds, once):"
+elsewhere = "For a phone or another computer, use `veloce pair` instead."
+
+[web.pair]
+scan = "Scan this QR code with your phone:"
+link = "Or open this link on the other device:"
+code = "Or go to {address} and type this code:"
+validity = "Valid 5 minutes, for one device."
+not_https = "warning: {address} is not https: the connection is not encrypted."
+no_public_url = """
+A phone needs the address where it can reach Veloce, and none is set.
+With a domain name pointing to this machine (free at duckdns.org), run:
+  veloce web nginx --domain yourname.duckdns.org
+then `veloce pair` again. On this computer only, `veloce open` is enough."""
+
+[web.nginx]
+bad_domain = "“{domain}” is not a domain name. Give the name alone, such as: yourname.duckdns.org"
+no_config = "cannot read {path}: run `veloce init` first"
+not_written = "cannot write {path}"
+recorded = "Public address {url} recorded in {path}."
+restart_serve = "Restart `veloce serve`, so that it accepts this address."
+certificate = """
+1. Get a certificate (ports 80 and 443 open, {domain} pointing to this machine).
+   On Debian or Ubuntu:"""
+paste = "2. Put this in /etc/nginx/sites-available/veloce (veloce writes nothing there):"
+enable = "3. Enable it:"
+finish = "4. Keep veloce running after you log out, check, then connect your phone:"

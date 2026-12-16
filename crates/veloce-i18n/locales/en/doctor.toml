@@ -49,3 +49,12 @@ unreadable = "cannot check {path}: {error}"
 running = "service running"
 stopped = "service installed but stopped: see `veloce service status`"
 not_installed = "service not installed (optional: `veloce service install`)"
+
+[doctor.web]
+answering = "web interface answering at {address}: run `veloce open`"
+silent = "web interface not answering at {address} ({error}): see `journalctl --user -u veloce`"
+not_started = "web interface not running at {address} (to use it: `veloce service install`)"
+local_only = "no public address: only this computer can connect (for a phone: `veloce web nginx --domain …`)"
+not_https = "public address {url} is not https: the connection is not encrypted; see `veloce web nginx --domain …`"
+public_ok = "public address answering: {url}"
+public_failed = "{url}/health does not answer ({error}): check the domain name, nginx and the certificate, then restart `veloce serve`"

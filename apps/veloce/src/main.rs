@@ -10,6 +10,7 @@ mod setup;
 mod uninstall;
 mod update;
 mod usage;
+mod web;
 
 use std::time::Duration;
 
@@ -133,6 +134,21 @@ enum Cmd {
         #[arg(long, conflicts_with = "listen")]
         stdio: bool,
     },
+    /// Opens the web interface in the browser of this computer.
+    Open {
+        /// Port `veloce serve` listens on.
+        #[arg(long, default_value_t = web::DEFAULT_PORT)]
+        port: u16,
+    },
+    /// Connects a phone or another computer, with a QR code to scan.
+    Pair {
+        /// Port `veloce serve` listens on.
+        #[arg(long, default_value_t = web::DEFAULT_PORT)]
+        port: u16,
+    },
+    /// Sets up access to the web interface from elsewhere.
+    #[command(subcommand)]
+    Web(web::Command),
     /// Installs the latest signed release.
     Update {
         /// Checks without installing.
@@ -1092,6 +1108,9 @@ fn main() -> Result<()> {
         } => export(file, bots, skills, level),
         Cmd::Import { file, yes, folder } => import(file, yes, folder),
         Cmd::Serve { listen, stdio } => server(listen, stdio),
+        Cmd::Open { port } => web::open(port),
+        Cmd::Pair { port } => web::pair(port),
+        Cmd::Web(command) => web::run(command),
         Cmd::Update { check } => {
             let config = load()?.update;
             block_on(update::run(config, check))
