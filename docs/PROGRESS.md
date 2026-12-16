@@ -242,3 +242,9 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Limit:** without bubblewrap (landlock only), an approved shell command can read any file, `<veloce dir>/env` included.
 - **Verified:** 88 tests, clippy clean, install tests with `sh` and `dash`, init/service/doctor/uninstall in a temporary HOME with a fake `systemctl`; two real turns through `claude-code` on haiku.
 - **Not verified:** a real release (no GitHub repository, no minisign key yet), real minisign, a real systemd, aarch64, a signed-in `doctor` check.
+
+## 2026-12-16 — Veloce tools for claude-code bots, and review fixes
+- **Done:** bots on `claude-code` use veloce's tools through `veloce mcp-bridge` (hidden), with the same policy, permissions and events; `claude` runs nothing itself.
+- **Fixed after two reviews:** a turn could hang about 30 minutes, or keep a truncated answer, after a failed stream; `uninstall --purge` erased foreign files in the veloce directory; uninstalling a second copy removed the first one's service; a fresh install exited 1 for lack of a key; `service install` did not warn about keys missing from `env` nor detect a service that keeps failing; `update` could install a binary that does not start.
+- **Verified:** 96 tests, clippy clean, install tests; a real haiku turn reading and writing files, and a refused write under `strict` (before the review fixes).
+- **Not verified:** `smart` judge and `ask` with claude-code; approvals lasting several minutes; older Claude Code versions.

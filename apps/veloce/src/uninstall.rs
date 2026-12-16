@@ -28,6 +28,49 @@ fn purgeable(global: &Path, home: Option<&Path>) -> Result<PathBuf> {
     Ok(dir)
 }
 
+/// What veloce creates in its directory. `--purge` erases nothing else.
+const ENTRIES: &[&str] = &[
+    "bots",
+    "checkpoints",
+    "claude-code",
+    "config.toml",
+    "docs",
+    "env",
+    "locales",
+    "locks",
+    "personas",
+    "policy.toml",
+    "rooms",
+    "serve.token",
+    "skills",
+    "veloce.db",
+    "veloce.db-journal",
+    "veloce.db-shm",
+    "veloce.db-wal",
+];
+
+/// Erases veloce's entries, then the directory if nothing else is left.
+fn purge_entries(dir: &Path) -> std::io::Result<bool> {
+    for name in ENTRIES {
+        let path = dir.join(name);
+        // A link is removed, not what it points to.
+        let removed = match path.symlink_metadata() {
+            Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(&path),
+            Ok(_) => std::fs::remove_file(&path),
+            Err(e) => Err(e),
+        };
+        match removed {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    if std::fs::read_dir(dir)?.next().is_some() {
+        return Ok(false);
+    }
+    std::fs::remove_dir(dir)?;
+    Ok(true)
+}
+
 pub fn run(purge: bool, yes: bool) -> Result<()> {
     let global = config::global_dir().context(t!("app.no_home"))?;
     // Every reason to refuse comes before the first change.
@@ -46,15 +89,28 @@ pub fn run(purge: bool, yes: bool) -> Result<()> {
         None
     };
     let exe = std::env::current_exe()?;
-    crate::service::uninstall()?;
+    let installed = crate::service::state() != crate::service::State::NotInstalled;
+    // Another copy of veloce keeps its service.
+    if installed && !crate::service::is_ours()? {
+        println!("{}", t!("uninstall.service_kept"));
+    } else {
+        // Data must not be erased under a `serve` that cannot be stopped.
+        if installed && data.is_some() {
+            crate::service::reachable()?;
+        }
+        crate::service::uninstall()?;
+    }
     if let Some(dir) = data {
-        std::fs::remove_dir_all(&dir)
+        let emptied = purge_entries(&dir)
             .with_context(|| t!("uninstall.not_purged", path = dir.display()))?;
         // The veloce directory may be a link to the one just erased.
-        if global.is_symlink() {
+        if emptied && global.is_symlink() {
             std::fs::remove_file(&global)?;
         }
         println!("{}", t!("uninstall.purged", path = dir.display()));
+        if !emptied {
+            println!("{}", t!("uninstall.others_kept", path = dir.display()));
+        }
     } else if global.exists() {
         println!("{}", t!("uninstall.data_kept", path = global.display()));
     }
@@ -71,6 +127,20 @@ pub fn run(purge: bool, yes: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn purge_keeps_foreign_files() {
+        let dir = std::env::temp_dir().join(format!("veloce-entries-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("bots")).unwrap();
+        std::fs::write(dir.join("config.toml"), "").unwrap();
+        std::fs::write(dir.join("thesis.txt"), "mine").unwrap();
+        assert!(!purge_entries(&dir).unwrap());
+        assert!(!dir.join("bots").exists() && !dir.join("config.toml").exists());
+        assert!(dir.join("thesis.txt").exists());
+        std::fs::remove_file(dir.join("thesis.txt")).unwrap();
+        assert!(purge_entries(&dir).unwrap());
+        assert!(!dir.exists());
+    }
 
     #[test]
     fn only_a_veloce_directory_is_purged() {

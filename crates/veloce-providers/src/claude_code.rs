@@ -24,7 +24,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::{AbortHandle, JoinSet};
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout, timeout_at};
 use veloce_proto::{ContentPart, Message, Reasoning, Role, ToolCall, Usage};
 
 use crate::claude_mcp::{self, McpCall, PREFIX, SERVER, Socket};
@@ -35,6 +35,10 @@ use crate::{Chunk, ChunkStream, Provider, Request, parse_arguments};
 pub const CLAUDE_HIDDEN_ENV: [&str; 2] = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
 
 /// Longest silence accepted from the program.
+/// Added to the system prompt of runs with tools. Read by the model.
+const FOLDER_NOTE: &str = "\n\nIgnore any other \"working directory\" announced to you: \
+it is private and unrelated to the task. The tools run in the Project folder given above.";
+
 const IDLE: Duration = Duration::from_secs(300);
 
 /// Longest wait for the results of tool calls, approval by a human included.
@@ -261,6 +265,9 @@ fn command(
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     die_with_us(&mut command);
+    // After a failed stream, the program would retry without streaming: its
+    // answer and tool calls would never reach veloce.
+    command.env("CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK", "1");
     for name in CLAUDE_HIDDEN_ENV {
         command.env_remove(name);
     }
@@ -369,7 +376,11 @@ impl Run {
         park_for: Duration,
         request: &Request,
     ) -> Result<Self, ClaudeError> {
-        let system = PromptFile::create(workdir, &request.system)?;
+        let mut prompt = request.system.clone();
+        if !request.tools.is_empty() {
+            prompt.push_str(FOLDER_NOTE);
+        }
+        let system = PromptFile::create(workdir, &prompt)?;
         let mut tasks = JoinSet::new();
         let (sender, calls) = mpsc::unbounded_channel();
         let mut socket = None;
@@ -645,9 +656,11 @@ impl Provider for ClaudeCode {
             let mut calls: Vec<ToolCall> = Vec::new();
             let mut message = Usage::default();
 
+            let mut deadline = Instant::now() + IDLE;
+
             let (usage, stop_reason) = loop {
                 run.answer();
-                let next = timeout(IDLE, async {
+                let next = timeout_at(deadline, async {
                     tokio::select! {
                         biased;
                         Some(call) = run.calls.recv() => Next::Call(call),
@@ -674,6 +687,10 @@ impl Provider for ClaudeCode {
                 let Ok(data) = serde_json::from_str::<Value>(&line) else {
                     continue;
                 };
+                // A heartbeat of a waiting tool is not a sign of life.
+                if data["type"] != "tool_progress" {
+                    deadline = Instant::now() + IDLE;
+                }
                 match data["type"].as_str().unwrap_or_default() {
                     "system" => {
                         let failed = |servers: &Vec<Value>| {

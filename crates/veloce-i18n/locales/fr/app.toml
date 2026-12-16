@@ -106,6 +106,7 @@ session_stopped = "la session s'est arrêtée"
 turn_failed = "au moins un tour a échoué"
 
 [app.update]
+does_not_start = "le binaire téléchargé ne démarre pas sur ce système : rien n'a été modifié"
 unexpected_comment = "commentaire signé inattendu : {comment}"
 wrong_target = "binaire destiné à {target}"
 bad_version = "version illisible"

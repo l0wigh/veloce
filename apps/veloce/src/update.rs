@@ -124,6 +124,16 @@ pub async fn run(config: Option<UpdateConfig>, check: bool) -> Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o755);
     options.open(&staged)?.write_all(&binary)?;
+    // Signed, but maybe built for a newer system: a binary that does not start
+    // could not even repair itself.
+    let starts = std::process::Command::new(&staged)
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success());
+    if !starts {
+        std::fs::remove_file(&staged)?;
+        anyhow::bail!(t!("app.update.does_not_start"));
+    }
     let replaced = self_replace::self_replace(&staged);
     std::fs::remove_file(&staged)?;
     replaced?;

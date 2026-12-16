@@ -189,7 +189,9 @@ main() {
     if [ -n "$changed" ] && command -v systemctl >/dev/null 2>&1; then
         systemctl --user try-restart veloce.service </dev/null >/dev/null 2>&1 || true
     fi
-    "$prefix/veloce" doctor </dev/null || die "veloce is installed, but doctor reports errors (see above)"
+    # A fresh install has no key or sign-in yet: not a failure of the install.
+    "$prefix/veloce" doctor </dev/null ||
+        warn "veloce is installed; fix what doctor reports above (keys go in the veloce 'env' file), then run: veloce doctor"
 }
 
 # The braces make a cut anywhere in this line a syntax error.

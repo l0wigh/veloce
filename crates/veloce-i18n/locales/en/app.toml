@@ -106,6 +106,7 @@ session_stopped = "the session has stopped"
 turn_failed = "at least one turn failed"
 
 [app.update]
+does_not_start = "the downloaded binary does not start on this system: nothing was changed"
 unexpected_comment = "unexpected signed comment: {comment}"
 wrong_target = "binary built for {target}"
 bad_version = "unreadable version"

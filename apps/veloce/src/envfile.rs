@@ -3,7 +3,7 @@
 //! The file is read, not run: `KEY=value` lines, comments, optional quotes and
 //! `export`, without any expansion.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
 use std::path::Path;
 
@@ -26,6 +26,16 @@ pub fn load(global: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Names the file gives a value to.
+pub(crate) fn defined(global: &Path) -> BTreeSet<String> {
+    let (variables, _) = read(&global.join("env"));
+    variables
+        .into_iter()
+        .filter(|(_, value)| !value.is_empty())
+        .map(|(name, _)| name)
+        .collect()
 }
 
 /// Variables of the file, and what to tell the user about it.

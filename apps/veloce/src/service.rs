@@ -1,10 +1,12 @@
 //! `veloce serve` as a systemd user service.
 
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use anyhow::{Context, Result, bail, ensure};
+use veloce_core::{Config, config};
 use veloce_i18n::t;
 
 const UNIT: &str = "veloce.service";
@@ -48,7 +50,7 @@ fn systemctl(args: &[&str]) -> Result<()> {
 
 /// Fails when there is no user systemd to talk to: no systemd at all, or a
 /// shell without a session bus (`su`, `sudo`, containers).
-fn reachable() -> Result<()> {
+pub(crate) fn reachable() -> Result<()> {
     let reason = match run(&["show-environment"]) {
         Ok(output) if output.status.success() => return Ok(()),
         Ok(output) => String::from_utf8_lossy(&output.stderr).trim().to_owned(),
@@ -62,10 +64,10 @@ pub fn state() -> State {
         return State::NotInstalled;
     }
     let active = run(&["is-active", UNIT]).is_ok_and(|output| {
-        // `activating` also covers the pause before an automatic restart.
+        // Not `activating`: it is the pause of a service that keeps failing.
         matches!(
             String::from_utf8_lossy(&output.stdout).trim(),
-            "active" | "activating" | "reloading"
+            "active" | "reloading"
         )
     });
     if active {
@@ -155,10 +157,65 @@ pub fn install() -> Result<()> {
     if was_running {
         systemctl(&["restart", UNIT])?;
     }
+    // `enable --now` succeeds even if `serve` exits at once, e.g. port taken.
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    let failing = run(&["show", "-p", "SubState", "--value", UNIT]).is_ok_and(|output| {
+        matches!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            "auto-restart" | "failed"
+        )
+    });
+    ensure!(!failing, t!("service.not_staying_up"));
+    warn_missing_keys()?;
     println!("{}", t!("service.installed", path = path.display()));
     println!("{}", t!("service.logs"));
     println!("{}", t!("service.linger"));
     Ok(())
+}
+
+/// The service does not see the variables of this shell.
+fn warn_missing_keys() -> Result<()> {
+    let Some(global) = config::global_dir() else {
+        return Ok(());
+    };
+    // A broken config is for `veloce doctor` to report.
+    let Ok(config) = Config::load(&global, None) else {
+        return Ok(());
+    };
+    let defined = crate::envfile::defined(&global);
+    let missing: BTreeSet<&str> = config
+        .bots
+        .values()
+        .filter_map(|bot| config.providers.get(&bot.provider)?.api_key_env.as_deref())
+        .filter(|name| !defined.contains(*name))
+        .collect();
+    for name in missing {
+        eprintln!(
+            "{}",
+            t!(
+                "service.key_not_in_env",
+                name = name,
+                path = global.join("env").display()
+            )
+        );
+    }
+    Ok(())
+}
+
+/// Whether the installed service runs this binary on this veloce directory.
+pub(crate) fn is_ours() -> Result<bool> {
+    let text = std::fs::read_to_string(unit_dir()?.join(UNIT))?;
+    let exe = std::env::current_exe()?;
+    let ours = unit(&exe, &environment()?)?;
+    let identity = |unit: &str| {
+        unit.lines()
+            .filter(|line| {
+                line.starts_with("ExecStart=") || line.starts_with("Environment=\"VELOCE_HOME=")
+            })
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    Ok(identity(&text) == identity(&ours))
 }
 
 pub fn uninstall() -> Result<()> {

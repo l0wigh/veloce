@@ -8,7 +8,8 @@ human and to each other. User-facing messages are translated: `VELOCE_LANG`, els
 ## Where things live
 - Global directory: `~/.veloce/`, or `$VELOCE_HOME`.
   `config.toml`, `policy.toml`, `bots/*.toml`, `personas/*.md`, `rooms/*.toml`,
-  `skills/<name>/SKILL.md`, `veloce.db` (conversations, memory), `serve.token`, `checkpoints/`.
+  `skills/<name>/SKILL.md`, `veloce.db` (conversations, memory), `serve.token`, `checkpoints/`, `env` (mode 600: `KEY=value`
+  lines such as API keys, read by the CLI and the service; the shell's variables win), `locales/`.
 - Shared documents: `docs/` in the global directory. Every bot reads them with `doc_read`,
   even without a working folder; none can write there. `veloce.md` (this reference) is
   rewritten by Veloce; put other files beside it. `clean` keeps them, `export` leaves them out.
@@ -26,7 +27,7 @@ human and to each other. User-facing messages are translated: `VELOCE_LANG`, els
 # default_folder = "~/veloce-work"   # top-level key, before any table; not $HOME or above
 
 [providers.anthropic]
-kind = "anthropic"              # anthropic | openai (any compatible API) | gemini | mock
+kind = "anthropic"              # anthropic | openai (any compatible API) | gemini | claude-code | mock
 api_key_env = "ANTHROPIC_API_KEY"   # name of an environment variable, never the key itself
 # base_url = "..."              # required for kind = "openai"
 # session_header = "x-..."      # openai: header carrying the conversation id
@@ -36,6 +37,19 @@ api_key_env = "ANTHROPIC_API_KEY"   # name of an environment variable, never the
 url = "https://example.org/releases/latest"
 public_key = "RWQ..."           # minisign
 ```
+
+### Claude with a subscription (`claude-code`)
+```toml
+[providers.claude-code]
+kind = "claude-code"            # no API key; runs the installed `claude` program
+# command = "claude"
+```
+- The human signs in once with `veloce login claude`. Veloce never reads or stores a token, and
+  hides `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` from `claude`.
+- Bots use Veloce's tools under Veloce's policy; Claude Code's own tools and settings are off.
+  Settings managed by a machine administrator still apply.
+- Limits: the subscription's quotas, a start-up of a second or two, personal use only (do not
+  share a `serve` signed in to your account). Linux only.
 
 `bots/<name>.toml` (names: letters, digits, `-`, `_`; unknown keys are an error):
 ```toml
