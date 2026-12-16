@@ -23,6 +23,12 @@ CREATE TABLE IF NOT EXISTS messages(
     created INTEGER NOT NULL DEFAULT (unixepoch()));
 CREATE INDEX IF NOT EXISTS messages_conv ON messages(conv, active, id);
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(text);
+CREATE TABLE IF NOT EXISTS skill_versions(
+    id INTEGER PRIMARY KEY,
+    path TEXT NOT NULL,
+    author TEXT NOT NULL,
+    content TEXT NOT NULL,
+    created INTEGER NOT NULL DEFAULT (unixepoch()));
 CREATE TABLE IF NOT EXISTS summaries(conv TEXT PRIMARY KEY, text TEXT NOT NULL, upto INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS memories(
     id INTEGER PRIMARY KEY,
@@ -41,6 +47,12 @@ pub struct Store {
 /// Garde une conversation ouverte ; la relâche quand il est détruit.
 #[derive(Debug)]
 pub struct Lock(#[allow(dead_code)] File);
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SkillVersion {
+    pub author: String,
+    pub content: String,
+}
 
 /// Résumé, puis les messages avec leur id.
 pub type Saved = (Option<String>, Vec<(i64, Message)>);
@@ -177,6 +189,45 @@ impl Store {
 
     fn lock(&self) -> MutexGuard<'_, Connection> {
         self.db.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn add_skill_version(&self, path: &str, author: &str, content: &str) -> Result<()> {
+        self.lock()
+            .execute(
+                "INSERT INTO skill_versions(path, author, content) VALUES (?1, ?2, ?3)",
+                params![path, author, content],
+            )
+            .map(drop)
+            .map_err(text)
+    }
+
+    /// De la plus ancienne à la plus récente.
+    pub fn skill_versions(&self, path: &str) -> Result<Vec<SkillVersion>> {
+        let db = self.lock();
+        let mut statement = db
+            .prepare("SELECT author, content FROM skill_versions WHERE path = ?1 ORDER BY id")
+            .map_err(text)?;
+        let rows = statement
+            .query_map([path], |r| {
+                Ok(SkillVersion {
+                    author: r.get(0)?,
+                    content: r.get(1)?,
+                })
+            })
+            .map_err(text)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(text)
+    }
+
+    /// Messages envoyés au bot depuis le début de la conversation.
+    pub fn user_turns(&self, conv: &str) -> Result<u64> {
+        self.lock()
+            .query_row(
+                "SELECT COUNT(*) FROM messages WHERE conv = ?1 AND body LIKE '{\"role\":\"user\"%'",
+                [conv],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|n| n as u64)
+            .map_err(text)
     }
 
     /// Réserve `conv` : deux écrivains mélangeraient leurs messages.

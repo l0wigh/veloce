@@ -14,6 +14,7 @@ use veloce_tools::{Call, Context, Tool, builtins};
 
 use crate::agent::{Agent, PASS};
 use crate::config::{Config, ConfigError};
+use crate::skills::Skills;
 
 pub(crate) const ASK: &str = "ask";
 
@@ -108,6 +109,19 @@ impl Team {
             .ok_or_else(|| ConfigError::Memory("aucune base ouverte".into()))
     }
 
+    /// Skills globaux et, dans un dossier, ceux de son projet.
+    pub fn skills(&self) -> Skills {
+        let project = self
+            .project
+            .clone()
+            .or_else(|| self.folder.as_ref().map(|f| f.join(".veloce")))
+            .filter(|p| *p != self.global);
+        Skills {
+            global: self.global.clone(),
+            project,
+        }
+    }
+
     /// Portées visibles par un bot.
     pub fn scopes(&self, bot: &str) -> Vec<String> {
         let project = self.folder_name().map(|f| format!("project:{f}"));
@@ -154,13 +168,13 @@ impl Team {
         };
         // Sans dossier, les outils de fichiers et le shell n'ont pas d'objet.
         if self.folder.is_none() {
-            names.retain(|n| matches!(n.as_str(), "http_fetch" | "ask" | "memory"));
+            names.retain(|n| matches!(n.as_str(), "http_fetch" | "ask" | "memory" | "skills"));
         }
 
         let (social, plain): (Vec<String>, Vec<String>) = names
             .iter()
             .cloned()
-            .partition(|n| n == "ask" || n == "memory");
+            .partition(|n| matches!(n.as_str(), "ask" | "memory" | "skills"));
         let mut tools = builtins(&plain).map_err(ConfigError::Tool)?;
         let mut agent = Agent::new(bot.clone(), &persona, provider);
         let memory = self
@@ -184,6 +198,27 @@ impl Team {
         }
 
         let peers = peers(&config, &bot.name);
+        if let Some(store) = self
+            .store
+            .as_ref()
+            .filter(|_| social.iter().any(|n| n == "skills"))
+        {
+            let skills = self.skills();
+            let index = skills.index();
+            if !index.is_empty() {
+                agent
+                    .system
+                    .push_str(&format!("\nSkills (read one with skill_load):{index}"));
+            }
+            for write in [false, true] {
+                tools.push(Arc::new(SkillTool {
+                    skills: skills.clone(),
+                    store: store.clone(),
+                    author: bot.name.clone(),
+                    write,
+                }));
+            }
+        }
         if social.iter().any(|n| n == "ask") && depth < MAX_DEPTH && !peers.is_empty() {
             tools.push(Arc::new(Ask { peers }));
             agent.delegate = Some(Delegate {
@@ -341,6 +376,78 @@ impl Tool for MemoryTool {
             }
         }
         .boxed()
+    }
+}
+
+struct SkillTool {
+    skills: Skills,
+    store: Arc<Store>,
+    author: String,
+    write: bool,
+}
+
+impl Tool for SkillTool {
+    fn def(&self) -> ToolDef {
+        let string = json!({"type": "string"});
+        if self.write {
+            def(
+                "skill_write",
+                "Create or rewrite a skill: a reusable procedure for later tasks.",
+                json!({"name": string, "description": string,
+                       "content": {"type": "string", "description": "markdown steps"},
+                       "scope": {"type": "string", "enum": ["project", "global"]}}),
+                &["name", "description", "content"],
+            )
+        } else {
+            def(
+                "skill_load",
+                "Read a skill.",
+                json!({"name": string}),
+                &["name"],
+            )
+        }
+    }
+
+    fn access(&self, args: &Value, _: &Context) -> Result<Access, String> {
+        let name = arg(args, "name")?;
+        Ok(if self.write {
+            let scope = if self.is_global(args) {
+                "global"
+            } else {
+                "project"
+            };
+            Access::Learn(format!("{scope}/{name}"))
+        } else {
+            Access::Talk(name)
+        })
+    }
+
+    fn run(&self, call: Call, _: Context) -> BoxFuture<'static, Result<String, String>> {
+        let (skills, store) = (self.skills.clone(), self.store.clone());
+        let (author, write, global) = (self.author.clone(), self.write, self.is_global(&call.args));
+        async move {
+            let name = arg(&call.args, "name")?;
+            if !write {
+                return skills.load(&name);
+            }
+            let version = skills.write(
+                &store,
+                &author,
+                &name,
+                &arg(&call.args, "description")?,
+                &arg(&call.args, "content")?,
+                global,
+            )?;
+            Ok(format!("version {version}"))
+        }
+        .boxed()
+    }
+}
+
+impl SkillTool {
+    /// Sans projet, un skill ne peut être que global.
+    fn is_global(&self, args: &Value) -> bool {
+        args["scope"] == "global" || self.skills.project.is_none()
     }
 }
 
@@ -583,6 +690,7 @@ fn create(team: &Team, config: &Config, parent: &BotSpec, args: &Value) -> Resul
         parent: Some(parent.name.clone()),
         context_window: parent.context_window,
         light_model: parent.light_model.clone(),
+        reflect_every: parent.reflect_every,
     };
     let root = team.project.as_ref().unwrap_or(&team.global);
     config

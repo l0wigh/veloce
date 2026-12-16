@@ -115,6 +115,10 @@ pub struct BotSpec {
     /// Modèle du même provider, moins cher, pour les résumés.
     #[serde(default)]
     pub light_model: Option<String>,
+    /// Réflexion tous les N messages (10 par défaut, 0 pour aucune). Sans effet
+    /// sans l'outil `skills` ou `memory`.
+    #[serde(default)]
+    pub reflect_every: Option<u32>,
 }
 
 /// Tokens consommés. `input_tokens` inclut les tokens lus et écrits en cache.
@@ -214,6 +218,11 @@ pub enum Event {
         id: u64,
         bot: String,
         event: Box<Event>,
+    },
+    /// La réflexion a retenu quelque chose.
+    Learned {
+        id: u64,
+        summary: String,
     },
     /// Problème qui n'interrompt pas le tour.
     Warning {

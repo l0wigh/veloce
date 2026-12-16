@@ -37,7 +37,7 @@ kind = "mock"
 provider = "anthropic"
 model = "claude-sonnet-5-5"
 persona = "atlas"
-tools = ["read", "write", "edit", "glob", "grep", "shell", "http_fetch", "ask", "memory"]
+tools = ["read", "write", "edit", "glob", "grep", "shell", "http_fetch", "ask", "memory", "skills"]
 can_create_bots = true
 policy = "auto"
 "#,

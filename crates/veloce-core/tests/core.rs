@@ -22,6 +22,7 @@ fn bot() -> BotSpec {
         parent: None,
         context_window: None,
         light_model: None,
+        reflect_every: None,
     }
 }
 

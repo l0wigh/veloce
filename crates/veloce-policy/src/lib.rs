@@ -26,6 +26,8 @@ pub enum Access {
     Manage(String),
     /// Écrire un souvenir ; la portée `global` touche tous les projets.
     Remember(String),
+    /// Écrire un skill, qui guidera les tours suivants.
+    Learn(String),
 }
 
 /// Droits d'une commande shell dans le sandbox.
@@ -174,7 +176,8 @@ impl Policy {
             | Access::Network(s)
             | Access::Talk(s)
             | Access::Manage(s)
-            | Access::Remember(s) => s.clone(),
+            | Access::Remember(s)
+            | Access::Learn(s) => s.clone(),
         };
         // Refus d'abord : aucun profil ni règle ne les lève.
         if let Access::Read(p) | Access::Write(p) = access {
@@ -236,6 +239,8 @@ impl Policy {
                 Decision::Allow(Mode::Write)
             }
             Access::Remember(_) => Decision::Ask("mémoire durable".into()),
+            Access::Learn(_) if self.profile == Profile::Auto => Decision::Allow(Mode::Write),
+            Access::Learn(_) => Decision::Ask("profil strict".into()),
         }
     }
 }

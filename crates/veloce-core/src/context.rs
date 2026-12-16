@@ -69,6 +69,10 @@ impl Archive {
         &self.conv
     }
 
+    pub fn user_turns(&self) -> Result<u64, String> {
+        self.store.user_turns(&self.conv)
+    }
+
     /// Archive les messages apparus depuis le dernier appel.
     pub fn save(&mut self, history: &[Message]) -> Result<(), String> {
         for message in &history[self.ids.len()..] {

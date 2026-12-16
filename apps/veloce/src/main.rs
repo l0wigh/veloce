@@ -49,11 +49,33 @@ enum Cmd {
     /// Consulte la mémoire des bots.
     #[command(subcommand)]
     Memory(MemoryCmd),
+    /// Consulte et annule les skills.
+    #[command(subcommand)]
+    Skill(SkillCmd),
     /// Gère et anime les salons.
     #[command(subcommand)]
     Room(RoomCmd),
     /// Annule les écritures de fichiers du dernier tour, dans ce dossier.
     Undo,
+}
+
+#[derive(Subcommand)]
+enum SkillCmd {
+    /// Skills visibles depuis ce dossier.
+    List,
+    Show {
+        name: String,
+    },
+    /// Ce que la dernière version a changé.
+    Diff {
+        name: String,
+    },
+    /// Revient à la version précédente, ou à celle demandée.
+    Rollback {
+        name: String,
+        #[arg(long)]
+        version: Option<usize>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -207,6 +229,40 @@ fn room(command: RoomCmd) -> Result<()> {
     }
 }
 
+fn skill(command: SkillCmd) -> Result<()> {
+    let mut team = team(None)?;
+    let store = team.open_store()?;
+    let skills = team.skills();
+    let printable = |text: String| {
+        text.chars()
+            .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+            .collect::<String>()
+    };
+    match command {
+        SkillCmd::List => {
+            for s in skills.list() {
+                let scope = if s.project { "projet" } else { "global" };
+                println!("{}\t{scope}\t{}", s.name, clean(&s.description));
+            }
+        }
+        SkillCmd::Show { name } => {
+            let text = skills.load(&name).map_err(anyhow::Error::msg)?;
+            print!("{}", printable(text));
+        }
+        SkillCmd::Diff { name } => {
+            let diff = skills.diff(&store, &name).map_err(anyhow::Error::msg)?;
+            print!("{}", printable(diff));
+        }
+        SkillCmd::Rollback { name, version } => {
+            let new = skills
+                .rollback(&store, &name, version)
+                .map_err(anyhow::Error::msg)?;
+            println!("{name} : restauré (version {new})");
+        }
+    }
+    Ok(())
+}
+
 fn memory(command: MemoryCmd) -> Result<()> {
     let mut team = team(None)?;
     let store = team.open_store()?;
@@ -335,6 +391,7 @@ fn main() -> Result<()> {
         }
         Cmd::Room(command) => room(command),
         Cmd::Memory(command) => memory(command),
+        Cmd::Skill(command) => skill(command),
         Cmd::Conv => conversations(),
         Cmd::Chat {
             bot,

@@ -5,7 +5,7 @@
 
 mod sqlite;
 
-pub use sqlite::{Lock, Saved, Store, chat_key};
+pub use sqlite::{Lock, Saved, SkillVersion, Store, chat_key};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Memory {

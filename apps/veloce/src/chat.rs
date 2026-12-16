@@ -100,6 +100,9 @@ fn render(event: &Event, conversation: Option<i64>, json: bool) -> Result<()> {
             Event::Compacted { messages, .. } => {
                 writeln!(out, "(historique compacté : {messages} messages)")?
             }
+            Event::Learned { summary, .. } => {
+                writeln!(out, "\n  ✎ retenu : {}", sanitize(summary))?
+            }
             Event::Warning { message } => eprintln!("attention : {}", sanitize(message)),
             Event::Error { message } => {
                 writeln!(out)?;

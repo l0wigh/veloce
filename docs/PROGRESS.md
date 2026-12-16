@@ -161,3 +161,17 @@ Une entrée par étape terminée. Plan de référence : [PLAN.md](PLAN.md).
 - **Vérifié (essai de l'utilisateur, `lead` et `dev`, `deepseek-v4.1-flash`) :** `lead` délègue, `dev` écrit `tri.py` et ses tests dans le dossier donné, `lead` relit et relance les tests ; 24150 tokens en entrée (15104 en cache), 3711 en sortie.
 - **Constat :** six demandes d'autorisation pour cette petite tâche, surtout des commandes enchaînées commençant par `cd <dossier> &&`.
 - **Suite :** décider d'un niveau d'autonomie pour le shell, commit de M3, puis M4.
+
+> Les entrées M4.1 et M4.2 ont été rédigées ensemble, en fin de jalon.
+
+## 2026-12-16 — M4.1 Skills
+- **Fait :** `SKILL.md` (global `~/.veloce/skills`, projet `<dossier>/.veloce/skills`, prioritaire) ; index d'une ligne par skill dans le prompt ; outils `skill_load` et `skill_write` (activés par `"skills"`) ; versions dans la base ; `veloce skill list|show|diff|rollback` ; rechargement au tour suivant.
+- **Sécurité :** ni lecture ni écriture à travers un lien symbolique ; `strict` demande une validation.
+
+## 2026-12-16 — M4.2 Réflexion
+- **Fait :** tous les `reflect_every` messages (10 par défaut, 0 pour désactiver), le `light_model` relit les derniers échanges, sans les résultats d'outils, et peut appeler `skill_write` ou `memory_save` sous la même policy. Active pour tout bot ayant `skills` ou `memory`.
+- **Vérifié :** `cargo test` : 38 réussis, 0 échec ; clippy propre.
+- **Écarts au plan :** un module dans `veloce-core` au lieu d'une crate ; réflexion au fil des messages seulement, pas de détection de fin de tâche ni à la fin d'un salon.
+- **Limites :** en `auto`, un skill global s'applique sans validation (comme prévu au plan) et guide alors tous les bots ; les bots sollicités par `ask` comptent leurs propres messages ; pas de `veloce skill rm` (supprimer le dossier à la main).
+- **Non vérifié :** skills et réflexion avec un vrai modèle.
+- **Suite :** essai réel, puis M5 (serve + update).
