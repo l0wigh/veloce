@@ -5,7 +5,8 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
 
 use serde::{Deserialize, Serialize};
 use veloce_policy::Policy;
@@ -278,6 +279,33 @@ fn read(path: &Path) -> Result<Option<String>, ConfigError> {
     }
 }
 
+/// Keys saved while running. The environment cannot be changed safely once
+/// other threads exist, so they are kept here and win over it.
+static SECRETS: RwLock<BTreeMap<String, String>> = RwLock::new(BTreeMap::new());
+static SECRETS_REVISION: AtomicU64 = AtomicU64::new(0);
+
+/// Makes a key usable at once by this process.
+pub fn set_secret(var: &str, value: &str) {
+    let mut secrets = SECRETS.write().unwrap_or_else(|e| e.into_inner());
+    secrets.insert(var.to_owned(), value.to_owned());
+    SECRETS_REVISION.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Value of the key variable `var`, if it is not empty.
+pub fn secret(var: &str) -> Option<String> {
+    let secrets = SECRETS.read().unwrap_or_else(|e| e.into_inner());
+    secrets
+        .get(var)
+        .cloned()
+        .or_else(|| std::env::var(var).ok())
+        .filter(|v| !v.is_empty())
+}
+
+/// Changes when a key does: providers built before are then out of date.
+pub(crate) fn secrets_revision() -> u64 {
+    SECRETS_REVISION.load(Ordering::SeqCst)
+}
+
 /// Providers every bot can use without declaring anything.
 pub fn built_in_providers() -> BTreeMap<String, ProviderConfig> {
     use ProviderKind::{Anthropic, ClaudeCode, Gemini, OpenAi, OpencodeZen};
@@ -467,12 +495,7 @@ impl Config {
             (None, _) => return Err(ConfigError::MissingUrl(name.into())),
         };
         let key = match &config.api_key_env {
-            Some(var) => Some(
-                std::env::var(var)
-                    .ok()
-                    .filter(|k| !k.is_empty())
-                    .ok_or_else(|| ConfigError::MissingKey(var.clone()))?,
-            ),
+            Some(var) => Some(secret(var).ok_or_else(|| ConfigError::MissingKey(var.clone()))?),
             None => None,
         };
         let (models, costs) = list_priced(api, url, key.as_deref()).await?;
@@ -688,12 +711,7 @@ impl Config {
             .get(name)
             .ok_or_else(|| ConfigError::UnknownProvider(name.to_owned()))?;
         let key = match &config.api_key_env {
-            Some(var) => Some(
-                std::env::var(var)
-                    .ok()
-                    .filter(|k| !k.is_empty())
-                    .ok_or_else(|| ConfigError::MissingKey(var.clone()))?,
-            ),
+            Some(var) => Some(secret(var).ok_or_else(|| ConfigError::MissingKey(var.clone()))?),
             None => None,
         };
         let url = || {

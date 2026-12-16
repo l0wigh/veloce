@@ -1,7 +1,8 @@
 //! Providers and bots, set up from the command line: veloce writes the files.
 
 use std::io::IsTerminal;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use anyhow::{Context as _, Result, bail, ensure};
 use inquire::{MultiSelect, Password, PasswordDisplayMode, Select, Text};
@@ -9,7 +10,7 @@ use toml_edit::{DocumentMut, Item, Table, value};
 use veloce_core::config::{self, ProviderKind, built_in_providers};
 use veloce_core::{Config, Team};
 use veloce_i18n::t;
-use veloce_proto::{BotSpec, Profile};
+use veloce_proto::{BotSpec, Effort, Profile, ProviderInfo};
 
 /// Given to a new bot unless told otherwise.
 pub const TOOLS: &[&str] = &[
@@ -45,7 +46,40 @@ fn key_of(config: &Config, provider: &str) -> Option<String> {
 }
 
 fn has_key(var: &str) -> bool {
-    std::env::var_os(var).is_some_and(|v| !v.is_empty())
+    config::secret(var).is_some()
+}
+
+/// One change of `config.toml` or `env` at a time: several windows may ask.
+static FILES: Mutex<()> = Mutex::new(());
+
+/// Longer than any real key.
+const MAX_KEY: usize = 4096;
+
+/// Variables that change what programs do: never taken for a key.
+fn key_variable(var: &str) -> bool {
+    var.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && var.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && !["LD_", "DYLD_", "VELOCE_"]
+            .iter()
+            .any(|p| var.starts_with(p))
+        && !["PATH", "HOME", "SHELL", "EDITOR", "USER"].contains(&var)
+}
+
+/// Writes a key in the env file and makes it usable at once. Nothing that could
+/// add another line to the file gets through, and no message quotes the key.
+pub fn store_key(global: &Path, var: &str, key: &str) -> Result<PathBuf> {
+    ensure!(key_variable(var), t!("setup.key.bad_variable", var = var));
+    ensure!(!key.contains(['\n', '\r']), t!("setup.key.bad"));
+    let key = key.trim_matches([' ', '\t']);
+    ensure!(!key.is_empty(), t!("setup.key.blank"));
+    ensure!(
+        key.len() <= MAX_KEY && key.chars().all(|c| c.is_ascii_graphic()),
+        t!("setup.key.bad")
+    );
+    let _lock = FILES.lock().unwrap_or_else(|e| e.into_inner());
+    crate::envfile::set(global, var, key)?;
+    config::set_secret(var, key);
+    Ok(global.join("env"))
 }
 
 fn state(config: &Config, provider: &str) -> String {
@@ -69,15 +103,8 @@ fn ask_key(var: &str) -> Result<()> {
     if key.is_empty() {
         return Ok(());
     }
-    let dir = global()?;
-    crate::envfile::set(&dir, var, key)?;
-    // SAFETY: the only other thread there may be is the one of the chat, parked
-    // until the next line is asked for.
-    unsafe { std::env::set_var(var, key) };
-    println!(
-        "{}",
-        t!("setup.key.saved", path = dir.join("env").display())
-    );
+    let path = store_key(&global()?, var, key)?;
+    println!("{}", t!("setup.key.saved", path = path.display()));
     Ok(())
 }
 
@@ -137,7 +164,7 @@ pub fn pick_model(config: &Config, provider: &str, current: Option<&str>) -> Res
     Ok(typed)
 }
 
-fn known(config: &Config, provider: &str) -> Result<()> {
+pub fn known(config: &Config, provider: &str) -> Result<()> {
     let choices: Vec<&str> = config.providers.keys().map(String::as_str).collect();
     ensure!(
         config.providers.contains_key(provider),
@@ -182,7 +209,7 @@ fn provider_and_model(
 }
 
 /// `none` alone means no tool.
-fn tool_list(tools: Vec<String>) -> Result<Vec<String>> {
+pub fn tool_list(tools: Vec<String>) -> Result<Vec<String>> {
     if tools == ["none"] {
         return Ok(Vec::new());
     }
@@ -264,13 +291,24 @@ pub fn new_bot(team: &Team, new: New) -> Result<()> {
         light_model: None,
         reflect_every: None,
     };
-    let root = team.project.as_ref().unwrap_or(&team.global);
-    config.create_bot(root, &spec, &persona)?;
+    let root = create_bot(team, &config, &spec, &persona)?;
     println!(
         "{}",
         t!("app.bot.created", name = spec.name, path = root.display())
     );
     Ok(())
+}
+
+/// Writes a new bot in the project if there is one; returns where.
+pub fn create_bot<'a>(
+    team: &'a Team,
+    config: &Config,
+    spec: &BotSpec,
+    persona: &str,
+) -> Result<&'a Path> {
+    let root = team.project.as_ref().unwrap_or(&team.global);
+    config.create_bot(root, spec, persona)?;
+    Ok(root)
 }
 
 /// Models of the previous provider mean nothing to the new one.
@@ -314,6 +352,25 @@ pub struct Change {
     pub light_model: Option<String>,
     pub judge_model: Option<String>,
     pub can_create_bots: Option<bool>,
+    pub reasoning: Option<Level>,
+}
+
+/// A reasoning level as typed; `None` inside is the model's own default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Level(pub Option<Effort>);
+
+pub fn parse_reasoning(name: &str) -> Result<Level, String> {
+    if name == "default" {
+        return Ok(Level(None));
+    }
+    name.parse()
+        .map(|level| Level(Some(level)))
+        .map_err(|_| t!("app.parse.reasoning"))
+}
+
+/// As typed to choose it, or the translation of "default".
+pub fn level_name(level: Option<Effort>) -> String {
+    level.map_or_else(|| t!("setup.model.default"), |l| l.as_str().to_owned())
 }
 
 pub fn set(team: &Team, name: &str, change: Change) -> Result<()> {
@@ -325,6 +382,7 @@ pub fn set(team: &Team, name: &str, change: Change) -> Result<()> {
         light_model,
         judge_model,
         can_create_bots,
+        reasoning,
     } = change;
     if persona.is_none()
         && tools.is_none()
@@ -332,6 +390,7 @@ pub fn set(team: &Team, name: &str, change: Change) -> Result<()> {
         && light_model.is_none()
         && judge_model.is_none()
         && can_create_bots.is_none()
+        && reasoning.is_none()
     {
         ensure!(interactive(), t!("setup.nothing_to_set"));
         return menu(team, name);
@@ -351,6 +410,9 @@ pub fn set(team: &Team, name: &str, change: Change) -> Result<()> {
     }
     if let Some(create) = can_create_bots {
         bot.can_create_bots = create;
+    }
+    if let Some(Level(level)) = reasoning {
+        bot.reasoning = level;
     }
     save(team, &bot, persona.as_deref())
 }
@@ -393,10 +455,11 @@ pub fn menu(team: &Team, name: &str) -> Result<()> {
                 value = bot.judge_model.clone().unwrap_or_else(none)
             ),
             t!("setup.menu.create", value = bot.can_create_bots),
+            t!("setup.menu.reasoning", value = level_name(bot.reasoning)),
             t!("setup.menu.done"),
         ];
         let Some(picked) = Select::new(&t!("setup.menu.title", name = name), entries)
-            .with_page_size(8)
+            .with_page_size(9)
             .raw_prompt_skippable()?
         else {
             return Ok(());
@@ -423,6 +486,16 @@ pub fn menu(team: &Team, name: &str) -> Result<()> {
             4 => bot.light_model = pick_side(&config, &bot, bot.light_model.as_deref())?,
             5 => bot.judge_model = pick_side(&config, &bot, bot.judge_model.as_deref())?,
             6 => bot.can_create_bots = !bot.can_create_bots,
+            7 => {
+                let levels: Vec<Option<Effort>> =
+                    std::iter::once(None).chain(Effort::ALL.map(Some)).collect();
+                let labels: Vec<String> = levels.iter().map(|l| level_name(*l)).collect();
+                let start = levels.iter().position(|l| *l == bot.reasoning);
+                let choice = Select::new(&t!("setup.reasoning"), labels)
+                    .with_starting_cursor(start.unwrap_or(0))
+                    .raw_prompt()?;
+                bot.reasoning = levels[choice.index];
+            }
             _ => return Ok(()),
         }
         save(team, &bot, persona.as_deref())?;
@@ -433,6 +506,9 @@ pub fn show(team: &Team, name: &str) -> Result<()> {
     let config = team.config()?;
     let bot = config.stored_bot(name)?;
     print!("{}", toml::to_string(&bot)?);
+    if bot.reasoning.is_none() {
+        println!("# reasoning: {}", level_name(None));
+    }
     println!("\n{}", config.persona(&bot)?);
     println!("\n# {}", config.bot_file(name)?.display());
     Ok(())
@@ -482,13 +558,44 @@ pub fn key(provider: &str) -> Result<()> {
     let mut line = String::new();
     std::io::stdin().read_line(&mut line)?;
     ensure!(!line.trim().is_empty(), t!("setup.key.empty"));
-    let dir = global()?;
-    crate::envfile::set(&dir, &var, line.trim())?;
-    println!(
-        "{}",
-        t!("setup.key.saved", path = dir.join("env").display())
-    );
+    let path = store_key(&global()?, &var, line.trim())?;
+    println!("{}", t!("setup.key.saved", path = path.display()));
     Ok(())
+}
+
+/// The kind as written in `config.toml`.
+fn kind_name(kind: ProviderKind) -> &'static str {
+    match kind {
+        ProviderKind::OpenAi => "openai",
+        ProviderKind::OpencodeZen => "opencode-zen",
+        ProviderKind::Anthropic => "anthropic",
+        ProviderKind::Gemini => "gemini",
+        ProviderKind::ClaudeCode => "claude-code",
+        ProviderKind::Mock => "mock",
+    }
+}
+
+/// What an interface may know of a provider: never its key.
+pub fn provider_info(config: &Config, name: &str) -> Option<ProviderInfo> {
+    let provider = config.providers.get(name)?;
+    Some(ProviderInfo {
+        name: name.to_owned(),
+        kind: kind_name(provider.kind).to_owned(),
+        builtin: built_in_providers().contains_key(name),
+        base_url: provider.base_url.clone(),
+        key_env: provider.api_key_env.clone(),
+        has_key: provider.api_key_env.as_deref().is_some_and(has_key),
+    })
+}
+
+/// The providers to offer; the mock one is only for trials.
+pub fn provider_infos(config: &Config) -> Vec<ProviderInfo> {
+    config
+        .providers
+        .keys()
+        .filter_map(|name| provider_info(config, name))
+        .filter(|p| p.kind != kind_name(ProviderKind::Mock))
+        .collect()
 }
 
 pub struct Custom {
@@ -510,8 +617,7 @@ fn read_config(path: &Path) -> Result<DocumentMut> {
         .with_context(|| t!("setup.provider.bad_config", path = path.display()))
 }
 
-pub fn add_provider(custom: Custom) -> Result<()> {
-    let name = custom.name;
+pub fn check_provider(name: &str, kind: &str) -> Result<()> {
     ensure!(
         !name.is_empty()
             && name
@@ -520,19 +626,23 @@ pub fn add_provider(custom: Custom) -> Result<()> {
         t!("setup.provider.bad_name")
     );
     ensure!(
-        ["openai", "anthropic", "gemini"].contains(&custom.kind.as_str()),
+        ["openai", "anthropic", "gemini"].contains(&kind),
         t!("setup.provider.bad_kind")
     );
-    let url = match custom.url {
-        Some(url) => Some(url),
-        None if custom.kind != "openai" => None,
-        None => {
-            ensure!(interactive(), t!("setup.provider.need_url"));
-            Some(Text::new(&t!("setup.provider.url")).prompt()?)
-        }
-    };
-    let dir = global()?;
-    let path = dir.join("config.toml");
+    Ok(())
+}
+
+pub fn default_key_env(name: &str) -> String {
+    format!("{}_API_KEY", name.to_uppercase().replace('-', "_"))
+}
+
+/// Adds a provider to the global config. `key_env` is taken as it is: none
+/// means that the endpoint needs no key.
+pub fn declare_provider(global: &Path, custom: &Custom) -> Result<()> {
+    let name = &custom.name;
+    check_provider(name, &custom.kind)?;
+    let _lock = FILES.lock().unwrap_or_else(|e| e.into_inner());
+    let path = global.join("config.toml");
     let mut document = read_config(&path)?;
     let providers = document
         .entry("providers")
@@ -544,30 +654,41 @@ pub fn add_provider(custom: Custom) -> Result<()> {
         .as_table_mut()
         .with_context(|| t!("setup.provider.bad_config", path = path.display()))?;
     ensure!(
-        !providers.contains_key(&name),
+        !providers.contains_key(name),
         t!("setup.provider.declared", name = name)
     );
-    let key_env = (!custom.no_key).then(|| {
-        custom
-            .key_env
-            .unwrap_or_else(|| format!("{}_API_KEY", name.to_uppercase().replace('-', "_")))
-    });
     let mut table = Table::new();
-    table["kind"] = value(custom.kind);
-    if let Some(url) = url {
+    table["kind"] = value(&custom.kind);
+    if let Some(url) = &custom.url {
         table["base_url"] = value(url.trim());
     }
-    if let Some(var) = &key_env {
+    if let Some(var) = &custom.key_env {
         table["api_key_env"] = value(var);
     }
-    if let Some(header) = custom.session_header {
+    if let Some(header) = &custom.session_header {
         table["session_header"] = value(header);
     }
-    providers.insert(&name, Item::Table(table));
-    std::fs::create_dir_all(&dir)?;
+    providers.insert(name, Item::Table(table));
+    std::fs::create_dir_all(global)?;
     std::fs::write(&path, document.to_string())?;
-    println!("{}", t!("setup.provider.added", name = name));
-    if let Some(var) = key_env.filter(|var| !has_key(var)) {
+    Ok(())
+}
+
+pub fn add_provider(mut custom: Custom) -> Result<()> {
+    check_provider(&custom.name, &custom.kind)?;
+    if custom.url.is_none() && custom.kind == "openai" {
+        ensure!(interactive(), t!("setup.provider.need_url"));
+        custom.url = Some(Text::new(&t!("setup.provider.url")).prompt()?);
+    }
+    custom.key_env = (!custom.no_key).then(|| {
+        custom
+            .key_env
+            .take()
+            .unwrap_or_else(|| default_key_env(&custom.name))
+    });
+    declare_provider(&global()?, &custom)?;
+    println!("{}", t!("setup.provider.added", name = custom.name));
+    if let Some(var) = custom.key_env.filter(|var| !has_key(var)) {
         if interactive() {
             ask_key(&var)?;
         } else {
@@ -577,9 +698,10 @@ pub fn add_provider(custom: Custom) -> Result<()> {
     Ok(())
 }
 
-pub fn remove_provider(name: &str) -> Result<()> {
-    let config = crate::load()?;
-    let path = global()?.join("config.toml");
+/// Removes a declared provider from the global config; one that no bot needs.
+pub fn undeclare_provider(config: &Config, global: &Path, name: &str) -> Result<()> {
+    let _lock = FILES.lock().unwrap_or_else(|e| e.into_inner());
+    let path = global.join("config.toml");
     let mut document = read_config(&path)?;
     let declared = document
         .get_mut("providers")
@@ -610,6 +732,11 @@ pub fn remove_provider(name: &str) -> Result<()> {
     }
     providers.remove(name);
     std::fs::write(&path, document.to_string())?;
+    Ok(())
+}
+
+pub fn remove_provider(name: &str) -> Result<()> {
+    undeclare_provider(&crate::load()?, &global()?, name)?;
     println!("{}", t!("setup.provider.removed", name = name));
     Ok(())
 }

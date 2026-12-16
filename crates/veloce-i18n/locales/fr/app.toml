@@ -2,6 +2,7 @@
 no_home = "HOME introuvable ; définir VELOCE_HOME"
 
 [app.parse]
+reasoning = "off, low, medium, high, max ou default"
 profile = "strict, auto, smart ou yolo"
 mode = "mention, round_robin, free ou orchestrated"
 
@@ -86,7 +87,8 @@ not_written = "{path} non écrit"
 written = "Écrit : {path}"
 
 [app.chat]
-commands = "/model  provider et modèle   /set  réglages   /quit"
+commands = "/model  provider et modèle   /set  réglages   /reasoning <niveau>   /quit"
+reasoning = "réflexion : {level}"
 judge = "juge : {verdict}"
 allowed = "autorisé"
 your_call = "à vous de voir"
@@ -159,6 +161,7 @@ done = "Mis à jour : {current} → {offered}. Relancer `veloce serve` s'il tour
 "bot.set.light_model" = "Modèle pour les résumés, vide pour le défaut."
 "bot.set.judge_model" = "Modèle qui juge les appels en profil smart, vide pour le défaut."
 "bot.set.can_create_bots" = "Si le bot peut créer des bots : true ou false."
+"bot.set.reasoning" = "Niveau de réflexion : off, low, medium, high, max ou default."
 "bot.show" = "Affiche la définition d'un bot."
 "provider" = "Gère les providers : clés, modèles, adresses personnalisées."
 "provider.list" = "Liste les providers et dit s'ils sont prêts."

@@ -1,12 +1,36 @@
 //! REPL: a plain client of the protocol.
 
 use std::io::{BufRead, IsTerminal, Write};
+use std::sync::Mutex;
 
 use anyhow::{Result, bail};
 use tokio::sync::mpsc;
 use veloce_core::{Handle, Session};
 use veloce_i18n::t;
-use veloce_proto::{Command, Envelope, Event};
+use veloce_proto::{Command, Effort, Envelope, Event};
+
+use crate::setup::{Level, level_name, parse_reasoning};
+
+/// Level chosen with `/reasoning`, sent with each message; kept when `/model`
+/// or `/set` reopen the chat.
+static REASONING: Mutex<Option<Effort>> = Mutex::new(None);
+
+/// `/reasoning [level]`; `false` if the level does not exist.
+fn reasoning(level: &str) -> bool {
+    let mut chosen = REASONING.lock().unwrap_or_else(|e| e.into_inner());
+    if !level.is_empty() {
+        match parse_reasoning(level) {
+            Ok(Level(level)) => *chosen = level,
+            Err(message) => {
+                eprintln!("{}", t!("app.chat.error", message = message));
+                return false;
+            }
+        }
+    }
+    // `None` here leaves the level to the bot.
+    eprintln!("{}", t!("app.chat.reasoning", level = level_name(*chosen)));
+    true
+}
 
 /// Reads stdin in a separate thread so as never to block the runtime. A line is
 /// only read when asked for, so that menus can have the terminal meanwhile.
@@ -334,11 +358,14 @@ pub async fn run(session: Session, conversation: i64, json: bool) -> Result<Exit
             }
             _ => {}
         }
+        let mut words = text.split_whitespace();
+        if words.next() == Some("/reasoning") {
+            failed |= !reasoning(&words.collect::<Vec<_>>().join(" "));
+            continue;
+        }
+        let reasoning = *REASONING.lock().unwrap_or_else(|e| e.into_inner());
         commands
-            .send(Command::SendMessage {
-                text,
-                reasoning: None,
-            })
+            .send(Command::SendMessage { text, reasoning })
             .await?;
 
         loop {

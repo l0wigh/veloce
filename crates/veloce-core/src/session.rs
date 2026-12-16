@@ -11,7 +11,7 @@ use veloce_providers::Provider;
 use veloce_tools::{Context, Tool};
 
 use crate::agent::Agent;
-use crate::config::ConfigError;
+use crate::config::{self, ConfigError};
 use crate::team::Team;
 
 pub struct Session {
@@ -19,6 +19,8 @@ pub struct Session {
     /// Source for hot reloading.
     team: Option<(Team, String)>,
     next_id: u64,
+    /// Keys the provider of the agent was built with.
+    keys: u64,
 }
 
 /// Interface side of the in-process transport. Closing `commands` stops the session.
@@ -71,6 +73,7 @@ impl Session {
             agent,
             team: None,
             next_id: 1,
+            keys: config::secrets_revision(),
         }
     }
 
@@ -109,12 +112,15 @@ impl Session {
 
     fn refresh(&mut self) {
         // A momentarily invalid definition leaves the bot as is.
+        // A new key needs a new provider.
+        let keys = config::secrets_revision();
         if let Some(Ok(fresh)) = self.team.as_ref().map(|(team, name)| team.agent(name)) {
-            if self.agent.same_setup(&fresh) {
+            if self.keys == keys && self.agent.same_setup(&fresh) {
                 self.agent.guard = fresh.guard;
                 self.agent.pricing = fresh.pricing;
             } else {
                 self.agent.reload(fresh);
+                self.keys = keys;
             }
         }
     }

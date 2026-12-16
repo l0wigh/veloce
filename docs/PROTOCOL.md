@@ -43,7 +43,7 @@ Errors: `-32601` unknown method (also a method of this document that this versio
 | `provider.list` | | `[ProviderInfo]` `{name, kind, builtin, base_url, key_env, has_key}`; never a key |
 | `provider.models` | `provider` | model names |
 | `provider.set_key` | `provider`, `key` | `null`; written to the `env` file, usable at once |
-| `provider.add` | `name`, `kind`, `base_url`, `key_env?` | `ProviderInfo` |
+| `provider.add` | `name`, `kind` (`openai`, `anthropic`, `gemini`), `base_url` (may be absent except for `openai`), `key_env?` (default `<NAME>_API_KEY`; `""` for an endpoint without key; must end in `_API_KEY` and belong to no other provider) | `ProviderInfo` |
 | `provider.remove` | `provider` | `null`; custom providers only |
 | `conversation.list` | | `[Conversation]` `{id, bot, folder, title, updated_at?, preview?, reasoning?, state?}`, most recent first |
 | `conversation.create` | `bot`, `folder?` | `Conversation` |
@@ -61,6 +61,8 @@ Errors: `-32601` unknown method (also a method of this document that this versio
 | `device.list` | | `[Device]` `{id, name, created_at, last_seen_at, current}` |
 | `device.rename` | `id`, `name` | `Device` |
 | `device.revoke` | `id` | `false` if there was no such device; its connections are closed |
+
+`bot.create` and `bot.update` refuse a `parent` that differs from the stored one (absent keeps it), and `can_create_bots` for a bot that has one. With `persona_text`, the file is `personas/<name>.md`, whatever `spec.persona` says; the text of the current persona sent back unchanged writes nothing.
 
 Deletions ask for no confirmation: that is up to the interface.
 

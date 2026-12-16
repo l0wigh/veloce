@@ -49,6 +49,8 @@ pub(crate) fn set(global: &Path, name: &str, value: &str) -> Result<()> {
     std::fs::create_dir_all(global)?;
     // Written aside, so that the keys are never exposed nor half written.
     let staged = global.join("env.new");
+    // A leftover would keep its own permissions.
+    let _ = std::fs::remove_file(&staged);
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]

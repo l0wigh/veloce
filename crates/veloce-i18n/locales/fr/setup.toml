@@ -1,4 +1,5 @@
 [setup]
+reasoning = "Niveau de réflexion :"
 name = "Nom du bot :"
 persona = "Personnalité, en une ou deux phrases (facultatif) :"
 policy = "Profil de permissions :"
@@ -11,6 +12,11 @@ nothing_to_set = "donner ce qu'il faut changer, par exemple --tools (ou lancer d
 unknown_tool = "outil inconnu : {tool} (au choix : {choices})"
 
 [setup.provider]
+bad_url = "l'adresse doit commencer par http:// ou https://, sans mot de passe ni espace"
+taken = "un provider nommé {name} existe déjà"
+bad_key_env = "la variable de clé se nomme comme MON_SERVICE_API_KEY et n'appartient à aucun autre provider"
+built_in_web = "{name} est intégré : il ne peut pas être retiré"
+no_models = "liste des modèles de {provider} indisponible : {error}"
 pick = "Provider :"
 ready = "clé définie"
 no_key = "demande {var}"
@@ -28,6 +34,10 @@ built_in = "{name} est intégré : il n'y a rien à retirer"
 in_use = "le provider {name} est utilisé par : {bots}"
 
 [setup.key]
+bad = "ceci ne ressemble pas à une clé d'API : la copier de nouveau, sur une ligne et sans espace"
+blank = "la clé est vide"
+bad_variable = "{var} ne peut pas contenir une clé"
+missing = "{provider} n'a pas encore de clé d'API : l'ajouter d'abord"
 ask = "{var} (vide pour passer) :"
 saved = "Clé enregistrée dans {path}"
 empty = "aucune clé sur stdin"
@@ -47,6 +57,7 @@ side_reset = "Les modèles léger et juge étaient ceux de l'ancien provider : r
 pick = "Outils :"
 
 [setup.menu]
+reasoning = "Réflexion : {value}"
 title = "Réglages de {name} :"
 model = "Modèle : {value}"
 persona = "Personnalité"
@@ -56,3 +67,14 @@ light = "Modèle léger (résumés) : {value}"
 judge = "Modèle juge (smart) : {value}"
 create = "Peut créer des bots : {value}"
 done = "Terminé"
+
+[setup.web]
+bad_spec = "cette description de bot n'est pas valide : {error}"
+bad_name = "un nom de bot a 1 à 64 lettres, chiffres, - ou _, et commence par une lettre ou un chiffre"
+bad_persona = "un nom de fichier de personnalité n'a que des lettres, chiffres, - et _"
+bad_model = "le nom du modèle est vide ou non valide"
+bad_number = "{field} doit être supérieur à zéro"
+project = "{name} appartient à un projet : lecture seule ici, modifier plutôt ses fichiers"
+parent = "le créateur d'un bot ne peut être ni choisi ni modifié"
+child = "{name} a été créé par un autre bot : il ne peut pas être autorisé à créer des bots"
+persona_taken = "le fichier de personnalité {name} existe déjà : choisir un autre nom de bot"

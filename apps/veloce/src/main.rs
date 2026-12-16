@@ -371,6 +371,9 @@ enum BotCmd {
         /// Whether the bot may create bots: true or false.
         #[arg(long)]
         can_create_bots: Option<bool>,
+        /// How hard the model thinks: off, low, medium, high, max or default.
+        #[arg(long, value_parser = setup::parse_reasoning)]
+        reasoning: Option<setup::Level>,
     },
     /// Shows the definition of a bot.
     Show { name: String },
@@ -736,6 +739,7 @@ fn bot(command: BotCmd) -> Result<()> {
             light_model,
             judge_model,
             can_create_bots,
+            reasoning,
         } => {
             let name = named(name, &config)?;
             let change = setup::Change {
@@ -745,6 +749,7 @@ fn bot(command: BotCmd) -> Result<()> {
                 light_model,
                 judge_model,
                 can_create_bots,
+                reasoning,
             };
             setup::set(&team, &name, change)?;
         }

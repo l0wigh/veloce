@@ -156,9 +156,9 @@ impl Pricing {
             return;
         }
         let key = match &published.key_env {
-            Some(var) => match std::env::var(var) {
-                Ok(key) if !key.is_empty() => Some(key),
-                _ => return,
+            Some(var) => match crate::config::secret(var) {
+                Some(key) => Some(key),
+                None => return,
             },
             None => None,
         };

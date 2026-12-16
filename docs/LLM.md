@@ -99,6 +99,7 @@ can_create_bots = false
 # reflect_every = 10            # 0 disables; needs `skills` or `memory`
 # judge_model = "..."           # same provider; judges calls under `smart`
 # parent = "lead"               # set by bot_create
+# reasoning = "high"            # off | low | medium | high | max; absent: the model's default
 ```
 
 Tool names accepted in `tools`, and what each gives the model:
@@ -150,7 +151,7 @@ markdown. Names starting with `veloce-` are reserved for the built-in skills.
 | `veloce bot list` | names and models |
 | `veloce bot edit <name>` | opens `$EDITOR` (human) |
 | `veloce bot rm <name> [--data\|--keep-data] [--yes]` | `--yes` alone keeps the data |
-| `veloce chat <bot> [--new] [--conv N] [--folder d\|--no-folder] [--profile p] [--json]` | chat |
+| `veloce chat <bot> [--new] [--conv N] [--folder d\|--no-folder] [--profile p] [--json]` | chat; a line `/reasoning <off\|low\|medium\|high\|max\|default>` sets how hard the model thinks for the rest of the chat |
 | `veloce conv` | lists conversations |
 | `veloce conv rm <id> [--yes]` | erases one conversation |
 | `veloce conv folder <id> <dir>\|--default` | changes the working folder of a closed conversation |
@@ -172,7 +173,7 @@ markdown. Names starting with `veloce-` are reserved for the built-in skills.
 | `veloce provider key <p>` | saves a key in `env`; asked, or read from stdin |
 | `veloce bot new [n] [--provider p --model m] [--persona t] [--tools a,b] [--policy x]` | creates a bot; a human is asked for what is missing |
 | `veloce bot model [n] [--provider p] [--model m]` | changes provider and model |
-| `veloce bot set [n] [--tools a,b] [--policy x] [--persona t] [--light-model m] [--judge-model m] [--can-create-bots true]` | changes settings; a menu without options |
+| `veloce bot set [n] [--tools a,b] [--policy x] [--persona t] [--light-model m] [--judge-model m] [--can-create-bots true] [--reasoning off\|low\|medium\|high\|max\|default]` | changes settings; a menu without options |
 | `veloce bot show <n>` | prints a bot's definition |
 | `veloce init [--provider p] [--model m] [--yes]` | global config and example bots; never overwrites |
 | `veloce service install`, `veloce service uninstall`, `veloce service status` | `serve` as a systemd user service |
@@ -201,6 +202,8 @@ markdown. Names starting with `veloce-` are reserved for the built-in skills.
 ← {"jsonrpc":"2.0","method":"event","params":{"conversation":3,"type":"delta","id":1,"text":"Hello"}}
 ← {"jsonrpc":"2.0","method":"event","params":{"conversation":3,"type":"message_end",...,"cost_usd":0.0042}}
 ```
+`bot.get`, `bot.create`, `bot.update`, `provider.list`, `provider.models`, `provider.add`,
+`provider.remove` and `provider.set_key` manage bots and providers (a key is never sent back).
 Other methods: `bot.list`, `conversation.list`, `conversation.set_folder`, `turn.cancel`, `permission.answer`,
 `usage.summary` (filters and figures of `veloce usage`),
 `conversation.delete`, `bot.delete` (deletions are not confirmed by the server).

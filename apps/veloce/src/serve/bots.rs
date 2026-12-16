@@ -1,18 +1,550 @@
-//! Bots and providers.
+//! Bots and providers. What comes from the network is checked here; the rest is
+//! shared with the command line (`setup.rs`).
+
+use std::time::Duration;
+
+use anyhow::{Context as _, Result, bail, ensure};
+use serde_json::Value;
+use veloce_core::config::{self, built_in_providers};
+use veloce_core::{Config, Team};
+use veloce_i18n::t;
+use veloce_proto::{BotDetails, BotSpec, ProviderInfo};
 
 use super::rpc::{Client, Outcome, Params, reply, unknown};
+use crate::setup;
 
 /// Implemented methods of this module, announced by `server.hello`.
-pub const METHODS: &[&str] = &["bot.list", "bot.delete"];
+pub const METHODS: &[&str] = &[
+    "bot.list",
+    "bot.get",
+    "bot.create",
+    "bot.update",
+    "bot.delete",
+    "provider.list",
+    "provider.models",
+    "provider.set_key",
+    "provider.add",
+    "provider.remove",
+];
 
 pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
     let hub = client.server.hub.clone();
+    let team = hub.team();
     match method {
         "bot.list" => reply(hub.bots()?),
+        "bot.get" => reply(details(&team.config()?, team, p.text("bot")?)?),
+        "bot.create" => reply(create(team, spec(p.0)?, p.optional_text("persona_text")?)?),
+        "bot.update" => reply(update(team, spec(p.0)?, p.optional_text("persona_text")?)?),
         "bot.delete" => {
             let data = p.flag("data")?;
             reply(hub.delete_bot(p.text("bot")?, data).await?)
         }
+        "provider.list" => reply(setup::provider_infos(&team.config()?)),
+        "provider.models" => reply(models(&team.config()?, p.text("provider")?).await?),
+        "provider.set_key" => {
+            // The usual message for a missing parameter does not quote it.
+            set_key(team, p.text("provider")?, p.text("key")?)?;
+            reply(Value::Null)
+        }
+        "provider.add" => reply(add(
+            team,
+            p.text("name")?,
+            p.text("kind")?,
+            p.optional_text("base_url")?,
+            p.optional_text("key_env")?,
+        )?),
+        "provider.remove" => {
+            remove(team, p.text("provider")?)?;
+            reply(Value::Null)
+        }
         _ => unknown(method),
+    }
+}
+
+fn spec(params: &Value) -> Result<BotSpec> {
+    serde_json::from_value(params["spec"].clone())
+        .map_err(|e| anyhow::anyhow!(t!("setup.web.bad_spec", error = e)))
+}
+
+/// Letters, digits, `-` and `_`: no name can leave its folder.
+fn plain(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+fn model_name(model: &str) -> bool {
+    !model.trim().is_empty() && model.len() <= 200 && !model.chars().any(char::is_control)
+}
+
+/// Declared by a project rather than by the global folder.
+fn of_project(config: &Config, team: &Team, name: &str) -> Result<bool> {
+    Ok(!config.bot_file(name)?.starts_with(team.global.join("bots")))
+}
+
+fn details(config: &Config, team: &Team, name: &str) -> Result<BotDetails> {
+    let spec = config.bot(name)?.clone();
+    // A missing persona file must not prevent fixing the bot.
+    let persona_text = spec
+        .persona
+        .is_some()
+        .then(|| config.persona(&spec).ok())
+        .flatten();
+    Ok(BotDetails {
+        project: of_project(config, team, name)?,
+        spec,
+        persona_text,
+    })
+}
+
+/// Checks what a definition holds, and tidies it.
+fn check(config: &Config, mut spec: BotSpec) -> Result<BotSpec> {
+    ensure!(
+        config.providers.contains_key(&spec.provider),
+        t!("app.bot.unknown_provider", provider = spec.provider)
+    );
+    ensure!(model_name(&spec.model), t!("setup.web.bad_model"));
+    for side in [&mut spec.light_model, &mut spec.judge_model] {
+        if side.as_deref() == Some("") {
+            *side = None;
+        }
+        ensure!(
+            side.as_deref().is_none_or(model_name),
+            t!("setup.web.bad_model")
+        );
+    }
+    if let Some(persona) = &spec.persona {
+        ensure!(plain(persona), t!("setup.web.bad_persona"));
+    }
+    ensure!(
+        spec.max_tokens != Some(0),
+        t!("setup.web.bad_number", field = "max_tokens")
+    );
+    ensure!(
+        spec.context_window != Some(0),
+        t!("setup.web.bad_number", field = "context_window")
+    );
+    let mut tools: Vec<String> = Vec::new();
+    for tool in std::mem::take(&mut spec.tools) {
+        if !tools.contains(&tool) {
+            tools.push(tool);
+        }
+    }
+    // Unlike the command line, `none` is not a word here: an empty list is.
+    for tool in &tools {
+        ensure!(
+            setup::TOOLS.contains(&tool.as_str()),
+            t!(
+                "setup.unknown_tool",
+                tool = tool,
+                choices = setup::TOOLS.join(", ")
+            )
+        );
+    }
+    spec.tools = tools;
+    Ok(spec)
+}
+
+fn create(team: &Team, spec: BotSpec, persona_text: Option<&str>) -> Result<BotDetails> {
+    let config = team.config()?;
+    let name = spec.name.clone();
+    ensure!(
+        plain(&name) && name.len() <= 64 && name.starts_with(|c: char| c.is_ascii_alphanumeric()),
+        t!("setup.web.bad_name")
+    );
+    ensure!(
+        !config.bots.contains_key(&name),
+        t!("setup.exists", name = name)
+    );
+    let mut spec = check(&config, spec)?;
+    ensure!(spec.parent.is_none(), t!("setup.web.parent"));
+    // A persona of another bot can be shared; otherwise the bot has its own.
+    let shared = match (&spec.persona, persona_text) {
+        (Some(persona), None) if *persona != name => {
+            config.persona(&spec)?;
+            true
+        }
+        _ => {
+            spec.persona = Some(name.clone());
+            false
+        }
+    };
+    let root = team.project.as_ref().unwrap_or(&team.global);
+    let own = root.join("personas").join(format!("{name}.md"));
+    ensure!(!own.exists(), t!("setup.web.persona_taken", name = name));
+    setup::create_bot(team, &config, &spec, persona_text.unwrap_or_default())?;
+    if shared {
+        // The empty file written along with the bot is of no use.
+        std::fs::remove_file(own)?;
+    }
+    details(&team.config()?, team, &name)
+}
+
+fn update(team: &Team, spec: BotSpec, persona_text: Option<&str>) -> Result<BotDetails> {
+    let config = team.config()?;
+    let name = spec.name.clone();
+    let old = config.bot(&name)?.clone();
+    ensure!(
+        !of_project(&config, team, &name)?,
+        t!("setup.web.project", name = name)
+    );
+    let mut spec = check(&config, spec)?;
+    ensure!(
+        spec.parent.is_none() || spec.parent == old.parent,
+        t!("setup.web.parent")
+    );
+    spec.parent = old.parent.clone();
+    ensure!(
+        spec.parent.is_none() || !spec.can_create_bots,
+        t!("setup.web.child", name = name)
+    );
+    // Models of the previous provider mean nothing to the new one.
+    if spec.provider != old.provider {
+        if spec.light_model == old.light_model {
+            spec.light_model = None;
+        }
+        if spec.judge_model == old.judge_model {
+            spec.judge_model = None;
+        }
+        if spec.context_window == old.context_window {
+            spec.context_window = None;
+        }
+    }
+    // Sent back unchanged, a text is not written: a shared persona stays shared.
+    let current = config
+        .persona(&spec)
+        .ok()
+        .filter(|_| spec.persona.is_some());
+    let text = persona_text.filter(|text| current.as_deref() != Some(text.trim()));
+    if text.is_none() && spec.persona.is_some() {
+        config.persona(&spec)?;
+    }
+    config.update_bot(&spec, text)?;
+    details(&team.config()?, team, &name)
+}
+
+async fn models(config: &Config, provider: &str) -> Result<Vec<String>> {
+    setup::known(config, provider)?;
+    let var = config.providers[provider].api_key_env.as_deref();
+    let key = var.and_then(config::secret);
+    if var.is_some() && key.is_none() {
+        bail!(t!("setup.key.missing", provider = provider));
+    }
+    let listed = tokio::time::timeout(Duration::from_secs(20), config.models(provider)).await;
+    let error = match listed {
+        Ok(Ok(models)) => return Ok(models),
+        Ok(Err(e)) => e.to_string(),
+        Err(e) => e.to_string(),
+    };
+    // A provider may quote the key it refuses.
+    let error = key.map_or_else(|| error.clone(), |key| error.replace(&key, "***"));
+    bail!(t!(
+        "setup.provider.no_models",
+        provider = provider,
+        error = error
+    ))
+}
+
+fn set_key(team: &Team, provider: &str, key: &str) -> Result<()> {
+    let config = team.config()?;
+    setup::known(&config, provider)?;
+    let var = config.providers[provider]
+        .api_key_env
+        .as_deref()
+        .with_context(|| t!("setup.key.not_needed", provider = provider))?;
+    setup::store_key(&team.global, var, key)?;
+    Ok(())
+}
+
+/// An `http` or `https` address without credentials.
+fn address(url: &str) -> bool {
+    let url = url.trim();
+    !url.chars().any(|c| c.is_control() || c.is_whitespace())
+        && reqwest::Url::parse(url).is_ok_and(|u| {
+            matches!(u.scheme(), "http" | "https")
+                && u.host_str().is_some()
+                && u.username().is_empty()
+                && u.password().is_none()
+        })
+}
+
+fn add(
+    team: &Team,
+    name: &str,
+    kind: &str,
+    base_url: Option<&str>,
+    key_env: Option<&str>,
+) -> Result<ProviderInfo> {
+    let config = team.config()?;
+    setup::check_provider(name, kind)?;
+    ensure!(name.len() <= 64, t!("setup.provider.bad_name"));
+    ensure!(
+        !config.providers.contains_key(name) && !built_in_providers().contains_key(name),
+        t!("setup.provider.taken", name = name)
+    );
+    let url = base_url.filter(|u| !u.trim().is_empty());
+    ensure!(
+        url.is_some() || kind != "openai",
+        t!("setup.provider.bad_url")
+    );
+    ensure!(url.is_none_or(address), t!("setup.provider.bad_url"));
+    let key_env = match key_env {
+        Some("") => None,
+        given => Some(given.map_or_else(|| setup::default_key_env(name), str::to_owned)),
+    };
+    if let Some(var) = &key_env {
+        // Naming another secret would send it to this address.
+        let valid = var.ends_with("_API_KEY")
+            && !var.starts_with(|c: char| c.is_ascii_digit())
+            && var.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            && !["LD_", "DYLD_", "VELOCE_"]
+                .iter()
+                .any(|p| var.starts_with(p))
+            && !config
+                .providers
+                .values()
+                .any(|p| p.api_key_env.as_ref() == Some(var));
+        ensure!(valid, t!("setup.provider.bad_key_env"));
+    }
+    let custom = setup::Custom {
+        name: name.to_owned(),
+        url: url.map(str::to_owned),
+        kind: kind.to_owned(),
+        no_key: key_env.is_none(),
+        key_env,
+        session_header: None,
+    };
+    setup::declare_provider(&team.global, &custom)?;
+    setup::provider_info(&team.config()?, name)
+        .with_context(|| t!("app.bot.unknown_provider", provider = name))
+}
+
+fn remove(team: &Team, name: &str) -> Result<()> {
+    ensure!(
+        !built_in_providers().contains_key(name),
+        t!("setup.provider.built_in_web", name = name)
+    );
+    setup::undeclare_provider(&team.config()?, &team.global, name)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use serde_json::json;
+    use veloce_core::hub::Hub;
+
+    use super::super::Server;
+    use super::*;
+
+    fn client(test: &str) -> (Client, PathBuf) {
+        let home = std::env::temp_dir().join(format!("veloce-bots-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(
+            home.join("config.toml"),
+            "[providers.mock]\nkind = \"mock\"\n",
+        )
+        .unwrap();
+        let mut team = Team::new(home.clone(), None, None);
+        team.open_store().unwrap();
+        let server = Server {
+            hub: Arc::new(Hub::new(team)),
+            token: String::new(),
+            public_url: None,
+            address: None,
+            notices: tokio::sync::broadcast::channel(1).0,
+        };
+        let out = tokio::sync::mpsc::channel(1).0;
+        (Client::new(Arc::new(server), out, None), home)
+    }
+
+    async fn ask(client: &mut Client, method: &str, params: Value) -> Result<Value, String> {
+        match call(client, method, Params(&params)).await {
+            Ok(reply) => Ok(reply.result),
+            Err(e) => Err(e.message),
+        }
+    }
+
+    fn bot(name: &str) -> Value {
+        json!({"name": name, "provider": "mock", "model": "mock", "tools": ["read", "read"]})
+    }
+
+    #[tokio::test]
+    async fn bots_are_created_read_and_updated() {
+        let (mut client, home) = client("crud");
+        let c = &mut client;
+        let made = json!({"spec": bot("a"), "persona_text": "Kind."});
+        let made = ask(c, "bot.create", made).await.unwrap();
+        assert_eq!(made["persona_text"], "Kind.");
+        assert_eq!(made["spec"]["persona"], "a");
+        assert_eq!(made["spec"]["tools"], json!(["read"]));
+        assert_eq!(made["project"], false);
+        assert!(
+            ask(c, "bot.create", json!({"spec": bot("a")}))
+                .await
+                .is_err()
+        );
+
+        // A shared persona stays shared when its text comes back unchanged.
+        let mut spec = bot("b");
+        spec["persona"] = json!("a");
+        ask(c, "bot.create", json!({"spec": spec})).await.unwrap();
+        assert!(!home.join("personas/b.md").exists());
+        spec["reasoning"] = json!("high");
+        let same = json!({"spec": spec, "persona_text": "Kind."});
+        let updated = ask(c, "bot.update", same).await.unwrap();
+        assert_eq!(updated["spec"]["persona"], "a");
+        assert_eq!(updated["spec"]["reasoning"], "high");
+        assert_eq!(ask(c, "bot.get", json!({"bot": "b"})).await, Ok(updated));
+        let own = json!({"spec": spec, "persona_text": "Curt."});
+        let updated = ask(c, "bot.update", own).await.unwrap();
+        assert_eq!(updated["spec"]["persona"], "b");
+        assert_eq!(
+            std::fs::read_to_string(home.join("personas/a.md")).unwrap(),
+            "Kind."
+        );
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[tokio::test]
+    async fn what_comes_from_the_network_is_checked() {
+        let (mut client, home) = client("checks");
+        let c = &mut client;
+        for (field, value) in [
+            ("name", json!("../x")),
+            ("name", json!("-x")),
+            ("name", json!("")),
+            ("persona", json!("../../etc/passwd")),
+            ("tools", json!(["root"])),
+            ("provider", json!("nowhere")),
+            ("model", json!(" ")),
+            ("parent", json!("lead")),
+            ("reasoning", json!("huge")),
+            ("unknown", json!(1)),
+        ] {
+            let mut spec = bot("x");
+            spec[field] = value;
+            let params = json!({"spec": spec});
+            assert!(ask(c, "bot.create", params).await.is_err(), "{field}");
+        }
+        assert!(ask(c, "bot.get", json!({"bot": "../x"})).await.is_err());
+        assert!(!home.join("bots").exists());
+
+        // A child does not get to create bots, nor to change its creator.
+        std::fs::create_dir_all(home.join("bots")).unwrap();
+        let child = "name = \"c\"\nprovider = \"mock\"\nmodel = \"mock\"\nparent = \"lead\"\n";
+        std::fs::write(home.join("bots/c.toml"), child).unwrap();
+        for (field, value) in [("can_create_bots", json!(true)), ("parent", json!("other"))] {
+            let mut spec = bot("c");
+            spec[field] = value;
+            let params = json!({"spec": spec});
+            assert!(ask(c, "bot.update", params).await.is_err(), "{field}");
+        }
+        let kept = ask(c, "bot.update", json!({"spec": bot("c")})).await;
+        assert_eq!(kept.unwrap()["spec"]["parent"], "lead");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn project_bots_are_read_only() {
+        let (client, home) = client("project");
+        let project = home.join("repo/.veloce");
+        std::fs::create_dir_all(project.join("bots")).unwrap();
+        let text = "name = \"p\"\nprovider = \"mock\"\nmodel = \"mock\"\n";
+        std::fs::write(project.join("bots/p.toml"), text).unwrap();
+        let mut team = client.server.hub.team().clone();
+        team.project = Some(project);
+        let found = details(&team.config().unwrap(), &team, "p").unwrap();
+        assert!(found.project);
+        assert!(update(&team, found.spec, None).is_err());
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_key_is_saved_privately_and_never_shown() {
+        let (mut client, home) = client("key");
+        let c = &mut client;
+        let added = json!({"name": "bots-test", "kind": "openai",
+                           "base_url": "http://127.0.0.1:1/v1"});
+        let added = ask(c, "provider.add", added).await.unwrap();
+        assert_eq!(added["key_env"], "BOTS_TEST_API_KEY");
+        assert_eq!(added["has_key"], false);
+        assert_eq!(added["builtin"], false);
+
+        let env = home.join("env");
+        for bad in [
+            "sk-1\nLD_PRELOAD=x",
+            "sk-1\r",
+            "sk-1\n",
+            "a b",
+            "a\0b",
+            "",
+            "é",
+        ] {
+            let params = json!({"provider": "bots-test", "key": bad});
+            let error = ask(c, "provider.set_key", params).await.unwrap_err();
+            assert!(!error.contains("sk-1"), "{error}");
+        }
+        assert!(!env.exists());
+
+        let params = json!({"provider": "bots-test", "key": " sk-secret "});
+        assert_eq!(ask(c, "provider.set_key", params).await, Ok(Value::Null));
+        assert_eq!(
+            std::fs::read_to_string(&env).unwrap(),
+            "BOTS_TEST_API_KEY=sk-secret\n"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&env).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        assert_eq!(
+            config::secret("BOTS_TEST_API_KEY").as_deref(),
+            Some("sk-secret")
+        );
+        let list = ask(c, "provider.list", Value::Null).await.unwrap();
+        assert!(!list.to_string().contains("sk-secret"));
+        assert!(!list.to_string().contains("\"mock\""));
+        let params = json!({"provider": "bots-test"});
+        let error = ask(c, "provider.models", params.clone()).await.unwrap_err();
+        assert!(!error.contains("sk-secret"), "{error}");
+
+        assert_eq!(ask(c, "provider.remove", params).await, Ok(Value::Null));
+        let params = json!({"provider": "openai"});
+        assert!(ask(c, "provider.remove", params).await.is_err());
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_new_provider_cannot_take_what_is_not_its_own() {
+        let (mut client, home) = client("add");
+        let c = &mut client;
+        let good = json!({"name": "p", "kind": "openai", "base_url": "https://example.org/v1"});
+        for (field, value) in [
+            ("name", json!("../p")),
+            ("name", json!("openai")),
+            ("kind", json!("mock")),
+            ("base_url", json!("file:///etc/passwd")),
+            ("base_url", json!("https://user:pw@example.org")),
+            ("base_url", Value::Null),
+            ("key_env", json!("OPENAI_API_KEY")),
+            ("key_env", json!("LD_PRELOAD")),
+            ("key_env", json!("GITHUB_TOKEN")),
+            ("key_env", json!("A=B_API_KEY")),
+        ] {
+            let mut params = good.clone();
+            params[field] = value;
+            assert!(ask(c, "provider.add", params).await.is_err(), "{field}");
+        }
+        let mut keyless = good.clone();
+        keyless["key_env"] = json!("");
+        let added = ask(c, "provider.add", keyless).await.unwrap();
+        assert_eq!(added["key_env"], Value::Null);
+        assert!(ask(c, "provider.add", good).await.is_err());
+        std::fs::remove_dir_all(home).unwrap();
     }
 }
