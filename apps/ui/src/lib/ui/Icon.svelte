@@ -1,0 +1,40 @@
+<script module lang="ts">
+  const paths = {
+    chat: "M21 12a8 8 0 0 1-8 8H4l1.8-3.2A8 8 0 1 1 21 12z",
+    bot: "M12 3v4M5 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zM8.5 13v1.5M15.5 13v1.5",
+    settings:
+      "M4 7h10M18 7h2M4 17h2M10 17h10M16 4.5v5M8 14.5v5",
+    plus: "M12 5v14M5 12h14",
+    back: "M15 5l-7 7 7 7",
+    close: "M6 6l12 12M18 6L6 18",
+    check: "M5 12.5l4.5 4.5L19 7.5",
+    bell: "M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 21h4",
+    send: "M5 12l15-7-5 15-3-6z",
+    stop: "M7 7h10v10H7z",
+    folder: "M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z",
+    chevron: "M9 5l7 7-7 7",
+    trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13",
+    edit: "M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4",
+    phone: "M8 3h8a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM11 18h2",
+  };
+  export type IconName = keyof typeof paths;
+</script>
+
+<script lang="ts">
+  let { name, size = 18 }: { name: IconName; size?: number } = $props();
+</script>
+
+<svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+  <path d={paths[name]} />
+</svg>
+
+<style>
+  svg {
+    flex-shrink: 0;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+</style>

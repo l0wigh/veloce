@@ -1,0 +1,76 @@
+@import "./lib/theme/tokens.css";
+
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+}
+body {
+  background: var(--v-bg);
+  color: var(--v-ink);
+  font-family: var(--v-font);
+  font-size: var(--v-text);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+#app {
+  height: 100%;
+}
+h1,
+h2,
+h3 {
+  margin: 0;
+  letter-spacing: -0.02em;
+}
+h1 {
+  font-size: var(--v-text-xl);
+}
+h2 {
+  font-size: var(--v-text-lg);
+}
+p {
+  margin: 0;
+}
+a {
+  color: var(--v-accent);
+}
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+:focus-visible {
+  outline: 2px solid var(--v-accent);
+  outline-offset: 2px;
+}
+.muted {
+  color: var(--v-muted);
+}
+.mono {
+  font-family: var(--v-font-mono);
+}
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--v-space-3);
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--v-space-2);
+  flex-wrap: wrap;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

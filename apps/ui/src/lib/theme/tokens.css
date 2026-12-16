@@ -1,0 +1,92 @@
+/* "Nocturne Atelier". Components only use these variables. */
+:root {
+  color-scheme: dark;
+  --v-bg: #0f1115;
+  --v-bg-glow: radial-gradient(circle at 72% 0%, #1a1d26 0%, #0f1115 62%);
+  --v-surface: #151821;
+  --v-surface-2: #1c202b;
+  --v-surface-3: #232836;
+  --v-glass: rgb(255 255 255 / 0.035);
+  --v-bar: rgb(15 17 21 / 0.92);
+  --v-backdrop: rgb(7 8 11 / 0.72);
+  --v-border: rgb(255 255 255 / 0.07);
+  --v-border-strong: rgb(255 255 255 / 0.14);
+  --v-shadow: 0 24px 60px rgb(0 0 0 / 0.55);
+
+  --v-ink: #f5f5f4;
+  --v-muted: #a1a1aa;
+  --v-subtle: #83838d;
+
+  --v-accent: #f59e0b;
+  --v-accent-ink: #0f1115;
+  --v-accent-soft: rgb(245 158 11 / 0.14);
+  --v-ok: #34d399;
+  --v-ok-soft: rgb(52 211 153 / 0.14);
+  --v-danger: #fb7185;
+  --v-danger-soft: rgb(251 113 133 / 0.14);
+  --v-info: #38bdf8;
+  --v-info-soft: rgb(56 189 248 / 0.14);
+  --v-code-inline: #fde68a;
+
+  --v-avatar-1: #f59e0b;
+  --v-avatar-2: #34d399;
+  --v-avatar-3: #38bdf8;
+  --v-avatar-4: #a78bfa;
+  --v-avatar-5: #fbbf24;
+  --v-avatar-6: #f472b6;
+  --v-avatar-eyes: #0f1115;
+
+  --v-radius-xs: 6px;
+  --v-radius-sm: 10px;
+  --v-radius-md: 14px;
+  --v-radius-lg: 18px;
+  --v-radius-pill: 999px;
+
+  --v-space-1: 4px;
+  --v-space-2: 8px;
+  --v-space-3: 12px;
+  --v-space-4: 16px;
+  --v-space-5: 22px;
+  --v-space-6: 28px;
+
+  --v-text-xs: 0.75rem;
+  --v-text-sm: 0.8125rem;
+  --v-text: 0.875rem;
+  --v-text-lg: 1.0625rem;
+  --v-text-xl: 1.375rem;
+
+  /* System fonts only: nothing is fetched from elsewhere. */
+  --v-font: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --v-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --v-touch: 40px;
+  --v-sidebar: 268px;
+}
+
+:root[data-theme="daylight"] {
+  color-scheme: light;
+  --v-bg: #faf9f7;
+  --v-bg-glow: radial-gradient(circle at 72% 0%, #ffffff 0%, #faf9f7 62%);
+  --v-surface: #ffffff;
+  --v-surface-2: #f1efeb;
+  --v-surface-3: #e7e4de;
+  --v-glass: rgb(0 0 0 / 0.025);
+  --v-bar: rgb(250 249 247 / 0.94);
+  --v-backdrop: rgb(40 36 30 / 0.45);
+  --v-border: rgb(0 0 0 / 0.09);
+  --v-border-strong: rgb(0 0 0 / 0.17);
+  --v-shadow: 0 24px 60px rgb(40 36 30 / 0.2);
+  --v-ink: #1c1917;
+  --v-muted: #57534e;
+  --v-subtle: #6f6a64;
+  --v-accent: #b45309;
+  --v-accent-ink: #ffffff;
+  --v-accent-soft: rgb(180 83 9 / 0.12);
+  --v-ok: #047857;
+  --v-ok-soft: rgb(4 120 87 / 0.12);
+  --v-danger: #be123c;
+  --v-danger-soft: rgb(190 18 60 / 0.1);
+  --v-info: #0369a1;
+  --v-info-soft: rgb(3 105 161 / 0.1);
+  --v-code-inline: #92400e;
+}

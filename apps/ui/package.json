@@ -12,10 +12,15 @@
   "devDependencies": {
     "@playwright/test": "^1.66.0",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "jsdom": "^31.3.0",
     "svelte": "^5.61.1",
     "svelte-check": "^4.8.1",
     "typescript": "^6",
     "vite": "^8.4.4",
     "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "dompurify": "^3.5.1",
+    "marked": "^18.4.2"
   }
 }
