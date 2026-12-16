@@ -323,7 +323,6 @@ async fn revocation_closes_the_connection_of_the_device() {
 }
 
 #[tokio::test]
-#[ignore = "needs the pairing methods of the store (devices track)"]
 async fn pairing_then_cookie() {
     let server = start("paired").await;
     let store = server.server.hub.team().store.clone().unwrap();

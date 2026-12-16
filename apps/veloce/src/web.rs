@@ -285,7 +285,7 @@ server {{
         # WebSocket.
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
-        proxy_set_header Host $host;
+        proxy_set_header Host $http_host;
         proxy_set_header X-Forwarded-Proto $scheme;
         # A conversation left open stays connected.
         proxy_read_timeout 1d;
@@ -437,7 +437,7 @@ mod tests {
             "proxy_http_version 1.1;",
             "proxy_set_header Upgrade $http_upgrade;",
             "proxy_set_header Connection \"upgrade\";",
-            "proxy_set_header Host $host;",
+            "proxy_set_header Host $http_host;",
             "proxy_set_header X-Forwarded-Proto $scheme;",
             "proxy_read_timeout 1d;",
             "/etc/letsencrypt/live/me.duckdns.org/fullchain.pem;",
