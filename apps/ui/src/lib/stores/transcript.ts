@@ -1,0 +1,325 @@
+// Turns the history and the events of one conversation into what the chat shows.
+// Plain functions that mutate, so that they work on a `$state` object.
+import type { Event } from "../proto/Event";
+import type { JsonValue } from "../proto/serde_json/JsonValue";
+import type { Message } from "../proto/Message";
+import type { Usage } from "../proto/Usage";
+
+export interface Permission {
+  summary: string;
+  reason: string;
+  /** Unix time in seconds. */
+  expiresAt?: number;
+  /** `false` once answered, expired or the turn is over. */
+  waiting: boolean;
+}
+
+export interface ToolBlock {
+  kind: "tool";
+  callId: string;
+  name: string;
+  args: JsonValue;
+  result?: { content: string; isError: boolean };
+  judged?: { allowed: boolean; reason: string };
+  permission?: Permission;
+  /** What the consulted bot did during this call. */
+  delegated?: Turn;
+}
+
+export type Block =
+  | { kind: "text"; text: string }
+  | { kind: "reasoning"; text: string }
+  | ToolBlock
+  /** A consulted bot whose call is not on screen. */
+  | { kind: "delegated"; turn: Turn }
+  | { kind: "learned"; summary: string }
+  | { kind: "warning"; message: string }
+  | { kind: "error"; message: string }
+  | { kind: "compacted"; messages: number };
+
+export interface Turn {
+  kind: "turn";
+  key: string;
+  /** Id of the events; absent for a turn read from the history. */
+  id?: number;
+  bot: string;
+  status: "running" | "done" | "cancelled" | "error";
+  blocks: Block[];
+  usage?: Usage;
+  stopReason?: string;
+  costUsd?: number;
+  costPartial?: boolean;
+  /** Built from events, not from the history. */
+  live?: boolean;
+}
+
+export type Item =
+  | { kind: "user"; key: string; text: string; live?: boolean }
+  | Turn
+  | { kind: "warning" | "error"; key: string; message: string };
+
+export interface Transcript {
+  /** Bot of the conversation, for turns whose start was missed. */
+  bot: string;
+  items: Item[];
+  running: boolean;
+  next: number;
+}
+
+export function empty(bot = ""): Transcript {
+  return { bot, items: [], running: false, next: 0 };
+}
+
+const key = (t: Transcript) => `i${t.next++}`;
+
+function newTurn(t: Transcript, bot: string, id?: number): Turn {
+  return { kind: "turn", key: key(t), id, bot, status: "running", blocks: [] };
+}
+
+/** The history never holds the turn that is running: it is saved at its end. */
+export function fromHistory(bot: string, history: Message[]): Transcript {
+  const t = empty(bot);
+  let turn: Turn | null = null;
+  for (const message of history) {
+    if (message.role === "user") {
+      const text = message.content.map((p) => (p.type === "text" ? p.text : "")).join("");
+      t.items.push({ kind: "user", key: key(t), text });
+      turn = null;
+      continue;
+    }
+    if (!turn) {
+      turn = newTurn(t, bot);
+      turn.status = "done";
+      t.items.push(turn);
+    }
+    for (const part of message.content) {
+      if (part.type === "text" && part.text) {
+        turn.blocks.push({ kind: "text", text: part.text });
+      } else if (part.type === "reasoning" && part.text) {
+        turn.blocks.push({ kind: "reasoning", text: part.text });
+      } else if (part.type === "tool_call") {
+        turn.blocks.push({ kind: "tool", callId: part.id, name: part.name, args: part.arguments });
+      } else if (part.type === "tool_result") {
+        const tool = findTool(turn, part.call_id);
+        if (tool) tool.result = { content: part.content, isError: part.is_error };
+      }
+    }
+  }
+  return t;
+}
+
+function findTool(turn: Turn, callId: string): ToolBlock | undefined {
+  return turn.blocks.findLast((b): b is ToolBlock => b.kind === "tool" && b.callId === callId);
+}
+
+function append(turn: Turn, kind: "text" | "reasoning", text: string) {
+  const last = turn.blocks.at(-1);
+  if (last?.kind === kind) last.text += text;
+  else turn.blocks.push({ kind, text });
+}
+
+/** Nothing can be waited for once a turn is over. */
+function end(turn: Turn, status: Turn["status"]) {
+  turn.status = status;
+  for (const block of turn.blocks) {
+    if (block.kind === "tool") {
+      if (block.permission) block.permission.waiting = false;
+      if (block.delegated?.status === "running") end(block.delegated, status);
+    } else if (block.kind === "delegated" && block.turn.status === "running") {
+      end(block.turn, status);
+    }
+  }
+}
+
+/** An event inside one turn, delegated or not. */
+function applyToTurn(t: Transcript, turn: Turn, event: Event) {
+  switch (event.type) {
+    case "message_start":
+      turn.id = event.id;
+      turn.bot = event.bot;
+      break;
+    case "delta":
+      append(turn, "text", event.text);
+      break;
+    case "reasoning_delta":
+      append(turn, "reasoning", event.text);
+      break;
+    case "tool_call_requested":
+      turn.blocks.push({
+        kind: "tool",
+        callId: event.call.id,
+        name: event.call.name,
+        args: event.call.arguments,
+      });
+      break;
+    case "judged":
+    case "permission_asked": {
+      let tool = findTool(turn, event.call_id);
+      if (!tool) {
+        // Calls made by the reflection have no request of their own.
+        const name = event.type === "permission_asked" ? event.summary.split(" ")[0] : "";
+        turn.blocks.push({ kind: "tool", callId: event.call_id, name, args: null });
+        tool = turn.blocks.at(-1) as ToolBlock;
+      }
+      if (event.type === "judged") {
+        tool.judged = { allowed: event.allowed, reason: event.reason };
+      } else if (!tool.result) {
+        // Given again at each opening: keep what was answered.
+        tool.permission ??= {
+          summary: event.summary,
+          reason: event.reason,
+          expiresAt: event.expires_at,
+          waiting: true,
+        };
+      }
+      break;
+    }
+    case "tool_result": {
+      const tool = findTool(turn, event.call_id);
+      if (!tool) break;
+      tool.result = { content: event.content, isError: event.is_error };
+      if (tool.permission) tool.permission.waiting = false;
+      break;
+    }
+    case "delegated": {
+      // The call being served is the one still without result.
+      const tool = turn.blocks.findLast(
+        (b): b is ToolBlock => b.kind === "tool" && !b.result,
+      );
+      let child: Turn | undefined;
+      if (tool) {
+        if (!tool.delegated) tool.delegated = newTurn(t, event.bot);
+        child = tool.delegated;
+      } else {
+        const found = () =>
+          turn.blocks.findLast(
+            (b) => b.kind === "delegated" && b.turn.bot === event.bot && b.turn.status === "running",
+          );
+        if (!found()) turn.blocks.push({ kind: "delegated", turn: newTurn(t, event.bot) });
+        child = (found() as { turn: Turn }).turn;
+      }
+      applyToTurn(t, child, event.event);
+      break;
+    }
+    case "learned":
+      turn.blocks.push({ kind: "learned", summary: event.summary });
+      break;
+    case "warning":
+      turn.blocks.push({ kind: "warning", message: event.message });
+      break;
+    case "compacted":
+      turn.blocks.push({ kind: "compacted", messages: event.messages });
+      break;
+    case "message_end":
+      turn.usage = event.usage;
+      turn.stopReason = event.stop_reason ?? undefined;
+      turn.costUsd = event.cost_usd ?? undefined;
+      turn.costPartial = event.cost_partial;
+      end(turn, "done");
+      break;
+    case "passed":
+      end(turn, "done");
+      break;
+    case "cancelled":
+      end(turn, "cancelled");
+      break;
+    case "error":
+      turn.blocks.push({ kind: "error", message: event.message });
+      end(turn, "error");
+      break;
+  }
+}
+
+const running = (t: Transcript) =>
+  t.items.findLast((i): i is Turn => i.kind === "turn" && i.status === "running");
+
+export function apply(t: Transcript, event: Event) {
+  switch (event.type) {
+    case "user_message":
+      t.items.push({ kind: "user", key: key(t), text: event.text, live: true });
+      t.running = true;
+      return;
+    case "idle":
+      t.running = false;
+      return;
+    case "warning":
+    case "error": {
+      const turn = running(t);
+      if (turn) applyToTurn(t, turn, event);
+      else t.items.push({ kind: event.type, key: key(t), message: event.message });
+      if (event.type === "error") t.running = false;
+      return;
+    }
+  }
+  let turn = t.items.findLast((i): i is Turn => i.kind === "turn" && i.id === event.id);
+  if (turn && turn.status !== "running") turn = undefined;
+  if (!turn) {
+    // A result or an end for a turn that was never seen says nothing.
+    if (event.type === "cancelled" || event.type === "passed") {
+      t.running = false;
+      return;
+    }
+    t.items.push({ ...newTurn(t, t.bot, event.id), live: true });
+    turn = t.items.at(-1) as Turn;
+  }
+  applyToTurn(t, turn, event);
+  if (event.type === "passed" && turn.blocks.length === 0) t.items.splice(t.items.indexOf(turn), 1);
+  t.running = !["message_end", "cancelled", "passed"].includes(event.type) && turn.status !== "error";
+}
+
+/**
+ * Reopening during a turn: the history lacks it, so keep what was received of
+ * it on the previous view.
+ */
+export function carryOver(previous: Transcript, fresh: Transcript) {
+  let start = previous.items.length;
+  while (start > 0) {
+    const item = previous.items[start - 1];
+    if (!("live" in item && item.live)) break;
+    if (item.kind === "turn" && item.status !== "running") break;
+    start--;
+  }
+  for (const item of previous.items.slice(start)) {
+    fresh.items.push({ ...item, key: key(fresh) });
+  }
+  fresh.running = true;
+}
+
+export interface PendingPermission extends Permission {
+  callId: string;
+  /** The bot that asks: maybe a consulted one. */
+  bot: string;
+  name: string;
+  args: JsonValue;
+}
+
+/** Requests still waiting, consulted bots included. */
+export function pendingPermissions(t: Transcript): PendingPermission[] {
+  const found: PendingPermission[] = [];
+  const visit = (turn: Turn) => {
+    for (const block of turn.blocks) {
+      if (block.kind === "delegated") visit(block.turn);
+      if (block.kind !== "tool") continue;
+      if (block.permission?.waiting) {
+        const { callId, name, args } = block;
+        found.push({ ...block.permission, callId, name, args, bot: turn.bot });
+      }
+      if (block.delegated) visit(block.delegated);
+    }
+  };
+  for (const item of t.items) if (item.kind === "turn") visit(item);
+  return found;
+}
+
+/** After a successful or refused answer. */
+export function answered(t: Transcript, callId: string) {
+  const visit = (turn: Turn) => {
+    for (const block of turn.blocks) {
+      if (block.kind === "delegated") visit(block.turn);
+      if (block.kind !== "tool") continue;
+      if (block.callId === callId && block.permission) block.permission.waiting = false;
+      if (block.delegated) visit(block.delegated);
+    }
+  };
+  for (const item of t.items) if (item.kind === "turn") visit(item);
+}

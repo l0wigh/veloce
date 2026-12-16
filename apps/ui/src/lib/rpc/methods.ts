@@ -1,0 +1,88 @@
+// The methods of docs/PROTOCOL.md, typed with the generated types of ../proto.
+import type { Activity } from "../proto/Activity";
+import type { BotDetails } from "../proto/BotDetails";
+import type { BotSpec } from "../proto/BotSpec";
+import type { Conversation } from "../proto/Conversation";
+import type { Device } from "../proto/Device";
+import type { Effort } from "../proto/Effort";
+import type { Event } from "../proto/Event";
+import type { FsListing } from "../proto/FsListing";
+import type { Message } from "../proto/Message";
+import type { Pairing } from "../proto/Pairing";
+import type { ProviderInfo } from "../proto/ProviderInfo";
+import type { ServerInfo } from "../proto/ServerInfo";
+import type { Undone } from "../proto/Undone";
+
+export interface UsageTotals {
+  calls: number;
+  input: number;
+  output: number;
+  cache_read: number;
+  cache_write: number;
+  cost_usd: number | null;
+  unpriced_calls: number;
+  partial: boolean;
+}
+
+export type UsageKey = "bot" | "model" | "provider" | "room" | "conv" | "day";
+
+export interface UsageSummary {
+  /** Unix time in seconds. */
+  since: number;
+  groups: (UsageTotals & Partial<Record<UsageKey, string | number | null>>)[];
+  total: UsageTotals;
+}
+
+export interface Opened {
+  conversation: Conversation;
+  summary: string | null;
+  history: Message[];
+}
+
+type M<P, R> = { params: P; result: R };
+type None = Record<string, never>;
+
+export interface Methods {
+  "server.hello": M<None, ServerInfo>;
+  "usage.summary": M<
+    { since?: string; bot?: string; room?: string; conversation?: number; by?: UsageKey },
+    UsageSummary
+  >;
+  "fs.list": M<{ path?: string }, FsListing>;
+  "bot.list": M<None, string[]>;
+  "bot.get": M<{ bot: string }, BotDetails>;
+  "bot.create": M<{ spec: BotSpec; persona_text?: string }, BotDetails>;
+  "bot.update": M<{ spec: BotSpec; persona_text?: string }, BotDetails>;
+  "bot.delete": M<{ bot: string; data: boolean }, unknown>;
+  "provider.list": M<None, ProviderInfo[]>;
+  "provider.models": M<{ provider: string }, string[]>;
+  "provider.set_key": M<{ provider: string; key: string }, null>;
+  "provider.add": M<{ name: string; kind: string; base_url: string; key_env?: string }, ProviderInfo>;
+  "provider.remove": M<{ provider: string }, null>;
+  "conversation.list": M<None, Conversation[]>;
+  "conversation.create": M<{ bot: string; folder?: string }, Conversation>;
+  "conversation.open": M<{ conversation: number }, Opened>;
+  "conversation.rename": M<{ conversation: number; title: string }, Conversation>;
+  "conversation.set_folder": M<{ conversation: number; folder: string | null }, Conversation>;
+  "conversation.set_reasoning": M<{ conversation: number; reasoning: Effort | null }, Conversation>;
+  "conversation.delete": M<{ conversation: number }, null>;
+  "activity.subscribe": M<None, Activity[]>;
+  "message.send": M<{ conversation: number; text: string; reasoning?: Effort }, null>;
+  "turn.cancel": M<{ conversation: number }, null>;
+  "turn.undo": M<{ conversation: number }, Undone>;
+  "permission.answer": M<{ conversation: number; call_id: string; allow: boolean }, boolean>;
+  "pairing.create": M<None, Pairing>;
+  "device.list": M<None, Device[]>;
+  "device.rename": M<{ id: number; name: string }, Device>;
+  "device.revoke": M<{ id: number }, boolean>;
+}
+
+export type MethodName = keyof Methods;
+
+export type Notification =
+  | { method: "event"; params: { conversation: number } & Event }
+  | { method: "closed"; params: { conversation: number } }
+  | { method: "lagged"; params: { conversation: number } }
+  | { method: "activity"; params: Activity }
+  | { method: "device_paired"; params: { device: Device } }
+  | { method: "device_revoked"; params: { id: number } };

@@ -1,0 +1,22 @@
+// The application's stores, wired to the server that serves the page.
+import { RpcClient } from "../rpc/client";
+import { BotStore } from "./bots.svelte";
+import { ChatStore } from "./chats.svelte";
+import { ConversationStore } from "./conversations.svelte";
+import { SessionStore } from "./session.svelte";
+
+export const client = new RpcClient({
+  url: () => `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/ws`,
+});
+export const chats = new ChatStore(client);
+export const conversations = new ConversationStore(client, chats);
+export const bots = new BotStore(client);
+export const session = new SessionStore(client, undefined, () => {
+  chats.clear();
+  conversations.clear();
+  bots.clear();
+});
+
+export { prefs } from "./prefs.svelte";
+export { ui } from "./ui.svelte";
+export type { ChatView, Pending } from "./chats.svelte";
