@@ -8,12 +8,6 @@
   --v-surface-3: #232836;
   --v-glass: rgb(255 255 255 / 0.035);
   --v-bar: rgb(15 17 21 / 0.92);
-  /* Liquid glass: opaque enough to keep words readable over scrolling text. */
-  --v-glass-bg: rgb(21 24 33 / 0.55);
-  --v-glass-inset: rgb(255 255 255 / 0.1);
-  --v-glass-edge-strong: rgb(255 255 255 / 0.45);
-  --v-glass-edge-soft: rgb(255 255 255 / 0.15);
-  --v-glass-blur: 12px;
   --v-backdrop: rgb(7 8 11 / 0.72);
   --v-border: rgb(255 255 255 / 0.07);
   --v-border-strong: rgb(255 255 255 / 0.14);
@@ -72,7 +66,6 @@
 
   --v-touch: 40px;
   /* Height of a screen header, safe area not included. */
-  --v-header: 56px;
   --v-sidebar: 268px;
 }
 
@@ -85,10 +78,6 @@
   --v-surface-3: #e7e4de;
   --v-glass: rgb(0 0 0 / 0.025);
   --v-bar: rgb(250 249 247 / 0.94);
-  --v-glass-bg: rgb(255 255 255 / 0.6);
-  --v-glass-inset: rgb(255 255 255 / 0.9);
-  --v-glass-edge-strong: rgb(0 0 0 / 0.2);
-  --v-glass-edge-soft: rgb(0 0 0 / 0.08);
   --v-backdrop: rgb(40 36 30 / 0.45);
   --v-border: rgb(0 0 0 / 0.09);
   --v-border-strong: rgb(0 0 0 / 0.17);
