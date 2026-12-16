@@ -1,0 +1,3 @@
+[reasoning_openai]
+adjusted = "{model} ne peut pas utiliser le niveau de réflexion {level} : {used} est utilisé à la place"
+unsupported = "{model} n'accepte pas le niveau de réflexion {level} : son réglage par défaut est utilisé à la place"

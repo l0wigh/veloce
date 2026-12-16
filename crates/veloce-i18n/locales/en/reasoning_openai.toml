@@ -1,0 +1,3 @@
+[reasoning_openai]
+adjusted = "{model} cannot use the reasoning level {level}: {used} is used instead"
+unsupported = "{model} does not accept the reasoning level {level}: its default is used instead"
