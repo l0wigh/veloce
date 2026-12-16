@@ -118,6 +118,11 @@ fn bwrap(workspace: &Path, private: &Path, mode: Mode) -> Command {
     })
     .arg(workspace)
     .arg(workspace);
+    // A workspace holding the veloce directory (the home folder) must not bring
+    // back its keys, token and conversations.
+    if private.starts_with(workspace) && private.is_dir() {
+        c.arg("--tmpfs").arg(private);
+    }
     for path in secrets(workspace) {
         if path.is_dir() {
             c.arg("--tmpfs").arg(path);
@@ -185,5 +190,33 @@ pub fn confine(command: &mut Command, workspace: &Path, mode: Mode) {
                 .map_err(|_| std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
             None => Ok(()),
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_workspace_holding_the_private_folder_does_not_expose_it() {
+        if !available() {
+            return;
+        }
+        let workspace = std::env::current_dir()
+            .unwrap()
+            .join(format!("../../target/sandbox-{}", std::process::id()));
+        let private = workspace.join(".veloce");
+        std::fs::create_dir_all(&private).unwrap();
+        std::fs::write(private.join("env"), "KEY=secret").unwrap();
+        let workspace = workspace.canonicalize().unwrap();
+        let private = private.canonicalize().unwrap();
+        let output = bwrap(&workspace, &private, Mode::ReadOnly)
+            .arg("cat .veloce/env")
+            .as_std_mut()
+            .output()
+            .unwrap();
+        std::fs::remove_dir_all(&workspace).unwrap();
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("secret"));
+        assert!(!output.status.success());
     }
 }

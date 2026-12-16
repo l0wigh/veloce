@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
+use veloce_providers::CLAUDE_HIDDEN_ENV;
 
 use anyhow::{Context as _, Result, bail};
 use serde_json::{Value, json};
@@ -263,7 +264,13 @@ fn check_provider(config: &Config, global: &Path, name: &str) -> Result<(Status,
 /// `<command> auth status`. Its output names the account: it is never shown.
 async fn claude_status(program: &Path, dir: &Path) -> (Status, String) {
     let command = program.display();
-    let run = tokio::process::Command::new(program)
+    let mut run = tokio::process::Command::new(program);
+    // The same environment as the provider: an API key would answer for the
+    // subscription.
+    for name in CLAUDE_HIDDEN_ENV {
+        run.env_remove(name);
+    }
+    let run = run
         .args(["auth", "status"])
         .current_dir(dir)
         .stdin(Stdio::null())
@@ -295,11 +302,11 @@ async fn claude_status(program: &Path, dir: &Path) -> (Status, String) {
 fn check_update(report: &mut Report, config: &UpdateConfig) -> Result<()> {
     let current = env!("CARGO_PKG_VERSION");
     let found = crate::block_on(async {
-        Ok(tokio::time::timeout(UPDATE_TIMEOUT, update::fetch(config, current)).await)
+        Ok(tokio::time::timeout(UPDATE_TIMEOUT, update::newer_available(config, current)).await)
     })?;
     let (status, message) = match found {
         Ok(Ok(None)) => (Status::Ok, t!("doctor.update.current")),
-        Ok(Ok(Some((offered, _)))) => (
+        Ok(Ok(Some(offered))) => (
             Status::Warning,
             t!("doctor.update.available", version = offered),
         ),

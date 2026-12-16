@@ -47,11 +47,24 @@ async fn download(client: &reqwest::Client, url: &str, max: usize) -> Result<Vec
     Ok(body)
 }
 
-/// Returns the available version and the verified binary, if it is newer.
-pub(crate) async fn fetch(
+/// The version announced by the release, if it is newer. Only reads the
+/// signature; the binary is verified when it is installed.
+pub(crate) async fn newer_available(
     config: &UpdateConfig,
     current: &str,
-) -> Result<Option<(String, Vec<u8>)>> {
+) -> Result<Option<String>> {
+    Ok(announced(config, current).await?.map(|a| a.version))
+}
+
+struct Announced {
+    client: reqwest::Client,
+    url: String,
+    key: PublicKey,
+    signature: Signature,
+    version: String,
+}
+
+async fn announced(config: &UpdateConfig, current: &str) -> Result<Option<Announced>> {
     let base = config.url.trim_end_matches('/');
     ensure!(
         base.starts_with("https://") || base.starts_with("http://127.0.0.1"),
@@ -62,16 +75,32 @@ pub(crate) async fn fetch(
         .user_agent(concat!("veloce/", env!("CARGO_PKG_VERSION")))
         .timeout(std::time::Duration::from_secs(300))
         .build()?;
-    let name = format!("veloce-{}", target());
-    let signature = download(&client, &format!("{base}/{name}.minisig"), 4_096).await?;
+    let url = format!("{base}/veloce-{}", target());
+    let signature = download(&client, &format!("{url}.minisig"), 4_096).await?;
     let signature = Signature::decode(std::str::from_utf8(&signature)?)?;
-    let Some(offered) = newer(signature.trusted_comment(), current)? else {
+    let Some(version) = newer(signature.trusted_comment(), current)? else {
         return Ok(None);
     };
-    let binary = download(&client, &format!("{base}/{name}"), MAX_BINARY).await?;
-    key.verify(&binary, &signature, false)
+    Ok(Some(Announced {
+        client,
+        url,
+        key,
+        signature,
+        version,
+    }))
+}
+
+/// Returns the available version and the verified binary, if it is newer.
+async fn fetch(config: &UpdateConfig, current: &str) -> Result<Option<(String, Vec<u8>)>> {
+    let Some(found) = announced(config, current).await? else {
+        return Ok(None);
+    };
+    let binary = download(&found.client, &found.url, MAX_BINARY).await?;
+    found
+        .key
+        .verify(&binary, &found.signature, false)
         .context(t!("app.update.bad_signature"))?;
-    Ok(Some((offered, binary)))
+    Ok(Some((found.version, binary)))
 }
 
 pub async fn run(config: Option<UpdateConfig>, check: bool) -> Result<()> {
