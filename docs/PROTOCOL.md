@@ -15,14 +15,14 @@ The same port serves the web interface.
 
 | Route | Effect |
 |---|---|
-| `GET /…` | files of the interface; unknown paths give `index.html` |
+| `GET /…` | files of the interface; unknown paths give `index.html` (`404` under `assets/` and `api/`) |
 | `GET /health` | `200 {"veloce": version}`, without authentication |
 | `GET /api/session` | `200 {"device": Device}` with a valid cookie, else `401` |
 | `POST /api/pair` | body `{"secret": "<secret or code>", "name"?: "…"}`, `Content-Type: application/json`. `200 {"device": Device}` and sets the cookie; `403` invalid, used or expired; `429` too many wrong codes |
 
-Every request and every upgrade is checked against the allowed hosts: `127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>` and the host of `public_url`. A `Host` or `Origin` outside this list gives `403`. A request without `Origin` is not from a browser: it needs the token. Being on the loopback interface grants nothing.
+Every request and every upgrade is checked against the allowed hosts: `127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>` and the host of `public_url`. A `Host` or `Origin` outside this list gives `403`. A WebSocket upgrade or a `POST` without `Origin` is not trusted as a browser: an upgrade needs the token (the cookie is ignored), `POST /api/pair` is refused. A `GET` needs no `Origin` (browsers send none on same-origin reads). Being on the loopback interface grants nothing.
 
-The cookie is `veloce_device`: `HttpOnly; SameSite=Strict; Path=/`, plus `Secure` when `public_url` is `https`. A device unused for 90 days expires. The secret of a pairing link is in the fragment (`<base>/pair#c=<secret>`), so that it reaches no log.
+The cookie is `veloce_device`: `HttpOnly; SameSite=Strict; Path=/; Max-Age` (400 days, renewed by `/api/session`), plus `Secure` when `public_url` is `https`. A device unused for 90 days expires. The secret of a pairing link is in the fragment (`<base>/pair#c=<secret>`), so that it reaches no log.
 
 A code is 8 characters shown as `XXXX-XXXX`, case and dash ignored. Five wrong codes block pairing by code for 15 minutes; the link and its QR code, too long to be guessed, keep working. Revoking a device cancels the pending pairings.
 
