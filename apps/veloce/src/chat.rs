@@ -154,7 +154,8 @@ fn render(event: &Event, conversation: Option<i64>, json: bool) -> Result<()> {
             }
             Event::Cancelled { .. } => writeln!(out, " {}", t!("app.chat.cancelled"))?,
             Event::Passed { .. } => writeln!(out, " {}", t!("app.chat.passed"))?,
-            Event::Idle => {}
+            // What was typed is already on screen.
+            Event::Idle | Event::Absorbed { .. } => {}
             Event::Delegated { bot, event, .. } => {
                 let bot = sanitize(bot);
                 match event.as_ref() {

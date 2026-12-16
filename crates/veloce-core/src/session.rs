@@ -1,12 +1,12 @@
 //! A conversation with a bot, driven by the protocol.
 
 use std::collections::VecDeque;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::sync::mpsc;
 use veloce_memory::chat_key;
 use veloce_policy::Policy;
-use veloce_proto::{BotSpec, Command, Conversation, Event};
+use veloce_proto::{BotSpec, Command, Conversation, Effort, Event};
 use veloce_providers::Provider;
 use veloce_tools::{Context, Tool};
 
@@ -39,28 +39,71 @@ impl Handle {
     }
 }
 
+/// Messages sent during a turn, with their reasoning level: the turn reads them
+/// between two tool steps, and what it leaves makes the next one.
+#[derive(Default)]
+pub(crate) struct Inbox(Mutex<Vec<(String, Option<Effort>)>>);
+
+impl Inbox {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<(String, Option<Effort>)>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.lock().is_empty()
+    }
+
+    pub(crate) fn take(&self) -> Vec<(String, Option<Effort>)> {
+        std::mem::take(&mut *self.lock())
+    }
+
+    /// Ignores anything but a message.
+    fn push(&self, command: Command) {
+        if let Command::SendMessage { text, reasoning } = command {
+            self.lock().push((text, reasoning));
+        }
+    }
+}
+
+/// Where the messages received during a turn go.
+pub(crate) enum Pending<'a> {
+    /// Left to the caller: the turn does not see them.
+    Queue(&'a mut VecDeque<Command>),
+    /// Read by the running turn.
+    Inbox(&'a Inbox),
+}
+
 /// Runs a turn while listening to commands. `None` if the interface is gone;
-/// messages received during the turn go to `queued`.
+/// messages received during the turn go to `pending`.
 pub(crate) async fn drive(
     agent: &mut Agent,
     id: u64,
     commands: &mut mpsc::Receiver<Command>,
     events: &mpsc::Sender<Event>,
-    queued: &mut VecDeque<Command>,
+    mut pending: Pending<'_>,
 ) -> Option<Event> {
     let (permission_tx, permission_rx) = mpsc::unbounded_channel();
-    let turn = agent.respond(id, events, permission_rx);
+    let inbox = match &pending {
+        Pending::Inbox(inbox) => Some(*inbox),
+        Pending::Queue(_) => None,
+    };
+    let turn = agent.respond(id, events, permission_rx, inbox);
     tokio::pin!(turn);
     loop {
         tokio::select! {
-            end = &mut turn => return Some(end),
+            // What was received is known to the turn before it goes on.
+            biased;
             command = commands.recv() => match command? {
                 Command::Cancel => return Some(Event::Cancelled { id }),
                 Command::Permission { call_id, allow } => {
                     let _ = permission_tx.send((call_id, allow));
                 }
-                other => queued.push_back(other),
+                other => match &mut pending {
+                    Pending::Queue(queued) => queued.push_back(other),
+                    Pending::Inbox(inbox) => inbox.push(other),
+                },
             },
+            end = &mut turn => return Some(end),
         }
     }
 }
@@ -155,18 +198,18 @@ impl Session {
     }
 
     async fn run(mut self, mut commands: mpsc::Receiver<Command>, events: mpsc::Sender<Event>) {
-        let mut queued = VecDeque::new();
+        let inbox = Inbox::default();
+        // What the last turn did not read, merged.
+        let mut next: Option<(String, Option<Effort>)> = None;
         loop {
-            let command = match queued.pop_front() {
-                Some(command) => command,
+            let (text, reasoning) = match next.take() {
+                Some(message) => message,
                 None => match commands.recv().await {
-                    Some(command) => command,
+                    Some(Command::SendMessage { text, reasoning }) => (text, reasoning),
+                    // `Cancel` and `Permission` outside a turn are meaningless.
+                    Some(_) => continue,
                     None => return,
                 },
-            };
-            // `Cancel` and `Permission` outside a turn are meaningless.
-            let Command::SendMessage { text, reasoning } = command else {
-                continue;
             };
 
             let id = self.next_id;
@@ -174,7 +217,8 @@ impl Session {
             self.refresh();
             self.agent.turn_reasoning = reasoning;
             self.agent.begin(text);
-            let Some(end) = drive(&mut self.agent, id, &mut commands, &events, &mut queued).await
+            let pending = Pending::Inbox(&inbox);
+            let Some(end) = drive(&mut self.agent, id, &mut commands, &events, pending).await
             else {
                 return;
             };
@@ -182,8 +226,24 @@ impl Session {
             if let Some(message) = self.agent.finish().warning {
                 let _ = events.send(Event::Warning { message }).await;
             }
+            // Sent before the end of the turn, not read yet.
+            while let Ok(command) = commands.try_recv() {
+                inbox.push(command);
+            }
             if events.send(end).await.is_err() {
                 return;
+            }
+            let waiting = inbox.take();
+            if let Some(&(_, reasoning)) = waiting.last() {
+                if waiting.len() > 1 {
+                    let merged = Event::Absorbed {
+                        id: self.next_id,
+                        count: waiting.len() - 1,
+                    };
+                    let _ = events.send(merged).await;
+                }
+                let texts: Vec<String> = waiting.into_iter().map(|(text, _)| text).collect();
+                next = Some((texts.join("\n\n"), reasoning));
             }
         }
     }

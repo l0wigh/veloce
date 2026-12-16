@@ -18,4 +18,4 @@ cost_usd?: number | null,
 /**
  * Some calls have no known price and are left out of `cost_usd`.
  */
-cost_partial?: boolean, } | { "type": "cancelled", id: number, } | { "type": "passed", id: number, } | { "type": "idle" } | { "type": "compacted", id: number, messages: number, } | { "type": "delegated", id: number, bot: string, event: Event, } | { "type": "user_message", text: string, } | { "type": "learned", id: number, summary: string, } | { "type": "warning", message: string, } | { "type": "error", message: string, };
+cost_partial?: boolean, } | { "type": "cancelled", id: number, } | { "type": "passed", id: number, } | { "type": "idle" } | { "type": "compacted", id: number, messages: number, } | { "type": "delegated", id: number, bot: string, event: Event, } | { "type": "user_message", text: string, } | { "type": "absorbed", id: number, count: number, } | { "type": "learned", id: number, summary: string, } | { "type": "warning", message: string, } | { "type": "error", message: string, };

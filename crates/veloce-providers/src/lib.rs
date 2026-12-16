@@ -90,6 +90,15 @@ pub(crate) fn http_client() -> Result<reqwest::Client, ProviderError> {
         .build()?)
 }
 
+/// The text parts of a message, one per line.
+pub(crate) fn lines(message: &Message) -> String {
+    let texts = message.content.iter().filter_map(|p| match p {
+        veloce_proto::ContentPart::Text { text } => Some(text.as_str()),
+        _ => None,
+    });
+    texts.collect::<Vec<_>>().join("\n")
+}
+
 /// Arguments of a tool call received in fragments. Invalid JSON is passed on
 /// as a string: the tool will reject it and the model can correct it.
 pub(crate) fn parse_arguments(raw: String) -> serde_json::Value {

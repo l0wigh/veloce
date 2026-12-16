@@ -149,6 +149,10 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
                 }
             });
         }
+        // These messages will not have a turn of their own.
+        if let Event::Absorbed { count, .. } = event {
+            live.update(|s| s.turns = s.turns.saturating_sub(count));
+        }
         if event.ends_turn() || matches!(event, Event::Passed { .. }) {
             live.update(|s| {
                 s.turns = s.turns.saturating_sub(1);

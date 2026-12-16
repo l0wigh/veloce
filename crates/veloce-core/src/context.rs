@@ -186,6 +186,8 @@ impl Archive {
                 let role = match message.role {
                     Role::User => "user",
                     Role::Assistant => "you",
+                    // Text beside tool results was written by the user.
+                    Role::Tool if matches!(part, ContentPart::Text { .. }) => "user",
                     Role::Tool => "tool",
                 };
                 text.push_str(&format!("#{id} {role}: {line}\n"));

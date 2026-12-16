@@ -39,9 +39,9 @@
   let sending = $state(false);
   let stopping = $state(false);
   const connected = $derived(session.status === "open");
-  const ready = $derived(connected && !running && !sending && text.trim() !== "");
-  // One button for both: it sends, or stops the reply under way.
-  const stoppable = $derived(running && session.can("turn.cancel"));
+  const ready = $derived(connected && !sending && text.trim() !== "");
+  // One button for both: it sends what is typed, else stops the reply under way.
+  const stoppable = $derived(running && text.trim() === "" && session.can("turn.cancel"));
   const busy = $derived(stoppable ? stopping : sending);
   const touch = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 

@@ -159,12 +159,16 @@ fn push_message(out: &mut Vec<Value>, message: &Message) {
             ContentPart::Text { .. } => {}
         }
     }
-    let role = match message.role {
-        Role::Assistant => "assistant",
-        Role::User => "user",
-        Role::Tool => return,
+    let (role, content) = match message.role {
+        Role::Assistant => ("assistant", message.plain_text()),
+        Role::User => ("user", message.plain_text()),
+        // Sent by the user while the tools ran: after their results.
+        Role::Tool => match crate::lines(message) {
+            text if text.is_empty() => return,
+            text => ("user", text),
+        },
     };
-    let mut value = json!({"role": role, "content": message.plain_text()});
+    let mut value = json!({"role": role, "content": content});
     if !calls.is_empty() {
         value["tool_calls"] = Value::Array(calls);
         // Required by reasoning models between a call and its result.
@@ -265,5 +269,29 @@ impl Provider for OpenAiCompat {
             }
             yield Chunk::Done { usage: total, stop_reason };
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn text_beside_tool_results_follows_them_as_a_user_message() {
+        let result = veloce_proto::ContentPart::ToolResult {
+            call_id: "c1".into(),
+            content: "done".into(),
+            is_error: false,
+        };
+        let text = |t: &str| veloce_proto::ContentPart::Text { text: t.into() };
+        let message = veloce_proto::Message {
+            role: veloce_proto::Role::Tool,
+            content: vec![result, text("one"), text("two")],
+        };
+        let mut out = Vec::new();
+        super::push_message(&mut out, &message);
+        assert_eq!(out.len(), 2);
+        assert_eq!(
+            out[1],
+            serde_json::json!({"role": "user", "content": "one\ntwo"})
+        );
     }
 }

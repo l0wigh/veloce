@@ -7,7 +7,7 @@ use veloce_proto::{Command, Event};
 
 use crate::agent::Agent;
 use crate::config::{ConfigError, RoomMode, RoomSpec};
-use crate::session::{Handle, drive};
+use crate::session::{Handle, Pending, drive};
 use crate::team::{Link, Team};
 
 const HUMAN: &str = "human";
@@ -298,7 +298,8 @@ impl Room {
             id += 1;
             self.turns += 1;
             agent.begin(input);
-            let Some(end) = drive(agent, id, &mut commands, &events, &mut queued).await else {
+            let pending = Pending::Queue(&mut queued);
+            let Some(end) = drive(agent, id, &mut commands, &events, pending).await else {
                 return;
             };
             let outcome = agent.finish();

@@ -227,6 +227,8 @@ markdown. Names starting with `veloce-` are reserved for the built-in skills.
 ← {"jsonrpc":"2.0","method":"event","params":{"conversation":3,"type":"delta","id":1,"text":"Hello"}}
 ← {"jsonrpc":"2.0","method":"event","params":{"conversation":3,"type":"message_end",...,"cost_usd":0.0042}}
 ```
+`message.send` during a turn reaches it after its current tool step; what it does not read makes
+one next turn. Don't count one `message_end` per message: see `absorbed` in `docs/PROTOCOL.md`.
 `bot.get`, `bot.create`, `bot.update`, `provider.list`, `provider.models`, `provider.add`,
 `provider.remove` and `provider.set_key` manage bots and providers (a key is never sent back).
 Other methods: `bot.list`, `conversation.list`, `conversation.set_folder`, `turn.cancel`, `permission.answer`,

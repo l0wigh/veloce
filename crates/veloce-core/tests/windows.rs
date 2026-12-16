@@ -1,14 +1,15 @@
 //! Two windows on one conversation, in one process: the hub shares it.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use futures::stream;
-use tokio::sync::broadcast;
+use futures::{StreamExt, stream};
+use tokio::sync::{Semaphore, broadcast};
 use veloce_core::Team;
 use veloce_core::hub::Hub;
 use veloce_memory::chat_key;
-use veloce_proto::{Event, Role};
+use veloce_proto::{ConversationState, Event, Role, ToolCall};
 use veloce_providers::{Chunk, ChunkStream, Provider, Request};
 
 /// Answers every request with the same text.
@@ -89,4 +90,73 @@ async fn two_windows_share_one_conversation_without_refusal() {
     let (_, saved) = store.load(&chat_key(id)).unwrap();
     let roles: Vec<Role> = saved.iter().map(|(_, m)| m.role).collect();
     assert_eq!(roles, [Role::User, Role::Assistant]);
+}
+
+/// Holds its first answer until released; `call` makes it a tool step.
+struct Gate {
+    open: Arc<Semaphore>,
+    call: bool,
+    asked: AtomicBool,
+}
+
+impl Provider for Gate {
+    fn stream(&self, _request: Request) -> ChunkStream {
+        let first = !self.asked.swap(true, Ordering::Relaxed);
+        let chunk = if first && self.call {
+            Chunk::ToolCall(ToolCall {
+                id: "c1".into(),
+                name: "nothing".into(),
+                arguments: serde_json::json!({}),
+            })
+        } else {
+            Chunk::Text("ok".into())
+        };
+        let done = Chunk::Done {
+            usage: Default::default(),
+            stop_reason: None,
+        };
+        let open = self.open.clone();
+        let wait = stream::once(async move {
+            if first {
+                open.acquire().await.unwrap().forget();
+            }
+            stream::iter([Ok(chunk), Ok(done)])
+        });
+        Box::pin(wait.flatten())
+    }
+}
+
+#[tokio::test]
+async fn absorbed_and_merged_messages_leave_the_conversation_idle() {
+    // With a tool step the messages join the turn, without they make one more.
+    for (call, ends) in [(true, 1), (false, 2)] {
+        let mut team = team(if call { "absorbed" } else { "merged" });
+        let open = Arc::new(Semaphore::new(0));
+        let gate = open.clone();
+        team.providers = Arc::new(move |_, _| {
+            Ok(Arc::new(Gate {
+                open: gate.clone(),
+                call,
+                asked: AtomicBool::new(false),
+            }))
+        });
+        let id = team.conversation("a", true).unwrap().id;
+        let hub = Hub::new(team);
+        let mut window = hub.open(id).unwrap();
+        let mut states = hub.watch();
+        for text in ["a", "b", "c", "d"] {
+            hub.send(id, text.into(), None).await.unwrap();
+        }
+        open.add_permits(1);
+        for _ in 0..ends {
+            until_turn_ends(&mut window.events).await;
+        }
+        // Running from the first message to the last turn, then idle.
+        assert_eq!(hub.activity()[0].state, ConversationState::Idle, "{call}");
+        let told = std::iter::from_fn(|| states.try_recv().ok()).map(|a| a.state);
+        assert_eq!(
+            told.collect::<Vec<_>>(),
+            [ConversationState::Running, ConversationState::Idle]
+        );
+    }
 }

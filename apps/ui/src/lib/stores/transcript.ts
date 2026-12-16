@@ -51,6 +51,8 @@ export interface Turn {
   costPartial?: boolean;
   /** Built from events, not from the history. */
   live?: boolean;
+  /** Goes on below a message the bot read while working. */
+  split?: boolean;
 }
 
 export type Item =
@@ -81,6 +83,8 @@ export function fromHistory(bot: string, history: Message[]): Transcript {
   const t = empty(bot);
   let turn: Turn | null = null;
   for (const message of history) {
+    // Sent while the tools ran, stored beside their results.
+    const meanwhile: string[] = [];
     if (message.role === "user") {
       const text = message.content.map((p) => (p.type === "text" ? p.text : "")).join("");
       t.items.push({ kind: "user", key: key(t), text });
@@ -93,7 +97,9 @@ export function fromHistory(bot: string, history: Message[]): Transcript {
       t.items.push(turn);
     }
     for (const part of message.content) {
-      if (part.type === "text" && part.text) {
+      if (part.type === "text" && message.role === "tool") {
+        meanwhile.push(part.text);
+      } else if (part.type === "text" && part.text) {
         turn.blocks.push({ kind: "text", text: part.text });
       } else if (part.type === "reasoning" && part.text) {
         turn.blocks.push({ kind: "reasoning", text: part.text });
@@ -103,6 +109,11 @@ export function fromHistory(bot: string, history: Message[]): Transcript {
         const tool = findTool(turn, part.call_id);
         if (tool) tool.result = { content: part.content, isError: part.is_error };
       }
+    }
+    if (meanwhile.length) {
+      turn.split = true;
+      for (const text of meanwhile) t.items.push({ kind: "user", key: key(t), text });
+      turn = null;
     }
   }
   return t;
@@ -233,6 +244,36 @@ function applyToTurn(t: Transcript, turn: Turn, event: Event) {
 const running = (t: Transcript) =>
   t.items.findLast((i): i is Turn => i.kind === "turn" && i.status === "running");
 
+/** The running turn read `count` messages: what follows goes below them. */
+function absorb(t: Transcript, id: number, count: number) {
+  const turn = running(t);
+  // Announced before its turn starts, for messages merged into it.
+  if (!turn || turn.id !== id) return;
+  const from = t.items.indexOf(turn) + 1;
+  let to = from;
+  while (to - from < count && t.items[to]?.kind === "user") to++;
+  if (to === from) return;
+  end(turn, "done");
+  turn.split = true;
+  t.items.splice(to, 0, { ...newTurn(t, turn.bot, id), live: true });
+}
+
+/** Messages still waiting for their turn. */
+const queued = (t: Transcript) => {
+  const last = t.items.at(-1);
+  return last?.kind === "user" && !!last.live;
+};
+
+/** The last reply, with its parts above the messages it read while working. */
+export function lastReply(t: Transcript): Turn | undefined {
+  const turns = t.items.filter((i): i is Turn => i.kind === "turn");
+  const last = turns.pop();
+  if (!last) return;
+  let blocks = last.blocks;
+  while (turns.at(-1)?.split) blocks = [...turns.pop()!.blocks, ...blocks];
+  return { ...last, blocks };
+}
+
 export function apply(t: Transcript, event: Event) {
   switch (event.type) {
     case "user_message":
@@ -242,15 +283,20 @@ export function apply(t: Transcript, event: Event) {
     case "idle":
       t.running = false;
       return;
+    case "absorbed":
+      absorb(t, event.id, event.count);
+      return;
     case "warning":
     case "error": {
       const turn = running(t);
       if (turn) applyToTurn(t, turn, event);
       else t.items.push({ kind: event.type, key: key(t), message: event.message });
-      if (event.type === "error") t.running = false;
+      if (event.type === "error") t.running = queued(t);
       return;
     }
   }
+  // A message still waiting keeps the conversation busy after this turn.
+  const waiting = queued(t);
   let turn = t.items.findLast((i): i is Turn => i.kind === "turn" && i.id === event.id);
   if (turn && turn.status !== "running") turn = undefined;
   if (!turn) {
@@ -264,7 +310,9 @@ export function apply(t: Transcript, event: Event) {
   }
   applyToTurn(t, turn, event);
   if (event.type === "passed" && turn.blocks.length === 0) t.items.splice(t.items.indexOf(turn), 1);
-  t.running = !["message_end", "cancelled", "passed"].includes(event.type) && turn.status !== "error";
+  t.running =
+    waiting ||
+    (!["message_end", "cancelled", "passed"].includes(event.type) && turn.status !== "error");
 }
 
 /**
@@ -276,7 +324,7 @@ export function carryOver(previous: Transcript, fresh: Transcript) {
   while (start > 0) {
     const item = previous.items[start - 1];
     if (!("live" in item && item.live)) break;
-    if (item.kind === "turn" && item.status !== "running") break;
+    if (item.kind === "turn" && item.status !== "running" && !item.split) break;
     start--;
   }
   for (const item of previous.items.slice(start)) {

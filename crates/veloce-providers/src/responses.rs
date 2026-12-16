@@ -128,6 +128,13 @@ fn push_items(out: &mut Vec<Value>, message: &Message) {
             ContentPart::Text { .. } | ContentPart::Reasoning(_) => {}
         }
     }
+    // Sent by the user while the tools ran: after their results.
+    if message.role == Role::Tool {
+        let text = crate::lines(message);
+        if !text.is_empty() {
+            out.push(json!({"role": "user", "content": text}));
+        }
+    }
 }
 
 fn usage(u: &Value) -> Usage {
@@ -223,5 +230,29 @@ impl Provider for Responses {
             }
             yield Chunk::Done { usage: total, stop_reason };
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn text_beside_tool_results_follows_them_as_a_user_message() {
+        let result = veloce_proto::ContentPart::ToolResult {
+            call_id: "c1".into(),
+            content: "done".into(),
+            is_error: false,
+        };
+        let text = |t: &str| veloce_proto::ContentPart::Text { text: t.into() };
+        let message = veloce_proto::Message {
+            role: veloce_proto::Role::Tool,
+            content: vec![result, text("one"), text("two")],
+        };
+        let mut out = Vec::new();
+        super::push_items(&mut out, &message);
+        assert_eq!(out.len(), 2);
+        assert_eq!(
+            out[1],
+            serde_json::json!({"role": "user", "content": "one\ntwo"})
+        );
     }
 }

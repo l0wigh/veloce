@@ -69,3 +69,16 @@ test("two devices follow the same conversation", async ({ browsers }) => {
   await say(desktop, "atlas", "seen everywhere");
   await expect(phone.getByText("(mock) seen everywhere")).toBeVisible();
 });
+
+test("a message sent while a command runs is read by that reply", async ({ browsers }) => {
+  const page = await browsers.paired(DESKTOP);
+  await newConversation(page, "runner");
+  await say(page, "runner", '!call shell {"command":"sleep 3"}');
+  await expect(page.getByText("In progress")).toBeVisible();
+  await say(page, "runner", "and this too");
+  await expect(page.getByText("and this too", { exact: true })).toBeVisible();
+  await expect(page.getByText("(mock) and this too")).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("and this too", { exact: true })).toBeVisible();
+  await expect(page.getByText("(mock) and this too")).toBeVisible();
+});

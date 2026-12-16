@@ -54,7 +54,7 @@ Errors: `-32601` unknown method (also a method of this document that this versio
 | `conversation.set_model` | `conversation`, `provider?`, `model?` (both, or neither: the bot's) | `Conversation`; as `set_folder`, clients receive `closed` and the current turn is abandoned |
 | `conversation.delete` | `conversation` | `null`; erases permanently |
 | `activity.subscribe` | | `[Activity]` `{conversation, state}` of the conversations open on the server, then `activity` notifications |
-| `message.send` | `conversation`, `text`, `reasoning?` (this turn only) | `null` |
+| `message.send` | `conversation`, `text`, `reasoning?` (this turn only) | `null`; accepted during a turn, see below |
 | `turn.cancel` | `conversation` | `null` |
 | `turn.undo` | `conversation` | `Undone` `{restored, skipped}`: reverts `write`/`edit` of the last turn of this conversation that wrote (files changed since are skipped); refused while a turn runs in its folder |
 | `permission.answer` | `conversation`, `call_id`, `allow` | `false` if the request is no longer waiting |
@@ -71,13 +71,15 @@ A conversation's `provider` and `model` override the bot's. The provider must be
 
 `Effort` is `off`, `low`, `medium`, `high` or `max`. The level of a turn is the message's, else the conversation's, else the bot's (`reasoning` in its file), else the model's own default. A provider that cannot apply it says so once with a `warning`.
 
+A message sent during a turn is read by that turn after its current tool step, stored as a `text` part of the `tool` message holding the results. Its `reasoning` then does not apply. Messages the turn did not read, cancelled turn included, make a single next turn: joined by a blank line, with the `reasoning` of the last one. In both cases an `absorbed` event (`id`, `count`) tells that `count` messages will not have a turn of their own; for merged messages it comes before the `message_start` of turn `id`. Rooms and consulted bots are not affected.
+
 Without `folder`, the bot works in the default folder (`default_folder` of the global config, else `~/veloce-work`).
 
 In `usage.summary`, `since` in the result is a Unix time in seconds. `total` and each group have `calls`, `input`, `output`, `cache_read`, `cache_write`, `cost_usd` (`null` if no call has a price), `unpriced_calls` and `partial`; each group also has a field per grouping key (`null` outside any room or conversation).
 
 ## Notifications
 
-`{"method":"event","params":{"conversation":1,"type":…}}`, with the `Event` types of `crates/veloce-proto/src/lib.rs`: `user_message`, `message_start`, `delta`, `reasoning_delta` (the model's reasoning, not kept), `tool_call_requested`, `judged` (the judge's verdict under the `smart` profile: `call_id`, `allowed`, `reason`), `permission_asked` (`expires_at` in Unix seconds), `tool_result`, `delegated` (what a consulted bot is doing, in `event`), `learned`, `compacted`, `warning`, then `message_end`, `cancelled` or `error` at the end of a turn.
+`{"method":"event","params":{"conversation":1,"type":…}}`, with the `Event` types of `crates/veloce-proto/src/lib.rs`: `user_message`, `message_start`, `delta`, `reasoning_delta` (the model's reasoning, not kept), `tool_call_requested`, `judged` (the judge's verdict under the `smart` profile: `call_id`, `allowed`, `reason`), `permission_asked` (`expires_at` in Unix seconds), `tool_result`, `delegated` (what a consulted bot is doing, in `event`), `absorbed`, `learned`, `compacted`, `warning`, then `message_end`, `cancelled` or `error` at the end of a turn.
 
 `{"method":"closed","params":{"conversation":1}}`: the conversation was closed (deleted, or one of its bots was); reopen it if it still exists.
 

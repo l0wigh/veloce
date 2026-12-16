@@ -16,6 +16,7 @@ use crate::pricing::{self, Pricing};
 
 use crate::context::{Archive, RECALL, recall_def, session_of};
 use crate::judge::{Case, judge};
+use crate::session::Inbox;
 use crate::team::{ASK, Delegate};
 
 /// Safeguard against a model that calls tools endlessly.
@@ -50,8 +51,9 @@ fn transcript(messages: &[Message], turns: u64) -> String {
                 _ => continue,
             };
             let role = match message.role {
-                Role::User => "user",
-                _ => "you",
+                // Text beside tool results was written by the user.
+                Role::User | Role::Tool => "user",
+                Role::Assistant => "you",
             };
             text.push_str(&format!("{role}: {line}\n"));
         }
@@ -302,6 +304,7 @@ impl Agent {
         id: u64,
         events: &mpsc::Sender<Event>,
         mut permissions: Permissions,
+        inbox: Option<&Inbox>,
     ) -> Event {
         let start = Event::MessageStart {
             id,
@@ -316,7 +319,7 @@ impl Agent {
         }
         self.shrink(id, &checkpoint, &mut total, events).await;
 
-        for _ in 0..MAX_STEPS {
+        for step in 0..MAX_STEPS {
             let mut messages: Vec<Message> =
                 self.archive.iter().filter_map(Archive::preamble).collect();
             messages.extend_from_slice(&self.history);
@@ -435,10 +438,37 @@ impl Agent {
                 let _ = events.send(result).await;
             }
             self.state.close();
+            // After the last step, no model call would read them.
+            if let Some(inbox) = inbox
+                && step + 1 < MAX_STEPS
+            {
+                self.absorb(id, inbox, events).await;
+            }
         }
         Event::Error {
             message: format!("stopped after {MAX_STEPS} tool steps"),
         }
+    }
+
+    /// Adds the messages sent meanwhile to the results of the last step.
+    async fn absorb(&mut self, id: u64, inbox: &Inbox, events: &mpsc::Sender<Event>) {
+        if inbox.is_empty() {
+            return;
+        }
+        // Room for the event first: a cancellation must not separate the two.
+        let Ok(permit) = events.reserve().await else {
+            return;
+        };
+        let Some(results) = self.state.done.last_mut() else {
+            return;
+        };
+        let messages = inbox.take();
+        let count = messages.len();
+        let texts = messages.into_iter();
+        results
+            .content
+            .extend(texts.map(|(text, _)| ContentPart::Text { text }));
+        permit.send(Event::Absorbed { id, count });
     }
 
     /// Records a model call as soon as its usage is known: the turn may still
@@ -732,6 +762,22 @@ impl Agent {
         tool.run(call, context).await
     }
 
+    /// What the user asked for in this turn, later messages included.
+    fn request(&self) -> String {
+        let start = self.history.iter().rposition(|m| m.role == Role::User);
+        self.history[start.unwrap_or(self.history.len())..]
+            .iter()
+            .chain(&self.state.done)
+            .filter(|m| m.role != Role::Assistant)
+            .flat_map(|m| &m.content)
+            .filter_map(|p| match p {
+                ContentPart::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     /// Submits the call to the judge and shows its opinion; `true` if it allows.
     async fn judge(
         &mut self,
@@ -752,13 +798,7 @@ impl Agent {
             tool: &call.name,
             arguments: &call.arguments,
             concern,
-            request: self
-                .history
-                .iter()
-                .rev()
-                .find(|m| m.role == Role::User)
-                .map(Message::plain_text)
-                .unwrap_or_default(),
+            request: self.request(),
         };
         let mut spent = Usage::default();
         let verdict = judge(self.provider.as_ref(), model.clone(), case, &mut spent).await;
@@ -815,7 +855,7 @@ impl Agent {
                 event: Box::new(event),
             };
             let end = {
-                let turn = other.respond(id, &sender, other_permissions);
+                let turn = other.respond(id, &sender, other_permissions, None);
                 tokio::pin!(turn);
                 loop {
                     tokio::select! {

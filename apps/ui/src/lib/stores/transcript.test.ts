@@ -7,6 +7,7 @@ import {
   carryOver,
   empty,
   fromHistory,
+  lastReply,
   pendingPermissions,
   type ToolBlock,
   type Turn,
@@ -159,5 +160,69 @@ describe("history", () => {
     apply(after, { type: "delta", id: 2, text: "!" });
     expect(turn(after).blocks).toEqual([{ kind: "text", text: "Sure!" }]);
     expect(new Set(after.items.map((i) => i.key)).size).toBe(4);
+  });
+});
+
+describe("messages sent while working", () => {
+  const sent = (text: string): Event => ({ type: "user_message", text });
+  const result = (id: number, callId: string): Event => ({
+    type: "tool_result",
+    id,
+    call_id: callId,
+    content: "ok",
+    is_error: false,
+  });
+  const before: Event[] = [
+    sent("go"),
+    { type: "message_start", id: 1, bot: "coder" },
+    call(1, "a", "write"),
+    sent("also this"),
+  ];
+  const kinds = (t: { items: { kind: string }[] }) => t.items.map((i) => i.kind);
+
+  it("shows the message at once, then the rest of the reply below it", () => {
+    const t = play(before);
+    expect(kinds(t)).toEqual(["user", "turn", "user"]);
+    play([result(1, "a"), { type: "absorbed", id: 1, count: 1 }, { type: "delta", id: 1, text: "ok" }], t);
+    expect(kinds(t)).toEqual(["user", "turn", "user", "turn"]);
+    expect(turn(t, 1).status).toBe("done");
+    expect(turn(t).blocks).toEqual([{ kind: "text", text: "ok" }]);
+    expect(lastReply(t)?.blocks.map((b) => b.kind)).toEqual(["tool", "text"]);
+    play([end(1)], t);
+    expect(t.running).toBe(false);
+  });
+
+  it("stays busy until the waiting messages have their turn", () => {
+    const t = play([...before, sent("and that"), result(1, "a"), end(1)]);
+    expect(t.running).toBe(true);
+    play([{ type: "absorbed", id: 2, count: 1 }, { type: "message_start", id: 2, bot: "coder" }], t);
+    expect(kinds(t)).toEqual(["user", "turn", "user", "user", "turn"]);
+    play([end(2)], t);
+    expect(t.running).toBe(false);
+    expect(play([...before, { type: "cancelled", id: 1 }]).running).toBe(true);
+  });
+
+  it("reads them back from the history", () => {
+    const t = fromHistory("coder", [
+      { role: "user", content: [{ type: "text", text: "go" }] },
+      { role: "assistant", content: [{ type: "tool_call", id: "a", name: "write", arguments: {} }] },
+      {
+        role: "tool",
+        content: [
+          { type: "tool_result", call_id: "a", content: "ok", is_error: false },
+          { type: "text", text: "also this" },
+        ],
+      },
+      { role: "assistant", content: [{ type: "text", text: "ok" }] },
+    ]);
+    expect(kinds(t)).toEqual(["user", "turn", "user", "turn"]);
+    expect(lastReply(t)?.blocks.map((b) => b.kind)).toEqual(["tool", "text"]);
+  });
+
+  it("keeps the whole running reply when reopened", () => {
+    const previous = play([...before, result(1, "a"), { type: "absorbed", id: 1, count: 1 }]);
+    const fresh = empty("coder");
+    carryOver(previous, fresh);
+    expect(kinds(fresh)).toEqual(["user", "turn", "user", "turn"]);
   });
 });

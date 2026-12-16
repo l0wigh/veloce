@@ -363,6 +363,13 @@ pub enum Event {
     UserMessage {
         text: String,
     },
+    /// `count` messages sent will not have a turn of their own: turn `id`
+    /// reads them, between two tool steps or merged with its first message.
+    Absorbed {
+        #[cfg_attr(test, ts(type = "number"))]
+        id: u64,
+        count: usize,
+    },
     /// Reflection has retained something.
     Learned {
         #[cfg_attr(test, ts(type = "number"))]

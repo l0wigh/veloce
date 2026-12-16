@@ -377,3 +377,9 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Verified:** `cargo test --offline`, `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check`, UI `bun run check` and `bun run test`.
 - **Not verified:** no real model call; the interface was not tried in a browser (no Playwright browser here, `bun run e2e` not run).
 - **Limits:** `/model` in `veloce chat` changes the bot, not a conversation that chose its own model. Switching between two Anthropic-compatible providers sends the earlier signed thinking blocks to the new one, which may refuse them. `claude-code` is offered even when the program is not installed.
+
+## 2026-12-16 — Several messages in a row
+- **Done:** a message sent during a turn is read between two tool steps (`Text` parts beside the tool results, event `absorbed`); what the turn did not read makes a single next turn, after a cancellation too. Rooms and consulted bots unchanged. The interface no longer blocks sending while the bot works. OpenAI-compatible and Responses adapters send that text as a user message after the results; the `smart` judge sees it as part of the request.
+- **Verified:** `cargo test --offline` (229 passed), `cargo clippy --offline --all-targets -- -D warnings`, `cargo fmt --check`, UI `bun run check` and `bun run test` (80 passed), `bun run e2e` (20 passed).
+- **Not verified:** no real model call: whether each API accepts user text after tool results (Anthropic with thinking, OpenAI-compatible servers with strict role order, reasoning models expecting their earlier reasoning); no real phone.
+- **Limits:** `claude-code` cannot resume its waiting program with an added message: it restarts one with the history as text. A message sent during the last step of a turn (no tool left) waits for the next turn. `veloce chat` still reads one message per turn.

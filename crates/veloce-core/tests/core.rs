@@ -1,11 +1,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use futures::{StreamExt, stream};
 use serde_json::json;
+use tokio::sync::Semaphore;
 use veloce_core::{Config, ConfigError, Handle, Session, config};
 use veloce_policy::{Access, Checkpoints, Decision, Policy, resolve};
-use veloce_proto::{BotSpec, Command, Event, Profile, Role, ToolCall};
+use veloce_proto::{BotSpec, Command, ContentPart, Event, Profile, Role, ToolCall};
 use veloce_providers::{Chunk, ChunkStream, MockProvider, Provider, Request};
 use veloce_tools::{Context, builtins};
 
@@ -443,4 +445,142 @@ async fn commands_do_not_see_the_environment() {
         .unwrap();
     assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
     assert_eq!(String::from_utf8_lossy(&output.stdout), "key=\n");
+}
+
+/// Holds its first answer until released; `call` makes it a tool call.
+#[derive(Clone)]
+struct Gate {
+    open: Arc<Semaphore>,
+    call: bool,
+    requests: Arc<Mutex<Vec<Request>>>,
+}
+
+impl Gate {
+    fn new(call: bool) -> Self {
+        Self {
+            open: Arc::new(Semaphore::new(0)),
+            call,
+            requests: Arc::default(),
+        }
+    }
+}
+
+impl Provider for Gate {
+    fn stream(&self, request: Request) -> ChunkStream {
+        let first = {
+            let mut requests = self.requests.lock().unwrap();
+            requests.push(request);
+            requests.len() == 1
+        };
+        let chunk = if first && self.call {
+            Chunk::ToolCall(ToolCall {
+                id: "c1".into(),
+                name: "nothing".into(),
+                arguments: json!({}),
+            })
+        } else {
+            Chunk::Text("ok".into())
+        };
+        let done = Chunk::Done {
+            usage: Default::default(),
+            stop_reason: None,
+        };
+        let open = self.open.clone();
+        let wait = stream::once(async move {
+            if first {
+                open.acquire().await.unwrap().forget();
+            }
+            stream::iter([Ok(chunk), Ok(done)])
+        });
+        Box::pin(wait.flatten())
+    }
+}
+
+async fn post(handle: &Handle, text: &str) {
+    let text = text.to_owned();
+    let command = Command::SendMessage {
+        text,
+        reasoning: None,
+    };
+    handle.commands.send(command).await.unwrap();
+}
+
+async fn until_end(handle: &mut Handle) -> Vec<Event> {
+    let mut events = Vec::new();
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(5), handle.events.recv())
+            .await
+            .expect("no event in time")
+            .unwrap();
+        let end = event.ends_turn();
+        events.push(event);
+        if end {
+            return events;
+        }
+    }
+}
+
+fn texts(message: &veloce_proto::Message) -> Vec<&str> {
+    message
+        .content
+        .iter()
+        .filter_map(|p| match p {
+            ContentPart::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_message_sent_during_a_tool_step_is_read_at_the_next_one() {
+    let gate = Gate::new(true);
+    let mut handle = Session::new(bot(), "", Arc::new(gate.clone())).spawn();
+    post(&handle, "a").await;
+    post(&handle, "b").await;
+    post(&handle, "c").await;
+    gate.open.add_permits(1);
+    let events = until_end(&mut handle).await;
+    assert!(events.contains(&Event::Absorbed { id: 1, count: 2 }));
+
+    let requests = gate.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2);
+    let last = requests[1].messages.last().unwrap();
+    assert_eq!(last.role, Role::Tool);
+    assert!(matches!(last.content[0], ContentPart::ToolResult { .. }));
+    assert_eq!(texts(last), ["b", "c"]);
+}
+
+#[tokio::test]
+async fn messages_left_by_a_turn_make_a_single_one() {
+    let gate = Gate::new(false);
+    let mut handle = Session::new(bot(), "", Arc::new(gate.clone())).spawn();
+    for text in ["a", "b", "c", "d"] {
+        post(&handle, text).await;
+    }
+    gate.open.add_permits(1);
+    until_end(&mut handle).await;
+    let second = until_end(&mut handle).await;
+    assert_eq!(second[0], Event::Absorbed { id: 2, count: 2 });
+
+    let requests = gate.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2);
+    let last = requests[1].messages.last().unwrap();
+    assert_eq!(last.plain_text(), "b\n\nc\n\nd");
+}
+
+#[tokio::test]
+async fn cancel_keeps_the_waiting_messages() {
+    let gate = Gate::new(false);
+    let mut handle = Session::new(bot(), "", Arc::new(gate.clone())).spawn();
+    post(&handle, "a").await;
+    handle.events.recv().await.unwrap(); // MessageStart
+    post(&handle, "b").await;
+    handle.commands.send(Command::Cancel).await.unwrap();
+    let first = until_end(&mut handle).await;
+    assert_eq!(first.last(), Some(&Event::Cancelled { id: 1 }));
+    until_end(&mut handle).await;
+
+    let requests = gate.requests.lock().unwrap().clone();
+    let last = requests.last().unwrap().messages.last().unwrap();
+    assert_eq!(last.plain_text(), "b");
 }

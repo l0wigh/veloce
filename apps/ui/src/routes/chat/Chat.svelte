@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { chats, client, conversations, session } from "../../lib/stores";
-  import type { Turn } from "../../lib/stores/transcript";
+  import { lastReply } from "../../lib/stores/transcript";
   import {
     Avatar,
     Button,
@@ -39,10 +39,13 @@
   );
   const folder = $derived(conversation?.folder ?? session.info?.default_folder ?? "");
   const lastItem = $derived(view?.items.at(-1));
+  const answering = $derived(
+    view?.items.some((i) => i.kind === "turn" && i.status === "running") ?? false,
+  );
 
   // Only the last reply can be undone, and only if it changed files.
   const change = $derived.by(() => {
-    const turn = view?.items.findLast((i): i is Turn => i.kind === "turn");
+    const turn = view && lastReply(view);
     return turn ? lastChange(turn) : null;
   });
   const undoable = $derived(
@@ -170,7 +173,7 @@
           <Avatar {bot} size={56} />
         </EmptyState>
       {/each}
-      {#if running && lastItem?.kind === "user"}
+      {#if running && lastItem?.kind === "user" && !answering}
         <p class="muted row"><Spinner size={12} />{t("thinking_wait", { bot })}</p>
       {/if}
       {#if undoable}
