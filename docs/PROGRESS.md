@@ -367,3 +367,7 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Done:** version bumped to 0.3.0; static x86_64 release candidate with the web interface (13,193,648 bytes).
 - **Verified:** upgrade from the released 0.2.0 binary (conversations and bots read, a turn run, 0.2.0 still reads the data); the candidate serves the interface and refuses an unpaired browser.
 - **Not done:** trial by the user, merge into `master`, push, signature, GitHub release. x86_64 only.
+
+## 2026-12-16 — Version 0.3.0 tried and merged
+- **Verified (user's trial):** the release candidate works.
+- **Done:** `web-ui` merged into `master` and pushed.
