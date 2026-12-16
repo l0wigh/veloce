@@ -196,6 +196,7 @@ impl Team {
             .partition(|n| matches!(n.as_str(), "ask" | "memory" | "skills"));
         let mut tools = builtins(&plain).map_err(ConfigError::Tool)?;
         let mut agent = Agent::new(bot.clone(), &persona, provider);
+        agent.ledger = self.store.clone();
         let memory = self
             .store
             .as_ref()

@@ -9,6 +9,7 @@ use veloce_proto::Message;
 
 use crate::Result;
 use crate::sqlite::{Lock, Store, chat_key, searchable, text};
+use crate::usage::{self, UsageRow};
 
 /// Content of the database, as exported. The numbers are kept: summaries and
 /// `recall` cite them.
@@ -21,6 +22,9 @@ pub struct Dump {
     pub memories: Vec<(i64, String, String, bool, i64)>,
     /// (id, path, author, content, date)
     pub skill_versions: Vec<(i64, String, String, String, i64)>,
+    /// Absent from packs and from older exports.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub usage: Vec<UsageRow>,
 }
 
 /// Replaces each `#<old>` cited in a summary with the new number.
@@ -77,6 +81,15 @@ fn drop_key(db: &Connection, key: &str) -> rusqlite::Result<()> {
     db.execute("DELETE FROM messages WHERE conv = ?1", [key])?;
     db.execute("DELETE FROM summaries WHERE conv = ?1", [key])?;
     Ok(())
+}
+
+/// The figures outlive the conversation; its number may be given again.
+fn detach_usage(db: &Connection, id: i64) -> rusqlite::Result<()> {
+    db.execute(
+        "UPDATE usage SET conversation = NULL WHERE conversation = ?1",
+        [id],
+    )
+    .map(drop)
 }
 
 /// Without this, the deleted text would remain readable in the file.
@@ -141,6 +154,7 @@ impl Store {
         }
         tx.execute("DELETE FROM conversations WHERE id = ?1", [id])
             .map_err(text)?;
+        detach_usage(&tx, id).map_err(text)?;
         tx.commit().map_err(text)?;
         erase(&db)
     }
@@ -210,6 +224,7 @@ impl Store {
         for id in own {
             tx.execute("DELETE FROM conversations WHERE id = ?1", [id])
                 .map_err(text)?;
+            detach_usage(&tx, id).map_err(text)?;
         }
         let scope = format!("bot:{bot}");
         tx.execute(
@@ -230,7 +245,7 @@ impl Store {
             "BEGIN;
              DELETE FROM conversations; DELETE FROM messages; DELETE FROM messages_fts;
              DELETE FROM summaries; DELETE FROM memories; DELETE FROM memories_fts;
-             DELETE FROM skill_versions;
+             DELETE FROM skill_versions; DELETE FROM usage;
              COMMIT;",
         )
         .map_err(text)?;
@@ -265,6 +280,7 @@ impl Store {
                 "SELECT id, path, author, content, created FROM skill_versions ORDER BY id",
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )?,
+            usage: usage::rows(&tx)?,
         })
     }
 
@@ -402,6 +418,14 @@ impl Store {
                 params![v.0, v.1, v.2, v.3, v.4],
             )
             .map_err(text)?;
+        }
+        // A turn already here is replaced: restoring must not count it twice.
+        for turn in dump.usage.iter().map(|u| &u.turn).collect::<BTreeSet<_>>() {
+            tx.execute("DELETE FROM usage WHERE turn = ?1", [turn])
+                .map_err(text)?;
+        }
+        for row in &dump.usage {
+            usage::insert(&tx, row).map_err(text)?;
         }
         tx.commit().map_err(text)
     }

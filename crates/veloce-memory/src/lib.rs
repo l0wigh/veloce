@@ -5,10 +5,12 @@
 
 mod admin;
 mod sqlite;
+mod usage;
 
 pub use admin::Dump;
 
 pub use sqlite::{ALREADY_OPEN, Lock, Saved, SkillVersion, Store, chat_key};
+pub use usage::UsageRow;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Memory {

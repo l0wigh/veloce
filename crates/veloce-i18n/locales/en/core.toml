@@ -1,5 +1,6 @@
 [core]
 agent.compaction_failed = "compaction failed: {error}"
+agent.usage_not_recorded = "token usage not recorded: {error}"
 agent.reflection_failed = "reflection failed: {error}"
 agent.reflection_call_failed = "reflection, {tool}: {error}"
 context.empty_summary = "empty summary"

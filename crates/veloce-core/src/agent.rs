@@ -5,7 +5,7 @@ use std::sync::Arc;
 use futures::StreamExt;
 use futures::future::{BoxFuture, FutureExt};
 use tokio::sync::mpsc;
-use veloce_memory::Store;
+use veloce_memory::{Store, UsageRow};
 use veloce_policy::{Access, Decision, Mode, Policy, turn_id};
 use veloce_proto::{BotSpec, ContentPart, Event, Message, Profile, Role, ToolCall, Usage};
 use veloce_providers::{Chunk, Provider, Request};
@@ -72,12 +72,24 @@ pub struct Agent {
     pub(crate) archive: Option<Archive>,
     /// Present if the bot can call on others.
     pub(crate) delegate: Option<Delegate>,
+    /// Where consumption is recorded; absent, it is not.
+    pub(crate) ledger: Option<Arc<Store>>,
+    pub(crate) origin: Origin,
     /// Turn of the requesting bot: `undo` then reverts all the work at once.
     checkpoint: Option<String>,
     /// Tokens consumed by the bots called on during the turn.
     delegated: Usage,
     state: Turn,
     passed: bool,
+}
+
+/// Where the calls of a bot come from, for the consumption figures.
+#[derive(Clone, Default)]
+pub(crate) struct Origin {
+    pub conversation: Option<i64>,
+    pub room: Option<String>,
+    /// Bot that asked, for a delegated turn.
+    pub caller: Option<String>,
 }
 
 /// What a turn produced.
@@ -135,6 +147,8 @@ impl Agent {
             history: Vec::new(),
             archive: None,
             delegate: None,
+            ledger: None,
+            origin: Origin::default(),
             checkpoint: None,
             delegated: Usage::default(),
             state: Turn::default(),
@@ -163,6 +177,10 @@ impl Agent {
     /// Keeps the conversation `conv`, and resumes it if it exists.
     pub(crate) fn attach(&mut self, store: Arc<Store>, conv: String) -> Result<(), String> {
         let (archive, history) = Archive::open(store, conv)?;
+        // `chat#<id>`, followed by the bots called on.
+        if let Some(rest) = archive.key().strip_prefix("chat#") {
+            self.origin.conversation = rest.split('/').next().and_then(|id| id.parse().ok());
+        }
         self.archive = Some(archive);
         self.history = history;
         Ok(())
@@ -177,7 +195,9 @@ impl Agent {
     pub(crate) fn reload(&mut self, fresh: Agent) {
         let history = std::mem::take(&mut self.history);
         let archive = self.archive.take();
+        let origin = std::mem::take(&mut self.origin);
         *self = fresh;
+        self.origin = origin;
         self.history = history;
         self.archive = archive;
     }
@@ -246,7 +266,7 @@ impl Agent {
         let _ = events.send(start).await;
         let checkpoint = self.checkpoint.clone().unwrap_or_else(turn_id);
         let mut total = Usage::default();
-        self.shrink(id, &mut total, events).await;
+        self.shrink(id, &checkpoint, &mut total, events).await;
 
         for _ in 0..MAX_STEPS {
             let mut messages: Vec<Message> =
@@ -283,6 +303,8 @@ impl Agent {
                         calls.push(call);
                     }
                     Some(Ok(Chunk::Done { usage, stop_reason })) => {
+                        self.record(&checkpoint, "reply", &self.bot.model, usage, events)
+                            .await;
                         add_usage(&mut total, usage);
                         break stop_reason;
                     }
@@ -358,8 +380,45 @@ impl Agent {
         }
     }
 
+    /// Records a model call as soon as its usage is known: the turn may still
+    /// fail or be cancelled. A failure to write only warns.
+    async fn record(
+        &self,
+        turn: &str,
+        purpose: &str,
+        model: &str,
+        usage: Usage,
+        events: &mpsc::Sender<Event>,
+    ) {
+        let Some(ledger) = &self.ledger else {
+            return;
+        };
+        let mut row = UsageRow {
+            turn: turn.to_owned(),
+            bot: self.bot.name.clone(),
+            provider: self.bot.provider.clone(),
+            model: model.to_owned(),
+            purpose: purpose.to_owned(),
+            conversation: self.origin.conversation,
+            room: self.origin.room.clone(),
+            caller: self.origin.caller.clone(),
+            ..UsageRow::default()
+        };
+        row.count(usage);
+        if let Err(e) = ledger.record_usage(&row) {
+            let message = veloce_i18n::t!("core.agent.usage_not_recorded", error = e);
+            let _ = events.send(Event::Warning { message }).await;
+        }
+    }
+
     /// Prunes then compacts the history before querying the model.
-    async fn shrink(&mut self, id: u64, total: &mut Usage, events: &mpsc::Sender<Event>) {
+    async fn shrink(
+        &mut self,
+        id: u64,
+        turn: &str,
+        total: &mut Usage,
+        events: &mpsc::Sender<Event>,
+    ) {
         let Some(archive) = self.archive.as_mut() else {
             return;
         };
@@ -375,13 +434,14 @@ impl Agent {
             .compact(
                 &mut self.history,
                 self.provider.as_ref(),
-                model,
+                model.clone(),
                 window,
                 overhead,
             )
             .await;
         match compacted {
             Ok(Some((messages, usage))) => {
+                self.record(turn, "compact", &model, usage, events).await;
                 add_usage(total, usage);
                 let _ = events.send(Event::Compacted { id, messages }).await;
             }
@@ -425,12 +485,13 @@ impl Agent {
             role: Role::Assistant,
             content: self.state.parts.clone(),
         });
+        let model = self
+            .bot
+            .light_model
+            .clone()
+            .unwrap_or_else(|| self.bot.model.clone());
         let mut stream = self.provider.stream(Request {
-            model: self
-                .bot
-                .light_model
-                .clone()
-                .unwrap_or_else(|| self.bot.model.clone()),
+            model: model.clone(),
             system: format!("{REFLECT_PROMPT}{}", self.system),
             messages: vec![Message::text(Role::User, transcript(&messages, every))],
             max_tokens: None,
@@ -442,7 +503,11 @@ impl Agent {
                 Ok(Chunk::ToolCall(call)) if LEARNING.contains(&call.name.as_str()) => {
                     calls.push(call)
                 }
-                Ok(Chunk::Done { usage, .. }) => add_usage(total, usage),
+                Ok(Chunk::Done { usage, .. }) => {
+                    self.record(checkpoint, "reflect", &model, usage, events)
+                        .await;
+                    add_usage(total, usage);
+                }
                 Ok(_) => {}
                 Err(e) => {
                     let message = veloce_i18n::t!("core.agent.reflection_failed", error = e);
@@ -508,7 +573,10 @@ impl Agent {
             Decision::Allow(mode) => mode,
             Decision::Deny(reason) => return Err(format!("refused by policy: {reason}")),
             Decision::Ask(reason)
-                if judged && self.judge(id, call, &context, &reason, events).await =>
+                if judged
+                    && self
+                        .judge(id, call, &context, &reason, checkpoint, events)
+                        .await =>
             {
                 Mode::Full
             }
@@ -563,6 +631,7 @@ impl Agent {
         call: &ToolCall,
         context: &Context,
         concern: &str,
+        turn: &str,
         events: &mpsc::Sender<Event>,
     ) -> bool {
         let model = [&self.bot.judge_model, &self.bot.light_model]
@@ -583,7 +652,13 @@ impl Agent {
                 .map(Message::plain_text)
                 .unwrap_or_default(),
         };
-        let verdict = judge(self.provider.as_ref(), model, case, &mut self.delegated).await;
+        let mut spent = Usage::default();
+        let verdict = judge(self.provider.as_ref(), model.clone(), case, &mut spent).await;
+        // Nothing spent: the judge was not asked, or did not answer.
+        if spent != Usage::default() {
+            self.record(turn, "judge", &model, spent, events).await;
+            add_usage(&mut self.delegated, spent);
+        }
         let judged = Event::Judged {
             id,
             call_id: call.id.clone(),
@@ -608,13 +683,18 @@ impl Agent {
             let delegate = self.delegate.clone().ok_or("ask is not available")?;
             let (name, question) = delegate.parse(args)?;
             let mut other = delegate.agent(&name)?;
+            other.checkpoint = Some(checkpoint.to_owned());
+            // Set even if the conversation could not be attached.
+            other.origin = Origin {
+                caller: Some(self.bot.name.clone()),
+                ..self.origin.clone()
+            };
             // It remembers the earlier requests of this conversation.
             if let (Some(store), Some(archive)) = (&delegate.team.store, &self.archive) {
                 let key = format!("{}/{name}", archive.key());
                 // Already open higher up in the chain: it starts from scratch.
                 let _ = other.attach(store.clone(), key);
             }
-            other.checkpoint = Some(checkpoint.to_owned());
             other.begin(format!("{}: {question}", self.bot.name));
 
             let (sender, mut receiver) = mpsc::channel::<Event>(64);

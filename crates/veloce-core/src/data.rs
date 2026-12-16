@@ -64,6 +64,8 @@ fn owned_by(mut data: Dump, bots: &BTreeSet<String>, level: Level) -> Dump {
         level >= Level::Memory && m.1.strip_prefix("bot:").is_some_and(|b| bots.contains(b))
     });
     data.skill_versions.clear();
+    // Consumption is not shared.
+    data.usage.clear();
     data
 }
 

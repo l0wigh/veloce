@@ -37,6 +37,22 @@ CREATE TABLE IF NOT EXISTS memories(
     pinned INTEGER NOT NULL,
     created INTEGER NOT NULL DEFAULT (unixepoch()));
 CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(text);
+CREATE TABLE IF NOT EXISTS usage(
+    id INTEGER PRIMARY KEY,
+    created INTEGER NOT NULL,
+    turn TEXT NOT NULL,
+    bot TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    purpose TEXT NOT NULL,
+    conversation INTEGER,
+    room TEXT,
+    caller TEXT,
+    input INTEGER NOT NULL,
+    output INTEGER NOT NULL,
+    cache_read INTEGER NOT NULL,
+    cache_write INTEGER NOT NULL,
+    cost_microusd INTEGER);
 ";
 
 pub struct Store {

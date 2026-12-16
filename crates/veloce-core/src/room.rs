@@ -94,6 +94,9 @@ impl Room {
 
     /// Each bot resumes and keeps its view of the room `name`.
     pub fn remember(mut self, name: &str) -> Result<Self, ConfigError> {
+        for agent in self.agents.values_mut() {
+            agent.origin.room = Some(name.to_owned());
+        }
         if let Some(store) = self.team.store.clone() {
             for (bot, agent) in &mut self.agents {
                 let folder = self.team.folder_name().unwrap_or_default();

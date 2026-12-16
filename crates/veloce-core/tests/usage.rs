@@ -1,0 +1,198 @@
+//! One row per model call.
+
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+
+use futures::stream;
+use serde_json::{Value, json};
+use veloce_core::{Handle, Room, RoomMode, RoomSpec, Session, Store, Team, data};
+use veloce_proto::{Command, Event, ToolCall, Usage};
+use veloce_providers::{Chunk, ChunkStream, Provider, Request};
+
+#[derive(Clone, Default)]
+struct Script {
+    /// `(tool, arguments)` to call before answering.
+    calls: Arc<Mutex<VecDeque<(&'static str, Value)>>>,
+}
+
+impl Provider for Script {
+    fn stream(&self, request: Request) -> ChunkStream {
+        let chunk = match request.model.as_str() {
+            "judge" => Chunk::Text(r#"{"allow": true, "reason": "fine"}"#.into()),
+            "light" => Chunk::Text("summary".into()),
+            _ => match self.calls.lock().unwrap().pop_front() {
+                Some((name, arguments)) => Chunk::ToolCall(ToolCall {
+                    id: "c".into(),
+                    name: name.into(),
+                    arguments,
+                }),
+                None => Chunk::Text("ok".into()),
+            },
+        };
+        let done = Chunk::Done {
+            usage: Usage {
+                input_tokens: 100,
+                output_tokens: 10,
+                cache_read_tokens: 40,
+                cache_write_tokens: 5,
+            },
+            stop_reason: None,
+        };
+        Box::pin(stream::iter([Ok(chunk), Ok(done)]))
+    }
+}
+
+/// Bots `a`, with `extra` settings, and `b`.
+fn team(test: &str, extra: &str) -> (Team, Script, Arc<Store>) {
+    let root = std::env::temp_dir().join(format!("veloce-cost-{test}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let home = root.join("home");
+    std::fs::create_dir_all(home.join("bots")).unwrap();
+    std::fs::create_dir_all(root.join("ws")).unwrap();
+    std::fs::write(home.join("config.toml"), "[providers.s]\nkind='mock'\n").unwrap();
+    for (name, extra) in [("a", extra), ("b", "")] {
+        let spec = format!("name='{name}'\nprovider='s'\nmodel='m'\n{extra}");
+        std::fs::write(home.join(format!("bots/{name}.toml")), spec).unwrap();
+    }
+    let script = Script::default();
+    let shared = script.clone();
+    let folder = root.join("ws").canonicalize().unwrap();
+    let mut team = Team::new(home, None, Some(folder));
+    team.providers = Arc::new(move |_, _| Ok(Arc::new(shared.clone())));
+    let store = team.open_store().unwrap();
+    (team, script, store)
+}
+
+async fn say(handle: &mut Handle, text: &str) -> Vec<Event> {
+    let command = Command::SendMessage { text: text.into() };
+    handle.commands.send(command).await.unwrap();
+    let mut events = Vec::new();
+    loop {
+        let event = handle.events.recv().await.unwrap();
+        let end = event.ends_turn();
+        events.push(event);
+        if end {
+            return events;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_turn_and_a_delegated_one_are_each_counted_once() {
+    let (team, script, store) = team("ask", "tools=['ask']\n");
+    let mut handle = Session::from_team(team.clone(), "a").unwrap().spawn();
+    say(&mut handle, "hello").await;
+    let rows = store.usage().unwrap();
+    assert_eq!(rows.len(), 1);
+    let first = &rows[0];
+    assert_eq!((first.bot.as_str(), first.provider.as_str()), ("a", "s"));
+    assert_eq!(
+        (first.model.as_str(), first.purpose.as_str()),
+        ("m", "reply")
+    );
+    assert_eq!(
+        (
+            first.input,
+            first.output,
+            first.cache_read,
+            first.cache_write
+        ),
+        (100, 10, 40, 5)
+    );
+    assert!(first.conversation.is_some() && first.caller.is_none() && first.room.is_none());
+
+    script
+        .calls
+        .lock()
+        .unwrap()
+        .push_back(("ask", json!({"bot": "b", "question": "?"})));
+    let events = say(&mut handle, "ask b").await;
+    let rows = store.usage().unwrap().split_off(1);
+    let who: Vec<(&str, Option<&str>)> = rows
+        .iter()
+        .map(|r| (r.bot.as_str(), r.caller.as_deref()))
+        .collect();
+    assert_eq!(who, [("a", None), ("b", Some("a")), ("a", None)]);
+    assert!(rows.iter().all(|r| r.turn == rows[0].turn));
+    assert!(rows.iter().all(|r| r.conversation == rows[0].conversation));
+    assert_ne!(rows[0].turn, store.usage().unwrap()[0].turn);
+    // The end of the turn already adds up what `b` spent.
+    let Some(Event::MessageEnd { usage, .. }) = events.last() else {
+        panic!("{events:?}");
+    };
+    assert_eq!(usage.input_tokens, 300);
+
+    data::clean(&team.global, &store).unwrap_err();
+    drop(handle.commands);
+    while handle.events.recv().await.is_some() {}
+    data::clean(&team.global, &store).unwrap();
+    assert!(store.usage().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn compaction_judge_and_reflection_are_counted() {
+    let extra = "light_model='light'\njudge_model='judge'\npolicy='smart'\n\
+                 tools=['shell','memory']\nreflect_every=1\ncontext_window=600\n";
+    let (team, script, store) = team("purposes", extra);
+    let mut handle = Session::from_team(team, "a").unwrap().spawn();
+    say(&mut handle, &"filler ".repeat(300)).await;
+    script
+        .calls
+        .lock()
+        .unwrap()
+        .push_back(("shell", json!({"command": "touch x"})));
+    say(&mut handle, &"filler ".repeat(300)).await;
+    let rows = store.usage().unwrap();
+    for (purpose, model) in [
+        ("reply", "m"),
+        ("compact", "light"),
+        ("judge", "judge"),
+        ("reflect", "light"),
+    ] {
+        assert!(
+            rows.iter()
+                .any(|r| r.purpose == purpose && r.model == model),
+            "{purpose}: {rows:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_room_names_its_rows() {
+    let (team, _script, store) = team("room", "");
+    let spec = RoomSpec {
+        bots: vec!["a".into(), "b".into()],
+        mode: RoomMode::Mention,
+        lead: None,
+    };
+    let mut handle = Room::new(team, spec)
+        .unwrap()
+        .remember("dev")
+        .unwrap()
+        .spawn();
+    handle
+        .commands
+        .send(Command::SendMessage {
+            text: "@a hi".into(),
+        })
+        .await
+        .unwrap();
+    while !matches!(handle.events.recv().await.unwrap(), Event::Idle) {}
+    let rows = store.usage().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].room.as_deref(), Some("dev"));
+    assert!(rows[0].conversation.is_none());
+}
+
+#[tokio::test]
+async fn a_failed_write_only_warns() {
+    let (team, _script, _store) = team("broken", "");
+    let mut handle = Session::from_team(team.clone(), "a").unwrap().spawn();
+    rusqlite::Connection::open(team.global.join("veloce.db"))
+        .unwrap()
+        .execute_batch("DROP TABLE usage")
+        .unwrap();
+    let events = say(&mut handle, "hello").await;
+    assert!(events.iter().any(|e| matches!(e, Event::Warning { .. })));
+    assert!(matches!(events.last(), Some(Event::MessageEnd { .. })));
+}

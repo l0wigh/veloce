@@ -1,5 +1,6 @@
 [core]
 agent.compaction_failed = "compaction impossible : {error}"
+agent.usage_not_recorded = "consommation non enregistrée : {error}"
 agent.reflection_failed = "réflexion impossible : {error}"
 agent.reflection_call_failed = "réflexion, {tool} : {error}"
 context.empty_summary = "résumé vide"

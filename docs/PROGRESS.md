@@ -271,3 +271,10 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Verified:** 102 tests, clippy and fmt clean; path, headers, text, tool call and usage of the three routes against a fake local server.
 - **Not verified:** no real call to OpenCode (no key): that `{base}/messages` and `{base}/responses` exist under `/inference/v1`, that `/messages` accepts `x-api-key`, and the exact events streamed.
 - **Limits:** reasoning of `gpt-*` models is neither shown nor sent back between tool calls. `requests_per_minute` applies to each of the three endpoints separately. A `[providers.opencode]` with `kind = "openai"` (written by an earlier `init`) keeps the old behaviour.
+
+## 2026-12-16 — Consumption recording (cost tracking, step A)
+- **Done:** table `usage`, one row per model call (`reply`, `compact`, `judge`, `reflect`) with turn (checkpoint id), bot, provider, model, conversation, room, caller and token counts; written as soon as the usage is received, a failed write only warns. Created on existing 0.1.0 databases. Deleting a conversation or a bot's data keeps the figures (`conversation` becomes NULL); `clean` erases them; backups carry them in an optional field, packs do not. `cost_microusd` stays NULL until step B.
+- **Verified:** 109 tests, clippy and fmt clean; migration, simple turn, `ask` (no double counting), the four purposes, room, deletion, `clean`, restore, failed write. One insert, release build: 0.52 ms on average on the ext4 disk (p99 1.3 ms, max 5.2 ms), 0.02 ms on tmpfs.
+- **Not verified:** no real provider call; concurrent processes writing.
+- **Limits:** a turn with several model calls can spend more than 1 ms writing. No row for a cancelled or failed call, nor for a compaction that returns an empty summary; a judge that reports no tokens gets no row. A backup that contains figures cannot be read by 0.1.0.
+- **Backlog:** spending cap per room or conversation (postponed after 0.2.0; it must be able to stop a running `ask` chain).
