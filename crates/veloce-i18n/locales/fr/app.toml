@@ -18,6 +18,10 @@ default = "dossier par défaut"
 created = "créé     {path}"
 kept = "conservé {path}"
 next = "Essayer : veloce chat echo"
+unknown_provider = "provider inconnu : {provider} (au choix : {choices})"
+empty_model = "--model est vide"
+not_applied = "attention : {path} existe déjà et a été conservé : --provider/--model n'ont PAS été appliqués. Modifier ce fichier pour les changer."
+missing_provider = "attention : {path} n'a pas de section [providers.{provider}] : l'ajouter avant d'utiliser ce provider."
 
 [app.room]
 created = "Salon {name} créé dans {path}"

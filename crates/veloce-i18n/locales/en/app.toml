@@ -18,6 +18,10 @@ default = "default folder"
 created = "created  {path}"
 kept = "kept     {path}"
 next = "Try: veloce chat echo"
+unknown_provider = "unknown provider: {provider} (choose one of: {choices})"
+empty_model = "--model is empty"
+not_applied = "warning: {path} already exists and was kept: --provider/--model were NOT applied. Edit that file to change them."
+missing_provider = "warning: {path} has no [providers.{provider}] section: add it before using this provider."
 
 [app.room]
 created = "Room {name} created in {path}"

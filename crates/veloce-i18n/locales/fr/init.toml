@@ -1,0 +1,5 @@
+[envfile]
+exposed = "attention : {path} est ignoré : d'autres peuvent le lire ou l'écrire (chmod 600)"
+not_a_file = "attention : {path} est ignoré : ce n'est pas un fichier"
+unreadable = "attention : {path} est ignoré : {error}"
+bad_line = "attention : {path}, ligne {line} : pas de la forme CLÉ=valeur, ignorée"

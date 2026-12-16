@@ -1,0 +1,5 @@
+[envfile]
+exposed = "warning: {path} is ignored: others can read or write it (chmod 600)"
+not_a_file = "warning: {path} is ignored: it is not a file"
+unreadable = "warning: {path} is ignored: {error}"
+bad_line = "warning: {path}, line {line}: not KEY=value, ignored"
