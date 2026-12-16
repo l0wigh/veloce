@@ -4,7 +4,7 @@ use futures::StreamExt;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-use veloce_proto::{ContentPart, Message, Role, Usage};
+use veloce_proto::{ContentPart, Effort, Message, Reasoning, Role, Usage};
 use veloce_providers::{
     Anthropic, Chunk, Gemini, OpenAiCompat, OpencodeZen, Provider, ProviderError, Request, ToolDef,
 };
@@ -460,4 +460,135 @@ async fn responses_failures_are_errors() {
         let chunks: Vec<_> = provider.stream(request).collect().await;
         assert!(matches!(chunks.last(), Some(Err(_))), "{chunks:?}");
     }
+}
+
+/// What the Anthropic adapter sends for `model` at `level`, and its warnings.
+async fn anthropic_reasoning(
+    model: &str,
+    level: Option<Effort>,
+    max_tokens: Option<u32>,
+) -> (Value, Vec<String>) {
+    let (url, server) = serve("200 OK", sse(&[json!({"type": "message_stop"})])).await;
+    let provider = Anthropic::new(&url, "secret".into()).unwrap();
+    let request = Request {
+        model: model.into(),
+        reasoning: level,
+        max_tokens,
+        ..request()
+    };
+    let warnings = provider
+        .stream(request)
+        .filter_map(|c| async move {
+            match c.unwrap() {
+                Chunk::Warning(w) => Some(w),
+                _ => None,
+            }
+        })
+        .collect()
+        .await;
+    (server.await.unwrap().1, warnings)
+}
+
+#[tokio::test]
+async fn anthropic_sends_the_reasoning_level_each_model_accepts() {
+    let adaptive = json!({"type": "adaptive", "display": "summarized"});
+    let budget = |n: u32| json!({"type": "enabled", "budget_tokens": n, "display": "summarized"});
+    let disabled = json!({"type": "disabled"});
+    let none = Value::Null;
+    // Model, level, limit of the caller: `thinking`, effort, `max_tokens`, warned.
+    #[rustfmt::skip]
+    let cases = [
+        ("claude-opus-5-5", None, None, &none, "", 8192, false),
+        ("claude-haiku-4-5", None, None, &none, "", 8192, false),
+        ("claude-opus-5-5", Some(Effort::Low), None, &adaptive, "low", 16384, false),
+        ("claude-sonnet-4-6", Some(Effort::Medium), None, &adaptive, "medium", 16384, false),
+        ("claude-opus-4-7", Some(Effort::High), None, &adaptive, "high", 32768, false),
+        ("claude-fable-5-2", Some(Effort::Max), None, &adaptive, "max", 65536, false),
+        ("claude-sonnet-5", Some(Effort::High), Some(1000), &adaptive, "high", 1000, false),
+        ("claude-opus-5-5", Some(Effort::Off), None, &none, "low", 8192, true),
+        ("claude-fable-5", Some(Effort::Off), None, &none, "low", 8192, true),
+        ("claude-sonnet-9", Some(Effort::Off), None, &none, "low", 8192, true),
+        ("claude-sonnet-5-5", Some(Effort::Off), None, &json!({"type": "between_tools"}), "", 8192, false),
+        ("claude-sonnet-5", Some(Effort::Off), None, &disabled, "", 8192, false),
+        ("claude-haiku-5-5", Some(Effort::Off), None, &disabled, "", 8192, false),
+        ("claude-opus-4-8", Some(Effort::Off), None, &disabled, "", 8192, false),
+        ("claude-haiku-4-5", Some(Effort::Off), None, &none, "", 8192, false),
+        ("claude-haiku-4-5-20251001", Some(Effort::Low), None, &budget(2048), "", 10240, false),
+        ("claude-sonnet-4-5", Some(Effort::Max), None, &budget(32768), "", 40960, false),
+        ("claude-sonnet-4-20250514", Some(Effort::High), Some(8000), &budget(4000), "", 8000, false),
+        ("claude-opus-4-1", Some(Effort::Max), None, &budget(23808), "", 32000, false),
+        ("claude-haiku-4-5", Some(Effort::High), Some(1500), &none, "", 1500, true),
+        ("claude-opus-4-5", Some(Effort::Max), None, &budget(32768), "high", 40960, true),
+        ("claude-3-5-haiku-20241022", Some(Effort::High), None, &none, "", 8192, true),
+        ("some-model", Some(Effort::High), None, &none, "", 8192, true),
+    ];
+    for (model, level, limit, thinking, effort, max_tokens, warned) in cases {
+        let (sent, warnings) = anthropic_reasoning(model, level, limit).await;
+        let case = format!("{model} {level:?}: {sent} {warnings:?}");
+        assert_eq!(&sent["thinking"], thinking, "{case}");
+        assert_eq!(
+            sent["output_config"]["effort"].as_str().unwrap_or(""),
+            effort,
+            "{case}"
+        );
+        assert_eq!(sent["max_tokens"], max_tokens, "{case}");
+        assert_eq!(!warnings.is_empty(), warned, "{case}");
+    }
+}
+
+#[tokio::test]
+async fn anthropic_warns_once_per_provider() {
+    let provider = Anthropic::new("http://127.0.0.1:1", "x".into()).unwrap();
+    let request = Request {
+        reasoning: Some(Effort::High),
+        ..request()
+    };
+    let mut first = provider.stream(request.clone());
+    assert!(matches!(first.next().await, Some(Ok(Chunk::Warning(w))) if w.contains('m')));
+    drop(first);
+    let second = provider.stream(request).next().await;
+    assert!(!matches!(second, Some(Ok(Chunk::Warning(_)))), "{second:?}");
+}
+
+#[tokio::test]
+async fn anthropic_streams_reasoning_then_keeps_the_block() {
+    let delta = |d: Value| json!({"type": "content_block_delta", "delta": d});
+    let start = |b: Value| json!({"type": "content_block_start", "content_block": b});
+    let stop = json!({"type": "content_block_stop"});
+    let body = sse(&[
+        start(json!({"type": "thinking", "thinking": ""})),
+        delta(json!({"type": "thinking_delta", "thinking": "Let "})),
+        delta(json!({"type": "thinking_delta", "thinking": "me"})),
+        delta(json!({"type": "signature_delta", "signature": "sig"})),
+        stop.clone(),
+        // Reasoning kept back by the model: nothing to show.
+        start(json!({"type": "thinking", "thinking": ""})),
+        delta(json!({"type": "thinking_delta", "thinking": ""})),
+        delta(json!({"type": "signature_delta", "signature": "sig2"})),
+        stop,
+        json!({"type": "message_stop"}),
+    ]);
+    let (url, _server) = serve("200 OK", body).await;
+    let provider = Anthropic::new(&url, "x".into()).unwrap();
+    let chunks: Vec<Chunk> = collect(&provider)
+        .await
+        .into_iter()
+        .map(Result::unwrap)
+        .collect();
+    let block = |text: &str, signature: &str| {
+        Chunk::Reasoning(Reasoning {
+            text: text.into(),
+            signature: Some(signature.into()),
+            redacted: None,
+        })
+    };
+    assert_eq!(
+        chunks[..4],
+        [
+            Chunk::ReasoningDelta("Let ".into()),
+            Chunk::ReasoningDelta("me".into()),
+            block("Let me", "sig"),
+            block("", "sig2"),
+        ]
+    );
 }

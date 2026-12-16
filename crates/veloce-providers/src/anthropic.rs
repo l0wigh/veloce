@@ -1,10 +1,12 @@
 //! Anthropic Messages API, with prompt caching.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use async_stream::try_stream;
 use eventsource_stream::Eventsource;
 use futures::StreamExt;
 use serde_json::{Value, json};
-use veloce_proto::{ContentPart, Reasoning, Role, ToolCall, Usage};
+use veloce_proto::{ContentPart, Effort, Reasoning, Role, ToolCall, Usage};
 
 use crate::{Chunk, ChunkStream, Provider, ProviderError, Request, http_client, parse_arguments};
 
@@ -17,6 +19,8 @@ pub struct Anthropic {
     api_key: String,
     /// Conversation header and identifier, for gateways.
     pub(crate) session: Option<(String, String)>,
+    /// Whether a reasoning level that could not be applied was already told.
+    warned: AtomicBool,
 }
 
 impl Anthropic {
@@ -34,6 +38,7 @@ impl Anthropic {
             url,
             api_key,
             session: None,
+            warned: AtomicBool::new(false),
         })
     }
 
@@ -42,6 +47,158 @@ impl Anthropic {
         self.url = format!("{}/messages", base_url.trim_end_matches('/'));
         self
     }
+}
+
+/// What a Claude model accepts to control its reasoning.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Thinking {
+    /// Adaptive thinking and effort; thinking cannot be turned off.
+    Always,
+    /// Adaptive thinking and effort; thinking can be disabled.
+    Adaptive,
+    /// The same, but only the API can disable it, not `claude` (Haiku 5.5).
+    AdaptiveApiOff,
+    /// Sonnet 5.5: "off" is `between_tools`, which `claude` cannot ask for.
+    BetweenTools,
+    /// A thinking budget, and effort up to "high" (Opus 4.5).
+    BudgetAndEffort,
+    /// A thinking budget only.
+    Budget,
+}
+
+/// From a model identifier, whatever its prefix or date. None: not a Claude
+/// model known to reason.
+pub(crate) fn thinking_of(model: &str) -> Option<Thinking> {
+    let name = &model[model.find("claude-")? + "claude-".len()..];
+    let mut family = "";
+    let mut version = Vec::new();
+    for token in name.split(['-', '.', '@', ':', '[']) {
+        match token.parse::<u32>() {
+            // Longer numbers are dates.
+            Ok(number) if token.len() <= 2 => version.push(number),
+            Ok(_) => break,
+            Err(_) if family.is_empty() => family = token,
+            Err(_) => break,
+        }
+    }
+    if matches!(family, "fable" | "mythos") {
+        return Some(Thinking::Always);
+    }
+    let version = (*version.first()?, version.get(1).copied().unwrap_or(0));
+    Some(match (family, version) {
+        ("sonnet", (3, 7)) => Thinking::Budget,
+        (_, (..4, _)) => return None,
+        ("opus", (4, ..5)) => Thinking::Budget,
+        ("opus", (4, 5)) => Thinking::BudgetAndEffort,
+        ("opus", (4, _) | (5, 0)) => Thinking::Adaptive,
+        ("sonnet", (4, ..6)) | ("haiku", (4, _)) => Thinking::Budget,
+        ("sonnet", (4, _) | (5, 0)) => Thinking::Adaptive,
+        ("sonnet", (5, 5)) => Thinking::BetweenTools,
+        ("haiku", (5, 5)) => Thinking::AdaptiveApiOff,
+        // Newer than what is known: the choice that is never refused.
+        _ => Thinking::Always,
+    })
+}
+
+/// Thinking budget of a level, at most `limit`; None under the API minimum.
+pub(crate) fn budget(level: Effort, limit: u32) -> Option<u32> {
+    let wanted = match level {
+        Effort::Off => return None,
+        Effort::Low => 2048,
+        Effort::Medium => 8192,
+        Effort::High => 16_384,
+        Effort::Max => 32_768,
+    };
+    Some(wanted.min(limit)).filter(|b| *b >= 1024)
+}
+
+/// Warnings about a level that is not applied as asked.
+pub(crate) fn unsupported(model: &str, level: Effort) -> String {
+    veloce_i18n::t!(
+        "providers.reasoning_unsupported",
+        model = model,
+        level = level.as_str()
+    )
+}
+
+pub(crate) fn lowest(model: &str) -> String {
+    veloce_i18n::t!("providers.reasoning_lowest", model = model)
+}
+
+pub(crate) fn capped(model: &str, level: Effort, used: &str) -> String {
+    veloce_i18n::t!(
+        "providers.reasoning_capped",
+        model = model,
+        level = level.as_str(),
+        used = used
+    )
+}
+
+/// Adds the reasoning level of `request` to `body`. Returns what to tell the
+/// user when it cannot be applied as asked.
+fn reason(body: &mut Value, request: &Request) -> Option<String> {
+    let level = request.reasoning?;
+    let model = request.model.as_str();
+    let Some(thinking) = thinking_of(model) else {
+        return Some(unsupported(model, level));
+    };
+    // The summary of the reasoning: recent models return no text without it.
+    let display = "summarized";
+    if level == Effort::Off {
+        match thinking {
+            Thinking::Always => {
+                body["output_config"] = json!({"effort": "low"});
+                return Some(lowest(model));
+            }
+            Thinking::Adaptive | Thinking::AdaptiveApiOff => {
+                body["thinking"] = json!({"type": "disabled"});
+            }
+            Thinking::BetweenTools => body["thinking"] = json!({"type": "between_tools"}),
+            // Off unless asked for.
+            Thinking::BudgetAndEffort | Thinking::Budget => {}
+        }
+        return None;
+    }
+    if !matches!(thinking, Thinking::BudgetAndEffort | Thinking::Budget) {
+        body["thinking"] = json!({"type": "adaptive", "display": display});
+        body["output_config"] = json!({"effort": level.as_str()});
+        // Thinking counts in `max_tokens`: leave room for the answer.
+        if request.max_tokens.is_none() {
+            body["max_tokens"] = json!(match level {
+                Effort::High => 32_768,
+                Effort::Max => 65_536,
+                _ => 16_384,
+            });
+        }
+        return None;
+    }
+    let mut warning = None;
+    if thinking == Thinking::BudgetAndEffort {
+        let effort = level.min(Effort::High);
+        body["output_config"] = json!({"effort": effort.as_str()});
+        if effort != level {
+            warning = Some(capped(model, level, effort.as_str()));
+        }
+    }
+    // Opus 4.0 and 4.1 stop at 32 000 output tokens, the others at 64 000.
+    let cap = if thinking == Thinking::Budget && model.contains("opus") {
+        32_000
+    } else {
+        64_000
+    };
+    // A limit set by the caller is kept, and half of it left to the answer.
+    let limit = match request.max_tokens {
+        Some(max) => max / 2,
+        None => cap - DEFAULT_MAX_TOKENS,
+    };
+    let Some(budget) = budget(level, limit) else {
+        return Some(unsupported(model, level));
+    };
+    body["thinking"] = json!({"type": "enabled", "budget_tokens": budget, "display": display});
+    if request.max_tokens.is_none() {
+        body["max_tokens"] = json!(budget + DEFAULT_MAX_TOKENS);
+    }
+    warning
 }
 
 fn body(request: &Request) -> Value {
@@ -121,17 +278,23 @@ fn block(part: &ContentPart) -> Option<Value> {
 
 impl Provider for Anthropic {
     fn stream(&self, request: Request) -> ChunkStream {
+        let mut body = body(&request);
+        let warning =
+            reason(&mut body, &request).filter(|_| !self.warned.swap(true, Ordering::Relaxed));
         let mut http = self
             .client
             .post(&self.url)
             .header("x-api-key", &self.api_key)
             .header("anthropic-version", "2023-06-01")
-            .json(&body(&request));
+            .json(&body);
         if let Some((header, id)) = &self.session {
             http = http.header(header, request.session.as_deref().unwrap_or(id.as_str()));
         }
         let (url, per_minute) = (self.url.clone(), self.per_minute);
         Box::pin(try_stream! {
+            if let Some(warning) = warning {
+                yield Chunk::Warning(warning);
+            }
             let response = crate::retry::send(http, &url, per_minute).await?;
             let mut events = response.bytes_stream().eventsource();
             let mut usage = Usage::default();
@@ -175,8 +338,10 @@ impl Provider for Anthropic {
                             c.2.push_str(part);
                         }
                         if let Some(t) = thinking.as_mut() {
-                            if let Some(text) = delta["thinking"].as_str() {
+                            // Empty when the model keeps its reasoning to itself.
+                            if let Some(text) = delta["thinking"].as_str().filter(|t| !t.is_empty()) {
                                 t.text.push_str(text);
+                                yield Chunk::ReasoningDelta(text.to_owned());
                             }
                             if let Some(signature) = delta["signature"].as_str() {
                                 t.signature.get_or_insert_default().push_str(signature);
