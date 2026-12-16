@@ -54,14 +54,9 @@ async fn released<T>(
     store: &Store,
     mut action: impl FnMut() -> Result<T, String>,
 ) -> Result<T, String> {
-    // The store's own "already open" error, whatever its wording or language.
-    let busy = {
-        let _held = store.claim("hub:probe");
-        store.claim("hub:probe").err()
-    };
     for _ in 0..50 {
         match action() {
-            Err(e) if Some(&e) == busy.as_ref() => {
+            Err(e) if e == veloce_memory::ALREADY_OPEN => {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
             done => return done,

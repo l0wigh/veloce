@@ -64,7 +64,7 @@ enum Cmd {
         /// Global skills to add to the pack.
         #[arg(long, value_delimiter = ',', requires = "bots")]
         skills: Vec<String>,
-        /// Content of the pack: bot, memoire (its memories) or complet (and its
+        /// Content of the pack: bot, memory (its memories) or full (and its
         /// conversations).
         #[arg(long, default_value = "bot", requires = "bots")]
         level: Level,

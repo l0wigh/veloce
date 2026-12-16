@@ -44,6 +44,9 @@ pub struct Store {
     pub(crate) locks: PathBuf,
 }
 
+/// Error of [`Store::claim`] when someone else holds the conversation.
+pub const ALREADY_OPEN: &str = "this conversation is already open elsewhere";
+
 /// Keeps a conversation open; releases it when dropped.
 #[derive(Debug)]
 pub struct Lock(#[allow(dead_code)] pub(crate) File);
@@ -113,7 +116,7 @@ fn migrate(db: &Connection) -> rusqlite::Result<()> {
         };
         tx.execute(
             "INSERT INTO conversations(bot, folder, title, updated)
-             SELECT ?1, ?2, '(conversation antérieure)', MAX(created) FROM messages WHERE conv = ?3",
+             SELECT ?1, ?2, '(earlier conversation)', MAX(created) FROM messages WHERE conv = ?3",
             params![bot, folder, key],
         )?;
         let new = chat_key(tx.last_insert_rowid());
@@ -242,8 +245,7 @@ impl Store {
         });
         let file =
             File::create(self.locks.join(format!("{hash:016x}"))).map_err(|e| e.to_string())?;
-        file.try_lock()
-            .map_err(|_| "this conversation is already open elsewhere".to_owned())?;
+        file.try_lock().map_err(|_| ALREADY_OPEN.to_owned())?;
         Ok(Lock(file))
     }
 

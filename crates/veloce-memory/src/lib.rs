@@ -8,7 +8,7 @@ mod sqlite;
 
 pub use admin::Dump;
 
-pub use sqlite::{Lock, Saved, SkillVersion, Store, chat_key};
+pub use sqlite::{ALREADY_OPEN, Lock, Saved, SkillVersion, Store, chat_key};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Memory {

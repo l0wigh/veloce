@@ -44,8 +44,9 @@ impl std::str::FromStr for Level {
     fn from_str(s: &str) -> Result<Self> {
         match s {
             "bot" => Ok(Self::Bot),
-            "memoire" => Ok(Self::Memory),
-            "complet" => Ok(Self::Full),
+            // The French names are still accepted for existing scripts.
+            "memory" | "memoire" => Ok(Self::Memory),
+            "full" | "complet" => Ok(Self::Full),
             _ => Err(veloce_i18n::t!("core.data.levels")),
         }
     }

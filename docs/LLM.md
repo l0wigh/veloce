@@ -114,9 +114,9 @@ markdown. Names starting with `veloce-` are reserved for the built-in skills.
 | `veloce memory list`, `veloce memory search <q>`, `veloce memory forget <id>` | memory |
 | `veloce skill list`, `veloce skill show <n>`, `veloce skill diff <n>`, `veloce skill rollback <n>` | skills |
 | `veloce undo` | reverts `write`/`edit` of the last turn in this folder, not shell commands |
-| `veloce export <file> [--bots a,b [--skills x] [--level bot\|memoire\|complet]]` | backup, or bot pack |
+| `veloce export <file> [--bots a,b [--skills x] [--level bot\|memory\|full]]` | backup, or bot pack |
 | `veloce import <file> [--folder d] [--yes]` | restores a backup (empty install only) or adds a pack |
-| `veloce clean` | erases everything but config, policy, token and `docs/`; asks to type `effacer` |
+| `veloce clean` | erases everything but config, policy, token and `docs/`; asks to type `erase` |
 | `veloce serve [--stdio] [--listen addr]` | JSON-RPC for interfaces |
 | `veloce update [--check]` | installs the latest signed release |
 | `veloce docs` | prints this document |
