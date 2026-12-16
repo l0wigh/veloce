@@ -10,7 +10,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use veloce_policy::Policy;
 use veloce_proto::{BotSpec, Profile};
-use veloce_providers::{Anthropic, MockProvider, OpenAiCompat, Provider, ProviderError};
+use veloce_providers::{Anthropic, Gemini, MockProvider, OpenAiCompat, Provider, ProviderError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -60,7 +60,17 @@ pub enum ProviderKind {
     /// Toute API compatible `/chat/completions`.
     OpenAi,
     Anthropic,
+    Gemini,
     Mock,
+}
+
+/// Source des mises à jour ; lue dans la seule config globale.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateConfig {
+    pub url: String,
+    /// Clé publique minisign.
+    pub public_key: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -81,12 +91,15 @@ pub struct ProviderConfig {
 struct GlobalFile {
     #[serde(default)]
     providers: BTreeMap<String, ProviderConfig>,
+    #[serde(default)]
+    update: Option<UpdateConfig>,
 }
 
 #[derive(Debug, Default)]
 pub struct Config {
     pub providers: BTreeMap<String, ProviderConfig>,
     pub bots: BTreeMap<String, BotSpec>,
+    pub update: Option<UpdateConfig>,
     /// Par ordre de priorité croissante.
     roots: Vec<PathBuf>,
 }
@@ -189,7 +202,9 @@ impl Config {
 
         let file = global.join("config.toml");
         if let Some(text) = read(&file)? {
-            config.providers = parse::<GlobalFile>(&file, &text)?.providers;
+            let parsed: GlobalFile = parse(&file, &text)?;
+            config.providers = parsed.providers;
+            config.update = parsed.update;
         }
 
         config.roots = std::iter::once(global)
@@ -362,6 +377,13 @@ impl Config {
                     .base_url
                     .as_deref()
                     .unwrap_or("https://api.anthropic.com"),
+                key.ok_or_else(|| ConfigError::MissingKeyName(name.into()))?,
+            )?),
+            ProviderKind::Gemini => Arc::new(Gemini::new(
+                config
+                    .base_url
+                    .as_deref()
+                    .unwrap_or("https://generativelanguage.googleapis.com/v1beta"),
                 key.ok_or_else(|| ConfigError::MissingKeyName(name.into()))?,
             )?),
             ProviderKind::Mock => Arc::new(MockProvider::default()),

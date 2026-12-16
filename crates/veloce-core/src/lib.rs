@@ -3,6 +3,7 @@
 pub mod agent;
 pub mod config;
 mod context;
+pub mod hub;
 pub mod room;
 pub mod session;
 pub mod skills;

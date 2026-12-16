@@ -1,10 +1,12 @@
 //! Adaptateurs d'inférence. Format interne unifié, streaming de bout en bout.
 
 mod anthropic;
+mod gemini;
 mod mock;
 mod openai;
 
 pub use anthropic::Anthropic;
+pub use gemini::Gemini;
 pub use mock::MockProvider;
 pub use openai::OpenAiCompat;
 

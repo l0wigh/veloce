@@ -13,7 +13,7 @@ use veloce_providers::Provider;
 use veloce_tools::{Call, Context, Tool, builtins};
 
 use crate::agent::{Agent, PASS};
-use crate::config::{Config, ConfigError};
+use crate::config::{self, Config, ConfigError};
 use crate::skills::Skills;
 
 pub(crate) const ASK: &str = "ask";
@@ -103,7 +103,23 @@ impl Team {
         }
     }
 
-    fn store(&self) -> Result<&Arc<Store>, ConfigError> {
+    /// La même équipe dans un autre dossier, avec la config de projet qui s'y
+    /// trouve ; `None` pour aucun accès aux fichiers.
+    pub fn in_folder(&self, folder: Option<&str>) -> Result<Team, ConfigError> {
+        let mut team = self.clone();
+        (team.folder, team.project) = (None, None);
+        if let Some(folder) = folder {
+            let path = std::fs::canonicalize(folder)
+                .ok()
+                .filter(|p| p.is_dir())
+                .ok_or_else(|| ConfigError::Memory(format!("dossier {folder} introuvable")))?;
+            team.project = config::project_dir(&path, &team.global);
+            team.folder = Some(path);
+        }
+        Ok(team)
+    }
+
+    pub(crate) fn store(&self) -> Result<&Arc<Store>, ConfigError> {
         self.store
             .as_ref()
             .ok_or_else(|| ConfigError::Memory("aucune base ouverte".into()))

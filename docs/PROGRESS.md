@@ -175,3 +175,21 @@ Une entrée par étape terminée. Plan de référence : [PLAN.md](PLAN.md).
 - **Limites :** en `auto`, un skill global s'applique sans validation (comme prévu au plan) et guide alors tous les bots ; les bots sollicités par `ask` comptent leurs propres messages ; pas de `veloce skill rm` (supprimer le dossier à la main).
 - **Non vérifié :** skills et réflexion avec un vrai modèle.
 - **Suite :** essai réel, puis M5 (serve + update).
+
+> Les entrées M5.1 à M5.3 ont été rédigées ensemble, en fin de jalon.
+
+## 2026-12-16 — M5.1 Provider Gemini
+- **Fait :** `kind = "gemini"` : streaming, appels d'outils, signatures de raisonnement renvoyées.
+- **Non vérifié :** aucun appel réel. La doc consultée ne couvre qu'en partie le format `generateContent` (retour des résultats d'outils, signatures) ; testé contre un faux serveur seulement.
+
+## 2026-12-16 — M5.2 `veloce serve`
+- **Fait :** `hub.rs` (conversations partagées), JSON-RPC sur WebSocket et stdio ; protocole décrit dans [PROTOCOL.md](PROTOCOL.md).
+- **Sécurité :** écoute locale par défaut, jeton de 256 bits (droits 600), messages limités à 1 Mo.
+- **Vérifié :** faux jeton refusé ; deux clients sur la même conversation.
+
+## 2026-12-16 — M5.3 `veloce update`
+- **Fait :** binaire signé minisign, version et cible dans le commentaire signé (pas de retour en arrière), remplacement sur place ; `--check`.
+- **Vérifié :** `cargo test` : 42 réussis, 0 échec ; clippy propre ; binaire 10,3 Mo.
+- **Non vérifié :** remplacement réel du binaire (aucune release publiée).
+- **Écarts au plan :** pas de vérification en arrière-plan, pas de canal `nightly`, pas de redémarrage automatique de `serve`.
+- **Reste pour la v0.1 :** retries et limites de débit des providers ; `bot new|edit|rm` et `bot_configure` ; landlock ; dépôt de releases et clé de signature.

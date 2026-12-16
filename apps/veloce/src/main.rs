@@ -1,8 +1,11 @@
 mod chat;
 mod init;
+mod serve;
+mod update;
 
 use anyhow::{Context as _, Result};
 use clap::{Parser, Subcommand};
+use veloce_core::hub::Hub;
 use veloce_core::{Config, MemoryStore, Room, RoomMode, RoomSpec, Session, Team, config};
 use veloce_policy::Checkpoints;
 use veloce_proto::Profile;
@@ -46,6 +49,21 @@ enum Cmd {
     },
     /// Liste les conversations.
     Conv,
+    /// Sert les conversations aux interfaces (JSON-RPC).
+    Serve {
+        /// Adresse d'écoute WebSocket.
+        #[arg(long, default_value = "127.0.0.1:7878")]
+        listen: std::net::SocketAddr,
+        /// Parle sur stdin/stdout au lieu d'ouvrir un port.
+        #[arg(long, conflicts_with = "listen")]
+        stdio: bool,
+    },
+    /// Installe la dernière version signée.
+    Update {
+        /// Vérifie sans installer.
+        #[arg(long)]
+        check: bool,
+    },
     /// Consulte la mémoire des bots.
     #[command(subcommand)]
     Memory(MemoryCmd),
@@ -292,6 +310,29 @@ fn clean(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).collect()
 }
 
+fn server(listen: std::net::SocketAddr, stdio: bool) -> Result<()> {
+    let mut team = team(None)?;
+    // Chaque conversation apporte son dossier.
+    (team.folder, team.project) = (None, None);
+    team.open_store()?;
+    let token = serve::token(&team.global)?;
+    let token_file = team.global.join("serve.token");
+    let hub = std::sync::Arc::new(Hub::new(team));
+    // Plusieurs threads : un outil lent ne doit pas figer les autres fenêtres.
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()?
+        .block_on(async {
+            if stdio {
+                serve::stdio(hub).await
+            } else {
+                eprintln!("jeton dans {}", token_file.display());
+                serve::listen(hub, listen, token).await
+            }
+        })
+}
+
 fn conversations() -> Result<()> {
     let store = team(None)?.open_store()?;
     for c in store.conversations().map_err(anyhow::Error::msg)? {
@@ -393,6 +434,11 @@ fn main() -> Result<()> {
         Cmd::Memory(command) => memory(command),
         Cmd::Skill(command) => skill(command),
         Cmd::Conv => conversations(),
+        Cmd::Serve { listen, stdio } => server(listen, stdio),
+        Cmd::Update { check } => {
+            let config = load()?.update;
+            block_on(update::run(config, check))
+        }
         Cmd::Chat {
             bot,
             json,

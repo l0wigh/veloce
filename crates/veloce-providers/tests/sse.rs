@@ -4,8 +4,8 @@ use futures::StreamExt;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-use veloce_proto::{Message, Role, Usage};
-use veloce_providers::{Anthropic, Chunk, OpenAiCompat, Provider, ProviderError, Request};
+use veloce_proto::{ContentPart, Message, Role, Usage};
+use veloce_providers::{Anthropic, Chunk, Gemini, OpenAiCompat, Provider, ProviderError, Request};
 
 /// Sert une seule requête ; renvoie l'URL et la requête reçue (en-têtes, corps).
 async fn serve(status: &str, body: String) -> (String, tokio::task::JoinHandle<(String, Value)>) {
@@ -188,4 +188,60 @@ async fn anthropic_assembles_tool_calls() {
     let chunks = collect(&Anthropic::new(&url, "x".into()).unwrap()).await;
     assert!(matches!(&chunks[0], Ok(Chunk::ToolCall(c))
         if c.id == "t1" && c.arguments == json!({"path": "a"})));
+}
+
+#[tokio::test]
+async fn gemini_streams_calls_and_echoes_the_signature() {
+    let body = sse(&[
+        json!({"candidates": [{"content": {"parts": [
+            {"functionCall": {"name": "read", "args": {"path": "a"}}, "thoughtSignature": "s1"}]}}]}),
+        json!({"candidates": [{"finishReason": "STOP"}],
+               "usageMetadata": {"promptTokenCount": 9, "candidatesTokenCount": 2, "thoughtsTokenCount": 3}}),
+    ]);
+    let (url, _server) = serve("200 OK", body).await;
+    let provider = Gemini::new(&url, "k".into()).unwrap();
+    let chunks: Vec<Chunk> = collect(&provider)
+        .await
+        .into_iter()
+        .map(Result::unwrap)
+        .collect();
+    let (Chunk::Reasoning(signature), Chunk::ToolCall(call)) = (&chunks[0], &chunks[1]) else {
+        panic!("{chunks:?}");
+    };
+    assert!(matches!(&chunks[2], Chunk::Done { usage, .. } if usage.output_tokens == 5));
+
+    let (url, server) = serve(
+        "200 OK",
+        sse(&[json!({"candidates": [{"finishReason": "STOP"}]})]),
+    )
+    .await;
+    let mut next = request();
+    next.messages.push(Message {
+        role: Role::Assistant,
+        content: vec![
+            ContentPart::Reasoning(signature.clone()),
+            ContentPart::ToolCall(call.clone()),
+        ],
+    });
+    next.messages.push(Message {
+        role: Role::Tool,
+        content: vec![ContentPart::ToolResult {
+            call_id: call.id.clone(),
+            content: "ok".into(),
+            is_error: false,
+        }],
+    });
+    let _: Vec<_> = Gemini::new(&url, "k".into())
+        .unwrap()
+        .stream(next)
+        .collect()
+        .await;
+    let (headers, sent) = server.await.unwrap();
+    assert!(headers.starts_with("post /models/m:streamgeneratecontent?alt=sse"));
+    assert!(headers.contains("x-goog-api-key: k"));
+    assert_eq!(sent["contents"][1]["parts"][0]["thoughtSignature"], "s1");
+    assert_eq!(
+        sent["contents"][2]["parts"][0]["functionResponse"]["name"],
+        "read"
+    );
 }

@@ -14,6 +14,11 @@ veloce-policy = { path = "crates/veloce-policy" }
 veloce-tools = { path = "crates/veloce-tools" }
 veloce-memory = { path = "crates/veloce-memory" }
 anyhow = "1"
+getrandom = "0.3"
+minisign = "0.7"
+minisign-verify = "0.2"
+self-replace = "1"
+tokio-tungstenite = "0.28"
 globset = "0.4"
 libc = "0.2"
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
@@ -27,7 +32,7 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls", "h
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-tokio = { version = "1", features = ["macros", "rt", "sync", "signal", "time", "net", "io-util", "process"] }
+tokio = { version = "1", features = ["macros", "rt", "sync", "signal", "time", "net", "io-util", "process", "rt-multi-thread"] }
 toml = "1"
 
 [profile.release]

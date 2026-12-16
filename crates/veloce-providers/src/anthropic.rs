@@ -90,11 +90,11 @@ fn block(part: &ContentPart) -> Option<Value> {
         }
         ContentPart::Reasoning(r) => match (&r.redacted, &r.signature) {
             (Some(data), _) => json!({"type": "redacted_thinking", "data": data}),
-            (None, Some(signature)) => {
+            (None, Some(signature)) if !signature.starts_with(crate::gemini::SIGNATURE) => {
                 json!({"type": "thinking", "thinking": r.text, "signature": signature})
             }
             // Raisonnement venu d'un autre type de provider.
-            (None, None) => return None,
+            _ => return None,
         },
         ContentPart::ToolResult {
             call_id,

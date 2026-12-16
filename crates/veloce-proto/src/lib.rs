@@ -219,6 +219,10 @@ pub enum Event {
         bot: String,
         event: Box<Event>,
     },
+    /// Message envoyé par une autre fenêtre de la même conversation.
+    UserMessage {
+        text: String,
+    },
     /// La réflexion a retenu quelque chose.
     Learned {
         id: u64,

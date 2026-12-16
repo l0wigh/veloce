@@ -1,0 +1,175 @@
+//! Conversations ouvertes, partagées entre plusieurs interfaces : c'est ce qui
+//! permet à deux fenêtres de voir la même chose.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use tokio::sync::{broadcast, mpsc};
+use veloce_memory::chat_key;
+use veloce_proto::{Command, Conversation, Event, Message};
+
+use crate::config::ConfigError;
+use crate::session::{Handle, Session};
+use crate::team::Team;
+
+/// Sans réponse dans ce délai, une demande de permission est refusée.
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(600);
+
+struct Live {
+    commands: mpsc::Sender<Command>,
+    events: broadcast::Sender<Event>,
+    /// Demande en attente, redonnée à une interface qui arrive.
+    pending: Mutex<Option<(String, Event)>>,
+}
+
+/// Ce que reçoit une interface qui ouvre une conversation.
+pub struct Opened {
+    pub conversation: Conversation,
+    pub summary: Option<String>,
+    pub history: Vec<Message>,
+    pub events: broadcast::Receiver<Event>,
+    pub pending: Option<Event>,
+}
+
+pub struct Hub {
+    team: Team,
+    open: Mutex<HashMap<i64, Arc<Live>>>,
+}
+
+fn asked(event: &Event) -> Option<&str> {
+    match event {
+        Event::PermissionAsked { call_id, .. } => Some(call_id),
+        Event::Delegated { event, .. } => asked(event),
+        _ => None,
+    }
+}
+
+async fn forward(live: Arc<Live>, mut events: mpsc::Receiver<Event>) {
+    while let Some(event) = events.recv().await {
+        if let Some(call_id) = asked(&event) {
+            let call_id = call_id.to_owned();
+            *live.pending.lock().unwrap() = Some((call_id.clone(), event.clone()));
+            let live = live.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(ANSWER_TIMEOUT).await;
+                live.answer(call_id, false).await;
+            });
+        }
+        if event.ends_turn() {
+            *live.pending.lock().unwrap() = None;
+        }
+        // Personne à l'écoute n'est pas une erreur.
+        let _ = live.events.send(event);
+    }
+}
+
+impl Live {
+    /// Ne transmet que la réponse à la demande en cours.
+    async fn answer(&self, call_id: String, allow: bool) -> bool {
+        let matched = self
+            .pending
+            .lock()
+            .unwrap()
+            .take_if(|(id, _)| *id == call_id)
+            .is_some();
+        if matched {
+            let answer = Command::Permission { call_id, allow };
+            let _ = self.commands.send(answer).await;
+        }
+        matched
+    }
+}
+
+impl Hub {
+    /// `team` doit avoir une base ouverte.
+    pub fn new(team: Team) -> Self {
+        Self {
+            team,
+            open: Mutex::default(),
+        }
+    }
+
+    fn memory(e: String) -> ConfigError {
+        ConfigError::Memory(e)
+    }
+
+    pub fn bots(&self) -> Result<Vec<String>, ConfigError> {
+        Ok(self.team.config()?.bots.into_keys().collect())
+    }
+
+    pub fn conversations(&self) -> Result<Vec<Conversation>, ConfigError> {
+        self.team.store()?.conversations().map_err(Self::memory)
+    }
+
+    pub fn create(&self, bot: &str, folder: Option<&str>) -> Result<Conversation, ConfigError> {
+        let team = self.team.in_folder(folder)?;
+        team.config()?.bot(bot)?;
+        team.conversation(bot, true)
+    }
+
+    fn live(&self, id: i64) -> Result<(Arc<Live>, Conversation), ConfigError> {
+        let conversation = self
+            .team
+            .store()?
+            .conversation(id)
+            .map_err(Self::memory)?
+            .ok_or_else(|| Self::memory(format!("conversation {id} introuvable")))?;
+        let mut open = self.open.lock().unwrap();
+        if let Some(live) = open.get(&id)
+            && !live.commands.is_closed()
+        {
+            return Ok((live.clone(), conversation));
+        }
+        let team = self.team.in_folder(conversation.folder.as_deref())?;
+        let Handle { commands, events } = Session::resume(team, &conversation)?.spawn();
+        let live = Arc::new(Live {
+            commands,
+            events: broadcast::channel(1024).0,
+            pending: Mutex::default(),
+        });
+        tokio::spawn(forward(live.clone(), events));
+        open.insert(id, live.clone());
+        Ok((live, conversation))
+    }
+
+    pub fn open(&self, id: i64) -> Result<Opened, ConfigError> {
+        let (live, conversation) = self.live(id)?;
+        let events = live.events.subscribe();
+        let (summary, saved) = self
+            .team
+            .store()?
+            .load(&chat_key(id))
+            .map_err(Self::memory)?;
+        let pending = live.pending.lock().unwrap().as_ref().map(|p| p.1.clone());
+        Ok(Opened {
+            conversation,
+            summary,
+            history: saved.into_iter().map(|(_, m)| m).collect(),
+            events,
+            pending,
+        })
+    }
+
+    pub async fn send(&self, id: i64, text: String) -> Result<(), ConfigError> {
+        let (live, _) = self.live(id)?;
+        // Les autres fenêtres voient ce qui a été écrit.
+        let _ = live.events.send(Event::UserMessage { text: text.clone() });
+        live.commands
+            .send(Command::SendMessage { text })
+            .await
+            .map_err(|_| Self::memory("la conversation s'est arrêtée".into()))
+    }
+
+    pub async fn cancel(&self, id: i64) -> Result<(), ConfigError> {
+        let (live, _) = self.live(id)?;
+        let _ = live.commands.send(Command::Cancel).await;
+        Ok(())
+    }
+
+    /// `false` si cette demande n'est plus en attente.
+    pub async fn answer(&self, id: i64, call_id: String, allow: bool) -> Result<bool, ConfigError> {
+        let (live, _) = self.live(id)?;
+        Ok(live.answer(call_id, allow).await)
+    }
+}
