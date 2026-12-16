@@ -1,12 +1,307 @@
 <script lang="ts">
-  // Stub: the "bots" track replaces this folder.
-  import Page from "../../lib/ui/Page.svelte";
+  import type { BotDetails } from "../../lib/proto/BotDetails";
+  import { router } from "../../lib/router/router.svelte";
+  import { bots, session } from "../../lib/stores";
+  import {
+    Avatar, Button, Card, Checkbox, confirm, EffortSelect, EmptyState, errorText, Input, Page,
+    showError, Spinner, toasts,
+  } from "../../lib/ui";
+  import {
+    blankSpec, isCount, nameProblem, TOOLS, toForm, toSpec, type Form, type Tool,
+  } from "./form";
   import { t } from "./messages";
+  import ModelPicker from "./ModelPicker.svelte";
+  import PolicyPicker from "./PolicyPicker.svelte";
 
   /** No name: a new bot. */
   let { params }: { params: { name?: string } } = $props();
+
+  // A screen is re-created when the path changes.
+  // svelte-ignore state_referenced_locally
+  const editing = params.name;
+
+  let original = $state.raw<BotDetails | null>(null);
+  let form = $state<Form | null>(null);
+  let failure = $state("");
+  let models = $state.raw<string[]>([]);
+  let tried = $state(false);
+  let busy = $state(false);
+  let advanced = $state(false);
+  let asked = false;
+
+  // Once: a reconnection must not undo what is being typed.
+  $effect(() => {
+    if (asked || !session.info) return;
+    asked = true;
+    if (!session.can(editing ? "bot.get" : "bot.create")) {
+      failure = t("unsupported");
+    } else if (editing) {
+      bots.get(editing).then(
+        (details) => {
+          original = details;
+          form = toForm(details.spec, details.persona_text ?? "");
+        },
+        (e) => (failure = errorText(e)),
+      );
+    } else {
+      original = { spec: blankSpec(), project: false };
+      form = toForm(original.spec);
+    }
+  });
+
+  const readonly = $derived(
+    !!editing && (!!original?.project || !session.can("bot.update")),
+  );
+  const title = $derived(t(!editing ? "new_bot" : readonly ? "view_bot" : "edit_bot"));
+  const otherTools = $derived(
+    (original?.spec.tools ?? []).filter((tool) => !(TOOLS as readonly string[]).includes(tool)),
+  );
+
+  const problem = $derived(form && !editing ? nameProblem(form.name, bots.names) : null);
+  const nameError = $derived.by(() => {
+    if (!problem || (problem === "empty" && !tried)) return undefined;
+    return problem === "empty" ? t("name_hint") : t(`name_${problem}`);
+  });
+  const modelError = $derived(tried && form && !form.model.trim() ? t("model_missing") : undefined);
+  const badNumber = (value: string, min = 1) => (isCount(value, min) ? undefined : t("number_bad"));
+  const numbersOk = $derived(
+    !!form &&
+      isCount(form.maxTokens) &&
+      isCount(form.contextWindow) &&
+      isCount(form.reflectEvery, 0),
+  );
+
+  /** Models of one provider mean nothing to another. */
+  function setProvider(name: string) {
+    if (!form || !original || form.provider === name) return;
+    const spec = original.spec;
+    const back = name === spec.provider ? toForm(spec) : null;
+    form.provider = name;
+    form.model = back?.model ?? "";
+    form.lightModel = back?.lightModel ?? "";
+    form.judgeModel = back?.judgeModel ?? "";
+    form.contextWindow = back?.contextWindow ?? "";
+  }
+
+  function setTool(tool: Tool, on: boolean) {
+    if (!form) return;
+    form.tools = on ? [...form.tools, tool] : form.tools.filter((x) => x !== tool);
+  }
+
+  async function save(event: SubmitEvent) {
+    event.preventDefault();
+    if (!form || !original || readonly || busy) return;
+    tried = true;
+    if (!numbersOk) advanced = true;
+    if (problem || !form.model.trim() || !form.provider || !numbersOk) {
+      toasts.show(t("fix"), "danger");
+      return;
+    }
+    if (form.policy === "yolo" && !(editing && original.spec.policy === "yolo")) {
+      const ok = await confirm({
+        title: t("yolo_title"),
+        message: t("yolo_warning"),
+        confirmLabel: t("yolo_confirm"),
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    busy = true;
+    const spec = toSpec(form, original.spec);
+    try {
+      if (editing) {
+        // An untouched text is not sent: it may be shared with other bots.
+        const changed = form.persona !== (original.persona_text ?? "");
+        await bots.update(spec, changed ? form.persona : undefined);
+        toasts.show(t("saved"), "ok");
+      } else {
+        await bots.create({ ...spec, persona: spec.name }, form.persona);
+        toasts.show(t("created", { name: spec.name }), "ok");
+      }
+      router.navigate("/bots");
+    } catch (error) {
+      showError(error);
+      busy = false;
+    }
+  }
 </script>
 
-<Page title={t("editor_title")} back="/bots">
-  <p class="muted">{t("soon")} {params.name}</p>
+<Page {title} back="/bots">
+  {#if failure}
+    <EmptyState title={failure}>
+      <a href="/bots" onclick={router.follow}>{t("back_to_list")}</a>
+    </EmptyState>
+  {:else if !form}
+    <Spinner />
+  {:else}
+    <form id="bot" class="stack" novalidate onsubmit={save}>
+      {#if original?.project}<p class="note">{t("project_note")}</p>{/if}
+
+      <Card>
+        <div class="stack">
+          <div class="who">
+            <Avatar bot={form.name.trim() || "?"} size={52} />
+            {#if editing}
+              <h2>{editing}</h2>
+            {:else}
+              <Input
+                label={t("name")}
+                hint={t("name_hint")}
+                error={nameError}
+                bind:value={form.name}
+                maxlength={40}
+                autocomplete="off"
+                autocapitalize="off"
+                spellcheck={false}
+              />
+            {/if}
+          </div>
+        </div>
+      </Card>
+
+      <Card>
+        <div class="stack">
+          <h3>{t("brain")}</h3>
+          <ModelPicker
+            bind:provider={form.provider}
+            bind:model={form.model}
+            bind:models
+            error={modelError}
+            disabled={readonly}
+            onprovider={setProvider}
+          />
+          <EffortSelect bind:value={form.reasoning} disabled={readonly} />
+          <small class="muted">{t("effort_hint")}</small>
+        </div>
+      </Card>
+
+      <Card>
+        <Input
+          label={t("persona")}
+          hint={t("persona_hint")}
+          placeholder={t("persona_example")}
+          multiline
+          rows={6}
+          bind:value={form.persona}
+          disabled={readonly}
+        />
+      </Card>
+
+      <Card>
+        <fieldset class="tools" disabled={readonly}>
+          <legend>{t("tools")}</legend>
+          {#each TOOLS as tool (tool)}
+            <Checkbox
+              label={t(`tool_${tool}`)}
+              bind:checked={() => form!.tools.includes(tool), (on) => setTool(tool, on)}
+            />
+          {/each}
+          {#each otherTools as tool (tool)}
+            <Checkbox label={tool} checked disabled />
+          {/each}
+        </fieldset>
+      </Card>
+
+      <Card>
+        <PolicyPicker bind:value={form.policy} disabled={readonly} />
+      </Card>
+
+      <Card>
+        <details bind:open={advanced}>
+          <summary>{t("advanced")}</summary>
+          <fieldset class="stack" disabled={readonly}>
+            <p class="muted">{t("advanced_hint")}</p>
+            <Checkbox label={t("can_create_bots")} bind:checked={form.canCreateBots} />
+            <datalist id="bot-models">
+              {#each models as name (name)}<option value={name}></option>{/each}
+            </datalist>
+            <Input
+              label={t("light_model")}
+              hint={t("same_provider")}
+              list="bot-models"
+              mono
+              autocomplete="off"
+              bind:value={form.lightModel}
+            />
+            <Input
+              label={t("judge_model")}
+              hint={t("judge_hint")}
+              list="bot-models"
+              mono
+              autocomplete="off"
+              bind:value={form.judgeModel}
+            />
+            <Input
+              label={t("max_tokens")}
+              inputmode="numeric"
+              error={badNumber(form.maxTokens)}
+              bind:value={form.maxTokens}
+            />
+            <Input
+              label={t("context_window")}
+              inputmode="numeric"
+              error={badNumber(form.contextWindow)}
+              bind:value={form.contextWindow}
+            />
+            <Input
+              label={t("reflect_every")}
+              hint={t("reflect_hint")}
+              inputmode="numeric"
+              error={badNumber(form.reflectEvery, 0)}
+              bind:value={form.reflectEvery}
+            />
+          </fieldset>
+        </details>
+      </Card>
+    </form>
+  {/if}
+
+  {#snippet footer()}
+    {#if form && !readonly && !failure}
+      <Button variant="primary" type="submit" form="bot" block {busy}>
+        {t(editing ? "save" : "create")}
+      </Button>
+    {/if}
+  {/snippet}
 </Page>
+
+<style>
+  form {
+    gap: var(--v-space-4);
+  }
+  .who {
+    display: flex;
+    align-items: center;
+    gap: var(--v-space-4);
+    min-width: 0;
+  }
+  .note {
+    padding: var(--v-space-3);
+    border-radius: var(--v-radius-sm);
+    background: var(--v-info-soft);
+    color: var(--v-info);
+  }
+  fieldset {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  legend {
+    margin-bottom: var(--v-space-2);
+    padding: 0;
+    font-size: var(--v-text-sm);
+    font-weight: 600;
+  }
+  .tools {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+    column-gap: var(--v-space-3);
+  }
+  summary {
+    min-height: var(--v-touch);
+    align-content: center;
+    font-weight: 600;
+    cursor: pointer;
+  }
+</style>
