@@ -50,10 +50,13 @@ checksum() {
 
 target_dir=${CARGO_TARGET_DIR:-target}
 host=$(uname -m)
-cargo build --release -p veloce
-add "$host" "$target_dir/release/veloce"
+# Static (musl): the binary then runs whatever the glibc of the machine.
+# Needs `rustup target add` and, on Debian, `apt install musl-tools`.
+triple=$host-unknown-linux-musl
+cargo build --release -p veloce --target "$triple"
+add "$host" "$target_dir/$triple/release/veloce"
 if [ "$host" = x86_64 ] && command -v cross >/dev/null; then
-    triple=aarch64-unknown-linux-gnu
+    triple=aarch64-unknown-linux-musl
     CROSS_BUILD_ENV_PASSTHROUGH="VELOCE_UPDATE_URL VELOCE_UPDATE_PUBKEY" \
         cross build --release -p veloce --target "$triple"
     add aarch64 "$target_dir/$triple/release/veloce"

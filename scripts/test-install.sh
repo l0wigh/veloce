@@ -34,13 +34,14 @@ FAKE
 script "$work/signer/cargo" <<'FAKE'
 #!/bin/sh
 echo "cargo $* url=$VELOCE_UPDATE_URL key=$VELOCE_UPDATE_PUBKEY" >>"$FAKE_LOG"
-mkdir -p target/release && cp "$FAKE_BINARY" target/release/veloce
+mkdir -p "target/$(uname -m)-unknown-linux-musl/release"
+cp "$FAKE_BINARY" "target/$(uname -m)-unknown-linux-musl/release/veloce"
 FAKE
 script "$work/signer/cross" <<'FAKE'
 #!/bin/sh
 echo "cross $*" >>"$FAKE_LOG"
-mkdir -p target/aarch64-unknown-linux-gnu/release
-cp "$FAKE_BINARY" target/aarch64-unknown-linux-gnu/release/veloce
+mkdir -p target/aarch64-unknown-linux-musl/release
+cp "$FAKE_BINARY" target/aarch64-unknown-linux-musl/release/veloce
 FAKE
 # A "signature" is the trusted comment, then the checksum of the file.
 script "$work/signer/minisign" <<'FAKE'
