@@ -2,6 +2,7 @@
 no_home = "HOME not found; set VELOCE_HOME"
 
 [app.parse]
+reasoning = "off, low, medium, high, max or default"
 profile = "strict, auto, smart or yolo"
 mode = "mention, round_robin, free or orchestrated"
 
@@ -86,7 +87,8 @@ not_written = "{path} not written"
 written = "Written: {path}"
 
 [app.chat]
-commands = "/model  provider and model   /set  settings   /quit"
+commands = "/model  provider and model   /set  settings   /reasoning <level>   /quit"
+reasoning = "reasoning: {level}"
 judge = "judge: {verdict}"
 allowed = "allowed"
 your_call = "your call"
