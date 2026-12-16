@@ -7,6 +7,8 @@ mod gemini;
 mod mock;
 mod models;
 mod openai;
+mod opencode;
+mod responses;
 mod retry;
 
 pub use anthropic::Anthropic;
@@ -15,6 +17,8 @@ pub use gemini::Gemini;
 pub use mock::MockProvider;
 pub use models::{CLAUDE_CODE_MODELS, ModelApi, list_models};
 pub use openai::OpenAiCompat;
+pub use opencode::OpencodeZen;
+use responses::Responses;
 
 use futures::stream::BoxStream;
 pub use veloce_proto::ToolDef;

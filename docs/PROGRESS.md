@@ -265,3 +265,9 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Verified:** 98 tests, clippy and fmt clean; the session header and `veloce/<version>` User-Agent received by a fake local server.
 - **Not verified:** real chat call to OpenCode (no key).
 - **Limits:** on `opencode` (Zen), Claude models (Anthropic API format) and GPT models (`/responses`) do not work through the OpenAI format; only the other models are usable. Existing defect, not fixed: the session identifier is set once per provider and process (`with_session_header` in `crates/veloce-providers/src/openai.rs`), not per conversation, so under `serve` all conversations share the same OpenCode session.
+
+## 2026-12-16 — Claude and GPT models on OpenCode Zen
+- **Done:** provider kind `opencode-zen`, used by the built-in `opencode` and by the `init` template: `claude-*` goes to `{base}/messages` (existing Anthropic adapter), `gpt-*` to `{base}/responses` (new adapter), the others to `/chat/completions`. A separate kind leaves every other provider unchanged.
+- **Verified:** 102 tests, clippy and fmt clean; path, headers, text, tool call and usage of the three routes against a fake local server.
+- **Not verified:** no real call to OpenCode (no key): that `{base}/messages` and `{base}/responses` exist under `/inference/v1`, that `/messages` accepts `x-api-key`, and the exact events streamed.
+- **Limits:** reasoning of `gpt-*` models is neither shown nor sent back between tool calls. `requests_per_minute` applies to each of the three endpoints separately. A `[providers.opencode]` with `kind = "openai"` (written by an earlier `init`) keeps the old behaviour.

@@ -27,10 +27,10 @@ human and to each other. User-facing messages are translated: `VELOCE_LANG`, els
 # default_folder = "~/veloce-work"   # top-level key, before any table; not $HOME or above
 
 [providers.anthropic]
-kind = "anthropic"              # anthropic | openai (any compatible API) | gemini | claude-code | mock
+kind = "anthropic"              # anthropic | openai (any compatible API) | gemini | claude-code | opencode-zen | mock
 api_key_env = "ANTHROPIC_API_KEY"   # name of an environment variable, never the key itself
 # base_url = "..."              # required for kind = "openai"
-# session_header = "x-..."      # openai: header carrying the conversation id
+# session_header = "x-..."      # openai, opencode-zen: header carrying the conversation id
 # requests_per_minute = 50
 
 [update]                        # optional
@@ -39,8 +39,9 @@ public_key = "RWQ..."           # minisign
 ```
 
 Among the built-in providers, `opencode` (OpenCode Zen) and `opencode-go` (OpenCode Go) share
-the key `OPENCODE_API_KEY`. On `opencode`, Claude and GPT models do not work: they are not
-served through `/chat/completions`.
+the key `OPENCODE_API_KEY`. `opencode` has kind `opencode-zen`: `claude-*` models go to
+`/messages`, `gpt-*` to `/responses`, the others to `/chat/completions`. A `[providers.opencode]`
+declared with `kind = "openai"` only reaches the latter.
 
 ### Claude with a subscription (`claude-code`)
 ```toml

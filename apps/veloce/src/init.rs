@@ -49,7 +49,7 @@ base_url = "https://openrouter.ai/api/v1"
 api_key_env = "OPENROUTER_API_KEY"
 
 [providers.opencode]
-kind = "openai"
+kind = "opencode-zen"
 base_url = "https://opencode.ai/inference/v1"
 api_key_env = "OPENCODE_API_KEY"
 session_header = "x-opencode-session"

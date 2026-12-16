@@ -17,7 +17,7 @@ pub struct OpenAiCompat {
     url: String,
     api_key: Option<String>,
     /// Conversation header and identifier, required by some gateways.
-    session: Option<(String, String)>,
+    pub(crate) session: Option<(String, String)>,
 }
 
 impl OpenAiCompat {

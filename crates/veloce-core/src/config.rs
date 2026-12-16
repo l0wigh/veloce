@@ -12,7 +12,7 @@ use veloce_policy::Policy;
 use veloce_proto::{BotSpec, Profile};
 use veloce_providers::{
     Anthropic, CLAUDE_CODE_MODELS, ClaudeCode, Gemini, MockProvider, ModelApi, OpenAiCompat,
-    Provider, ProviderError, list_models,
+    OpencodeZen, Provider, ProviderError, list_models,
 };
 
 const ANTHROPIC_URL: &str = "https://api.anthropic.com";
@@ -67,6 +67,9 @@ pub enum ConfigError {
 pub enum ProviderKind {
     /// Any `/chat/completions` compatible API.
     OpenAi,
+    /// OpenCode Zen: `/chat/completions`, `/responses` or `/messages` by model.
+    #[serde(rename = "opencode-zen")]
+    OpencodeZen,
     Anthropic,
     Gemini,
     /// The installed `claude` program, signed in with a subscription.
@@ -92,7 +95,7 @@ pub struct ProviderConfig {
     pub base_url: Option<String>,
     #[serde(default)]
     pub api_key_env: Option<String>,
-    /// Name of a header carrying the conversation identifier (`openai` kind).
+    /// Name of a header carrying the conversation identifier (`openai` and `opencode-zen`).
     #[serde(default)]
     pub session_header: Option<String>,
     /// Optional cap, shared by all the bots of this provider.
@@ -217,7 +220,7 @@ fn read(path: &Path) -> Result<Option<String>, ConfigError> {
 
 /// Providers every bot can use without declaring anything.
 pub fn built_in_providers() -> BTreeMap<String, ProviderConfig> {
-    use ProviderKind::{Anthropic, ClaudeCode, Gemini, OpenAi};
+    use ProviderKind::{Anthropic, ClaudeCode, Gemini, OpenAi, OpencodeZen};
     [
         (
             "anthropic",
@@ -244,7 +247,7 @@ pub fn built_in_providers() -> BTreeMap<String, ProviderConfig> {
         ),
         (
             "opencode",
-            OpenAi,
+            OpencodeZen,
             Some("https://opencode.ai/inference/v1"),
             Some("OPENCODE_API_KEY"),
             Some("x-opencode-session"),
@@ -387,7 +390,7 @@ impl Config {
             .get(name)
             .ok_or_else(|| ConfigError::UnknownProvider(name.to_owned()))?;
         let api = match config.kind {
-            ProviderKind::OpenAi => ModelApi::OpenAi,
+            ProviderKind::OpenAi | ProviderKind::OpencodeZen => ModelApi::OpenAi,
             ProviderKind::Anthropic => ModelApi::Anthropic,
             ProviderKind::Gemini => ModelApi::Gemini,
             ProviderKind::ClaudeCode => {
@@ -615,6 +618,14 @@ impl Config {
                 }
                 Arc::new(provider.with_rate_limit(limit))
             }
+            ProviderKind::OpencodeZen => {
+                let key = key.ok_or_else(|| ConfigError::MissingKeyName(name.into()))?;
+                let mut provider = OpencodeZen::new(url()?, key)?;
+                if let Some(header) = &config.session_header {
+                    provider = provider.with_session_header(header.clone());
+                }
+                Arc::new(provider.with_rate_limit(limit))
+            }
             ProviderKind::Anthropic => Arc::new(
                 Anthropic::new(
                     config.base_url.as_deref().unwrap_or(ANTHROPIC_URL),
@@ -648,12 +659,20 @@ mod tests {
     #[test]
     fn opencode_providers_are_built_in() {
         let providers = built_in_providers();
-        for (name, url) in [
-            ("opencode", "https://opencode.ai/inference/v1"),
-            ("opencode-go", "https://opencode.ai/zen/go/v1"),
+        for (name, kind, url) in [
+            (
+                "opencode",
+                ProviderKind::OpencodeZen,
+                "https://opencode.ai/inference/v1",
+            ),
+            (
+                "opencode-go",
+                ProviderKind::OpenAi,
+                "https://opencode.ai/zen/go/v1",
+            ),
         ] {
             let provider = &providers[name];
-            assert!(matches!(provider.kind, ProviderKind::OpenAi));
+            assert_eq!(provider.kind, kind);
             assert_eq!(provider.base_url.as_deref(), Some(url));
             assert_eq!(provider.api_key_env.as_deref(), Some("OPENCODE_API_KEY"));
             assert_eq!(

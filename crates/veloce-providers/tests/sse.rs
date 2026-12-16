@@ -5,7 +5,9 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use veloce_proto::{ContentPart, Message, Role, Usage};
-use veloce_providers::{Anthropic, Chunk, Gemini, OpenAiCompat, Provider, ProviderError, Request};
+use veloce_providers::{
+    Anthropic, Chunk, Gemini, OpenAiCompat, OpencodeZen, Provider, ProviderError, Request, ToolDef,
+};
 
 /// Serves a single request; returns the URL and the received request (headers, body).
 async fn serve(status: &str, body: String) -> (String, tokio::task::JoinHandle<(String, Value)>) {
@@ -272,4 +274,150 @@ async fn transient_errors_are_retried() {
     });
     let chunks = collect(&OpenAiCompat::new(&url, None).unwrap()).await;
     assert!(matches!(&chunks[0], Ok(Chunk::Text(t)) if t == "ok"));
+}
+
+/// One turn through `opencode`: returns what was sent, after checking the
+/// headers and that the answer is a text, a tool call and the usage.
+async fn zen_turn(model: &str, path: &str, auth: &str, events: &[Value], usage: Usage) -> Value {
+    let (url, server) = serve("200 OK", sse(events)).await;
+    let provider = OpencodeZen::new(&format!("{url}/v1"), "secret".into())
+        .unwrap()
+        .with_session_header("x-opencode-session".into());
+    let mut request = request();
+    request.model = model.into();
+    request.tools = vec![ToolDef {
+        name: "read".into(),
+        description: "d".into(),
+        schema: json!({"type": "object"}),
+    }];
+    request.messages.push(Message {
+        role: Role::Assistant,
+        content: vec![ContentPart::ToolCall(veloce_proto::ToolCall {
+            id: "c0".into(),
+            name: "read".into(),
+            arguments: json!({}),
+        })],
+    });
+    request.messages.push(Message {
+        role: Role::Tool,
+        content: vec![ContentPart::ToolResult {
+            call_id: "c0".into(),
+            content: "ok".into(),
+            is_error: false,
+        }],
+    });
+
+    let chunks: Vec<Chunk> = provider.stream(request).map(Result::unwrap).collect().await;
+    let (headers, sent) = server.await.unwrap();
+
+    assert!(headers.starts_with(&format!("post {path} ")), "{headers}");
+    assert!(headers.contains(auth), "{headers}");
+    assert!(headers.contains("x-opencode-session: veloce-"));
+    assert!(headers.contains(concat!("user-agent: veloce/", env!("CARGO_PKG_VERSION"))));
+    assert_eq!(chunks[0], Chunk::Text("Hi".into()));
+    assert!(matches!(&chunks[1], Chunk::ToolCall(c)
+        if c.id == "c1" && c.name == "read" && c.arguments == json!({"path": "a"})));
+    assert!(matches!(&chunks[2], Chunk::Done { usage: u, .. } if *u == usage));
+    assert_eq!(chunks.len(), 3);
+    assert_eq!(sent["model"], model);
+    sent
+}
+
+fn zen_usage(cache_write_tokens: u64) -> Usage {
+    Usage {
+        input_tokens: 12,
+        output_tokens: 3,
+        cache_read_tokens: 8,
+        cache_write_tokens,
+    }
+}
+
+#[tokio::test]
+async fn opencode_sends_claude_models_to_messages() {
+    let events = [
+        json!({"type": "message_start", "message": {"usage": {"input_tokens": 2,
+               "cache_read_input_tokens": 8, "cache_creation_input_tokens": 2}}}),
+        json!({"type": "content_block_delta", "delta": {"type": "text_delta", "text": "Hi"}}),
+        json!({"type": "content_block_start", "content_block": {"type": "tool_use", "id": "c1", "name": "read"}}),
+        json!({"type": "content_block_delta", "delta": {"type": "input_json_delta", "partial_json": "{\"path\":\"a\"}"}}),
+        json!({"type": "content_block_stop"}),
+        json!({"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 3}}),
+        json!({"type": "message_stop"}),
+    ];
+    let sent = zen_turn(
+        "claude-x",
+        "/v1/messages",
+        "x-api-key: secret",
+        &events,
+        zen_usage(2),
+    )
+    .await;
+    assert_eq!(sent["messages"][2]["content"][0]["type"], "tool_result");
+}
+
+#[tokio::test]
+async fn opencode_sends_gpt_models_to_responses() {
+    let events = [
+        json!({"type": "response.output_text.delta", "delta": "Hi"}),
+        json!({"type": "response.output_item.done", "item": {"type": "function_call",
+               "id": "fc_1", "call_id": "c1", "name": "read", "arguments": "{\"path\":\"a\"}"}}),
+        json!({"type": "response.completed", "response": {"error": null, "usage": {
+               "input_tokens": 12, "output_tokens": 3,
+               "input_tokens_details": {"cached_tokens": 8}}}}),
+    ];
+    let sent = zen_turn(
+        "gpt-x",
+        "/v1/responses",
+        "authorization: bearer secret",
+        &events,
+        zen_usage(0),
+    )
+    .await;
+    assert_eq!(sent["instructions"], "sys");
+    assert_eq!(sent["store"], false);
+    assert_eq!(sent["tools"][0]["name"], "read");
+    assert_eq!(
+        sent["input"],
+        json!([
+            {"role": "user", "content": "hi"},
+            {"type": "function_call", "call_id": "c0", "name": "read", "arguments": "{}"},
+            {"type": "function_call_output", "call_id": "c0", "output": "ok"},
+        ])
+    );
+}
+
+#[tokio::test]
+async fn opencode_sends_other_models_to_chat_completions() {
+    let events = [
+        json!({"choices": [{"delta": {"content": "Hi"}}]}),
+        json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "c1",
+               "function": {"name": "read", "arguments": "{\"path\":\"a\"}"}}]},
+               "finish_reason": "tool_calls"}]}),
+        json!({"choices": [], "usage": {"prompt_tokens": 12, "completion_tokens": 3,
+               "prompt_tokens_details": {"cached_tokens": 8}}}),
+    ];
+    let sent = zen_turn(
+        "deepseek-x",
+        "/v1/chat/completions",
+        "authorization: bearer secret",
+        &events,
+        zen_usage(0),
+    )
+    .await;
+    assert_eq!(sent["messages"][3]["role"], "tool");
+}
+
+#[tokio::test]
+async fn responses_failures_are_errors() {
+    for events in [
+        vec![json!({"type": "response.output_text.delta", "delta": "Hi"})],
+        vec![json!({"type": "response.failed", "response": {"error": {"message": "no"}}})],
+    ] {
+        let (url, _server) = serve("200 OK", sse(&events)).await;
+        let mut request = request();
+        request.model = "gpt-x".into();
+        let provider = OpencodeZen::new(&url, "k".into()).unwrap();
+        let chunks: Vec<_> = provider.stream(request).collect().await;
+        assert!(matches!(chunks.last(), Some(Err(_))), "{chunks:?}");
+    }
 }

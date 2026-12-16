@@ -15,6 +15,8 @@ pub struct Anthropic {
     per_minute: Option<u32>,
     url: String,
     api_key: String,
+    /// Conversation header and identifier, for gateways.
+    pub(crate) session: Option<(String, String)>,
 }
 
 impl Anthropic {
@@ -31,7 +33,14 @@ impl Anthropic {
             per_minute: None,
             url,
             api_key,
+            session: None,
         })
+    }
+
+    /// For gateways that serve this API at `{base_url}/messages`.
+    pub(crate) fn with_endpoint(mut self, base_url: &str) -> Self {
+        self.url = format!("{}/messages", base_url.trim_end_matches('/'));
+        self
     }
 }
 
@@ -112,12 +121,15 @@ fn block(part: &ContentPart) -> Option<Value> {
 
 impl Provider for Anthropic {
     fn stream(&self, request: Request) -> ChunkStream {
-        let http = self
+        let mut http = self
             .client
             .post(&self.url)
             .header("x-api-key", &self.api_key)
             .header("anthropic-version", "2023-06-01")
             .json(&body(&request));
+        if let Some((header, id)) = &self.session {
+            http = http.header(header, id);
+        }
         let (url, per_minute) = (self.url.clone(), self.per_minute);
         Box::pin(try_stream! {
             let response = crate::retry::send(http, &url, per_minute).await?;
