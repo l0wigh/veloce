@@ -109,6 +109,12 @@ pub struct BotSpec {
     /// Bot créateur, seul autorisé à modifier ou retirer celui-ci.
     #[serde(default)]
     pub parent: Option<String>,
+    /// Fenêtre du modèle en tokens ; la compaction démarre à 70 %.
+    #[serde(default)]
+    pub context_window: Option<u64>,
+    /// Modèle du même provider, moins cher, pour les résumés.
+    #[serde(default)]
+    pub light_model: Option<String>,
 }
 
 /// Tokens consommés. `input_tokens` inclut les tokens lus et écrits en cache.
@@ -118,6 +124,26 @@ pub struct Usage {
     pub output_tokens: u64,
     pub cache_read_tokens: u64,
     pub cache_write_tokens: u64,
+}
+
+/// Fil de discussion avec un bot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Conversation {
+    pub id: i64,
+    pub bot: String,
+    /// Dossier de travail ; sans lui, le bot n'accède à aucun fichier.
+    pub folder: Option<String>,
+    /// Début du premier message.
+    pub title: String,
+}
+
+/// Commande ou événement rattaché à sa conversation : c'est ce qui circule
+/// quand un même transport en porte plusieurs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Envelope<T> {
+    pub conversation: i64,
+    #[serde(flatten)]
+    pub payload: T,
 }
 
 /// Interface → cœur.
@@ -178,6 +204,21 @@ pub enum Event {
     },
     /// Le salon attend un nouveau message.
     Idle,
+    /// Des messages anciens ont été résumés.
+    Compacted {
+        id: u64,
+        messages: usize,
+    },
+    /// Ce que fait un bot sollicité pendant le tour `id`.
+    Delegated {
+        id: u64,
+        bot: String,
+        event: Box<Event>,
+    },
+    /// Problème qui n'interrompt pas le tour.
+    Warning {
+        message: String,
+    },
     Error {
         message: String,
     },

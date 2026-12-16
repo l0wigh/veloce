@@ -92,6 +92,20 @@ impl Room {
         Ok(room)
     }
 
+    /// Chaque bot reprend et conserve sa vue du salon `name`.
+    pub fn remember(mut self, name: &str) -> Result<Self, ConfigError> {
+        if let Some(store) = self.team.store.clone() {
+            for (bot, agent) in &mut self.agents {
+                let folder = self.team.folder_name().unwrap_or_default();
+                let key = format!("room:{name}:{folder}:{bot}");
+                agent
+                    .attach(store.clone(), key)
+                    .map_err(ConfigError::Memory)?;
+            }
+        }
+        Ok(self)
+    }
+
     pub fn max_turns(mut self, max: Option<usize>) -> Self {
         self.max_turns = max;
         self
@@ -286,6 +300,9 @@ impl Room {
             let outcome = agent.finish();
             let cancelled = matches!(end, Event::Cancelled { .. });
             let errored = matches!(end, Event::Error { .. });
+            if let Some(message) = outcome.warning.clone() {
+                let _ = events.send(Event::Warning { message }).await;
+            }
             if events.send(end).await.is_err() {
                 return;
             }

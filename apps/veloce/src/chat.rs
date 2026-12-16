@@ -5,7 +5,7 @@ use std::io::{BufRead, IsTerminal, Write};
 use anyhow::{Result, bail};
 use tokio::sync::mpsc;
 use veloce_core::{Handle, Session};
-use veloce_proto::{Command, Event};
+use veloce_proto::{Command, Envelope, Event};
 
 /// Lit stdin dans un thread à part pour ne jamais bloquer le runtime.
 fn stdin_lines() -> mpsc::Receiver<std::io::Result<String>> {
@@ -27,10 +27,17 @@ fn sanitize(text: &str) -> String {
         .collect()
 }
 
-fn render(event: &Event, json: bool) -> Result<()> {
+fn render(event: &Event, conversation: Option<i64>, json: bool) -> Result<()> {
     let mut out = std::io::stdout().lock();
     if json {
-        writeln!(out, "{}", serde_json::to_string(event)?)?;
+        let line = match conversation {
+            Some(conversation) => serde_json::to_string(&Envelope {
+                conversation,
+                payload: event,
+            })?,
+            None => serde_json::to_string(event)?,
+        };
+        writeln!(out, "{line}")?;
     } else {
         match event {
             Event::MessageStart { bot, .. } => write!(out, "{bot}> ")?,
@@ -62,6 +69,38 @@ fn render(event: &Event, json: bool) -> Result<()> {
             Event::Cancelled { .. } => writeln!(out, " [interrompu]")?,
             Event::Passed { .. } => writeln!(out, " (passe)")?,
             Event::Idle => {}
+            Event::Delegated { bot, event, .. } => {
+                let bot = sanitize(bot);
+                match event.as_ref() {
+                    Event::ToolCallRequested { call, .. } => {
+                        let args: String = call.arguments.to_string().chars().take(120).collect();
+                        writeln!(
+                            out,
+                            "\n    {bot} · {} {}",
+                            sanitize(&call.name),
+                            sanitize(&args)
+                        )?;
+                    }
+                    Event::PermissionAsked {
+                        summary, reason, ..
+                    } => writeln!(out, "    {bot} ? {} [{reason}]", sanitize(summary))?,
+                    Event::Delta { text, .. } => write!(out, "{}", sanitize(text))?,
+                    Event::MessageStart { .. } => writeln!(out, "  → {bot} travaille")?,
+                    Event::MessageEnd { .. } => writeln!(out, "\n  ← {bot} a fini")?,
+                    Event::ToolResult {
+                        content, is_error, ..
+                    } if *is_error => {
+                        let first = content.lines().next().unwrap_or_default();
+                        writeln!(out, "    {bot} ✗ {}", sanitize(first))?;
+                    }
+                    Event::Error { message } => writeln!(out, "    {bot} ✗ {}", sanitize(message))?,
+                    _ => {}
+                }
+            }
+            Event::Compacted { messages, .. } => {
+                writeln!(out, "(historique compacté : {messages} messages)")?
+            }
+            Event::Warning { message } => eprintln!("attention : {}", sanitize(message)),
             Event::Error { message } => {
                 writeln!(out)?;
                 eprintln!("erreur : {}", sanitize(message));
@@ -70,6 +109,15 @@ fn render(event: &Event, json: bool) -> Result<()> {
     }
     out.flush()?;
     Ok(())
+}
+
+/// La demande de permission d'un événement, même venue d'un bot sollicité.
+fn asked(event: &Event) -> Option<&str> {
+    match event {
+        Event::PermissionAsked { call_id, .. } => Some(call_id),
+        Event::Delegated { event, .. } => asked(event),
+        _ => None,
+    }
 }
 
 /// Demande l'accord de l'humain. Sans humain devant le terminal, c'est non.
@@ -117,12 +165,12 @@ pub async fn room(handle: Handle, task: Option<String>, join: bool, json: bool) 
         tokio::select! {
             event = events.recv() => {
                 let Some(event) = event else { bail!("le salon s'est arrêté") };
-                render(&event, json)?;
+                render(&event, None, json)?;
                 failed |= matches!(event, Event::Error { .. });
                 if event == Event::Idle {
                     busy = false;
                 }
-                if let Event::PermissionAsked { call_id, .. } = &event {
+                if let Some(call_id) = asked(&event) {
                     answer(&commands, &mut lines, call_id, interactive).await?;
                 }
             }
@@ -149,7 +197,7 @@ pub async fn room(handle: Handle, task: Option<String>, join: bool, json: bool) 
     Ok(())
 }
 
-pub async fn run(session: Session, json: bool) -> Result<()> {
+pub async fn run(session: Session, conversation: i64, json: bool) -> Result<()> {
     let Handle {
         commands,
         mut events,
@@ -180,8 +228,8 @@ pub async fn run(session: Session, json: bool) -> Result<()> {
             tokio::select! {
                 event = events.recv() => {
                     let Some(event) = event else { bail!("la session s'est arrêtée") };
-                    render(&event, json)?;
-                    if let Event::PermissionAsked { call_id, .. } = &event {
+                    render(&event, Some(conversation), json)?;
+                    if let Some(call_id) = asked(&event) {
                         answer(&commands, &mut lines, call_id, interactive).await?;
                     }
                     failed |= matches!(event, Event::Error { .. });

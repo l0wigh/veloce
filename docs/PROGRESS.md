@@ -123,3 +123,41 @@ Une entrée par étape terminée. Plan de référence : [PLAN.md](PLAN.md).
 ## 2026-12-16 — Consultation entre bots validée
 - **Vérifié (essai de l'utilisateur) :** dans `veloce chat go`, le bot lit le projet, consulte `critique` par `ask`, puis répond en tenant compte de la critique : 5079 tokens en entrée (2816 en cache), 1769 en sortie.
 - **Suite :** commit de M2, puis M3 (mémoire + compaction).
+
+> Les entrées M3.1 à M3.3 ont été rédigées ensemble, en fin de jalon.
+
+## 2026-12-16 — M3.1 Stockage (`veloce-memory`)
+- **Fait :** SQLite (WAL, FTS5) dans `~/.veloce/veloce.db` (droits 600) : archive des messages, résumés, souvenirs ; trait `MemoryStore`.
+
+## 2026-12-16 — M3.2 Contexte (`context.rs`)
+- **Fait :** conversation reprise par bot et par dossier (`--new` pour repartir) ; élagage des gros résultats d'outils anciens ; compaction incrémentale à 70 % de `context_window` (64 000 par défaut), avec `light_model` optionnel ; outil `recall`.
+
+## 2026-12-16 — M3.3 Mémoire des bots
+- **Fait :** `memory_save`, `memory_search`, `memory_forget` (activés par `"memory"` dans `tools`), portées `me`, `project`, `global`, souvenirs épinglés (600 caractères au plus) ; `veloce memory list|search|forget`.
+- **Sécurité :** écrire un souvenir `global` demande une validation ; `recall` est limité à sa propre conversation.
+- **Vérifié :** `cargo test` : 31 réussis, 0 échec ; clippy propre ; reprise et `--new` essayés avec le provider mock.
+- **Mesures (release) :** binaire 9,7 Mo (< 15 Mo), démarrage de `chat` 8,7 ms avec la base (< 15 ms).
+- **Écarts au plan :** pas de crates `veloce-store` ni `veloce-context` (un module suffit) ; pas de portée `team:` ; taille du contexte estimée à 4 octets par token.
+- **Limites :** la transcription d'un salon n'est pas rejouée (chaque bot garde sa vue) ; deux sessions simultanées du même bot dans le même dossier mélangent leur conversation ; la qualité des résumés n'est pas vérifiée.
+- **Non vérifié :** mémoire et compaction avec un vrai modèle.
+- **Suite :** essai réel, puis M4 (skills + réflexion).
+
+## 2026-12-16 — Conversations indépendantes du dossier
+- **Demande de l'utilisateur :** l'objectif est un système avec GUI ; les conversations ne doivent pas être fixées sur un dossier.
+- **Fait :** conversations avec numéro, bot, titre et dossier facultatif ; `Conversation` et `Envelope` dans le protocole (`--json` porte le numéro) ; `veloce conv`, `chat --conv N|--new|--no-folder` ; une conversation ne s'ouvre qu'une fois (verrou) ; migration des conversations de M3.
+- **Sans dossier :** pas d’outils de fichiers ni de shell (`http_fetch`, `ask` et `memory` restent) ; pas de souvenirs `project`.
+- **Vérifié :** `cargo test` : 34 réussis, 0 échec ; clippy propre ; commandes essayées avec le provider mock sur une base à l'ancien format.
+- **Reste à faire :** `veloce serve` (M5) pour que plusieurs fenêtres partagent une conversation.
+
+## 2026-12-16 — Délégation d'un lead vers d'autres bots
+- **Demande de l'utilisateur :** piloter depuis un lead dev des bots qui travaillent régulièrement dans le même dossier.
+- **Fait :** `chat --folder` et `room --folder` ; un bot sollicité travaille dans le dossier de la conversation, garde la mémoire des demandes précédentes, montre ses appels d'outils (événement `Delegated`) et transmet ses demandes de permission à l'humain ; `veloce undo` annule le tour entier, délégations comprises. Remplace le refus automatique prévu en M2.
+- **Inchangé :** un bot sollicité n'a jamais plus d'outils ni un profil plus libre que le demandeur.
+- **Vérifié :** `cargo test` : 35 réussis, 0 échec ; clippy propre.
+- **Non vérifié :** délégation avec un vrai modèle.
+- **Limites :** les bots travaillent l'un après l'autre, pas en parallèle ; une délégation interrompue n'est pas gardée en mémoire par le bot sollicité (ses fichiers restent).
+
+## 2026-12-16 — Délégation validée avec un vrai modèle
+- **Vérifié (essai de l'utilisateur, `lead` et `dev`, `deepseek-v4.1-flash`) :** `lead` délègue, `dev` écrit `tri.py` et ses tests dans le dossier donné, `lead` relit et relance les tests ; 24150 tokens en entrée (15104 en cache), 3711 en sortie.
+- **Constat :** six demandes d'autorisation pour cette petite tâche, surtout des commandes enchaînées commençant par `cd <dossier> &&`.
+- **Suite :** décider d'un niveau d'autonomie pour le shell, commit de M3, puis M4.

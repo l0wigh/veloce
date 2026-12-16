@@ -24,6 +24,8 @@ pub enum Access {
     Talk(String),
     /// Créer, modifier ou retirer un bot.
     Manage(String),
+    /// Écrire un souvenir ; la portée `global` touche tous les projets.
+    Remember(String),
 }
 
 /// Droits d'une commande shell dans le sandbox.
@@ -168,9 +170,11 @@ impl Policy {
                 .unwrap_or(p)
                 .to_string_lossy()
                 .into_owned(),
-            Access::Shell(s) | Access::Network(s) | Access::Talk(s) | Access::Manage(s) => {
-                s.clone()
-            }
+            Access::Shell(s)
+            | Access::Network(s)
+            | Access::Talk(s)
+            | Access::Manage(s)
+            | Access::Remember(s) => s.clone(),
         };
         // Refus d'abord : aucun profil ni règle ne les lève.
         if let Access::Read(p) | Access::Write(p) = access {
@@ -228,6 +232,10 @@ impl Policy {
             Access::Talk(_) => Decision::Allow(Mode::ReadOnly),
             Access::Manage(_) if self.profile == Profile::Auto => Decision::Allow(Mode::Write),
             Access::Manage(_) => Decision::Ask("profil strict".into()),
+            Access::Remember(scope) if self.profile == Profile::Auto && scope != "global" => {
+                Decision::Allow(Mode::Write)
+            }
+            Access::Remember(_) => Decision::Ask("mémoire durable".into()),
         }
     }
 }

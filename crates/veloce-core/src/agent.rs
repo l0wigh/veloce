@@ -1,13 +1,18 @@
 //! Un bot et son historique : la boucle modèle → outils → modèle.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use futures::StreamExt;
+use futures::future::{BoxFuture, FutureExt};
 use tokio::sync::mpsc;
+use veloce_memory::Store;
 use veloce_policy::{Access, Decision, Mode, Policy, turn_id};
 use veloce_proto::{BotSpec, ContentPart, Event, Message, Role, ToolCall, Usage};
 use veloce_providers::{Chunk, Provider, Request};
 use veloce_tools::{Call, Context, Tool, truncate};
+
+use crate::context::{Archive, RECALL, recall_def};
+use crate::team::{ASK, Delegate};
 
 /// Garde-fou contre un modèle qui appelle des outils sans fin.
 const MAX_STEPS: usize = 50;
@@ -24,8 +29,14 @@ pub struct Agent {
     pub(crate) tools: Vec<Arc<dyn Tool>>,
     pub(crate) guard: Option<(Policy, Context)>,
     pub(crate) history: Vec<Message>,
+    /// Présent pour les conversations conservées.
+    pub(crate) archive: Option<Archive>,
+    /// Présent si le bot peut en solliciter d'autres.
+    pub(crate) delegate: Option<Delegate>,
+    /// Tour du bot demandeur : `undo` annule alors tout le travail d'un coup.
+    checkpoint: Option<String>,
     /// Tokens consommés par les bots sollicités pendant le tour.
-    pub(crate) delegated: Arc<Mutex<Usage>>,
+    delegated: Usage,
     state: Turn,
     passed: bool,
 }
@@ -34,6 +45,8 @@ pub struct Agent {
 pub struct Outcome {
     pub text: String,
     pub passed: bool,
+    /// L'archivage a échoué.
+    pub warning: Option<String>,
 }
 
 /// Prompt système minimal : une ligne d'identité, puis la persona.
@@ -81,7 +94,10 @@ impl Agent {
             tools: Vec::new(),
             guard: None,
             history: Vec::new(),
-            delegated: Arc::default(),
+            archive: None,
+            delegate: None,
+            checkpoint: None,
+            delegated: Usage::default(),
             state: Turn::default(),
             passed: false,
         }
@@ -94,7 +110,7 @@ impl Agent {
         policy: Policy,
         context: Context,
     ) -> Self {
-        if !tools.is_empty() {
+        if !tools.is_empty() && !context.workspace.as_os_str().is_empty() {
             self.system.push_str(&format!(
                 "\nProject folder: {}",
                 context.workspace.display()
@@ -105,11 +121,26 @@ impl Agent {
         self
     }
 
+    /// Conserve la conversation `conv`, et la reprend si elle existe.
+    pub(crate) fn attach(&mut self, store: Arc<Store>, conv: String) -> Result<(), String> {
+        let (archive, history) = Archive::open(store, conv)?;
+        self.archive = Some(archive);
+        self.history = history;
+        Ok(())
+    }
+
+    /// Nombre de messages repris ou accumulés.
+    pub fn remembered(&self) -> usize {
+        self.history.len()
+    }
+
     /// Prend la définition rechargée d'un bot sans perdre son historique.
     pub(crate) fn reload(&mut self, fresh: Agent) {
         let history = std::mem::take(&mut self.history);
+        let archive = self.archive.take();
         *self = fresh;
         self.history = history;
+        self.archive = archive;
     }
 
     pub(crate) fn same_setup(&self, other: &Agent) -> bool {
@@ -140,9 +171,14 @@ impl Agent {
         } else if !self.passed || !text.is_empty() {
             self.history.extend(done);
         }
+        let warning = self
+            .archive
+            .as_mut()
+            .and_then(|a| a.save(&self.history).err());
         Outcome {
             text,
             passed: self.passed,
+            warning,
         }
     }
 
@@ -159,18 +195,29 @@ impl Agent {
             bot: self.bot.name.clone(),
         };
         let _ = events.send(start).await;
-        let checkpoint = turn_id();
+        let checkpoint = self.checkpoint.clone().unwrap_or_else(turn_id);
         let mut total = Usage::default();
+        self.shrink(id, &mut total, events).await;
 
         for _ in 0..MAX_STEPS {
-            let mut messages = self.history.clone();
+            let mut messages: Vec<Message> =
+                self.archive.iter().filter_map(Archive::preamble).collect();
+            messages.extend_from_slice(&self.history);
             messages.extend_from_slice(&self.state.done);
+            let mut tools: Vec<_> = self.tools.iter().map(|t| t.def()).collect();
+            if self
+                .archive
+                .as_ref()
+                .is_some_and(|a| a.needs_recall(&self.history))
+            {
+                tools.push(recall_def());
+            }
             let mut stream = self.provider.stream(Request {
                 model: self.bot.model.clone(),
                 system: self.system.clone(),
                 messages,
                 max_tokens: self.bot.max_tokens,
-                tools: self.tools.iter().map(|t| t.def()).collect(),
+                tools,
             });
             let mut calls = Vec::new();
             let stop_reason = loop {
@@ -212,10 +259,7 @@ impl Agent {
                 self.passed = true;
             }
             if calls.is_empty() || self.passed {
-                add_usage(
-                    &mut total,
-                    std::mem::take(&mut *self.delegated.lock().unwrap()),
-                );
+                add_usage(&mut total, std::mem::take(&mut self.delegated));
                 if self.passed {
                     // Les autres appels du même message ne sont pas exécutés.
                     return Event::Passed { id };
@@ -257,9 +301,45 @@ impl Agent {
         }
     }
 
+    /// Élague puis compacte l'historique avant d'interroger le modèle.
+    async fn shrink(&mut self, id: u64, total: &mut Usage, events: &mpsc::Sender<Event>) {
+        let Some(archive) = self.archive.as_mut() else {
+            return;
+        };
+        archive.prune(&mut self.history);
+        let model = self
+            .bot
+            .light_model
+            .clone()
+            .unwrap_or_else(|| self.bot.model.clone());
+        let overhead = self.system.len() as u64 / 4;
+        let window = self.bot.context_window;
+        let compacted = archive
+            .compact(
+                &mut self.history,
+                self.provider.as_ref(),
+                model,
+                window,
+                overhead,
+            )
+            .await;
+        match compacted {
+            Ok(Some((messages, usage))) => {
+                add_usage(total, usage);
+                let _ = events.send(Event::Compacted { id, messages }).await;
+            }
+            Ok(None) => {}
+            // Sans résumé, l'historique complet est envoyé tel quel.
+            Err(e) => {
+                let message = format!("compaction impossible : {e}");
+                let _ = events.send(Event::Warning { message }).await;
+            }
+        }
+    }
+
     /// Un appel d'outil, soumis à la policy.
     async fn call(
-        &self,
+        &mut self,
         id: u64,
         call: &ToolCall,
         checkpoint: &str,
@@ -267,6 +347,12 @@ impl Agent {
         permissions: &mut Permissions,
     ) -> Result<String, String> {
         let unknown = || format!("unknown tool: {}", call.name);
+        // Lecture de sa propre conversation : aucune permission à demander.
+        if call.name == RECALL
+            && let Some(archive) = &self.archive
+        {
+            return archive.recall(&call.arguments);
+        }
         let (policy, context) = self.guard.as_ref().ok_or_else(unknown)?;
         let tool = self
             .tools
@@ -274,15 +360,18 @@ impl Agent {
             .find(|t| t.def().name == call.name)
             .ok_or_else(unknown)?;
         let access = tool.access(&call.arguments, context)?;
+        let (tool, context) = (tool.clone(), context.clone());
         let mode = match policy.evaluate(&call.name, &access) {
             Decision::Allow(mode) => mode,
             Decision::Deny(reason) => return Err(format!("refused by policy: {reason}")),
             Decision::Ask(reason) => {
                 let summary = match &access {
                     Access::Read(p) | Access::Write(p) => p.display().to_string(),
-                    Access::Shell(s) | Access::Network(s) | Access::Talk(s) | Access::Manage(s) => {
-                        s.clone()
-                    }
+                    Access::Shell(s)
+                    | Access::Network(s)
+                    | Access::Talk(s)
+                    | Access::Manage(s)
+                    | Access::Remember(s) => s.clone(),
                 };
                 let asked = Event::PermissionAsked {
                     id,
@@ -305,12 +394,80 @@ impl Agent {
                 }
             }
         };
+        if call.name == ASK {
+            return self
+                .ask(id, &call.arguments, checkpoint, events, permissions)
+                .await;
+        }
         let call = Call {
             args: call.arguments.clone(),
             mode,
             turn: checkpoint.to_owned(),
         };
-        tool.run(call, context.clone()).await
+        tool.run(call, context).await
+    }
+
+    /// Sollicite un autre bot. Ce qu'il fait est montré à l'interface, et ses
+    /// demandes de permission arrivent à l'humain. `BoxFuture` : récursif.
+    fn ask<'a>(
+        &'a mut self,
+        id: u64,
+        args: &'a serde_json::Value,
+        checkpoint: &'a str,
+        events: &'a mpsc::Sender<Event>,
+        permissions: &'a mut Permissions,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        async move {
+            let delegate = self.delegate.clone().ok_or("ask is not available")?;
+            let (name, question) = delegate.parse(args)?;
+            let mut other = delegate.agent(&name)?;
+            // Il se souvient des demandes précédentes de cette conversation.
+            if let (Some(store), Some(archive)) = (&delegate.team.store, &self.archive) {
+                let key = format!("{}/{name}", archive.key());
+                // Déjà ouverte plus haut dans la chaîne : il repart de zéro.
+                let _ = other.attach(store.clone(), key);
+            }
+            other.checkpoint = Some(checkpoint.to_owned());
+            other.begin(format!("{}: {question}", self.bot.name));
+
+            let (sender, mut receiver) = mpsc::channel::<Event>(64);
+            let (answers, other_permissions) = mpsc::unbounded_channel();
+            let wrap = |event| Event::Delegated {
+                id,
+                bot: name.clone(),
+                event: Box::new(event),
+            };
+            let end = {
+                let turn = other.respond(id, &sender, other_permissions);
+                tokio::pin!(turn);
+                loop {
+                    tokio::select! {
+                        biased;
+                        Some(event) = receiver.recv() => {
+                            let _ = events.send(wrap(event)).await;
+                        }
+                        Some(answer) = permissions.recv() => {
+                            let _ = answers.send(answer);
+                        }
+                        end = &mut turn => break end,
+                    }
+                }
+            };
+            while let Ok(event) = receiver.try_recv() {
+                let _ = events.send(wrap(event)).await;
+            }
+            let _ = events.send(wrap(end.clone())).await;
+            let outcome = other.finish();
+            match end {
+                Event::MessageEnd { usage, .. } => {
+                    add_usage(&mut self.delegated, usage);
+                    Ok(outcome.text)
+                }
+                Event::Error { message } => Err(message),
+                _ => Err("no answer".into()),
+            }
+        }
+        .boxed()
     }
 }
 

@@ -42,6 +42,8 @@ pub enum ConfigError {
     Tool(String),
     #[error("existe déjà : {0}")]
     Exists(String),
+    #[error("{0}")]
+    Memory(String),
     #[error("salon inconnu : {0}")]
     UnknownRoom(String),
     #[error("salon invalide : {0}")]

@@ -4,8 +4,9 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use tokio::sync::mpsc;
+use veloce_memory::chat_key;
 use veloce_policy::Policy;
-use veloce_proto::{BotSpec, Command, Event};
+use veloce_proto::{BotSpec, Command, Conversation, Event};
 use veloce_providers::Provider;
 use veloce_tools::{Context, Tool};
 
@@ -74,10 +75,34 @@ impl Session {
     }
 
     /// Session dont le bot suit les changements de configuration.
+    /// Avec une base ouverte, reprend la dernière conversation du bot.
     pub fn from_team(team: Team, name: &str) -> Result<Self, ConfigError> {
+        if team.store.is_some() {
+            let conversation = team.conversation(name, false)?;
+            return Self::resume(team, &conversation);
+        }
         let mut session = Self::from_agent(team.agent(name)?);
         session.team = Some((team, name.to_owned()));
         Ok(session)
+    }
+
+    /// Reprend une conversation précise. `team.folder` doit être le sien.
+    pub fn resume(team: Team, conversation: &Conversation) -> Result<Self, ConfigError> {
+        let name = conversation.bot.clone();
+        let mut agent = team.agent(&name)?;
+        if let Some(store) = &team.store {
+            agent
+                .attach(store.clone(), chat_key(conversation.id))
+                .map_err(ConfigError::Memory)?;
+        }
+        let mut session = Self::from_agent(agent);
+        session.team = Some((team, name));
+        Ok(session)
+    }
+
+    /// Messages repris d'une conversation précédente.
+    pub fn remembered(&self) -> usize {
+        self.agent.remembered()
     }
 
     fn refresh(&mut self) {
@@ -132,7 +157,9 @@ impl Session {
                 return;
             };
             // Une réponse partielle reste dans l'historique ; un tour sans rien en sort.
-            self.agent.finish();
+            if let Some(message) = self.agent.finish().warning {
+                let _ = events.send(Event::Warning { message }).await;
+            }
             if events.send(end).await.is_err() {
                 return;
             }

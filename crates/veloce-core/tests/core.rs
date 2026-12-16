@@ -20,6 +20,8 @@ fn bot() -> BotSpec {
         policy: Default::default(),
         can_create_bots: false,
         parent: None,
+        context_window: None,
+        light_model: None,
     }
 }
 

@@ -8,6 +8,7 @@ veloce-proto.workspace = true
 veloce-providers.workspace = true
 veloce-policy.workspace = true
 veloce-tools.workspace = true
+veloce-memory.workspace = true
 futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true

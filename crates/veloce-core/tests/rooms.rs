@@ -82,7 +82,11 @@ fn team(test: &str, bots: &[(&str, &str)]) -> (Team, Script, PathBuf) {
     }
     let script = Script::default();
     let shared = script.clone();
-    let mut team = Team::new(home.clone(), None, root.join("ws").canonicalize().unwrap());
+    let mut team = Team::new(
+        home.clone(),
+        None,
+        Some(root.join("ws").canonicalize().unwrap()),
+    );
     team.providers = Arc::new(move |_, _| Ok(Arc::new(shared.clone())));
     (team, script, home)
 }

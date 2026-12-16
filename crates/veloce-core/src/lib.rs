@@ -2,6 +2,7 @@
 
 pub mod agent;
 pub mod config;
+mod context;
 pub mod room;
 pub mod session;
 pub mod team;
@@ -11,3 +12,4 @@ pub use config::{Config, ConfigError, RoomMode, RoomSpec};
 pub use room::Room;
 pub use session::{Handle, Session};
 pub use team::{ProviderFactory, Team};
+pub use veloce_memory::{Memory, MemoryStore, Store};

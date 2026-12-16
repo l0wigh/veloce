@@ -6,14 +6,16 @@ use std::sync::{Arc, Mutex};
 
 use futures::future::{BoxFuture, FutureExt};
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
+use veloce_memory::{MemoryStore, Store};
 use veloce_policy::{Access, Checkpoints};
-use veloce_proto::{BotSpec, Event, Profile, ToolDef, Usage};
+use veloce_proto::{BotSpec, Conversation, Profile, ToolDef};
 use veloce_providers::Provider;
 use veloce_tools::{Call, Context, Tool, builtins};
 
-use crate::agent::{Agent, PASS, add_usage};
+use crate::agent::{Agent, PASS};
 use crate::config::{Config, ConfigError};
+
+pub(crate) const ASK: &str = "ask";
 
 /// Profondeur maximale de `ask` imbriqués.
 const MAX_DEPTH: u8 = 3;
@@ -33,11 +35,13 @@ pub struct Note {
 pub struct Team {
     pub global: PathBuf,
     pub project: Option<PathBuf>,
-    /// Canonique.
-    pub workspace: PathBuf,
+    /// Canonique ; `None` : aucun accès aux fichiers ni au shell.
+    pub folder: Option<PathBuf>,
     /// Remplace le profil des bots.
     pub profile: Option<Profile>,
     pub providers: ProviderFactory,
+    /// Mémoire et conversations ; absente, rien n'est conservé.
+    pub store: Option<Arc<Store>>,
 }
 
 /// Droits qu'un bot sollicité ne peut pas dépasser.
@@ -56,14 +60,61 @@ pub(crate) struct Link {
 }
 
 impl Team {
-    pub fn new(global: PathBuf, project: Option<PathBuf>, workspace: PathBuf) -> Self {
+    pub fn new(global: PathBuf, project: Option<PathBuf>, folder: Option<PathBuf>) -> Self {
         Self {
             global,
             project,
-            workspace,
+            folder,
             profile: None,
             providers: Arc::new(|config: &Config, name: &str| config.provider(name)),
+            store: None,
         }
+    }
+
+    pub fn open_store(&mut self) -> Result<Arc<Store>, ConfigError> {
+        let path = self.global.join("veloce.db");
+        let store = Arc::new(Store::open(&path).map_err(ConfigError::Memory)?);
+        self.store = Some(store.clone());
+        Ok(store)
+    }
+
+    /// Dossier des conversations, tel qu'il est enregistré.
+    pub fn folder_name(&self) -> Option<String> {
+        self.folder.as_ref().map(|f| f.display().to_string())
+    }
+
+    /// Dernière conversation de ce bot dans ce dossier, ou une neuve.
+    pub fn conversation(&self, bot: &str, new: bool) -> Result<Conversation, ConfigError> {
+        let store = self.store()?;
+        let folder = self.folder_name();
+        let latest = if new {
+            None
+        } else {
+            store
+                .latest(bot, folder.as_deref())
+                .map_err(ConfigError::Memory)?
+        };
+        match latest {
+            Some(conversation) => Ok(conversation),
+            None => store
+                .create_conversation(bot, folder.as_deref())
+                .map_err(ConfigError::Memory),
+        }
+    }
+
+    fn store(&self) -> Result<&Arc<Store>, ConfigError> {
+        self.store
+            .as_ref()
+            .ok_or_else(|| ConfigError::Memory("aucune base ouverte".into()))
+    }
+
+    /// Portées visibles par un bot.
+    pub fn scopes(&self, bot: &str) -> Vec<String> {
+        let project = self.folder_name().map(|f| format!("project:{f}"));
+        std::iter::once(format!("bot:{bot}"))
+            .chain(project)
+            .chain(["global".into()])
+            .collect()
     }
 
     /// Relit la configuration : les changements prennent effet au tour suivant.
@@ -94,22 +145,48 @@ impl Team {
         }
         let persona = config.persona(&bot)?;
         let provider = (self.providers)(&config, &bot.provider)?;
-        let policy = config.policy(bot.policy, self.workspace.clone())?;
+        let workspace = self.folder.clone().unwrap_or_default();
+        let policy = config.policy(bot.policy, workspace.clone())?;
         let context = Context {
-            workspace: self.workspace.clone(),
+            checkpoints: Checkpoints::new(&self.global, &workspace),
             private: self.global.clone(),
-            checkpoints: Checkpoints::new(&self.global, &self.workspace),
+            workspace,
         };
+        // Sans dossier, les outils de fichiers et le shell n'ont pas d'objet.
+        if self.folder.is_none() {
+            names.retain(|n| matches!(n.as_str(), "http_fetch" | "ask" | "memory"));
+        }
 
-        let (social, plain): (Vec<String>, Vec<String>) =
-            names.iter().cloned().partition(|n| n == "ask");
+        let (social, plain): (Vec<String>, Vec<String>) = names
+            .iter()
+            .cloned()
+            .partition(|n| n == "ask" || n == "memory");
         let mut tools = builtins(&plain).map_err(ConfigError::Tool)?;
         let mut agent = Agent::new(bot.clone(), &persona, provider);
+        let memory = self
+            .store
+            .as_ref()
+            .filter(|_| social.iter().any(|n| n == "memory"));
+        if let Some(store) = memory {
+            let scopes = self.scopes(&bot.name);
+            agent.system.push_str(&pinned(store, &scopes)?);
+            for kind in [
+                Recollection::Save,
+                Recollection::Search,
+                Recollection::Forget,
+            ] {
+                tools.push(Arc::new(MemoryTool {
+                    store: store.clone(),
+                    scopes: scopes.clone(),
+                    kind,
+                }));
+            }
+        }
 
         let peers = peers(&config, &bot.name);
-        if !social.is_empty() && depth < MAX_DEPTH && !peers.is_empty() {
-            tools.push(Arc::new(Ask {
-                peers,
+        if social.iter().any(|n| n == "ask") && depth < MAX_DEPTH && !peers.is_empty() {
+            tools.push(Arc::new(Ask { peers }));
+            agent.delegate = Some(Delegate {
                 team: self.clone(),
                 from: bot.name.clone(),
                 ceiling: Ceiling {
@@ -117,8 +194,7 @@ impl Team {
                     profile: bot.policy,
                 },
                 depth,
-                usage: agent.delegated.clone(),
-            }));
+            });
         }
         if bot.can_create_bots {
             for kind in [Manage::Create, Manage::List, Manage::Retire] {
@@ -138,6 +214,133 @@ impl Team {
         }
         agent = agent.with_tools(tools, policy, context);
         Ok(agent)
+    }
+}
+
+/// Taille maximale des souvenirs épinglés injectés (environ 150 tokens).
+const MAX_PINNED: usize = 600;
+
+fn pinned(store: &Store, scopes: &[String]) -> Result<String, ConfigError> {
+    let mut notes = String::new();
+    for memory in store.list(scopes).map_err(ConfigError::Memory)? {
+        if memory.pinned && notes.len() + memory.text.len() <= MAX_PINNED {
+            notes.push_str(&format!("\n- {}", memory.text));
+        }
+    }
+    if !notes.is_empty() {
+        notes.insert_str(0, "\nRemembered:");
+    }
+    Ok(notes)
+}
+
+#[derive(Clone, Copy)]
+enum Recollection {
+    Save,
+    Search,
+    Forget,
+}
+
+struct MemoryTool {
+    store: Arc<Store>,
+    /// `me`, `project`, `global`, dans cet ordre.
+    scopes: Vec<String>,
+    kind: Recollection,
+}
+
+fn scope(args: &Value, scopes: &[String]) -> Result<String, String> {
+    let find = |prefix: &str| scopes.iter().find(|s| s.starts_with(prefix)).cloned();
+    match args["scope"].as_str() {
+        // Sans dossier, le souvenir par défaut reste propre au bot.
+        None => find("project:").or_else(|| find("bot:")),
+        Some("me") => find("bot:"),
+        Some("project") => find("project:"),
+        Some("global") => find("global"),
+        Some(_) => None,
+    }
+    .ok_or_else(|| "scope unavailable here: me, project (needs a folder) or global".into())
+}
+
+/// La policy ne distingue que la portée globale des autres.
+fn remember(scope: &str) -> Access {
+    Access::Remember(if scope == "global" { "global" } else { "local" }.into())
+}
+
+impl Tool for MemoryTool {
+    fn def(&self) -> ToolDef {
+        let string = json!({"type": "string"});
+        match self.kind {
+            Recollection::Save => def(
+                "memory_save",
+                "Remember a durable fact across conversations.",
+                json!({"text": string,
+                       "scope": {"type": "string", "enum": ["me", "project", "global"]},
+                       "pinned": {"type": "boolean", "description": "always in your prompt"}}),
+                &["text"],
+            ),
+            Recollection::Search => def(
+                "memory_search",
+                "Search what was remembered.",
+                json!({"query": string}),
+                &["query"],
+            ),
+            Recollection::Forget => def(
+                "memory_forget",
+                "Delete a memory.",
+                json!({"id": {"type": "integer"}}),
+                &["id"],
+            ),
+        }
+    }
+
+    fn access(&self, args: &Value, _: &Context) -> Result<Access, String> {
+        Ok(match self.kind {
+            Recollection::Search => Access::Talk(String::new()),
+            Recollection::Save => {
+                arg(args, "text")?;
+                remember(&scope(args, &self.scopes)?)
+            }
+            Recollection::Forget => {
+                let id = args["id"].as_i64().ok_or("argument `id` required")?;
+                remember(&self.store.get(id)?.ok_or("no such memory")?.scope)
+            }
+        })
+    }
+
+    fn run(&self, call: Call, _: Context) -> BoxFuture<'static, Result<String, String>> {
+        let (store, scopes, kind) = (self.store.clone(), self.scopes.clone(), self.kind);
+        async move {
+            match kind {
+                Recollection::Save => {
+                    let id = store.put(
+                        &scope(&call.args, &scopes)?,
+                        &arg(&call.args, "text")?,
+                        call.args["pinned"].as_bool().unwrap_or(false),
+                    )?;
+                    Ok(format!("saved as {id}"))
+                }
+                Recollection::Search => {
+                    let found = store.search(&arg(&call.args, "query")?, &scopes, 5)?;
+                    Ok(if found.is_empty() {
+                        "no match".into()
+                    } else {
+                        found
+                            .iter()
+                            .map(|m| format!("{}: {}", m.id, m.text))
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    })
+                }
+                Recollection::Forget => {
+                    let id = call.args["id"].as_i64().ok_or("argument `id` required")?;
+                    if store.forget(id, &scopes)? {
+                        Ok("forgotten".into())
+                    } else {
+                        Err("no such memory".into())
+                    }
+                }
+            }
+        }
+        .boxed()
     }
 }
 
@@ -231,23 +434,45 @@ impl Tool for SendNote {
     }
 }
 
-/// Question à un autre bot, dans une conversation neuve : pas d'interblocage.
-struct Ask {
-    /// Bots disponibles, une ligne chacun.
-    peers: String,
-    team: Team,
+/// De quoi solliciter d'autres bots sans leur donner plus de droits que soi.
+#[derive(Clone)]
+pub(crate) struct Delegate {
+    pub team: Team,
     from: String,
     ceiling: Ceiling,
     depth: u8,
-    usage: Arc<Mutex<Usage>>,
+}
+
+impl Delegate {
+    /// `(bot, question)` demandés.
+    pub fn parse(&self, args: &Value) -> Result<(String, String), String> {
+        let name = arg(args, "bot")?;
+        if name == self.from {
+            return Err("you cannot ask yourself".into());
+        }
+        Ok((name, arg(args, "question")?))
+    }
+
+    pub fn agent(&self, name: &str) -> Result<Agent, String> {
+        self.team
+            .build(name, &Link::default(), Some(&self.ceiling), self.depth + 1)
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// Déclaration de `ask` ; l'agent l'exécute lui-même, il a l'interface sous la main.
+struct Ask {
+    /// Bots disponibles, une ligne chacun.
+    peers: String,
 }
 
 impl Tool for Ask {
     fn def(&self) -> ToolDef {
         def(
-            "ask",
+            ASK,
             &format!(
-                "Ask another bot and wait for its answer. It only sees your question. Bots:\n{}",
+                "Ask another bot to do or answer something and wait. It works in the same \
+                 folder and remembers your earlier requests, not your conversation. Bots:\n{}",
                 self.peers
             ),
             json!({"bot": {"type": "string"}, "question": {"type": "string"}}),
@@ -259,42 +484,8 @@ impl Tool for Ask {
         Ok(Access::Talk(arg(args, "bot")?))
     }
 
-    fn run(&self, call: Call, _: Context) -> BoxFuture<'static, Result<String, String>> {
-        let (team, from) = (self.team.clone(), self.from.clone());
-        let (ceiling, depth, usage) = (self.ceiling.clone(), self.depth, self.usage.clone());
-        async move {
-            let name = arg(&call.args, "bot")?;
-            if name == from {
-                return Err("you cannot ask yourself".into());
-            }
-            let question = arg(&call.args, "question")?;
-            let mut agent = team
-                .build(&name, &Link::default(), Some(&ceiling), depth + 1)
-                .map_err(|e| e.to_string())?;
-            agent.begin(format!("{from}: {question}"));
-            // Personne n'écoute les demandes de permission : elles sont refusées.
-            let (events, mut drain) = mpsc::channel::<Event>(64);
-            let (_, permissions) = mpsc::unbounded_channel();
-            let end = {
-                let turn = agent.respond(0, &events, permissions);
-                tokio::pin!(turn);
-                loop {
-                    tokio::select! {
-                        end = &mut turn => break end,
-                        _ = drain.recv() => {}
-                    }
-                }
-            };
-            match end {
-                Event::MessageEnd { usage: spent, .. } => {
-                    add_usage(&mut usage.lock().unwrap(), spent);
-                    Ok(agent.finish().text)
-                }
-                Event::Error { message } => Err(message),
-                _ => Err("no answer".into()),
-            }
-        }
-        .boxed()
+    fn run(&self, _: Call, _: Context) -> BoxFuture<'static, Result<String, String>> {
+        async { Err("ask is run by the agent".into()) }.boxed()
     }
 }
 
@@ -390,6 +581,8 @@ fn create(team: &Team, config: &Config, parent: &BotSpec, args: &Value) -> Resul
         policy: parent.policy,
         can_create_bots: false,
         parent: Some(parent.name.clone()),
+        context_window: parent.context_window,
+        light_model: parent.light_model.clone(),
     };
     let root = team.project.as_ref().unwrap_or(&team.global);
     config

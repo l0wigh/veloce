@@ -1,0 +1,452 @@
+use std::fs::File;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+
+use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
+use veloce_proto::{Conversation, Message, Role};
+
+use crate::{Memory, MemoryStore, Result};
+
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS conversations(
+    id INTEGER PRIMARY KEY,
+    bot TEXT NOT NULL,
+    folder TEXT,
+    title TEXT NOT NULL DEFAULT '',
+    updated INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS messages(
+    id INTEGER PRIMARY KEY,
+    conv TEXT NOT NULL,
+    body TEXT NOT NULL,
+    -- 0 une fois la conversation recommencée ; la ligne reste dans l'archive.
+    active INTEGER NOT NULL DEFAULT 1,
+    created INTEGER NOT NULL DEFAULT (unixepoch()));
+CREATE INDEX IF NOT EXISTS messages_conv ON messages(conv, active, id);
+CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(text);
+CREATE TABLE IF NOT EXISTS summaries(conv TEXT PRIMARY KEY, text TEXT NOT NULL, upto INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS memories(
+    id INTEGER PRIMARY KEY,
+    scope TEXT NOT NULL,
+    text TEXT NOT NULL,
+    pinned INTEGER NOT NULL,
+    created INTEGER NOT NULL DEFAULT (unixepoch()));
+CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(text);
+";
+
+pub struct Store {
+    db: Mutex<Connection>,
+    locks: PathBuf,
+}
+
+/// Garde une conversation ouverte ; la relâche quand il est détruit.
+#[derive(Debug)]
+pub struct Lock(#[allow(dead_code)] File);
+
+/// Résumé, puis les messages avec leur id.
+pub type Saved = (Option<String>, Vec<(i64, Message)>);
+
+fn text(e: rusqlite::Error) -> String {
+    format!("base de mémoire : {e}")
+}
+
+/// Chaque mot est cherché tel quel : la syntaxe FTS5 ne vient jamais du modèle.
+fn fts_query(query: &str) -> String {
+    query
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(|w| format!("\"{w}\""))
+        .collect::<Vec<_>>()
+        .join(" OR ")
+}
+
+fn marks(n: usize) -> String {
+    vec!["?"; n].join(",")
+}
+
+fn memory(row: &Row) -> rusqlite::Result<Memory> {
+    Ok(Memory {
+        id: row.get(0)?,
+        scope: row.get(1)?,
+        text: row.get(2)?,
+        pinned: row.get(3)?,
+    })
+}
+
+const CHAT: &str = "chat#";
+
+/// Clé sous laquelle les messages d'une conversation sont archivés.
+pub fn chat_key(id: i64) -> String {
+    format!("{CHAT}{id}")
+}
+
+fn conversation(row: &Row) -> rusqlite::Result<Conversation> {
+    Ok(Conversation {
+        id: row.get(0)?,
+        bot: row.get(1)?,
+        folder: row.get(2)?,
+        title: row.get(3)?,
+    })
+}
+
+/// Les premières versions rangeaient les messages sous `chat:<dossier>:<bot>`.
+fn migrate(db: &Connection) -> rusqlite::Result<()> {
+    let tx = db.unchecked_transaction()?;
+    let old: Vec<String> = tx
+        .prepare("SELECT DISTINCT conv FROM messages WHERE active AND conv LIKE 'chat:%'")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for key in old {
+        let Some((folder, bot)) = key["chat:".len()..].rsplit_once(':') else {
+            continue;
+        };
+        tx.execute(
+            "INSERT INTO conversations(bot, folder, title, updated)
+             SELECT ?1, ?2, '(conversation antérieure)', MAX(created) FROM messages WHERE conv = ?3",
+            params![bot, folder, key],
+        )?;
+        let new = chat_key(tx.last_insert_rowid());
+        // Les messages écartés par `--new` restent sous l'ancienne clé.
+        tx.execute(
+            "UPDATE messages SET conv = ?1 WHERE conv = ?2 AND active",
+            params![new, key],
+        )?;
+        tx.execute(
+            "UPDATE summaries SET conv = ?1 WHERE conv = ?2",
+            params![new, key],
+        )?;
+    }
+    tx.commit()
+}
+
+/// Texte indexé d'un message : réponses et résultats d'outils.
+fn searchable(message: &Message) -> String {
+    serde_json::to_value(&message.content)
+        .map(|parts| {
+            parts
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|p| p["type"] != "reasoning")
+                .filter_map(|p| {
+                    p["text"]
+                        .as_str()
+                        .or(p["content"].as_str())
+                        .map(str::to_owned)
+                        .or_else(|| p.get("arguments").map(ToString::to_string))
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default()
+}
+
+fn role_name(role: Role) -> &'static str {
+    match role {
+        Role::User => "user",
+        Role::Assistant => "assistant",
+        Role::Tool => "tool",
+    }
+}
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Self> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        // Les conversations sont privées : le fichier l'est dès sa création.
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        options.open(path).map_err(|e| e.to_string())?;
+
+        let connection = Connection::open(path).map_err(text)?;
+        connection
+            .busy_timeout(std::time::Duration::from_secs(5))
+            .map_err(text)?;
+        connection
+            .pragma_update(None, "journal_mode", "WAL")
+            .map_err(text)?;
+        connection.execute_batch(SCHEMA).map_err(text)?;
+        migrate(&connection).map_err(text)?;
+        Ok(Self {
+            db: Mutex::new(connection),
+            locks: path.with_file_name("locks"),
+        })
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Connection> {
+        self.db.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Réserve `conv` : deux écrivains mélangeraient leurs messages.
+    pub fn claim(&self, conv: &str) -> Result<Lock> {
+        std::fs::create_dir_all(&self.locks).map_err(|e| e.to_string())?;
+        // FNV-1a : la clé peut contenir un chemin.
+        let hash = conv.bytes().fold(0xcbf29ce484222325_u64, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+        });
+        let file =
+            File::create(self.locks.join(format!("{hash:016x}"))).map_err(|e| e.to_string())?;
+        file.try_lock()
+            .map_err(|_| "cette conversation est déjà ouverte ailleurs".to_owned())?;
+        Ok(Lock(file))
+    }
+
+    pub fn create_conversation(&self, bot: &str, folder: Option<&str>) -> Result<Conversation> {
+        let db = self.lock();
+        db.execute(
+            "INSERT INTO conversations(bot, folder, updated) VALUES (?1, ?2, unixepoch())",
+            params![bot, folder],
+        )
+        .map_err(text)?;
+        Ok(Conversation {
+            id: db.last_insert_rowid(),
+            bot: bot.to_owned(),
+            folder: folder.map(str::to_owned),
+            title: String::new(),
+        })
+    }
+
+    pub fn conversation(&self, id: i64) -> Result<Option<Conversation>> {
+        self.lock()
+            .query_row(
+                "SELECT id, bot, folder, title FROM conversations WHERE id = ?1",
+                [id],
+                conversation,
+            )
+            .optional()
+            .map_err(text)
+    }
+
+    /// La dernière conversation de ce bot dans ce dossier (ou hors dossier).
+    pub fn latest(&self, bot: &str, folder: Option<&str>) -> Result<Option<Conversation>> {
+        self.lock()
+            .query_row(
+                "SELECT id, bot, folder, title FROM conversations
+                 WHERE bot = ?1 AND folder IS ?2 ORDER BY updated DESC, id DESC LIMIT 1",
+                params![bot, folder],
+                conversation,
+            )
+            .optional()
+            .map_err(text)
+    }
+
+    /// Toutes les conversations, la plus récente d'abord.
+    pub fn conversations(&self) -> Result<Vec<Conversation>> {
+        let db = self.lock();
+        let mut statement = db
+            .prepare(
+                "SELECT id, bot, folder, title FROM conversations ORDER BY updated DESC, id DESC",
+            )
+            .map_err(text)?;
+        let rows = statement.query_map([], conversation).map_err(text)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(text)
+    }
+
+    /// Archive un message et renvoie son id.
+    pub fn append(&self, conv: &str, message: &Message) -> Result<i64> {
+        let mut db = self.lock();
+        let tx = db.transaction().map_err(text)?;
+        let body = serde_json::to_string(message).map_err(|e| e.to_string())?;
+        tx.execute(
+            "INSERT INTO messages(conv, body) VALUES (?1, ?2)",
+            params![conv, body],
+        )
+        .map_err(text)?;
+        let id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO messages_fts(rowid, text) VALUES (?1, ?2)",
+            params![id, searchable(message)],
+        )
+        .map_err(text)?;
+        // Date et titre de la conversation, s'il s'agit d'une conversation.
+        if let Some(number) = conv.strip_prefix(CHAT) {
+            let title: String = match message.role {
+                Role::User => message
+                    .plain_text()
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(60)
+                    .collect(),
+                _ => String::new(),
+            };
+            tx.execute(
+                "UPDATE conversations SET updated = unixepoch(),
+                 title = CASE title WHEN '' THEN ?2 ELSE title END WHERE id = ?1",
+                params![number, title],
+            )
+            .map_err(text)?;
+        }
+        tx.commit().map_err(text)?;
+        Ok(id)
+    }
+
+    /// Résumé courant et messages qu'il ne couvre pas.
+    pub fn load(&self, conv: &str) -> Result<Saved> {
+        let db = self.lock();
+        let summary: Option<(String, i64)> = db
+            .query_row(
+                "SELECT text, upto FROM summaries WHERE conv = ?1",
+                [conv],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(text)?;
+        let after = summary.as_ref().map_or(0, |s| s.1);
+        let mut query = db
+            .prepare(
+                "SELECT id, body FROM messages WHERE conv = ?1 AND active AND id > ?2 ORDER BY id",
+            )
+            .map_err(text)?;
+        let rows = query
+            .query_map(params![conv, after], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            })
+            .map_err(text)?;
+        let mut messages = Vec::new();
+        for row in rows {
+            let (id, body) = row.map_err(text)?;
+            messages.push((id, serde_json::from_str(&body).map_err(|e| e.to_string())?));
+        }
+        Ok((summary.map(|s| s.0), messages))
+    }
+
+    /// Remplace le résumé ; il couvre les messages jusqu'à `upto` inclus.
+    pub fn summarize(&self, conv: &str, summary: &str, upto: i64) -> Result<()> {
+        self.lock()
+            .execute(
+                "INSERT INTO summaries(conv, text, upto) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(conv) DO UPDATE SET text = ?2, upto = ?3",
+                params![conv, summary, upto],
+            )
+            .map(drop)
+            .map_err(text)
+    }
+
+    /// Texte complet d'un message de cette conversation.
+    pub fn recall(&self, conv: &str, id: i64) -> Result<Option<String>> {
+        self.lock()
+            .query_row(
+                "SELECT f.text FROM messages m JOIN messages_fts f ON f.rowid = m.id
+                 WHERE m.conv = ?1 AND m.id = ?2",
+                params![conv, id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(text)
+    }
+
+    /// (id, rôle, extrait) des messages les plus pertinents.
+    pub fn search_archive(
+        &self,
+        conv: &str,
+        query: &str,
+        k: usize,
+    ) -> Result<Vec<(i64, &'static str, String)>> {
+        let query = fts_query(query);
+        if query.is_empty() {
+            return Ok(Vec::new());
+        }
+        let db = self.lock();
+        let mut statement = db
+            .prepare(
+                "SELECT m.id, m.body, snippet(messages_fts, 0, '', '', '…', 24)
+                 FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid
+                 WHERE messages_fts MATCH ?1 AND m.conv = ?2 ORDER BY rank LIMIT ?3",
+            )
+            .map_err(text)?;
+        let rows = statement
+            .query_map(params![query, conv, k as i64], |r| {
+                Ok((r.get(0)?, r.get::<_, String>(1)?, r.get(2)?))
+            })
+            .map_err(text)?;
+        rows.map(|row| {
+            let (id, body, excerpt) = row.map_err(text)?;
+            let role = serde_json::from_str::<Message>(&body).map_or("?", |m| role_name(m.role));
+            Ok((id, role, excerpt))
+        })
+        .collect()
+    }
+}
+
+impl MemoryStore for Store {
+    fn put(&self, scope: &str, content: &str, pinned: bool) -> Result<i64> {
+        let mut db = self.lock();
+        let tx = db.transaction().map_err(text)?;
+        tx.execute(
+            "INSERT INTO memories(scope, text, pinned) VALUES (?1, ?2, ?3)",
+            params![scope, content, pinned],
+        )
+        .map_err(text)?;
+        let id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO memories_fts(rowid, text) VALUES (?1, ?2)",
+            params![id, content],
+        )
+        .map_err(text)?;
+        tx.commit().map_err(text)?;
+        Ok(id)
+    }
+
+    fn search(&self, query: &str, scopes: &[String], k: usize) -> Result<Vec<Memory>> {
+        let query = fts_query(query);
+        if query.is_empty() || scopes.is_empty() {
+            return Ok(Vec::new());
+        }
+        let db = self.lock();
+        let sql = format!(
+            "SELECT m.id, m.scope, m.text, m.pinned
+             FROM memories_fts JOIN memories m ON m.id = memories_fts.rowid
+             WHERE memories_fts MATCH ? AND m.scope IN ({}) ORDER BY rank LIMIT {k}",
+            marks(scopes.len())
+        );
+        let mut statement = db.prepare(&sql).map_err(text)?;
+        let rows = statement
+            .query_map(
+                params_from_iter(std::iter::once(&query).chain(scopes)),
+                memory,
+            )
+            .map_err(text)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(text)
+    }
+
+    fn get(&self, id: i64) -> Result<Option<Memory>> {
+        self.lock()
+            .query_row(
+                "SELECT id, scope, text, pinned FROM memories WHERE id = ?1",
+                [id],
+                memory,
+            )
+            .optional()
+            .map_err(text)
+    }
+
+    fn forget(&self, id: i64, scopes: &[String]) -> Result<bool> {
+        if !self.get(id)?.is_some_and(|m| scopes.contains(&m.scope)) {
+            return Ok(false);
+        }
+        let db = self.lock();
+        db.execute("DELETE FROM memories WHERE id = ?1", [id])
+            .map_err(text)?;
+        db.execute("DELETE FROM memories_fts WHERE rowid = ?1", [id])
+            .map_err(text)?;
+        Ok(true)
+    }
+
+    fn list(&self, scopes: &[String]) -> Result<Vec<Memory>> {
+        if scopes.is_empty() {
+            return Ok(Vec::new());
+        }
+        let db = self.lock();
+        let sql = format!(
+            "SELECT id, scope, text, pinned FROM memories WHERE scope IN ({}) ORDER BY id DESC",
+            marks(scopes.len())
+        );
+        let mut statement = db.prepare(&sql).map_err(text)?;
+        let rows = statement
+            .query_map(params_from_iter(scopes), memory)
+            .map_err(text)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(text)
+    }
+}

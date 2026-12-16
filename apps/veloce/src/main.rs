@@ -3,7 +3,7 @@ mod init;
 
 use anyhow::{Context as _, Result};
 use clap::{Parser, Subcommand};
-use veloce_core::{Config, Room, RoomMode, RoomSpec, Session, Team, config};
+use veloce_core::{Config, MemoryStore, Room, RoomMode, RoomSpec, Session, Team, config};
 use veloce_policy::Checkpoints;
 use veloce_proto::Profile;
 
@@ -30,12 +30,42 @@ enum Cmd {
         /// Remplace le profil du bot : strict, auto ou yolo.
         #[arg(long, value_parser = parse_profile)]
         profile: Option<Profile>,
+        /// Ouvre une nouvelle conversation ; les autres sont conservées.
+        #[arg(long)]
+        new: bool,
+        /// Reprend la conversation de ce numéro, dans son dossier.
+        #[arg(long, conflicts_with_all = ["new", "no_folder"])]
+        conv: Option<i64>,
+        /// Discute sans donner accès aux fichiers.
+        #[arg(long)]
+        no_folder: bool,
+        /// Dossier de travail, au lieu du dossier courant. Les bots sollicités
+        /// y travaillent aussi.
+        #[arg(long, conflicts_with_all = ["conv", "no_folder"])]
+        folder: Option<std::path::PathBuf>,
     },
+    /// Liste les conversations.
+    Conv,
+    /// Consulte la mémoire des bots.
+    #[command(subcommand)]
+    Memory(MemoryCmd),
     /// Gère et anime les salons.
     #[command(subcommand)]
     Room(RoomCmd),
     /// Annule les écritures de fichiers du dernier tour, dans ce dossier.
     Undo,
+}
+
+#[derive(Subcommand)]
+enum MemoryCmd {
+    /// Souvenirs de ce projet, des bots et globaux.
+    List,
+    Search {
+        query: String,
+    },
+    Forget {
+        id: i64,
+    },
 }
 
 #[derive(Subcommand)]
@@ -73,6 +103,9 @@ struct RoomOptions {
     /// Plafond de tours de bots par message. Sans limite par défaut.
     #[arg(long)]
     max_turns: Option<usize>,
+    /// Dossier de travail des bots, au lieu du dossier courant.
+    #[arg(long)]
+    folder: Option<std::path::PathBuf>,
     #[arg(long)]
     json: bool,
     #[arg(long, value_parser = parse_profile)]
@@ -114,9 +147,20 @@ fn team(profile: Option<Profile>) -> Result<Team> {
     let global = config::global_dir().context("HOME introuvable ; définir VELOCE_HOME")?;
     let cwd = std::env::current_dir()?;
     let project = config::project_dir(&cwd, &global);
-    let mut team = Team::new(global, project, cwd.canonicalize()?);
+    let mut team = Team::new(global, project, Some(cwd.canonicalize()?));
     team.profile = profile;
     Ok(team)
+}
+
+/// Place l'équipe dans `folder`, avec la config de projet qui s'y trouve.
+fn enter(team: &mut Team, folder: &std::path::Path) -> Result<()> {
+    let folder = folder
+        .canonicalize()
+        .with_context(|| format!("dossier {} introuvable", folder.display()))?;
+    anyhow::ensure!(folder.is_dir(), "{} n'est pas un dossier", folder.display());
+    team.project = config::project_dir(&folder, &team.global);
+    team.folder = Some(folder);
+    Ok(())
 }
 
 fn block_on<T>(future: impl Future<Output = Result<T>>) -> Result<T> {
@@ -127,9 +171,15 @@ fn block_on<T>(future: impl Future<Output = Result<T>>) -> Result<T> {
 }
 
 fn run_room(name: &str, task: Option<String>, join: bool, options: RoomOptions) -> Result<()> {
-    let team = team(options.profile)?;
+    let mut team = team(options.profile)?;
+    if let Some(folder) = &options.folder {
+        enter(&mut team, folder)?;
+    }
+    team.open_store()?;
     let spec = team.config()?.room(name)?;
-    let room = Room::new(team, spec)?.max_turns(options.max_turns);
+    let room = Room::new(team, spec)?
+        .remember(name)?
+        .max_turns(options.max_turns);
     block_on(async { chat::room(room.spawn(), task, join, options.json).await })
 }
 
@@ -155,6 +205,103 @@ fn room(command: RoomCmd) -> Result<()> {
         } => run_room(&name, Some(task), false, options),
         RoomCmd::Join { name, options } => run_room(&name, None, true, options),
     }
+}
+
+fn memory(command: MemoryCmd) -> Result<()> {
+    let mut team = team(None)?;
+    let store = team.open_store()?;
+    let mut scopes = team.scopes("");
+    scopes.retain(|s| !s.starts_with("bot:"));
+    scopes.extend(team.config()?.bots.keys().map(|b| format!("bot:{b}")));
+    let found = match command {
+        MemoryCmd::List => store.list(&scopes),
+        MemoryCmd::Search { query } => store.search(&query, &scopes, 20),
+        MemoryCmd::Forget { id } => {
+            if !store.forget(id, &scopes).map_err(anyhow::Error::msg)? {
+                anyhow::bail!("souvenir {id} introuvable ici");
+            }
+            println!("Oublié : {id}");
+            return Ok(());
+        }
+    };
+    for m in found.map_err(anyhow::Error::msg)? {
+        let pin = if m.pinned { " (épinglé)" } else { "" };
+        let text: String = m.text.chars().filter(|c| !c.is_control()).collect();
+        println!("{}\t{}{pin}\t{text}", m.id, m.scope);
+    }
+    Ok(())
+}
+
+fn clean(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).collect()
+}
+
+fn conversations() -> Result<()> {
+    let store = team(None)?.open_store()?;
+    for c in store.conversations().map_err(anyhow::Error::msg)? {
+        // Une conversation ouverte puis quittée sans message n'a pas de titre.
+        if !c.title.is_empty() {
+            let folder = c.folder.as_deref().unwrap_or("(sans dossier)");
+            println!(
+                "{}\t{}\t{}\t{}",
+                c.id,
+                c.bot,
+                clean(folder),
+                clean(&c.title)
+            );
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn chat_session(
+    bot: &str,
+    profile: Option<Profile>,
+    new: bool,
+    conv: Option<i64>,
+    no_folder: bool,
+    folder: Option<std::path::PathBuf>,
+    json: bool,
+) -> Result<()> {
+    let mut team = team(profile)?;
+    let store = team.open_store()?;
+    if no_folder {
+        team.project = None;
+        team.folder = None;
+    }
+    if let Some(folder) = &folder {
+        enter(&mut team, folder)?;
+    }
+    let conversation = match conv {
+        Some(id) => {
+            let found = store.conversation(id).map_err(anyhow::Error::msg)?;
+            let found = found.with_context(|| format!("conversation {id} introuvable"))?;
+            anyhow::ensure!(
+                found.bot == bot,
+                "la conversation {id} est celle du bot {}",
+                found.bot
+            );
+            // Les outils et la config projet suivent le dossier de la conversation.
+            match &found.folder {
+                Some(folder) => enter(&mut team, std::path::Path::new(folder))?,
+                None => (team.folder, team.project) = (None, None),
+            }
+            found
+        }
+        None => team.conversation(bot, new)?,
+    };
+    let session = Session::resume(team, &conversation)?;
+    if !json {
+        let folder = conversation.folder.as_deref().unwrap_or("sans dossier");
+        eprintln!(
+            "(conversation {} ; {} ; {} messages)",
+            conversation.id,
+            clean(folder),
+            session.remembered()
+        );
+    }
+    block_on(chat::run(session, conversation.id, json))
 }
 
 fn main() -> Result<()> {
@@ -187,9 +334,16 @@ fn main() -> Result<()> {
             Ok(())
         }
         Cmd::Room(command) => room(command),
-        Cmd::Chat { bot, json, profile } => {
-            let session = Session::from_team(team(profile)?, &bot)?;
-            block_on(chat::run(session, json))
-        }
+        Cmd::Memory(command) => memory(command),
+        Cmd::Conv => conversations(),
+        Cmd::Chat {
+            bot,
+            json,
+            profile,
+            new,
+            conv,
+            no_folder,
+            folder,
+        } => chat_session(&bot, profile, new, conv, no_folder, folder, json),
     }
 }

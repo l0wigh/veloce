@@ -12,10 +12,12 @@ veloce-providers = { path = "crates/veloce-providers" }
 veloce-core = { path = "crates/veloce-core" }
 veloce-policy = { path = "crates/veloce-policy" }
 veloce-tools = { path = "crates/veloce-tools" }
+veloce-memory = { path = "crates/veloce-memory" }
 anyhow = "1"
 globset = "0.4"
 libc = "0.2"
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 walkdir = "2"
 async-stream = "0.3"
 clap = { version = "4", features = ["derive"] }

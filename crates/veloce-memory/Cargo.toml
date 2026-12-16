@@ -1,0 +1,9 @@
+[package]
+name = "veloce-memory"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+veloce-proto.workspace = true
+rusqlite.workspace = true
+serde_json.workspace = true
