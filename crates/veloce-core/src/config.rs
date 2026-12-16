@@ -122,6 +122,15 @@ pub struct ProviderConfig {
     pub command: Option<String>,
 }
 
+/// `[web]`: how browsers reach `veloce serve`; global config only.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WebConfig {
+    /// Address behind a reverse proxy, such as `https://veloce.example.org`.
+    #[serde(default)]
+    pub public_url: Option<String>,
+}
+
 /// `[prices."provider/model"]`, in dollars per million tokens. It replaces what
 /// the provider publishes.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
@@ -162,6 +171,8 @@ struct GlobalFile {
     default_folder: Option<PathBuf>,
     #[serde(default)]
     lang: Option<String>,
+    #[serde(default)]
+    web: WebConfig,
 }
 
 #[derive(Debug, Default)]
@@ -173,6 +184,8 @@ pub struct Config {
     pub update: Option<UpdateConfig>,
     /// Language of the text shown to people; global config only.
     pub lang: Option<String>,
+    /// Global config only.
+    pub web: WebConfig,
     default_folder: Option<PathBuf>,
     /// By increasing order of priority.
     roots: Vec<PathBuf>,
@@ -358,6 +371,7 @@ impl Config {
             config.providers.extend(parsed.providers);
             config.prices = parsed.prices;
             config.lang = parsed.lang;
+            config.web = parsed.web;
             config.update = parsed.update;
             config.default_folder = parsed.default_folder;
         }

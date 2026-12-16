@@ -101,7 +101,10 @@ fn room(team: Team, bots: &[&str], mode: RoomMode, lead: Option<&str>) -> Handle
 }
 
 async fn send(handle: &Handle, text: &str) {
-    let command = Command::SendMessage { text: text.into() };
+    let command = Command::SendMessage {
+        text: text.into(),
+        reasoning: None,
+    };
     handle.commands.send(command).await.unwrap();
 }
 

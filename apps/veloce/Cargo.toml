@@ -21,6 +21,12 @@ clap.workspace = true
 inquire.workspace = true
 toml.workspace = true
 toml_edit.workspace = true
+include_dir.workspace = true
+serde.workspace = true
+qrcode.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+http-body-util.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 

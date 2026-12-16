@@ -1,0 +1,116 @@
+//! `veloce serve`: the web interface and JSON-RPC 2.0, over WebSocket or over
+//! stdin/stdout. Protocol: `docs/PROTOCOL.md`.
+//!
+//! This server can run commands: it only listens locally by default, and each
+//! connection must come from a paired device or present the token.
+//!
+//! One module per domain: `rpc` routes each method to `conv`, `bots`,
+//! `devices` or `system`; `http` is the network transport.
+
+mod bots;
+mod conv;
+pub mod devices;
+mod http;
+mod rpc;
+mod system;
+
+use std::io::{BufRead, Write};
+use std::net::SocketAddr;
+use std::path::Path;
+use std::sync::Arc;
+
+use anyhow::{Context, Result};
+use tokio::sync::{broadcast, mpsc};
+use veloce_core::hub::Hub;
+use veloce_proto::Device;
+
+use rpc::Client;
+
+pub const MAX_REQUEST: usize = 1_000_000;
+
+/// Something every connection must hear about.
+#[derive(Debug, Clone)]
+pub enum Notice {
+    DevicePaired(Device),
+    DeviceRevoked(i64),
+}
+
+/// State shared by all the connections.
+pub struct Server {
+    pub hub: Arc<Hub>,
+    /// Token of the command line and of scripts.
+    pub token: String,
+    /// `[web] public_url` of the global config.
+    pub public_url: Option<String>,
+    /// Where the server listens; `None` over stdin/stdout.
+    pub address: Option<SocketAddr>,
+    pub notices: broadcast::Sender<Notice>,
+}
+
+impl Server {
+    fn new(hub: Arc<Hub>, token: String, address: Option<SocketAddr>) -> Result<Arc<Self>> {
+        let public_url = hub.team().config()?.web.public_url;
+        Ok(Arc::new(Self {
+            hub,
+            token,
+            public_url,
+            address,
+            notices: broadcast::channel(16).0,
+        }))
+    }
+}
+
+/// Access token, created on first launch and readable by the user only.
+pub fn token(global: &Path) -> Result<String> {
+    let path = global.join("serve.token");
+    if let Ok(token) = std::fs::read_to_string(&path) {
+        let token = token.trim().to_owned();
+        anyhow::ensure!(token.len() >= 32, "{} is too short", path.display());
+        return Ok(token);
+    }
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).context("random generator unavailable")?;
+    let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    std::fs::create_dir_all(global)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(&path)?.write_all(token.as_bytes())?;
+    Ok(token)
+}
+
+pub async fn listen(hub: Arc<Hub>, address: SocketAddr, token: String) -> Result<()> {
+    http::listen(Server::new(hub, token, Some(address))?, address).await
+}
+
+/// For an application that runs Veloce as a subprocess: one line per message,
+/// without a token, the parent already having all the user's rights.
+pub async fn stdio(hub: Arc<Hub>) -> Result<()> {
+    let server = Server::new(hub, String::new(), None)?;
+    let (input, mut requests) = mpsc::channel::<std::io::Result<String>>(16);
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            if input.blocking_send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let (out, mut lines) = mpsc::channel::<String>(256);
+    let writer = std::thread::spawn(move || {
+        while let Some(line) = lines.blocking_recv() {
+            if writeln!(std::io::stdout(), "{line}").is_err() {
+                break;
+            }
+        }
+    });
+    let mut client = Client::new(server, out, None);
+    while let Some(line) = requests.recv().await {
+        if !client.handle(&line?).await {
+            break;
+        }
+    }
+    drop(client);
+    let _ = tokio::task::spawn_blocking(move || writer.join()).await;
+    Ok(())
+}

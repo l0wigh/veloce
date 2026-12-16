@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
     User,
@@ -11,6 +13,8 @@ pub enum Role {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
 pub struct ToolCall {
     pub id: String,
     pub name: String,
@@ -18,6 +22,8 @@ pub struct ToolCall {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
 pub struct Reasoning {
     pub text: String,
     /// Anthropic signature of the block.
@@ -28,6 +34,8 @@ pub struct Reasoning {
 
 /// Description of a tool offered to the model.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
 pub struct ToolDef {
     pub name: String,
     pub description: String,
@@ -35,8 +43,48 @@ pub struct ToolDef {
     pub schema: serde_json::Value,
 }
 
+/// How hard the model thinks before answering. Absent, the model's own default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
+#[serde(rename_all = "lowercase")]
+pub enum Effort {
+    Off,
+    Low,
+    Medium,
+    High,
+    Max,
+}
+
+impl Effort {
+    pub const ALL: [Self; 5] = [Self::Off, Self::Low, Self::Medium, Self::High, Self::Max];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Max => "max",
+        }
+    }
+}
+
+impl std::str::FromStr for Effort {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, String> {
+        Self::ALL
+            .into_iter()
+            .find(|e| e.as_str() == s)
+            .ok_or_else(|| format!("unknown reasoning level: {s} (off, low, medium, high, max)"))
+    }
+}
+
 /// Autonomy level of auto mode, from the most restricted to the freest.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
 #[serde(rename_all = "lowercase")]
 pub enum Profile {
     Strict,
@@ -48,6 +96,8 @@ pub enum Profile {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ContentPart {
     Text {
@@ -64,6 +114,8 @@ pub enum ContentPart {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
 pub struct Message {
     pub role: Role,
     pub content: Vec<ContentPart>,
@@ -90,6 +142,8 @@ impl Message {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
 #[serde(deny_unknown_fields)]
 pub struct BotSpec {
     pub name: String,
@@ -113,6 +167,7 @@ pub struct BotSpec {
     pub parent: Option<String>,
     /// Model window in tokens; compaction starts at 70%.
     #[serde(default)]
+    #[cfg_attr(test, ts(type = "number | null"))]
     pub context_window: Option<u64>,
     /// Cheaper model of the same provider, for summaries.
     #[serde(default)]
@@ -125,32 +180,64 @@ pub struct BotSpec {
     /// falls back to `light_model`, then `model`.
     #[serde(default)]
     pub judge_model: Option<String>,
+    /// How hard the model thinks; absent, the model's own default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub reasoning: Option<Effort>,
 }
 
 /// Consumed tokens. `input_tokens` includes the tokens read from and written to cache.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
 pub struct Usage {
+    #[cfg_attr(test, ts(type = "number"))]
     pub input_tokens: u64,
+    #[cfg_attr(test, ts(type = "number"))]
     pub output_tokens: u64,
+    #[cfg_attr(test, ts(type = "number"))]
     pub cache_read_tokens: u64,
+    #[cfg_attr(test, ts(type = "number"))]
     pub cache_write_tokens: u64,
 }
 
 /// Conversation thread with a bot.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
 pub struct Conversation {
+    #[cfg_attr(test, ts(type = "number"))]
     pub id: i64,
     pub bot: String,
     /// Working folder; without it, the bot has access to no file.
     pub folder: Option<String>,
-    /// Beginning of the first message.
+    /// Beginning of the first message, or the name given by the user.
     pub title: String,
+    /// Unix time in seconds of the last message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, type = "number"))]
+    pub updated_at: Option<i64>,
+    /// Beginning of the last message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub preview: Option<String>,
+    /// Overrides the bot's `reasoning` for this conversation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub reasoning: Option<Effort>,
+    /// Absent when the conversation is not open on the server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub state: Option<ConversationState>,
 }
 
 /// Command or event tied to its conversation: this is what travels
 /// when a single transport carries several of them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
 pub struct Envelope<T> {
+    #[cfg_attr(test, ts(type = "number"))]
     pub conversation: i64,
     #[serde(flatten)]
     pub payload: T,
@@ -158,56 +245,78 @@ pub struct Envelope<T> {
 
 /// Interface → core.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
     SendMessage {
         text: String,
+        /// For this turn only.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        reasoning: Option<Effort>,
     },
     /// Answer to `PermissionAsked`.
-    Permission {
-        call_id: String,
-        allow: bool,
-    },
+    Permission { call_id: String, allow: bool },
     /// Interrupts the current turn; pauses a room.
     Cancel,
 }
 
 /// Core → interface. A turn ends with `MessageEnd`, `Cancelled` or `Error`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     MessageStart {
+        #[cfg_attr(test, ts(type = "number"))]
         id: u64,
         bot: String,
     },
     Delta {
+        #[cfg_attr(test, ts(type = "number"))]
+        id: u64,
+        text: String,
+    },
+    /// Piece of the model's reasoning, as it arrives.
+    ReasoningDelta {
+        #[cfg_attr(test, ts(type = "number"))]
         id: u64,
         text: String,
     },
     ToolCallRequested {
+        #[cfg_attr(test, ts(type = "number"))]
         id: u64,
         call: ToolCall,
     },
     PermissionAsked {
+        #[cfg_attr(test, ts(type = "number"))]
         id: u64,
         call_id: String,
         summary: String,
         reason: String,
+        /// Unix time in seconds at which an unanswered request is refused.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional, type = "number"))]
+        expires_at: Option<u64>,
     },
     /// Verdict of the judge (`smart` profile). Without approval, `PermissionAsked` follows.
     Judged {
+        #[cfg_attr(test, ts(type = "number"))]
         id: u64,
         call_id: String,
         allowed: bool,
         reason: String,
     },
     ToolResult {
+        #[cfg_attr(test, ts(type = "number"))]
         id: u64,
         call_id: String,
         content: String,
         is_error: bool,
     },
     MessageEnd {
+        #[cfg_attr(test, ts(type = "number"))]
         id: u64,
         usage: Usage,
         stop_reason: Option<String>,
@@ -220,21 +329,25 @@ pub enum Event {
         cost_partial: bool,
     },
     Cancelled {
+        #[cfg_attr(test, ts(type = "number"))]
         id: u64,
     },
     /// The bot had nothing to add.
     Passed {
+        #[cfg_attr(test, ts(type = "number"))]
         id: u64,
     },
     /// The room is waiting for a new message.
     Idle,
     /// Old messages have been summarized.
     Compacted {
+        #[cfg_attr(test, ts(type = "number"))]
         id: u64,
         messages: usize,
     },
     /// What a consulted bot does during turn `id`.
     Delegated {
+        #[cfg_attr(test, ts(type = "number"))]
         id: u64,
         bot: String,
         event: Box<Event>,
@@ -245,6 +358,7 @@ pub enum Event {
     },
     /// Reflection has retained something.
     Learned {
+        #[cfg_attr(test, ts(type = "number"))]
         id: u64,
         summary: String,
     },
@@ -264,4 +378,129 @@ impl Event {
             Self::MessageEnd { .. } | Self::Cancelled { .. } | Self::Error { .. }
         )
     }
+}
+
+/// What an open conversation is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
+#[serde(rename_all = "lowercase")]
+pub enum ConversationState {
+    Idle,
+    Running,
+    /// Waiting for `permission.answer`.
+    Permission,
+}
+
+/// `activity` notification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
+pub struct Activity {
+    #[cfg_attr(test, ts(type = "number"))]
+    pub conversation: i64,
+    pub state: ConversationState,
+}
+
+/// A paired browser.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
+pub struct Device {
+    #[cfg_attr(test, ts(type = "number"))]
+    pub id: i64,
+    pub name: String,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub created_at: i64,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub last_seen_at: i64,
+    /// The device making the request.
+    pub current: bool,
+}
+
+/// Result of `pairing.create`: how a new device gets in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
+pub struct Pairing {
+    /// `<base>/pair#c=<secret>`
+    pub url: String,
+    /// Short code, to type instead of scanning.
+    pub code: String,
+    /// QR code of `url`, as an SVG document.
+    pub qr_svg: String,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub expires_at: i64,
+}
+
+/// Result of `server.hello`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
+pub struct ServerInfo {
+    /// Version of the binary.
+    pub version: String,
+    /// Version of this protocol.
+    pub protocol: u32,
+    /// Names of the methods the server implements.
+    pub capabilities: Vec<String>,
+    pub default_folder: String,
+}
+
+/// Result of `bot.get`, parameter of `bot.create` and `bot.update`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
+pub struct BotDetails {
+    pub spec: BotSpec,
+    /// Content of `personas/<spec.persona>.md`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub persona_text: Option<String>,
+    /// Declared by the project: read only.
+    #[serde(default)]
+    pub project: bool,
+}
+
+/// One entry of `provider.list`. The key itself is never sent to an interface.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
+pub struct ProviderInfo {
+    pub name: String,
+    /// As in `config.toml`: `anthropic`, `openai`…
+    pub kind: String,
+    pub builtin: bool,
+    pub base_url: Option<String>,
+    /// Environment variable holding the key, if one is needed.
+    pub key_env: Option<String>,
+    pub has_key: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
+pub struct FsEntry {
+    pub name: String,
+    pub path: String,
+}
+
+/// Result of `fs.list`: folders only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
+pub struct FsListing {
+    pub path: String,
+    pub parent: Option<String>,
+    pub entries: Vec<FsEntry>,
+}
+
+/// Result of `turn.undo`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
+pub struct Undone {
+    pub restored: Vec<String>,
+    /// Modified since by someone else: left as they are.
+    pub skipped: Vec<String>,
 }

@@ -91,6 +91,7 @@ pub(crate) async fn judge(
         max_tokens: None,
         tools: Vec::new(),
         session: None,
+        reasoning: None,
     });
     let answer = async {
         let mut text = String::new();

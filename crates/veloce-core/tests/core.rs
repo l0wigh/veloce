@@ -24,13 +24,17 @@ fn bot() -> BotSpec {
         light_model: None,
         reflect_every: None,
         judge_model: None,
+        reasoning: None,
     }
 }
 
 async fn say(handle: &mut Handle, text: &str) -> Vec<Event> {
     handle
         .commands
-        .send(Command::SendMessage { text: text.into() })
+        .send(Command::SendMessage {
+            text: text.into(),
+            reasoning: None,
+        })
         .await
         .unwrap();
     let mut events = Vec::new();
@@ -158,7 +162,10 @@ async fn cancel_interrupts_a_turn() {
     let mut handle = Session::new(bot(), "", Arc::new(Stuck)).spawn();
     handle
         .commands
-        .send(Command::SendMessage { text: "a".into() })
+        .send(Command::SendMessage {
+            text: "a".into(),
+            reasoning: None,
+        })
         .await
         .unwrap();
     handle.events.recv().await.unwrap(); // MessageStart
@@ -257,7 +264,10 @@ async fn tool_loop_writes_then_undo_restores() {
 async fn writing_outside_asks_and_a_refusal_is_reported() {
     let args = json!({"path": "../out.txt", "content": "x"});
     let (mut handle, _, workspace) = agent("outside", "write", args);
-    let send = Command::SendMessage { text: "go".into() };
+    let send = Command::SendMessage {
+        text: "go".into(),
+        reasoning: None,
+    };
     handle.commands.send(send).await.unwrap();
     loop {
         match handle.events.recv().await.unwrap() {
@@ -279,7 +289,10 @@ async fn writing_outside_asks_and_a_refusal_is_reported() {
 #[tokio::test]
 async fn cancel_during_a_permission_keeps_history_valid() {
     let (mut handle, caller, _) = agent("cancel-ask", "shell", json!({"command": "rm x"}));
-    let send = Command::SendMessage { text: "go".into() };
+    let send = Command::SendMessage {
+        text: "go".into(),
+        reasoning: None,
+    };
     handle.commands.send(send).await.unwrap();
     while !matches!(
         handle.events.recv().await.unwrap(),

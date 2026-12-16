@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use tokio::sync::{broadcast, mpsc};
 use veloce_memory::{UsageRow, chat_key};
-use veloce_proto::{Command, Conversation, Event, Message};
+use veloce_proto::{Command, Conversation, Effort, Event, Message};
 
 use crate::config::ConfigError;
 use crate::session::{Handle, Session};
@@ -45,6 +45,21 @@ fn asked(event: &Event) -> Option<&str> {
     }
 }
 
+/// Tells the interfaces when an unanswered request will be refused.
+fn dated(mut event: Event, expires: u64) -> Event {
+    match &mut event {
+        Event::PermissionAsked { expires_at, .. } => *expires_at = Some(expires),
+        Event::Delegated { event: inner, .. } => {
+            *inner = Box::new(dated(
+                std::mem::replace(inner.as_mut(), Event::Idle),
+                expires,
+            ));
+        }
+        _ => {}
+    }
+    event
+}
+
 fn not_found(id: i64) -> String {
     veloce_i18n::t!("core.hub.conversation_not_found", id = id)
 }
@@ -64,12 +79,14 @@ async fn released<T>(mut action: impl FnMut() -> Result<T, String>) -> Result<T,
 
 /// Holds only a weak reference: removing the conversation from the hub closes it.
 async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
-    while let Some(event) = events.recv().await {
+    while let Some(mut event) = events.recv().await {
         let Some(live) = live.upgrade() else {
             return;
         };
         if let Some(call_id) = asked(&event) {
             let call_id = call_id.to_owned();
+            let now = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
+            event = dated(event, (now + ANSWER_TIMEOUT).as_secs());
             *live.pending.lock().unwrap() = Some((call_id.clone(), event.clone()));
             let live = Arc::downgrade(&live);
             tokio::spawn(async move {
@@ -111,6 +128,11 @@ impl Hub {
             team,
             open: Mutex::default(),
         }
+    }
+
+    /// What the hub was built from: global folder, database, default folder.
+    pub fn team(&self) -> &Team {
+        &self.team
     }
 
     fn memory(e: String) -> ConfigError {
@@ -223,12 +245,18 @@ impl Hub {
         })
     }
 
-    pub async fn send(&self, id: i64, text: String) -> Result<(), ConfigError> {
+    /// `reasoning` overrides the level for this turn only.
+    pub async fn send(
+        &self,
+        id: i64,
+        text: String,
+        reasoning: Option<Effort>,
+    ) -> Result<(), ConfigError> {
         let (live, _) = self.live(id)?;
         // The other windows see what was written.
         let _ = live.events.send(Event::UserMessage { text: text.clone() });
         live.commands
-            .send(Command::SendMessage { text })
+            .send(Command::SendMessage { text, reasoning })
             .await
             .map_err(|_| Self::memory(veloce_i18n::t!("core.hub.conversation_stopped")))
     }

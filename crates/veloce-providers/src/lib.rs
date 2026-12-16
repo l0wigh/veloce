@@ -22,7 +22,7 @@ use responses::Responses;
 
 use futures::stream::BoxStream;
 pub use veloce_proto::ToolDef;
-use veloce_proto::{Message, Reasoning, ToolCall, Usage};
+use veloce_proto::{Effort, Message, Reasoning, ToolCall, Usage};
 
 #[derive(Debug, Clone)]
 pub struct Request {
@@ -34,12 +34,20 @@ pub struct Request {
     /// Conversation identifier sent in the session header, when the provider
     /// has one. Absent, the provider's identifier for the process is used.
     pub session: Option<String>,
+    /// How hard the model should think; absent, the model's own default.
+    /// A provider that cannot apply it sends `Chunk::Warning` once.
+    pub reasoning: Option<Effort>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Chunk {
     Text(String),
+    /// Piece of the reasoning, to show as it arrives; never kept.
+    ReasoningDelta(String),
+    /// The whole reasoning block, kept in the history.
     Reasoning(Reasoning),
+    /// Problem that does not interrupt the answer.
+    Warning(String),
     ToolCall(ToolCall),
     /// Always the last item of a successful stream.
     Done {

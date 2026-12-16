@@ -147,13 +147,14 @@ impl Session {
                 },
             };
             // `Cancel` and `Permission` outside a turn are meaningless.
-            let Command::SendMessage { text } = command else {
+            let Command::SendMessage { text, reasoning } = command else {
                 continue;
             };
 
             let id = self.next_id;
             self.next_id += 1;
             self.refresh();
+            self.agent.turn_reasoning = reasoning;
             self.agent.begin(text);
             let Some(end) = drive(&mut self.agent, id, &mut commands, &events, &mut queued).await
             else {

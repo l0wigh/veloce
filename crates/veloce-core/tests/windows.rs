@@ -71,7 +71,7 @@ async fn two_windows_share_one_conversation_without_refusal() {
     // Phone and desktop open the same conversation: neither is refused.
     let mut phone = hub.open(id).unwrap();
     let mut desktop = hub.open(id).unwrap();
-    hub.send(id, "hi".into()).await.unwrap();
+    hub.send(id, "hi".into(), None).await.unwrap();
 
     for window in [&mut phone.events, &mut desktop.events] {
         let seen = until_turn_ends(window).await;

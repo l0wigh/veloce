@@ -48,6 +48,7 @@ fn request(messages: Vec<Message>) -> Request {
         max_tokens: Some(100),
         tools: Vec::new(),
         session: None,
+        reasoning: None,
     }
 }
 

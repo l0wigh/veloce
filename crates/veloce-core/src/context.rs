@@ -198,6 +198,7 @@ impl Archive {
             max_tokens: None,
             tools: Vec::new(),
             session: Some(session_of(&self.conv)),
+            reasoning: None,
         });
         let (mut summary, mut usage) = (String::new(), Usage::default());
         while let Some(chunk) = stream.next().await {

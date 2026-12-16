@@ -7,7 +7,7 @@ use futures::future::{BoxFuture, FutureExt};
 use tokio::sync::mpsc;
 use veloce_memory::{Store, UsageRow};
 use veloce_policy::{Access, Decision, Policy, turn_id};
-use veloce_proto::{BotSpec, ContentPart, Event, Message, Profile, Role, ToolCall, Usage};
+use veloce_proto::{BotSpec, ContentPart, Effort, Event, Message, Profile, Role, ToolCall, Usage};
 use veloce_providers::{Chunk, Provider, Request};
 use veloce_tools::{Call, Context, Tool, truncate};
 
@@ -65,6 +65,8 @@ pub type Permissions = mpsc::UnboundedReceiver<(String, bool)>;
 
 pub struct Agent {
     pub bot: BotSpec,
+    /// Level asked for the current turn, over the bot's.
+    pub(crate) turn_reasoning: Option<Effort>,
     pub(crate) system: String,
     pub(crate) provider: Arc<dyn Provider>,
     pub(crate) tools: Vec<Arc<dyn Tool>>,
@@ -170,6 +172,7 @@ impl Agent {
         let system = system_prompt(&bot, persona);
         Self {
             bot,
+            turn_reasoning: None,
             system,
             provider,
             tools: Vec::new(),
@@ -323,6 +326,7 @@ impl Agent {
                 system: self.system.clone(),
                 messages,
                 max_tokens: self.bot.max_tokens,
+                reasoning: self.turn_reasoning.or(self.bot.reasoning),
                 tools,
                 session: self.archive.as_ref().map(|a| session_of(a.key())),
             });
@@ -332,6 +336,12 @@ impl Agent {
                     Some(Ok(Chunk::Text(text))) => {
                         self.state.push_text(&text);
                         let _ = events.send(Event::Delta { id, text }).await;
+                    }
+                    Some(Ok(Chunk::ReasoningDelta(text))) => {
+                        let _ = events.send(Event::ReasoningDelta { id, text }).await;
+                    }
+                    Some(Ok(Chunk::Warning(message))) => {
+                        let _ = events.send(Event::Warning { message }).await;
                     }
                     Some(Ok(Chunk::Reasoning(r))) => {
                         self.state.parts.push(ContentPart::Reasoning(r))
@@ -549,6 +559,7 @@ impl Agent {
             max_tokens: None,
             tools,
             session: self.archive.as_ref().map(|a| session_of(a.key())),
+            reasoning: None,
         });
         let mut calls = Vec::new();
         while let Some(chunk) = stream.next().await {
@@ -647,6 +658,7 @@ impl Agent {
                     call_id: call.id.clone(),
                     summary: format!("{} {summary}", call.name),
                     reason,
+                    expires_at: None,
                 };
                 let _ = events.send(asked).await;
                 loop {

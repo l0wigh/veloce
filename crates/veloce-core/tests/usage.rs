@@ -64,7 +64,10 @@ fn team(test: &str, extra: &str) -> (Team, Script, Arc<Store>) {
 }
 
 async fn say(handle: &mut Handle, text: &str) -> Vec<Event> {
-    let command = Command::SendMessage { text: text.into() };
+    let command = Command::SendMessage {
+        text: text.into(),
+        reasoning: None,
+    };
     handle.commands.send(command).await.unwrap();
     let mut events = Vec::new();
     loop {
@@ -232,6 +235,7 @@ async fn a_room_names_its_rows() {
         .commands
         .send(Command::SendMessage {
             text: "@a hi".into(),
+            reasoning: None,
         })
         .await
         .unwrap();
@@ -381,7 +385,10 @@ async fn an_open_room_takes_changed_prices_at_the_next_turn() {
         let text = "@a hi".into();
         handle
             .commands
-            .send(Command::SendMessage { text })
+            .send(Command::SendMessage {
+                text,
+                reasoning: None,
+            })
             .await
             .unwrap();
         while !matches!(handle.events.recv().await.unwrap(), Event::Idle) {}

@@ -87,6 +87,7 @@ fn render(event: &Event, conversation: Option<i64>, json: bool) -> Result<()> {
                 let args: String = call.arguments.to_string().chars().take(120).collect();
                 writeln!(out, "\n  · {} {}", sanitize(&call.name), sanitize(&args))?;
             }
+            Event::ReasoningDelta { .. } => {}
             Event::ToolResult {
                 content, is_error, ..
             } => {
@@ -252,7 +253,12 @@ pub async fn room(handle: Handle, task: Option<String>, join: bool, json: bool) 
     let mut lines = Lines::new();
     let (mut open, mut failed, mut busy) = (join, false, false);
     if let Some(text) = task {
-        commands.send(Command::SendMessage { text }).await?;
+        commands
+            .send(Command::SendMessage {
+                text,
+                reasoning: None,
+            })
+            .await?;
         busy = true;
     } else if interactive {
         println!("{}", t!("app.chat.join_hint"));
@@ -276,7 +282,10 @@ pub async fn room(handle: Handle, task: Option<String>, join: bool, json: bool) 
                 Some(text) if text == "/quit" || text == "/exit" => break,
                 Some(text) if text.is_empty() => {}
                 Some(text) => {
-                    commands.send(Command::SendMessage { text }).await?;
+                    commands.send(Command::SendMessage {
+                    text,
+                    reasoning: None,
+                }).await?;
                     busy = true;
                 }
             },
@@ -325,7 +334,12 @@ pub async fn run(session: Session, conversation: i64, json: bool) -> Result<Exit
             }
             _ => {}
         }
-        commands.send(Command::SendMessage { text }).await?;
+        commands
+            .send(Command::SendMessage {
+                text,
+                reasoning: None,
+            })
+            .await?;
 
         loop {
             tokio::select! {

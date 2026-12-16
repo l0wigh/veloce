@@ -2,26 +2,69 @@
 
 JSON-RPC 2.0, one object per message.
 
-- **WebSocket**: `veloce serve` (`127.0.0.1:7878`, `--listen` to change it). The first message must be `{"jsonrpc":"2.0","id":0,"method":"auth","params":{"token":"…"}}`, with the content of `~/.veloce/serve.token`. No encryption: from a remote machine, go through an SSH tunnel or a TLS proxy.
+- **WebSocket**: `veloce serve` (`127.0.0.1:7878`, `--listen` to change it), on `/ws` (any other path that asks for an upgrade is accepted too). A connection is authenticated either by the cookie of a paired device, or by a first message `{"jsonrpc":"2.0","id":0,"method":"auth","params":{"token":"…"}}` with the content of `~/.veloce/serve.token`. With a valid cookie, no `auth` message is sent.
 - **stdio**: `veloce serve --stdio`, one line per message, no token.
+
+No encryption: from a remote machine, go through a TLS proxy (`[web] public_url`).
+
+The TypeScript types are generated from `crates/veloce-proto` into `apps/ui/src/lib/proto/` by `cargo test -p veloce-proto`.
+
+## HTTP
+
+The same port serves the web interface.
+
+| Route | Effect |
+|---|---|
+| `GET /…` | files of the interface; unknown paths give `index.html` |
+| `GET /health` | `200 {"veloce": version}`, without authentication |
+| `GET /api/session` | `200 {"device": Device}` with a valid cookie, else `401` |
+| `POST /api/pair` | body `{"secret": "<secret or code>", "name"?: "…"}`, `Content-Type: application/json`. `200 {"device": Device}` and sets the cookie; `403` invalid, used or expired; `429` too many wrong codes |
+
+Every request and every upgrade is checked against the allowed hosts: `127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>` and the host of `public_url`. A `Host` or `Origin` outside this list gives `403`. A request without `Origin` is not from a browser: it needs the token. Being on the loopback interface grants nothing.
+
+The cookie is `veloce_device`: `HttpOnly; SameSite=Strict; Path=/`, plus `Secure` when `public_url` is `https`. A device unused for 90 days expires. The secret of a pairing link is in the fragment (`<base>/pair#c=<secret>`), so that it reaches no log.
+
+A code is 8 characters shown as `XXXX-XXXX`, case and dash ignored. Five wrong attempts block pairing for 15 minutes.
 
 ## Methods
 
+Errors: `-32601` unknown method (also a method of this document that this version does not implement yet), `-32000` any other failure, with a message for a person.
+
 | Method | Parameters | Result |
 |---|---|---|
-| `bot.list` | | bot names |
+| `server.hello` | | `ServerInfo` `{version, protocol, capabilities, default_folder}`; `capabilities` are the implemented method names |
 | `usage.summary` | `since?` (`"30d"` by default; h, d, w), `bot?`, `room?`, `conversation?`, `by?` (`bot`, `model`, `provider`, `room`, `conv`, `day`; bot and model by default) | `{since, groups, total}`, as `veloce usage --json` |
-| `conversation.list` | | `[{id, bot, folder, title}]` |
-| `conversation.create` | `bot`, `folder?` | the conversation |
-| `conversation.open` | `conversation` | `{conversation, summary, history}`, then the events arrive |
-| `conversation.set_folder` | `conversation`, `folder` (or `null`: default folder) | the conversation; clients receive `closed` and the current turn is abandoned |
-| `message.send` | `conversation`, `text` | `null` |
-| `turn.cancel` | `conversation` | `null` |
-| `permission.answer` | `conversation`, `call_id`, `allow` | `false` if the request is no longer waiting |
-| `conversation.delete` | `conversation` | `null`; erases permanently |
+| `fs.list` | `path?` (default folder) | `FsListing` `{path, parent, entries: [{name, path}]}`: folders only, sorted, inside the home folder; hidden folders and the Veloce directory left out; `parent` is `null` at the home folder |
+| `bot.list` | | bot names |
+| `bot.get` | `bot` | `BotDetails` `{spec, persona_text?, project}` |
+| `bot.create` | `spec`, `persona_text?` | `BotDetails`; refused if the name exists |
+| `bot.update` | `spec`, `persona_text?` | `BotDetails`; replaces the definition of `spec.name`; an absent `persona_text` leaves the persona file |
 | `bot.delete` | `bot`, `data` (bool) | changes to the rooms; `data` also erases conversations and memories |
+| `provider.list` | | `[ProviderInfo]` `{name, kind, builtin, base_url, key_env, has_key}`; never a key |
+| `provider.models` | `provider` | model names |
+| `provider.set_key` | `provider`, `key` | `null`; written to the `env` file, usable at once |
+| `provider.add` | `name`, `kind`, `base_url`, `key_env?` | `ProviderInfo` |
+| `provider.remove` | `provider` | `null`; custom providers only |
+| `conversation.list` | | `[Conversation]` `{id, bot, folder, title, updated_at?, preview?, reasoning?, state?}`, most recent first |
+| `conversation.create` | `bot`, `folder?` | `Conversation` |
+| `conversation.open` | `conversation` | `{conversation, summary, history}`, then the events arrive |
+| `conversation.rename` | `conversation`, `title` | `Conversation` |
+| `conversation.set_folder` | `conversation`, `folder` (or `null`: default folder) | `Conversation`; clients receive `closed` and the current turn is abandoned |
+| `conversation.set_reasoning` | `conversation`, `reasoning` (`Effort` or `null`: the bot's) | `Conversation` |
+| `conversation.delete` | `conversation` | `null`; erases permanently |
+| `activity.subscribe` | | `[Activity]` `{conversation, state}` of the conversations open on the server, then `activity` notifications |
+| `message.send` | `conversation`, `text`, `reasoning?` (this turn only) | `null` |
+| `turn.cancel` | `conversation` | `null` |
+| `turn.undo` | `conversation` | `Undone` `{restored, skipped}`: reverts `write`/`edit` of the last turn in the conversation's folder; refused while a turn runs |
+| `permission.answer` | `conversation`, `call_id`, `allow` | `false` if the request is no longer waiting |
+| `pairing.create` | | `Pairing` `{url, code, qr_svg, expires_at}`; single use, 5 minutes |
+| `device.list` | | `[Device]` `{id, name, created_at, last_seen_at, current}` |
+| `device.rename` | `id`, `name` | `Device` |
+| `device.revoke` | `id` | `false` if there was no such device; its connections are closed |
 
-These two methods ask for no confirmation: that is up to the interface.
+Deletions ask for no confirmation: that is up to the interface.
+
+`Effort` is `off`, `low`, `medium`, `high` or `max`. The level of a turn is the message's, else the conversation's, else the bot's (`reasoning` in its file), else the model's own default. A provider that cannot apply it says so once with a `warning`.
 
 Without `folder`, the bot works in the default folder (`default_folder` of the global config, else `~/veloce-work`).
 
@@ -29,11 +72,15 @@ In `usage.summary`, `since` in the result is a Unix time in seconds. `total` and
 
 ## Notifications
 
-`{"method":"event","params":{"conversation":1,"type":…}}`, with the `Event` types of `crates/veloce-proto/src/lib.rs`: `user_message`, `message_start`, `delta`, `tool_call_requested`, `judged` (the judge's verdict under the `smart` profile: `call_id`, `allowed`, `reason`), `permission_asked`, `tool_result`, `delegated` (what a consulted bot is doing, in `event`), `learned`, `compacted`, `warning`, then `message_end`, `cancelled` or `error` at the end of a turn.
+`{"method":"event","params":{"conversation":1,"type":…}}`, with the `Event` types of `crates/veloce-proto/src/lib.rs`: `user_message`, `message_start`, `delta`, `reasoning_delta` (the model's reasoning, not kept), `tool_call_requested`, `judged` (the judge's verdict under the `smart` profile: `call_id`, `allowed`, `reason`), `permission_asked` (`expires_at` in Unix seconds), `tool_result`, `delegated` (what a consulted bot is doing, in `event`), `learned`, `compacted`, `warning`, then `message_end`, `cancelled` or `error` at the end of a turn.
 
 `{"method":"closed","params":{"conversation":1}}`: the conversation was closed (deleted, or one of its bots was); reopen it if it still exists.
 
-`{"method":"lagged"}`: the interface has fallen behind; reopen the conversation.
+`{"method":"lagged","params":{"conversation":1}}`: the interface has fallen behind; reopen the conversation.
+
+`{"method":"activity","params":{"conversation":1,"state":"idle"|"running"|"permission"}}`: after `activity.subscribe`.
+
+`{"method":"device_paired","params":{"device":Device}}` and `{"method":"device_revoked","params":{"id":2}}`: sent to every connection. A revoked device's own connection is closed instead.
 
 `message_end` may carry `cost_usd`: the US dollars spent by the turn, consulted bots included. It is absent if no call has a known price; `cost_partial: true` (absent otherwise) says that some calls are left out of it.
 

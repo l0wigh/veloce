@@ -36,7 +36,10 @@ fn team(test: &str, tools: &str) -> (Team, Arc<MockProvider>, PathBuf) {
 
 async fn first_request(team: Team, mock: &MockProvider) -> Request {
     let mut handle = Session::from_team(team, "a").unwrap().spawn();
-    let command = Command::SendMessage { text: "hi".into() };
+    let command = Command::SendMessage {
+        text: "hi".into(),
+        reasoning: None,
+    };
     handle.commands.send(command).await.unwrap();
     while !handle.events.recv().await.unwrap().ends_turn() {}
     mock.requests().remove(0)
@@ -109,7 +112,10 @@ async fn every_tool_is_documented() {
     // other forever and each request kept in memory would be bigger than the last.
     let room = Room::new(team, spec).unwrap().max_turns(Some(1));
     let mut handle = room.spawn();
-    let command = Command::SendMessage { text: "go".into() };
+    let command = Command::SendMessage {
+        text: "go".into(),
+        reasoning: None,
+    };
     handle.commands.send(command).await.unwrap();
     while handle.events.recv().await.unwrap() != Event::Idle {}
 

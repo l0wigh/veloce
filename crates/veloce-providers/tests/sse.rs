@@ -46,6 +46,7 @@ fn request() -> Request {
         max_tokens: None,
         tools: Vec::new(),
         session: None,
+        reasoning: None,
     }
 }
 

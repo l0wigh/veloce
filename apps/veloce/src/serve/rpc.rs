@@ -1,0 +1,217 @@
+//! One JSON-RPC connection: parsing, routing and notifications.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use anyhow::{Context, anyhow};
+use serde_json::{Value, json};
+use tokio::sync::{broadcast, mpsc};
+use tokio::task::JoinHandle;
+use veloce_proto::{Envelope, Event};
+
+use super::{Notice, Server, bots, conv, devices, system};
+
+const METHOD_NOT_FOUND: i64 = -32601;
+const FAILED: i64 = -32000;
+
+#[derive(Debug)]
+pub struct RpcError {
+    pub code: i64,
+    pub message: String,
+}
+
+impl<E: Into<anyhow::Error>> From<E> for RpcError {
+    fn from(e: E) -> Self {
+        Self {
+            code: FAILED,
+            message: e.into().to_string(),
+        }
+    }
+}
+
+/// The result, then possibly a notification that must follow it.
+pub struct Reply {
+    pub result: Value,
+    pub after: Option<String>,
+}
+
+pub type Outcome = Result<Reply, RpcError>;
+
+pub fn reply(result: impl serde::Serialize) -> Outcome {
+    Ok(Reply {
+        result: serde_json::to_value(result).map_err(|e| anyhow!(e))?,
+        after: None,
+    })
+}
+
+/// A method of the protocol that this version does not have.
+pub fn unknown(method: &str) -> Outcome {
+    Err(RpcError {
+        code: METHOD_NOT_FOUND,
+        message: format!("unknown method: {method}"),
+    })
+}
+
+/// Parameters of a request.
+pub struct Params<'a>(pub &'a Value);
+
+impl<'a> Params<'a> {
+    pub fn text(&self, key: &str) -> anyhow::Result<&'a str> {
+        self.0[key]
+            .as_str()
+            .with_context(|| format!("`{key}` is required"))
+    }
+
+    /// Absent or `null`: `None`; another type is refused.
+    pub fn optional_text(&self, key: &str) -> anyhow::Result<Option<&'a str>> {
+        match &self.0[key] {
+            Value::Null => Ok(None),
+            value => value
+                .as_str()
+                .map(Some)
+                .with_context(|| format!("`{key}`: string or null")),
+        }
+    }
+
+    pub fn number(&self, key: &str) -> anyhow::Result<i64> {
+        self.0[key]
+            .as_i64()
+            .with_context(|| format!("`{key}` is required"))
+    }
+
+    pub fn flag(&self, key: &str) -> anyhow::Result<bool> {
+        self.0[key]
+            .as_bool()
+            .with_context(|| format!("`{key}` is required"))
+    }
+
+    pub fn conversation(&self) -> anyhow::Result<i64> {
+        self.number("conversation")
+    }
+
+    /// A value of a protocol type; `null` or absent gives `None`.
+    pub fn parsed<T: serde::de::DeserializeOwned>(&self, key: &str) -> anyhow::Result<Option<T>> {
+        serde_json::from_value(self.0[key].clone()).with_context(|| format!("`{key}` is invalid"))
+    }
+}
+
+pub fn notification(method: &str, params: Value) -> String {
+    json!({"jsonrpc": "2.0", "method": method, "params": params}).to_string()
+}
+
+pub fn event(conversation: i64, payload: Event) -> String {
+    let params = serde_json::to_value(Envelope {
+        conversation,
+        payload,
+    })
+    .unwrap_or_default();
+    notification("event", params)
+}
+
+pub async fn relay(id: i64, mut events: broadcast::Receiver<Event>, out: mpsc::Sender<String>) {
+    loop {
+        let line = match events.recv().await {
+            Ok(e) => event(id, e),
+            // Interface too slow: it is up to it to reopen the conversation.
+            Err(broadcast::error::RecvError::Lagged(_)) => {
+                notification("lagged", json!({"conversation": id}))
+            }
+            // Conversation closed, for instance deleted from another window.
+            Err(broadcast::error::RecvError::Closed) => {
+                let _ = out
+                    .send(notification("closed", json!({"conversation": id})))
+                    .await;
+                return;
+            }
+        };
+        if out.send(line).await.is_err() {
+            return;
+        }
+    }
+}
+
+/// What a connection must do with a [`Notice`].
+#[derive(Debug, PartialEq, Eq)]
+pub enum Heard {
+    Send(String),
+    /// Its device has been revoked.
+    Close,
+}
+
+pub struct Client {
+    pub server: Arc<Server>,
+    pub out: mpsc::Sender<String>,
+    /// The paired device; `None` with the token or over stdin/stdout.
+    pub device: Option<i64>,
+    /// One relay per open conversation.
+    pub open: HashMap<i64, JoinHandle<()>>,
+    /// Other background notifications, such as `activity`.
+    pub tasks: Vec<JoinHandle<()>>,
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        self.open.values().for_each(JoinHandle::abort);
+        self.tasks.iter().for_each(JoinHandle::abort);
+    }
+}
+
+impl Client {
+    pub fn new(server: Arc<Server>, out: mpsc::Sender<String>, device: Option<i64>) -> Self {
+        Self {
+            server,
+            out,
+            device,
+            open: HashMap::new(),
+            tasks: Vec::new(),
+        }
+    }
+
+    pub fn hear(&self, notice: Notice) -> Heard {
+        match notice {
+            Notice::DeviceRevoked(id) if self.device == Some(id) => Heard::Close,
+            Notice::DeviceRevoked(id) => {
+                Heard::Send(notification("device_revoked", json!({"id": id})))
+            }
+            Notice::DevicePaired(device) => {
+                Heard::Send(notification("device_paired", json!({"device": device})))
+            }
+        }
+    }
+
+    async fn call(&mut self, method: &str, p: &Value) -> Outcome {
+        let p = Params(p);
+        match method.split_once('.').map(|(domain, _)| domain) {
+            Some("conversation" | "message" | "turn" | "permission" | "activity") => {
+                conv::call(self, method, p).await
+            }
+            Some("bot" | "provider") => bots::call(self, method, p).await,
+            Some("device" | "pairing") => devices::call(self, method, p).await,
+            _ => system::call(self, method, p).await,
+        }
+    }
+
+    /// Answers one request; `false` once the connection is gone.
+    pub async fn handle(&mut self, line: &str) -> bool {
+        let request: Value = serde_json::from_str(line).unwrap_or_default();
+        let id = request["id"].clone();
+        let method = request["method"].as_str().unwrap_or_default();
+        let (answer, after) = match self.call(method, &request["params"]).await {
+            Ok(r) => (
+                json!({"jsonrpc": "2.0", "id": id, "result": r.result}),
+                r.after,
+            ),
+            Err(e) => {
+                let error = json!({"code": e.code, "message": e.message});
+                (json!({"jsonrpc": "2.0", "id": id, "error": error}), None)
+            }
+        };
+        if self.out.send(answer.to_string()).await.is_err() {
+            return false;
+        }
+        match after {
+            Some(line) => self.out.send(line).await.is_ok(),
+            None => true,
+        }
+    }
+}

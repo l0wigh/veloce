@@ -116,6 +116,7 @@ fn conversation(row: &Row) -> rusqlite::Result<Conversation> {
         bot: row.get(1)?,
         folder: row.get(2)?,
         title: row.get(3)?,
+        ..Conversation::default()
     })
 }
 
@@ -202,6 +203,9 @@ impl Store {
             .pragma_update(None, "secure_delete", true)
             .map_err(text)?;
         connection.execute_batch(SCHEMA).map_err(text)?;
+        connection
+            .execute_batch(crate::devices::SCHEMA)
+            .map_err(text)?;
         migrate(&connection).map_err(text)?;
         Ok(Self {
             db: Mutex::new(connection),
@@ -277,6 +281,7 @@ impl Store {
             bot: bot.to_owned(),
             folder: folder.map(str::to_owned),
             title: String::new(),
+            ..Conversation::default()
         })
     }
 
