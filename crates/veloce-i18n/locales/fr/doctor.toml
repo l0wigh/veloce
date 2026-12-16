@@ -45,11 +45,6 @@ ok = "{path} est privé"
 exposed = "{path} est accessible à d'autres (mode {mode}) : faites `chmod 600` dessus"
 unreadable = "impossible de vérifier {path} : {error}"
 
-[doctor.sandbox]
-bubblewrap = "bac à sable : bubblewrap"
-landlock = "bac à sable : landlock seulement. Une commande shell approuvée peut lire {path} (clés API) : installez bubblewrap (`apt install bubblewrap`)"
-none = "aucun bac à sable. Une commande shell approuvée peut lire {path} (clés API) et écrire partout : installez bubblewrap (`apt install bubblewrap`)"
-
 [doctor.service]
 running = "service actif"
 stopped = "service installé mais arrêté : voir `veloce service status`"

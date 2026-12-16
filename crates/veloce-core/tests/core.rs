@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use futures::{StreamExt, stream};
 use serde_json::json;
 use veloce_core::{Config, ConfigError, Handle, Session, config};
-use veloce_policy::{Access, Checkpoints, Decision, Mode, Policy, resolve};
+use veloce_policy::{Access, Checkpoints, Decision, Policy, resolve};
 use veloce_proto::{BotSpec, Command, Event, Profile, Role, ToolCall};
 use veloce_providers::{Chunk, ChunkStream, MockProvider, Provider, Request};
 use veloce_tools::{Context, builtins};
@@ -326,11 +326,43 @@ fn policy_matrix() {
     ] {
         assert!(matches!(shell(command), Decision::Ask(_)), "{command}");
     }
-    assert_eq!(shell("cargo test"), Decision::Allow(Mode::Write));
-    if veloce_policy::sandbox::available() {
-        assert_eq!(shell("ls -la src"), Decision::Allow(Mode::ReadOnly));
-        let inside = format!("ls {}", ws.display());
-        assert_eq!(shell(&inside), Decision::Allow(Mode::ReadOnly));
+    assert_eq!(shell("cargo test"), Decision::Allow);
+    let inside = format!("ls {}", ws.display());
+    for command in [
+        inside.as_str(),
+        "ls -la src",
+        "cat src/main.rs",
+        "head -n 5 src/main.rs",
+        "grep -n foo src/main.rs",
+        "git log --oneline",
+    ] {
+        assert_eq!(shell(command), Decision::Allow, "{command}");
+    }
+    // Without isolation, these would read secrets, write or run a program.
+    for command in [
+        "grep -r foo",
+        "grep -rn foo .",
+        "grep --recursive foo",
+        "grep -d recurse foo .",
+        "rg foo",
+        "cat '.env'",
+        "cat \"/etc/passwd\"",
+        "cat .e*",
+        "cat .en?",
+        "cat .en[v]",
+        "cat ../x",
+        "cat ~/x",
+        "wc --files0-from=list",
+        "git diff --output=out",
+        "git diff --output out",
+        "git log --ext-diff",
+        "git diff --textconv",
+        "git diff --outp out",
+        "grep --recurs foo",
+        "grep -flist src/main.rs",
+        "wc --files0 list",
+    ] {
+        assert!(matches!(shell(command), Decision::Ask(_)), "{command}");
     }
     let secret = Access::Read(ws.join(".env"));
     assert!(matches!(
@@ -353,39 +385,49 @@ fn symlinks_are_resolved_before_the_policy() {
     assert!(resolve(&ws, "dangling").is_err());
 }
 
-/// The sandbox hides the home directory, secrets, network and environment.
-#[tokio::test]
-async fn sandbox_isolates_commands() {
-    if !veloce_policy::sandbox::available() {
-        return;
+/// A link must not turn an automatic `cat` into a read of a secret.
+#[cfg(unix)]
+#[test]
+fn read_only_commands_follow_links() {
+    let root = temp("links").canonicalize().unwrap();
+    let ws = root.join("ws");
+    let private = ws.join("data");
+    std::fs::create_dir_all(&private).unwrap();
+    std::fs::write(private.join("env"), "KEY=secret").unwrap();
+    std::fs::write(root.join(".env"), "KEY=secret").unwrap();
+    std::fs::write(ws.join(".env"), "KEY=secret").unwrap();
+    std::fs::write(ws.join("plain"), "text").unwrap();
+    for (target, link) in [
+        (root.join(".env"), "outside"),
+        (ws.join(".env"), "secret"),
+        (private.join("env"), "private"),
+        (root.join("nowhere"), "dangling"),
+        (ws.join("plain"), "fine"),
+    ] {
+        std::os::unix::fs::symlink(target, ws.join(link)).unwrap();
     }
-    let ws = temp("sandbox").canonicalize().unwrap();
-    std::fs::write(ws.join(".env"), "TOKEN=secret").unwrap();
-    let command = "cat .env; echo x > made; echo key=$CARGO_MANIFEST_DIR; ls $HOME/.veloce";
-    let output = veloce_policy::sandbox::command(command, &ws, &ws.join("none"), Mode::ReadOnly)
+    let policy = Policy::new(Profile::Auto, ws, private);
+    let shell = |c: &str| policy.evaluate("shell", &Access::Shell(c.into()));
+    for command in [
+        "cat outside",
+        "cat secret",
+        "cat private",
+        "cat data/env",
+        "cat dangling",
+    ] {
+        assert!(matches!(shell(command), Decision::Ask(_)), "{command}");
+    }
+    assert_eq!(shell("cat fine"), Decision::Allow);
+}
+
+/// The environment is all that is withheld from a command.
+#[tokio::test]
+async fn commands_do_not_see_the_environment() {
+    let ws = temp("environment");
+    let output = veloce_policy::exec::command("echo key=$CARGO_MANIFEST_DIR", &ws)
         .output()
         .await
         .unwrap();
-    let text = String::from_utf8_lossy(&output.stdout);
-    assert!(!text.contains("secret"));
-    assert!(text.contains("key=\n"));
-    assert!(!text.contains("config.toml"));
-    assert!(!ws.join("made").exists());
-}
-
-/// The landlock fallback prevents writing outside the folder.
-#[cfg(target_os = "linux")]
-#[tokio::test]
-async fn landlock_limits_writes_to_the_workspace() {
-    let root = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("landlock");
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(root.join("ws")).unwrap();
-    let mut command = tokio::process::Command::new("sh");
-    command
-        .args(["-c", "echo a > inside; echo b > ../outside; true"])
-        .current_dir(root.join("ws"));
-    veloce_policy::sandbox::confine(&mut command, &root.join("ws"), Mode::Write);
-    command.output().await.unwrap();
-    assert!(root.join("ws/inside").exists());
-    assert!(!root.join("outside").exists());
+    assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "key=\n");
 }

@@ -45,11 +45,6 @@ ok = "{path} is private"
 exposed = "{path} is accessible to others (mode {mode}): run `chmod 600` on it"
 unreadable = "cannot check {path}: {error}"
 
-[doctor.sandbox]
-bubblewrap = "sandbox: bubblewrap"
-landlock = "sandbox: landlock only. An approved shell command can read {path} (API keys): install bubblewrap (`apt install bubblewrap`)"
-none = "no sandbox. An approved shell command can read {path} (API keys) and write anywhere: install bubblewrap (`apt install bubblewrap`)"
-
 [doctor.service]
 running = "service running"
 stopped = "service installed but stopped: see `veloce service status`"

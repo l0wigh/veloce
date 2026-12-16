@@ -46,7 +46,7 @@ The `/home/debian/veloce` folder is empty: we start from scratch.
 | `crates/veloce-core` | Runtime: bot actors, rooms, event bus, turn scheduler, agentic loop (model → tools → model). |
 | `crates/veloce-providers` | `Provider` trait + the implementations below. Unified internal format: messages, tool calls, streaming, usage. |
 | `crates/veloce-tools` | `Tool` trait + built-in tools + MCP client (later). |
-| `crates/veloce-policy` | Permission engine of the auto mode, sandbox, checkpoints. |
+| `crates/veloce-policy` | Permission engine of the auto mode, checkpoints. |
 | `crates/veloce-memory` | `MemoryStore` trait + default SQLite/FTS5 backend. |
 | `crates/veloce-context` | Building the minimal context + compaction. |
 | `crates/veloce-skills` | Skill loading, index, versions, reflection. |
@@ -111,7 +111,7 @@ The `/home/debian/veloce` folder is empty: we start from scratch.
      - Network, deletion, leaving the workspace, `sudo`, secrets: ask or deny.
   3. Optional: a light LLM classifier for ambiguous cases.
 - `ask` in bot-only mode: the request goes up to a **supervisor bot** or to the human queue (`PermissionAsked` event). Without an answer, it is a refusal with a reason, and the bot adapts.
-- **Shell sandbox** on Linux (landlock + bubblewrap if available): writing limited to the workspace, network cut unless authorized.
+- **Security model** (as Hermes Agent): the operating system is the only real barrier (run Veloce in a container or a VM, at the user's choice). Rules, the judge and the refusal of secret files prevent accidents only. API keys are removed from the environment of shell commands.
 - **Checkpoints**: snapshot of files before writing and `veloce undo`. This is what makes auto mode acceptable.
 - Profiles: `strict`, `auto` (default), `yolo` (explicit).
 
@@ -169,7 +169,7 @@ The `/home/debian/veloce` folder is empty: we start from scratch.
 
 ## Implementation milestones
 1. **M0 — Skeleton**: workspace, `veloce-proto`, TOML config, streaming OpenAI-compat + Anthropic provider, `veloce chat` with one bot. A **MockProvider** is used for tests.
-2. **M1 — Tools + policy**: agentic loop, built-in tools, policy engine, checkpoints/undo, shell sandbox.
+2. **M1 — Tools + policy**: agentic loop, built-in tools, policy engine, checkpoints/undo.
 3. **M2 — Multi-bot**: actors, rooms, speaking strategies, `send`/`ask`, `bot_create` with restricted inheritance, bot hot reload.
 4. **M3 — Memory + compaction**: SQLite/FTS5 store, scopes, archive, incremental compaction, `recall`.
 5. **M4 — Skills + reflection**: index, `skill_load`/`skill_write`, versions, reflection loop, hot reload.
@@ -186,7 +186,6 @@ Main dependencies:
 - observability: `tracing`;
 - protocol and UI: `ts-rs`, `tokio-tungstenite`;
 - update: `self-replace`, `minisign-verify`;
-- sandbox: `landlock`.
 
 ## Points you may have forgotten (to settle together)
 - **Cost and token tracking** per bot and per room. It is essential since there is no limit on exchanges.

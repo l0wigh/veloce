@@ -1,8 +1,8 @@
 //! Auto mode: each tool call is allowed, submitted for approval or denied.
 
 mod checkpoint;
+pub mod exec;
 mod paths;
-pub mod sandbox;
 
 pub use checkpoint::{Checkpoints, Undone, turn_id};
 pub use paths::{is_secret, resolve};
@@ -30,20 +30,9 @@ pub enum Access {
     Learn(String),
 }
 
-/// Rights of a shell command in the sandbox.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mode {
-    /// Read-only workspace, no network.
-    ReadOnly,
-    /// Writable workspace, no network.
-    Write,
-    /// Writable workspace and network.
-    Full,
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub enum Decision {
-    Allow(Mode),
+    Allow,
     Ask(String),
     Deny(String),
 }
@@ -86,7 +75,6 @@ pub struct Policy {
     /// Veloce directory: never accessible to tools.
     private: PathBuf,
     rules: Vec<Rule>,
-    sandboxed: bool,
 }
 
 /// Characters that allow chaining, redirecting or substituting commands.
@@ -94,7 +82,11 @@ const SHELL_META: &[char] = &[
     ';', '&', '|', '<', '>', '`', '$', '(', ')', '{', '}', '\n', '\r', '\\',
 ];
 
-/// Commands run without asking, read-only in the sandbox.
+/// Quotes and wildcards: the shell would read other paths than the ones checked.
+const EXPANSION: &[char] = &['\'', '"', '*', '?', '['];
+
+/// Commands run without asking. These are heuristics against accidents, not a
+/// barrier: nothing isolates the command once it runs.
 const READ_ONLY: &[&str] = &[
     "ls",
     "pwd",
@@ -104,26 +96,33 @@ const READ_ONLY: &[&str] = &[
     "wc",
     "stat",
     "grep",
-    "rg",
     "git status",
     "git log",
     "git diff",
 ];
 
-fn is_read_only(command: &str, workspace: &Path) -> bool {
-    !command.contains(SHELL_META)
-        && READ_ONLY.iter().any(|allowed| {
-            command
-                .strip_prefix(allowed)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
-        })
-        && !command.split_whitespace().any(|a| {
-            // An absolute path is only accepted inside the project.
-            (a.starts_with('/') && !Path::new(a).starts_with(workspace))
-                || a.starts_with('~')
-                || a.contains("..")
-                || is_secret(Path::new(a))
-        })
+/// Long options that write a file, run a program or read paths not on the line.
+const RISKY: &[&str] = &[
+    "--output",
+    "--ext-diff",
+    "--textconv",
+    "--files0-from",
+    "--recursive",
+    "--dereference-recursive",
+    "--directories",
+];
+
+fn is_risky_option(command: &str, option: &str) -> bool {
+    // A value glued to the option would escape the path check.
+    if option.contains(['=', '/', '.']) {
+        return true;
+    }
+    if option.starts_with("--") {
+        // Abbreviations are accepted by these programs.
+        return option.len() > 2 && RISKY.iter().any(|r| r.starts_with(option));
+    }
+    // `grep`: recursion reads secrets too, `-f` takes a file.
+    command == "grep" && option.contains(['r', 'R', 'd', 'f'])
 }
 
 fn is_config(path: &Path) -> bool {
@@ -140,7 +139,6 @@ impl Policy {
             workspace,
             private,
             rules: Vec::new(),
-            sandboxed: sandbox::available(),
         }
     }
 
@@ -181,6 +179,30 @@ impl Policy {
             || matches!(access, Access::Write(p) if is_config(p))
     }
 
+    /// A command that only reads files of the workspace that tools may read.
+    fn is_read_only(&self, line: &str) -> bool {
+        if line.contains(SHELL_META) || line.contains(EXPANSION) {
+            return false;
+        }
+        let Some((command, rest)) = READ_ONLY.iter().find_map(|allowed| {
+            let rest = line.strip_prefix(allowed)?;
+            (rest.is_empty() || rest.starts_with(' ')).then_some((*allowed, rest))
+        }) else {
+            return false;
+        };
+        rest.split_whitespace().all(|a| {
+            if a.starts_with('-') {
+                return !is_risky_option(command, a);
+            }
+            !a.starts_with('~')
+                && resolve(&self.workspace, a).is_ok_and(|p| {
+                    p.starts_with(&self.workspace)
+                        && !p.starts_with(&self.private)
+                        && !is_secret(&p)
+                })
+        })
+    }
+
     /// What the rule patterns are matched against.
     fn subject(&self, access: &Access) -> String {
         match access {
@@ -218,10 +240,10 @@ impl Policy {
         // An `allow` rule does not cover a compound command.
         let simple = !matches!(access, Access::Shell(c) if c.contains(SHELL_META));
         if simple && self.matches(tool, &subject, Action::Allow) {
-            return Decision::Allow(Mode::Write);
+            return Decision::Allow;
         }
         if self.profile == Profile::Yolo {
-            return Decision::Allow(Mode::Full);
+            return Decision::Allow;
         }
 
         let inside = |p: &Path| p.starts_with(&self.workspace);
@@ -229,7 +251,7 @@ impl Policy {
         let broad = std::env::var_os("HOME")
             .is_some_and(|home| Path::new(&home).starts_with(&self.workspace));
         match access {
-            Access::Read(p) if inside(p) && !broad => Decision::Allow(Mode::ReadOnly),
+            Access::Read(p) if inside(p) && !broad => Decision::Allow,
             Access::Read(_) => Decision::Ask("read outside the project".into()),
             Access::Write(p) if !inside(p) || broad => {
                 Decision::Ask("write outside the project".into())
@@ -237,27 +259,21 @@ impl Policy {
             Access::Write(p) if is_config(p) => {
                 Decision::Ask("write into the git or Veloce configuration".into())
             }
-            Access::Write(_) if self.profile >= Profile::Auto => Decision::Allow(Mode::Write),
+            Access::Write(_) if self.profile >= Profile::Auto => Decision::Allow,
             Access::Write(_) => Decision::Ask("strict profile".into()),
-            Access::Shell(c)
-                if self.profile >= Profile::Auto
-                    && self.sandboxed
-                    && !broad
-                    && is_read_only(c, &self.workspace) =>
-            {
-                Decision::Allow(Mode::ReadOnly)
+            Access::Shell(c) if self.profile >= Profile::Auto && !broad && self.is_read_only(c) => {
+                Decision::Allow
             }
-            Access::Shell(_) if self.sandboxed => Decision::Ask("shell command".into()),
-            Access::Shell(_) => Decision::Ask("shell command WITHOUT sandbox".into()),
+            Access::Shell(_) => Decision::Ask("shell command".into()),
             Access::Network(_) => Decision::Ask("network access".into()),
-            Access::Talk(_) => Decision::Allow(Mode::ReadOnly),
-            Access::Manage(_) if self.profile >= Profile::Auto => Decision::Allow(Mode::Write),
+            Access::Talk(_) => Decision::Allow,
+            Access::Manage(_) if self.profile >= Profile::Auto => Decision::Allow,
             Access::Manage(_) => Decision::Ask("strict profile".into()),
             Access::Remember(scope) if self.profile >= Profile::Auto && scope != "global" => {
-                Decision::Allow(Mode::Write)
+                Decision::Allow
             }
             Access::Remember(_) => Decision::Ask("long-term memory".into()),
-            Access::Learn(_) if self.profile >= Profile::Auto => Decision::Allow(Mode::Write),
+            Access::Learn(_) if self.profile >= Profile::Auto => Decision::Allow,
             Access::Learn(_) => Decision::Ask("strict profile".into()),
         }
     }

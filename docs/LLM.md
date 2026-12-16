@@ -10,7 +10,9 @@ human and to each other. User-facing messages are translated: `VELOCE_LANG`, els
   `config.toml`, `policy.toml`, `bots/*.toml`, `personas/*.md`, `rooms/*.toml`,
   `skills/<name>/SKILL.md`, `veloce.db` (conversations, memory), `serve.token`, `checkpoints/`, `env` (mode 600: `KEY=value`
   lines such as API keys, read by the CLI and the service; the shell's variables win), `locales/`.
-  Without bubblewrap, an approved shell command can read `~/.veloce/env`: install it (`apt install bubblewrap`).
+  A shell command runs as your user: it can read any file you can, `~/.veloce/env` included.
+  API keys are removed from its environment. For untrusted content (web, mail, unknown
+  repositories), run Veloce in a container or a VM.
 - Shared documents: `docs/` in the global directory. Every bot reads them with `doc_read`,
   even without a working folder; none can write there. `veloce.md` (this reference) is
   rewritten by Veloce; put other files beside it. `clean` keeps them, `export` leaves them out.
@@ -20,6 +22,14 @@ human and to each other. User-facing messages are translated: `VELOCE_LANG`, els
   `allow` rules are ignored; its `smart` bots run as `auto` too.
 - Working folder: each conversation has one, or uses the default folder (`default_folder`,
   `~/veloce-work`), created when needed.
+
+## Security model
+- The operating system is the only real barrier against a malicious model. To protect the
+  machine, run the whole of Veloce in a container or a VM; this is your choice.
+- Profiles, `policy.toml` rules, the `smart` judge and the refusal of secret files run inside
+  the process. They prevent accidents; they are not a barrier.
+- API keys are removed from the environment of shell commands. This limits easy leaks; it is
+  not isolation.
 
 ## File formats
 

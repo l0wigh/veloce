@@ -21,7 +21,6 @@ minisign-verify = "0.2"
 self-replace = "1"
 tokio-tungstenite = "0.28"
 globset = "0.4"
-landlock = "0.4"
 libc = "0.2"
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl"] }
 rusqlite = { version = "0.44", features = ["bundled"] }

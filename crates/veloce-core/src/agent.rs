@@ -6,7 +6,7 @@ use futures::StreamExt;
 use futures::future::{BoxFuture, FutureExt};
 use tokio::sync::mpsc;
 use veloce_memory::{Store, UsageRow};
-use veloce_policy::{Access, Decision, Mode, Policy, turn_id};
+use veloce_policy::{Access, Decision, Policy, turn_id};
 use veloce_proto::{BotSpec, ContentPart, Event, Message, Profile, Role, ToolCall, Usage};
 use veloce_providers::{Chunk, Provider, Request};
 use veloce_tools::{Call, Context, Tool, truncate};
@@ -624,17 +624,14 @@ impl Agent {
         let (tool, context) = (tool.clone(), context.clone());
         let decision = policy.evaluate(&call.name, &access);
         let judged = policy.profile() == Profile::Smart && !policy.needs_human(&call.name, &access);
-        let mode = match decision {
-            Decision::Allow(mode) => mode,
+        match decision {
+            Decision::Allow => {}
             Decision::Deny(reason) => return Err(format!("refused by policy: {reason}")),
             Decision::Ask(reason)
                 if judged
                     && self
                         .judge(id, call, &context, &reason, checkpoint, events)
-                        .await =>
-            {
-                Mode::Full
-            }
+                        .await => {}
             Decision::Ask(reason) => {
                 let summary = match &access {
                     Access::Read(p) | Access::Write(p) => p.display().to_string(),
@@ -656,7 +653,7 @@ impl Agent {
                     match permissions.recv().await {
                         Some((answered, allow)) if answered == call.id => {
                             if allow {
-                                break Mode::Full;
+                                break;
                             }
                             return Err("refused by the user".into());
                         }
@@ -665,7 +662,7 @@ impl Agent {
                     }
                 }
             }
-        };
+        }
         if call.name == ASK {
             return self
                 .ask(id, &call.arguments, checkpoint, events, permissions)
@@ -673,7 +670,6 @@ impl Agent {
         }
         let call = Call {
             args: call.arguments.clone(),
-            mode,
             turn: checkpoint.to_owned(),
         };
         tool.run(call, context).await

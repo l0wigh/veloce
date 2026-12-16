@@ -4,7 +4,7 @@ use std::time::Duration;
 use futures::future::{BoxFuture, FutureExt};
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt};
-use veloce_policy::{Access, sandbox};
+use veloce_policy::{Access, exec};
 use veloce_proto::ToolDef;
 
 use crate::{Call, Context, Tool, arg, def};
@@ -55,12 +55,11 @@ impl Tool for Shell {
     fn run(&self, call: Call, context: Context) -> BoxFuture<'static, Result<String, String>> {
         async move {
             let line = arg(&call.args, "command")?.trim().to_owned();
-            let mut child =
-                sandbox::command(&line, &context.workspace, &context.private, call.mode)
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .spawn()
-                    .map_err(|e| e.to_string())?;
+            let mut child = exec::command(&line, &context.workspace)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .map_err(|e| e.to_string())?;
             let group = Group(child.id());
             let (Some(out), Some(err)) = (child.stdout.take(), child.stderr.take()) else {
                 return Err("command output unavailable".into());

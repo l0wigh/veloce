@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use futures::future::BoxFuture;
 use serde_json::{Value, json};
-use veloce_policy::{Access, Checkpoints, Mode};
+use veloce_policy::{Access, Checkpoints};
 use veloce_proto::ToolDef;
 
 /// Maximum size of a result returned to the model.
@@ -29,7 +29,6 @@ pub struct Context {
 #[derive(Debug, Clone)]
 pub struct Call {
     pub args: Value,
-    pub mode: Mode,
     /// Groups the writes of a single turn.
     pub turn: String,
 }
