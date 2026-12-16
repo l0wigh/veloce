@@ -16,7 +16,7 @@ export type Known = (typeof KNOWN)[number];
 
 const LABELS: Record<Known, string> = {
   anthropic: "Anthropic (Claude)",
-  "claude-code": "Claude (subscription)",
+  "claude-code": "Claude Code",
   openai: "OpenAI",
   gemini: "Google Gemini",
   openrouter: "OpenRouter",

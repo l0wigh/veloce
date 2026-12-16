@@ -61,6 +61,16 @@ pub(crate) struct Link {
     pub notes: Arc<Mutex<Vec<Note>>>,
 }
 
+/// A person types `~/…`, which only a shell expands.
+pub fn expand_home(folder: &str) -> PathBuf {
+    match (folder.strip_prefix('~'), std::env::var_os("HOME")) {
+        (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with('/') => {
+            PathBuf::from(home).join(rest.trim_start_matches('/'))
+        }
+        _ => PathBuf::from(folder),
+    }
+}
+
 impl Team {
     pub fn new(global: PathBuf, project: Option<PathBuf>, folder: Option<PathBuf>) -> Self {
         Self {
@@ -110,14 +120,7 @@ impl Team {
         let mut team = self.clone();
         (team.folder, team.project) = (None, None);
         if let Some(folder) = folder {
-            // A person types `~/…`, which only a shell expands.
-            let typed = match (folder.strip_prefix('~'), std::env::var_os("HOME")) {
-                (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with('/') => {
-                    PathBuf::from(home).join(rest.trim_start_matches('/'))
-                }
-                _ => PathBuf::from(folder),
-            };
-            let path = std::fs::canonicalize(typed)
+            let path = std::fs::canonicalize(expand_home(folder))
                 .ok()
                 .filter(|p| p.is_dir())
                 .ok_or_else(|| {

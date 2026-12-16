@@ -5,6 +5,7 @@ use std::path::{Component, Path, PathBuf};
 use anyhow::{Context, Result};
 use serde_json::Value;
 use veloce_core::hub::Hub;
+use veloce_core::team::expand_home;
 use veloce_memory::UsageFilter;
 use veloce_proto::{FsEntry, FsListing, ServerInfo};
 
@@ -61,7 +62,7 @@ fn fs_list(hub: &Hub, path: Option<&str>) -> Result<FsListing> {
         home,
     };
     match path {
-        Some(path) => tree.list(Path::new(path)),
+        Some(path) => tree.list(&expand_home(path)),
         None => {
             let folder = default_folder(hub).ok().filter(|f| tree.shows(f));
             tree.list(folder.as_deref().unwrap_or(&tree.home))

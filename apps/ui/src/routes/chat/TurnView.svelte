@@ -115,6 +115,13 @@
     color: var(--v-muted);
     font-size: var(--v-text-sm);
   }
+  /* A flex summary has no marker of its own: without one it reads as text. */
+  .thinking summary::after {
+    content: "›";
+  }
+  .thinking[open] summary::after {
+    transform: rotate(90deg);
+  }
   .thought {
     padding-left: var(--v-space-3);
     border-left: 2px solid var(--v-border-strong);

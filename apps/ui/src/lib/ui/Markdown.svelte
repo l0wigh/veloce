@@ -50,6 +50,8 @@
   .markdown :global(:is(th, td)) {
     padding: var(--v-space-1) var(--v-space-3);
     border: 1px solid var(--v-border-strong);
+    /* Words stay whole in a narrow column: the table scrolls instead. */
+    overflow-wrap: break-word;
   }
   .markdown :global(blockquote) {
     margin-inline: 0;
