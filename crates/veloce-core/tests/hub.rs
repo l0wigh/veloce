@@ -1,0 +1,160 @@
+//! What `serve` asks of the hub: titles, reasoning levels, states and undo.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use futures::stream;
+use tokio::sync::broadcast;
+use veloce_core::Team;
+use veloce_core::hub::Hub;
+use veloce_proto::{Activity, ContentPart, ConversationState, Effort, Role, ToolCall};
+use veloce_providers::{Chunk, ChunkStream, Provider, Request};
+
+/// Writes `new.txt` when asked to `write`, else just answers. Keeps the
+/// reasoning level of every request.
+#[derive(Default)]
+struct Writer {
+    levels: Mutex<Vec<Option<Effort>>>,
+}
+
+impl Provider for Writer {
+    fn stream(&self, request: Request) -> ChunkStream {
+        self.levels.lock().unwrap().push(request.reasoning);
+        let last = request.messages.last().unwrap();
+        let first = if last.role == Role::User && last.plain_text() == "write" {
+            Chunk::ToolCall(ToolCall {
+                id: "1".into(),
+                name: "write".into(),
+                arguments: serde_json::json!({"path": "new.txt", "content": "x"}),
+            })
+        } else {
+            let done = last
+                .content
+                .iter()
+                .any(|p| matches!(p, ContentPart::ToolResult { .. }));
+            Chunk::Text(if done { "written" } else { "hello\nthere" }.into())
+        };
+        Box::pin(stream::iter([
+            Ok(first),
+            Ok(Chunk::Done {
+                usage: Default::default(),
+                stop_reason: None,
+            }),
+        ]))
+    }
+}
+
+/// A hub with a bot `a` that must ask before writing.
+fn hub(test: &str) -> (Hub, Arc<Writer>, std::path::PathBuf) {
+    let root = std::env::temp_dir().join(format!("veloce-hub-{test}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let home = root.join("home");
+    std::fs::create_dir_all(home.join("bots")).unwrap();
+    std::fs::create_dir_all(root.join("ws")).unwrap();
+    std::fs::write(home.join("config.toml"), "[providers.s]\nkind='mock'\n").unwrap();
+    std::fs::write(
+        home.join("bots/a.toml"),
+        "name='a'\nprovider='s'\nmodel='m'\ntools=['write']\npolicy='strict'\nreasoning='low'\n",
+    )
+    .unwrap();
+    let folder = root.join("ws").canonicalize().unwrap();
+    let mut team = Team::new(home, None, Some(folder.clone()));
+    let writer = Arc::new(Writer::default());
+    let provider = writer.clone();
+    team.providers = Arc::new(move |_, _| Ok(provider.clone()));
+    team.open_store().unwrap();
+    (Hub::new(team), writer, folder)
+}
+
+async fn next(changes: &mut broadcast::Receiver<Activity>) -> ConversationState {
+    tokio::time::timeout(Duration::from_secs(5), changes.recv())
+        .await
+        .expect("no change in time")
+        .unwrap()
+        .state
+}
+
+#[tokio::test]
+async fn states_follow_a_turn_which_can_then_be_undone() {
+    let (hub, _, folder) = hub("states");
+    let id = hub.create("a", Some(folder.to_str().unwrap())).unwrap().id;
+    let other = hub.create("a", Some(folder.to_str().unwrap())).unwrap().id;
+    assert_eq!(hub.conversation(id).unwrap().state, None);
+    assert!(hub.activity().is_empty());
+    let mut changes = hub.watch();
+
+    let mut window = hub.open(id).unwrap();
+    assert_eq!(window.conversation.state, Some(ConversationState::Idle));
+    hub.send(id, "write".into(), None).await.unwrap();
+    assert_eq!(next(&mut changes).await, ConversationState::Running);
+    assert_eq!(next(&mut changes).await, ConversationState::Permission);
+    let waiting = hub.conversation(id).unwrap();
+    assert_eq!(waiting.state, Some(ConversationState::Permission));
+    // Refused from any conversation of the folder.
+    assert!(hub.undo(other).is_err());
+
+    assert!(hub.answer(id, "1".into(), true).await.unwrap());
+    assert_eq!(next(&mut changes).await, ConversationState::Running);
+    assert_eq!(next(&mut changes).await, ConversationState::Idle);
+    while !window.events.recv().await.unwrap().ends_turn() {}
+    let done = hub.conversation(id).unwrap();
+    assert_eq!(done.preview.as_deref(), Some("written"));
+    assert!(done.updated_at.is_some_and(|t| t > 0));
+
+    assert!(folder.join("new.txt").exists());
+    let undone = hub.undo(id).unwrap();
+    assert_eq!(undone.restored.len(), 1);
+    assert!(!folder.join("new.txt").exists());
+    assert!(hub.undo(id).unwrap().restored.is_empty());
+}
+
+#[tokio::test]
+async fn closing_a_working_conversation_makes_it_idle() {
+    let (hub, _, folder) = hub("closed");
+    let id = hub.create("a", Some(folder.to_str().unwrap())).unwrap().id;
+    let mut changes = hub.watch();
+    // Two messages queued: still running between their turns.
+    hub.send(id, "write".into(), None).await.unwrap();
+    hub.send(id, "hi".into(), None).await.unwrap();
+    assert_eq!(next(&mut changes).await, ConversationState::Running);
+    assert_eq!(next(&mut changes).await, ConversationState::Permission);
+    hub.delete_conversation(id).await.unwrap();
+    assert_eq!(next(&mut changes).await, ConversationState::Idle);
+    assert!(hub.activity().is_empty());
+}
+
+#[tokio::test]
+async fn the_level_of_a_turn_is_the_message_else_the_conversation_else_the_bot() {
+    let (hub, writer, folder) = hub("reasoning");
+    let id = hub.create("a", Some(folder.to_str().unwrap())).unwrap().id;
+    let mut window = hub.open(id).unwrap();
+    let mut turn = async |level: Option<Effort>| {
+        hub.send(id, "hi".into(), level).await.unwrap();
+        while !window.events.recv().await.unwrap().ends_turn() {}
+        writer.levels.lock().unwrap().pop().unwrap()
+    };
+    assert_eq!(turn(None).await, Some(Effort::Low));
+    let set = hub.set_reasoning(id, Some(Effort::High)).unwrap();
+    assert_eq!(set.reasoning, Some(Effort::High));
+    assert_eq!(set.preview.as_deref(), Some("hello there"));
+    assert_eq!(turn(None).await, Some(Effort::High));
+    assert_eq!(turn(Some(Effort::Off)).await, Some(Effort::Off));
+    assert_eq!(hub.set_reasoning(id, None).unwrap().reasoning, None);
+    assert_eq!(turn(None).await, Some(Effort::Low));
+    assert!(hub.set_reasoning(id + 1, None).is_err());
+}
+
+#[test]
+fn a_renamed_conversation_keeps_its_title() {
+    let (hub, _, _) = hub("rename");
+    let id = hub.create("a", None).unwrap().id;
+    assert_eq!(hub.rename(id, "  My\nplan ").unwrap().title, "Myplan");
+    assert!(hub.rename(id, " \t ").is_err());
+    assert!(hub.rename(id + 1, "x").is_err());
+    let store = hub.team().store.clone().unwrap();
+    let message = veloce_proto::Message::text(Role::User, "first words");
+    store
+        .append(&veloce_memory::chat_key(id), &message)
+        .unwrap();
+    assert_eq!(hub.conversation(id).unwrap().title, "Myplan");
+}

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
-use veloce_proto::{Conversation, Message, Role};
+use veloce_proto::{Conversation, Effort, Message, Role};
 
 use crate::{Memory, MemoryStore, Result};
 
@@ -13,7 +13,8 @@ CREATE TABLE IF NOT EXISTS conversations(
     bot TEXT NOT NULL,
     folder TEXT,
     title TEXT NOT NULL DEFAULT '',
-    updated INTEGER NOT NULL DEFAULT 0);
+    updated INTEGER NOT NULL DEFAULT 0,
+    reasoning TEXT);
 CREATE TABLE IF NOT EXISTS messages(
     id INTEGER PRIMARY KEY,
     conv TEXT NOT NULL,
@@ -110,14 +111,62 @@ pub fn chat_key(id: i64) -> String {
     format!("{CHAT}{id}")
 }
 
+/// Longest preview, in characters.
+const PREVIEW: usize = 100;
+
+/// What [`conversation`] reads; `preview` is the last message that has text.
+const SELECT: &str = "SELECT c.id, c.bot, c.folder, c.title, c.updated, c.reasoning,
+    (SELECT substr(json_extract(p.value, '$.text'), 1, 400)
+     FROM messages m, json_each(m.body, '$.content') p
+     WHERE m.conv = 'chat#' || c.id AND m.active = 1
+       AND json_extract(p.value, '$.type') = 'text'
+       AND trim(json_extract(p.value, '$.text')) <> ''
+     ORDER BY m.id DESC LIMIT 1)
+    FROM conversations c";
+
+/// On one line.
+fn preview(text: &str) -> Option<String> {
+    let line = text
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some(line.chars().take(PREVIEW).collect()).filter(|l: &String| !l.is_empty())
+}
+
 fn conversation(row: &Row) -> rusqlite::Result<Conversation> {
     Ok(Conversation {
         id: row.get(0)?,
         bot: row.get(1)?,
         folder: row.get(2)?,
         title: row.get(3)?,
-        ..Conversation::default()
+        updated_at: Some(row.get(4)?).filter(|t| *t > 0),
+        // A level this version does not know is ignored.
+        reasoning: row
+            .get::<_, Option<String>>(5)?
+            .and_then(|r| r.parse().ok()),
+        preview: row.get::<_, Option<String>>(6)?.and_then(|t| preview(&t)),
+        state: None,
     })
+}
+
+/// Columns added since the table was first created.
+fn upgrade(db: &Connection) -> rusqlite::Result<()> {
+    let present = || {
+        db.query_row(
+            "SELECT COUNT(*) > 0 FROM pragma_table_info('conversations') WHERE name = 'reasoning'",
+            [],
+            |r| r.get::<_, bool>(0),
+        )
+    };
+    if present()? {
+        return Ok(());
+    }
+    match db.execute("ALTER TABLE conversations ADD COLUMN reasoning TEXT", []) {
+        // Another process may have added it meanwhile.
+        Err(e) if !present()? => Err(e),
+        _ => Ok(()),
+    }
 }
 
 /// The first versions stored messages under `chat:<folder>:<bot>`.
@@ -206,6 +255,7 @@ impl Store {
         connection
             .execute_batch(crate::devices::SCHEMA)
             .map_err(text)?;
+        upgrade(&connection).map_err(text)?;
         migrate(&connection).map_err(text)?;
         Ok(Self {
             db: Mutex::new(connection),
@@ -285,13 +335,39 @@ impl Store {
         })
     }
 
+    /// The next messages leave a non-empty title as it is.
+    pub fn rename(&self, id: i64, title: &str) -> Result<()> {
+        self.update_conversation(
+            "UPDATE conversations SET title = ?1 WHERE id = ?2",
+            params![title, id],
+            id,
+        )
+    }
+
+    /// Level of the next turns; `None` for the bot's.
+    pub fn set_reasoning(&self, id: i64, reasoning: Option<Effort>) -> Result<()> {
+        self.update_conversation(
+            "UPDATE conversations SET reasoning = ?1 WHERE id = ?2",
+            params![reasoning.map(Effort::as_str), id],
+            id,
+        )
+    }
+
+    fn update_conversation(
+        &self,
+        sql: &str,
+        values: &[&dyn rusqlite::ToSql],
+        id: i64,
+    ) -> Result<()> {
+        match self.lock().execute(sql, values).map_err(text)? {
+            0 => Err(veloce_i18n::t!("memory.conversation_not_found", id = id)),
+            _ => Ok(()),
+        }
+    }
+
     pub fn conversation(&self, id: i64) -> Result<Option<Conversation>> {
         self.lock()
-            .query_row(
-                "SELECT id, bot, folder, title FROM conversations WHERE id = ?1",
-                [id],
-                conversation,
-            )
+            .query_row(&format!("{SELECT} WHERE c.id = ?1"), [id], conversation)
             .optional()
             .map_err(text)
     }
@@ -300,8 +376,10 @@ impl Store {
     pub fn latest(&self, bot: &str, folder: Option<&str>) -> Result<Option<Conversation>> {
         self.lock()
             .query_row(
-                "SELECT id, bot, folder, title FROM conversations
-                 WHERE bot = ?1 AND folder IS ?2 ORDER BY updated DESC, id DESC LIMIT 1",
+                &format!(
+                    "{SELECT} WHERE c.bot = ?1 AND c.folder IS ?2
+                     ORDER BY c.updated DESC, c.id DESC LIMIT 1"
+                ),
                 params![bot, folder],
                 conversation,
             )
@@ -313,9 +391,7 @@ impl Store {
     pub fn conversations(&self) -> Result<Vec<Conversation>> {
         let db = self.lock();
         let mut statement = db
-            .prepare(
-                "SELECT id, bot, folder, title FROM conversations ORDER BY updated DESC, id DESC",
-            )
+            .prepare(&format!("{SELECT} ORDER BY c.updated DESC, c.id DESC"))
             .map_err(text)?;
         let rows = statement.query_map([], conversation).map_err(text)?;
         rows.collect::<rusqlite::Result<_>>().map_err(text)
