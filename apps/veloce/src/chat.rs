@@ -57,6 +57,16 @@ fn render(event: &Event, conversation: Option<i64>, json: bool) -> Result<()> {
             Event::PermissionAsked {
                 summary, reason, ..
             } => writeln!(out, "  ? {} [{reason}]", sanitize(summary))?,
+            Event::Judged {
+                allowed, reason, ..
+            } => {
+                let verdict = if *allowed {
+                    "autorisé"
+                } else {
+                    "à vous de voir"
+                };
+                writeln!(out, "  ⚖ juge : {verdict} — {}", sanitize(reason))?
+            }
             Event::MessageEnd { usage, .. } => {
                 writeln!(out)?;
                 if usage.output_tokens > 0 {
@@ -85,6 +95,16 @@ fn render(event: &Event, conversation: Option<i64>, json: bool) -> Result<()> {
                         summary, reason, ..
                     } => writeln!(out, "    {bot} ? {} [{reason}]", sanitize(summary))?,
                     Event::Delta { text, .. } => write!(out, "{}", sanitize(text))?,
+                    Event::Judged {
+                        allowed, reason, ..
+                    } => {
+                        let verdict = if *allowed {
+                            "autorisé"
+                        } else {
+                            "à vous de voir"
+                        };
+                        writeln!(out, "    {bot} ⚖ {verdict} — {}", sanitize(reason))?
+                    }
                     Event::MessageStart { .. } => writeln!(out, "  → {bot} travaille")?,
                     Event::MessageEnd { .. } => writeln!(out, "\n  ← {bot} a fini")?,
                     Event::ToolResult {

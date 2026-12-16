@@ -7,7 +7,12 @@ use veloce_core::{Room, RoomSpec, Session, Skills, Store, Team};
 use veloce_proto::{Command, Event};
 use veloce_providers::{MockProvider, Request};
 
-const NAMES: [&str; 3] = ["veloce-basics", "veloce-team", "veloce-memory"];
+const NAMES: [&str; 4] = [
+    "veloce-basics",
+    "veloce-team",
+    "veloce-memory",
+    "veloce-docs",
+];
 
 fn team(test: &str, tools: &str) -> (Team, Arc<MockProvider>, PathBuf) {
     let root = std::env::temp_dir().join(format!("veloce-core-{test}-{}", std::process::id()));
@@ -54,7 +59,7 @@ async fn a_bot_without_any_tool_still_gets_the_built_in_skills_only() {
     }
     assert!(!request.system.contains("perso"));
     let tools: Vec<&str> = request.tools.iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(tools, ["skill_load"]);
+    assert_eq!(tools, ["doc_read", "skill_load"]);
 }
 
 #[test]
@@ -130,4 +135,19 @@ async fn every_tool_is_documented() {
         assert!(cited(&skills), "{name} absent des skills intégrés");
         assert!(cited(docs), "{name} absent de docs/LLM.md");
     }
+}
+
+/// Sans dossier : le bot lit les documents, et rien d'autre.
+#[tokio::test]
+async fn documents_are_readable_without_a_folder() {
+    let (mut team, mock, home) = team("shared", "");
+    team.folder = None;
+    std::fs::create_dir_all(home.join("docs/notes")).unwrap();
+    std::fs::write(home.join("docs/notes/a.md"), "un\ndeux\ntrois\n").unwrap();
+    std::fs::write(home.join("docs/.env"), "CLE=1").unwrap();
+    std::os::unix::fs::symlink(home.join("config.toml"), home.join("docs/lien")).unwrap();
+    let request = first_request(team, &mock).await;
+    assert!(request.tools.iter().any(|t| t.name == "doc_read"));
+    let reference = std::fs::read_to_string(home.join("docs/veloce.md")).unwrap();
+    assert!(reference.contains("## Commands"));
 }

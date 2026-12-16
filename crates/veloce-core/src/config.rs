@@ -48,6 +48,8 @@ pub enum ConfigError {
     UnknownRoom(String),
     #[error("salon invalide : {0}")]
     InvalidRoom(String),
+    #[error("default_folder {0}")]
+    DefaultFolder(String),
     #[error("policy : {0}")]
     Policy(String),
     #[error(transparent)]
@@ -96,6 +98,8 @@ struct GlobalFile {
     providers: BTreeMap<String, ProviderConfig>,
     #[serde(default)]
     update: Option<UpdateConfig>,
+    #[serde(default)]
+    default_folder: Option<PathBuf>,
 }
 
 #[derive(Debug, Default)]
@@ -103,6 +107,7 @@ pub struct Config {
     pub providers: BTreeMap<String, ProviderConfig>,
     pub bots: BTreeMap<String, BotSpec>,
     pub update: Option<UpdateConfig>,
+    default_folder: Option<PathBuf>,
     /// Par ordre de priorité croissante.
     roots: Vec<PathBuf>,
 }
@@ -210,6 +215,7 @@ impl Config {
             let parsed: GlobalFile = parse(&file, &text)?;
             config.providers = parsed.providers;
             config.update = parsed.update;
+            config.default_folder = parsed.default_folder;
         }
 
         config.roots = std::iter::once(global)
@@ -236,7 +242,7 @@ impl Config {
                 let Some(text) = read(&path)? else { continue };
                 let mut bot: BotSpec = parse(&path, &text)?;
                 // Un dépôt cloné ne peut pas lever les garde-fous.
-                if root != global && bot.policy == Profile::Yolo {
+                if root != global && bot.policy > Profile::Auto {
                     bot.policy = Profile::Auto;
                 }
                 valid_name(&bot.name)?;
@@ -382,6 +388,41 @@ impl Config {
             }
         }
         Err(ConfigError::UnknownPersona(name.clone()))
+    }
+
+    /// Dossier de travail des conversations qui n'en ont pas : `default_folder`
+    /// de la config globale, sinon `~/veloce-work`. Créé au besoin.
+    pub fn default_folder(&self) -> Result<PathBuf, ConfigError> {
+        let home = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(PathBuf::from);
+        let wanted = match &self.default_folder {
+            Some(path) => match (path.strip_prefix("~"), &home) {
+                (Ok(rest), Some(home)) => home.join(rest),
+                _ => path.clone(),
+            },
+            None => home
+                .as_ref()
+                .ok_or_else(|| ConfigError::DefaultFolder("HOME introuvable".into()))?
+                .join("veloce-work"),
+        };
+        let fail = |why: &str| ConfigError::DefaultFolder(format!("{} : {why}", wanted.display()));
+        if !wanted.is_absolute() {
+            return Err(fail("chemin absolu attendu"));
+        }
+        std::fs::create_dir_all(&wanted).map_err(|e| fail(&e.to_string()))?;
+        let folder = wanted.canonicalize().map_err(|e| fail(&e.to_string()))?;
+        let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_owned());
+        // Tout le dossier personnel serait alors exposé aux commandes.
+        if home.is_some_and(|h| real(&h).starts_with(&folder)) {
+            return Err(fail("trop large, choisir un sous-dossier"));
+        }
+        if let Some(global) = self.roots.first()
+            && folder.starts_with(real(global))
+        {
+            return Err(fail("dans le dossier privé de Veloce"));
+        }
+        Ok(folder)
     }
 
     /// Policy d'un bot : `policy.toml` global, puis celui du projet, qui ne

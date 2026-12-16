@@ -126,6 +126,11 @@ fn is_read_only(command: &str, workspace: &Path) -> bool {
         })
 }
 
+fn is_config(path: &Path) -> bool {
+    path.components()
+        .any(|c| c.as_os_str() == ".git" || c.as_os_str() == ".veloce")
+}
+
 impl Policy {
     /// `workspace` doit être canonique.
     pub fn new(profile: Profile, workspace: PathBuf, private: PathBuf) -> Self {
@@ -165,8 +170,20 @@ impl Policy {
             .any(|r| r.action == action && r.tool == tool && r.matcher.is_match(subject))
     }
 
-    pub fn evaluate(&self, tool: &str, access: &Access) -> Decision {
-        let subject = match access {
+    pub fn profile(&self) -> Profile {
+        self.profile
+    }
+
+    /// Demandes qu'aucun juge ne tranche : une règle `ask` de l'utilisateur, ou
+    /// une écriture dans la configuration git ou Veloce.
+    pub fn needs_human(&self, tool: &str, access: &Access) -> bool {
+        self.matches(tool, &self.subject(access), Action::Ask)
+            || matches!(access, Access::Write(p) if is_config(p))
+    }
+
+    /// Ce à quoi les motifs des règles sont comparés.
+    fn subject(&self, access: &Access) -> String {
+        match access {
             Access::Read(p) | Access::Write(p) => p
                 .strip_prefix(&self.workspace)
                 .unwrap_or(p)
@@ -178,7 +195,11 @@ impl Policy {
             | Access::Manage(s)
             | Access::Remember(s)
             | Access::Learn(s) => s.clone(),
-        };
+        }
+    }
+
+    pub fn evaluate(&self, tool: &str, access: &Access) -> Decision {
+        let subject = self.subject(access);
         // Refus d'abord : aucun profil ni règle ne les lève.
         if let Access::Read(p) | Access::Write(p) = access {
             if p.starts_with(&self.private) {
@@ -213,16 +234,13 @@ impl Policy {
             Access::Write(p) if !inside(p) || broad => {
                 Decision::Ask("écriture hors du projet".into())
             }
-            Access::Write(p)
-                if p.components()
-                    .any(|c| c.as_os_str() == ".git" || c.as_os_str() == ".veloce") =>
-            {
+            Access::Write(p) if is_config(p) => {
                 Decision::Ask("écriture dans la configuration git ou Veloce".into())
             }
-            Access::Write(_) if self.profile == Profile::Auto => Decision::Allow(Mode::Write),
+            Access::Write(_) if self.profile >= Profile::Auto => Decision::Allow(Mode::Write),
             Access::Write(_) => Decision::Ask("profil strict".into()),
             Access::Shell(c)
-                if self.profile == Profile::Auto
+                if self.profile >= Profile::Auto
                     && self.sandboxed
                     && !broad
                     && is_read_only(c, &self.workspace) =>
@@ -233,13 +251,13 @@ impl Policy {
             Access::Shell(_) => Decision::Ask("commande shell SANS sandbox".into()),
             Access::Network(_) => Decision::Ask("accès réseau".into()),
             Access::Talk(_) => Decision::Allow(Mode::ReadOnly),
-            Access::Manage(_) if self.profile == Profile::Auto => Decision::Allow(Mode::Write),
+            Access::Manage(_) if self.profile >= Profile::Auto => Decision::Allow(Mode::Write),
             Access::Manage(_) => Decision::Ask("profil strict".into()),
-            Access::Remember(scope) if self.profile == Profile::Auto && scope != "global" => {
+            Access::Remember(scope) if self.profile >= Profile::Auto && scope != "global" => {
                 Decision::Allow(Mode::Write)
             }
             Access::Remember(_) => Decision::Ask("mémoire durable".into()),
-            Access::Learn(_) if self.profile == Profile::Auto => Decision::Allow(Mode::Write),
+            Access::Learn(_) if self.profile >= Profile::Auto => Decision::Allow(Mode::Write),
             Access::Learn(_) => Decision::Ask("profil strict".into()),
         }
     }

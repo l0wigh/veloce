@@ -148,6 +148,22 @@ impl Store {
         erase(&db)
     }
 
+    /// Change le dossier d'une conversation fermée ; `None` pour le défaut.
+    pub fn set_folder(&self, id: i64, folder: Option<&str>) -> Result<()> {
+        let _lock = self.claim(&chat_key(id))?;
+        let changed = self
+            .lock()
+            .execute(
+                "UPDATE conversations SET folder = ?1 WHERE id = ?2",
+                rusqlite::params![folder, id],
+            )
+            .map_err(text)?;
+        if changed == 0 {
+            return Err(format!("conversation {id} introuvable"));
+        }
+        Ok(())
+    }
+
     /// Conversations du bot, et celles où il a été sollicité.
     pub fn conversations_involving(&self, bot: &str) -> Result<BTreeSet<i64>> {
         let mut ids: BTreeSet<i64> = self

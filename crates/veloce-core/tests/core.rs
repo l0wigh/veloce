@@ -23,6 +23,7 @@ fn bot() -> BotSpec {
         context_window: None,
         light_model: None,
         reflect_every: None,
+        judge_model: None,
     }
 }
 

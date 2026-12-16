@@ -116,6 +116,13 @@ impl Client {
                 json!({"conversation": opened.conversation, "summary": opened.summary,
                        "history": opened.history})
             }
+            "conversation.set_folder" => {
+                let folder = match &p["folder"] {
+                    Value::Null => None,
+                    value => Some(value.as_str().context("`folder` : texte ou null")?),
+                };
+                json!(self.hub.set_folder(id()?, folder).await?)
+            }
             "conversation.delete" => {
                 self.hub.delete_conversation(id()?).await?;
                 Value::Null

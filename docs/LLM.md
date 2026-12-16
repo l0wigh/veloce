@@ -8,15 +8,22 @@ human and to each other. User-facing messages are in French.
 - Global directory: `~/.veloce/`, or `$VELOCE_HOME`.
   `config.toml`, `policy.toml`, `bots/*.toml`, `personas/*.md`, `rooms/*.toml`,
   `skills/<name>/SKILL.md`, `veloce.db` (conversations, memory), `serve.token`, `checkpoints/`.
+- Shared documents: `docs/` in the global directory. Every bot reads them with `doc_read`,
+  even without a working folder; none can write there. `veloce.md` (this reference) is
+  rewritten by Veloce; put other files beside it. `clean` keeps them, `export` leaves them out.
 - Project: the first `.veloce/` found upwards from the working folder. Same layout, minus
   `config.toml` and the database. It overrides global bots and personas. Because a cloned
   repository is untrusted, it cannot declare providers, its `yolo` bots run as `auto`, and its
-  `allow` rules are ignored.
+  `allow` rules are ignored; its `smart` bots run as `auto` too.
+- Working folder: each conversation has one, or uses the default folder (`default_folder`,
+  `~/veloce-work`), created when needed.
 
 ## File formats
 
 `config.toml` (global only):
 ```toml
+# default_folder = "~/veloce-work"   # top-level key, before any table; not $HOME or above
+
 [providers.anthropic]
 kind = "anthropic"              # anthropic | openai (any compatible API) | gemini | mock
 api_key_env = "ANTHROPIC_API_KEY"   # name of an environment variable, never the key itself
@@ -36,12 +43,13 @@ provider = "anthropic"          # a key of [providers]
 model = "claude-sonnet-5-5"
 persona = "dev"                 # personas/dev.md; its first line describes the bot to others
 tools = ["read", "write", "edit", "glob", "grep", "shell", "http_fetch", "ask", "memory", "skills"]
-policy = "auto"                 # strict | auto | yolo
+policy = "auto"                 # strict | auto | smart (default) | yolo
 can_create_bots = false
 # max_tokens = 8000
 # context_window = 200000       # compaction starts at 70 %
 # light_model = "..."           # same provider, used for summaries and reflection
 # reflect_every = 10            # 0 disables; needs `skills` or `memory`
+# judge_model = "..."           # same provider; judges calls under `smart`
 # parent = "lead"               # set by bot_create
 ```
 
@@ -54,11 +62,16 @@ Tool names accepted in `tools`, and what each gives the model:
 | `memory` | `memory_save`, `memory_search`, `memory_forget` |
 | `skills` | `skill_write`, and `skill_load` for all skills |
 
-Always present: `skill_load` for the built-in `veloce-*` skills. When relevant: `recall`
+Always present: `skill_load` for the built-in `veloce-*` skills, and `doc_read` (lists and
+reads the shared documents). When relevant: `recall`
 (old messages), `send` and `pass` (rooms), `bot_create`, `bot_configure`, `bot_list`,
-`bot_retire` (`can_create_bots = true`). Without a working folder only `http_fetch`, `ask`,
-`memory` and `skills` remain. A bot consulted through `ask` gets the intersection of its tools
+`bot_retire` (`can_create_bots = true`). A bot consulted through `ask` gets the intersection of its tools
 and the caller's.
+
+Under `policy = "smart"`, a model (`judge_model`, else `light_model`, else `model`) reviews
+each call that would ask the human: it either allows it or passes the question on, it never
+refuses. Explicit `ask` rules, writes to git or Veloce configuration and fixed denials never
+go through it. Its verdict is the `judged` event.
 
 `rooms/<name>.toml`:
 ```toml
@@ -75,7 +88,8 @@ tool = "shell"
 pattern = "cargo test*"
 action = "allow"                # an allow rule never covers a compound command
 ```
-Secret files and the global directory are always denied to tools.
+Secret files and the global directory are always denied to tools (`doc_read` only reaches
+`docs/`).
 
 `SKILL.md`: front matter `name`, `description` (one line, shown in every prompt), then
 markdown. Names starting with `veloce-` are reserved for the built-in skills.
@@ -92,6 +106,7 @@ markdown. Names starting with `veloce-` are reserved for the built-in skills.
 | `veloce chat <bot> [--new] [--conv N] [--folder d\|--no-folder] [--profile p] [--json]` | chat |
 | `veloce conv` | lists conversations |
 | `veloce conv rm <id> [--yes]` | erases one conversation |
+| `veloce conv folder <id> <dir>\|--default` | changes the working folder of a closed conversation |
 | `veloce room new <name> --bots a,b [--mode m] [--lead a]` | creates a room |
 | `veloce room run <name> --task "..." [--max-turns n] [--folder d] [--json]` | bots work alone |
 | `veloce room join <name>` | follow and take part (human) |
@@ -100,7 +115,7 @@ markdown. Names starting with `veloce-` are reserved for the built-in skills.
 | `veloce undo` | reverts `write`/`edit` of the last turn in this folder, not shell commands |
 | `veloce export <file> [--bots a,b [--skills x] [--level bot\|memoire\|complet]]` | backup, or bot pack |
 | `veloce import <file> [--folder d] [--yes]` | restores a backup (empty install only) or adds a pack |
-| `veloce clean` | erases everything but config, policy and token; asks to type `effacer` |
+| `veloce clean` | erases everything but config, policy, token and `docs/`; asks to type `effacer` |
 | `veloce serve [--stdio] [--listen addr]` | JSON-RPC for interfaces |
 | `veloce update [--check]` | installs the latest signed release |
 | `veloce docs` | prints this document |
@@ -108,7 +123,8 @@ markdown. Names starting with `veloce-` are reserved for the built-in skills.
 ## Driving Veloce from a program
 - One-shot: `echo "question" | veloce chat <bot> --new --json --folder <dir>`. Each input line
   is one message; output is one event per line; the exit code is non-zero on error.
-- Without a terminal every permission request is **refused**. To answer them, use `serve` and
+- Without a terminal every permission request is **refused**. Under `smart` (the default) a call
+  the judge allows raises no request, so it runs unattended. To answer them, use `serve` and
   let a human decide.
 - `room run` has no turn limit by default: set `--max-turns`.
 - A conversation can be written by one process at a time.
@@ -124,7 +140,7 @@ markdown. Names starting with `veloce-` are reserved for the built-in skills.
 ← {"jsonrpc":"2.0","method":"event","params":{"conversation":3,"type":"delta","id":1,"text":"Hello"}}
 ← {"jsonrpc":"2.0","method":"event","params":{"conversation":3,"type":"message_end",...}}
 ```
-Other methods: `bot.list`, `conversation.list`, `turn.cancel`, `permission.answer`,
+Other methods: `bot.list`, `conversation.list`, `conversation.set_folder`, `turn.cancel`, `permission.answer`,
 `conversation.delete`, `bot.delete` (deletions are not confirmed by the server).
 
 ## Rules for an agent operating Veloce

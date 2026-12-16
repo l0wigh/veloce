@@ -25,6 +25,10 @@ const CORE: &[(&str, &str)] = &[
         "veloce-memory",
         include_str!("../skills/veloce-memory/SKILL.md"),
     ),
+    (
+        "veloce-docs",
+        include_str!("../skills/veloce-docs/SKILL.md"),
+    ),
 ];
 /// Préfixe réservé aux skills intégrés.
 const RESERVED: &str = "veloce-";

@@ -234,7 +234,7 @@ async fn ask_answers_without_escalating() {
 
     let asked = &script.requests("strong")[0];
     let tools: Vec<&str> = asked.tools.iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(tools, ["read", "skill_load"]);
+    assert_eq!(tools, ["read", "doc_read", "skill_load"]);
     let ask = &script.requests("weak")[0].tools;
     let ask = ask.iter().find(|t| t.name == "ask").unwrap();
     assert!(ask.description.contains("- strong"));

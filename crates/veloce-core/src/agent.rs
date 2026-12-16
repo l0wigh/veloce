@@ -7,11 +7,12 @@ use futures::future::{BoxFuture, FutureExt};
 use tokio::sync::mpsc;
 use veloce_memory::Store;
 use veloce_policy::{Access, Decision, Mode, Policy, turn_id};
-use veloce_proto::{BotSpec, ContentPart, Event, Message, Role, ToolCall, Usage};
+use veloce_proto::{BotSpec, ContentPart, Event, Message, Profile, Role, ToolCall, Usage};
 use veloce_providers::{Chunk, Provider, Request};
 use veloce_tools::{Call, Context, Tool, truncate};
 
 use crate::context::{Archive, RECALL, recall_def};
+use crate::judge::{Case, judge};
 use crate::team::{ASK, Delegate};
 
 /// Garde-fou contre un modèle qui appelle des outils sans fin.
@@ -480,9 +481,16 @@ impl Agent {
             .ok_or_else(unknown)?;
         let access = tool.access(&call.arguments, context)?;
         let (tool, context) = (tool.clone(), context.clone());
-        let mode = match policy.evaluate(&call.name, &access) {
+        let decision = policy.evaluate(&call.name, &access);
+        let judged = policy.profile() == Profile::Smart && !policy.needs_human(&call.name, &access);
+        let mode = match decision {
             Decision::Allow(mode) => mode,
             Decision::Deny(reason) => return Err(format!("refused by policy: {reason}")),
+            Decision::Ask(reason)
+                if judged && self.judge(id, call, &context, &reason, events).await =>
+            {
+                Mode::Full
+            }
             Decision::Ask(reason) => {
                 let summary = match &access {
                     Access::Read(p) | Access::Write(p) => p.display().to_string(),
@@ -525,6 +533,44 @@ impl Agent {
             turn: checkpoint.to_owned(),
         };
         tool.run(call, context).await
+    }
+
+    /// Soumet l'appel au juge et montre son avis ; `true` s'il autorise.
+    async fn judge(
+        &mut self,
+        id: u64,
+        call: &ToolCall,
+        context: &Context,
+        concern: &str,
+        events: &mpsc::Sender<Event>,
+    ) -> bool {
+        let model = [&self.bot.judge_model, &self.bot.light_model]
+            .into_iter()
+            .find_map(Clone::clone)
+            .unwrap_or_else(|| self.bot.model.clone());
+        let case = Case {
+            bot: &self.bot.name,
+            folder: context.workspace.display().to_string(),
+            tool: &call.name,
+            arguments: &call.arguments,
+            concern,
+            request: self
+                .history
+                .iter()
+                .rev()
+                .find(|m| m.role == Role::User)
+                .map(Message::plain_text)
+                .unwrap_or_default(),
+        };
+        let verdict = judge(self.provider.as_ref(), model, case, &mut self.delegated).await;
+        let judged = Event::Judged {
+            id,
+            call_id: call.id.clone(),
+            allowed: verdict.allow,
+            reason: verdict.reason,
+        };
+        let _ = events.send(judged).await;
+        verdict.allow
     }
 
     /// Sollicite un autre bot. Ce qu'il fait est montré à l'interface, et ses

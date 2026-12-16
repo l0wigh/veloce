@@ -40,8 +40,10 @@ pub struct ToolDef {
 #[serde(rename_all = "lowercase")]
 pub enum Profile {
     Strict,
-    #[default]
     Auto,
+    /// Comme `Auto`, mais un modèle juge les demandes avant l'humain.
+    #[default]
+    Smart,
     Yolo,
 }
 
@@ -119,6 +121,10 @@ pub struct BotSpec {
     /// sans l'outil `skills` ou `memory`.
     #[serde(default)]
     pub reflect_every: Option<u32>,
+    /// Modèle du même provider qui juge les appels en profil `smart` ; à défaut
+    /// `light_model`, puis `model`.
+    #[serde(default)]
+    pub judge_model: Option<String>,
 }
 
 /// Tokens consommés. `input_tokens` inclut les tokens lus et écrits en cache.
@@ -186,6 +192,13 @@ pub enum Event {
         id: u64,
         call_id: String,
         summary: String,
+        reason: String,
+    },
+    /// Avis du juge (profil `smart`). Sans autorisation, `PermissionAsked` suit.
+    Judged {
+        id: u64,
+        call_id: String,
+        allowed: bool,
         reason: String,
     },
     ToolResult {

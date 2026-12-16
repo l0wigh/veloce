@@ -14,6 +14,7 @@ use veloce_tools::{Call, Context, Tool, builtins};
 
 use crate::agent::{Agent, PASS};
 use crate::config::{self, Config, ConfigError};
+use crate::docs;
 use crate::skills::{self, Skills};
 
 pub(crate) const ASK: &str = "ask";
@@ -104,7 +105,7 @@ impl Team {
     }
 
     /// La même équipe dans un autre dossier, avec la config de projet qui s'y
-    /// trouve ; `None` pour aucun accès aux fichiers.
+    /// trouve ; `None` pour le dossier par défaut.
     pub fn in_folder(&self, folder: Option<&str>) -> Result<Team, ConfigError> {
         let mut team = self.clone();
         (team.folder, team.project) = (None, None);
@@ -175,18 +176,18 @@ impl Team {
         }
         let persona = config.persona(&bot)?;
         let provider = (self.providers)(&config, &bot.provider)?;
-        let workspace = self.folder.clone().unwrap_or_default();
+        // Le dossier par défaut n'est créé que pour un bot qui s'en servira.
+        let workspace = match &self.folder {
+            Some(folder) => folder.clone(),
+            None if names.iter().any(|n| uses_files(n)) => config.default_folder()?,
+            None => PathBuf::new(),
+        };
         let policy = config.policy(bot.policy, workspace.clone())?;
         let context = Context {
             checkpoints: Checkpoints::new(&self.global, &workspace),
             private: self.global.clone(),
             workspace,
         };
-        // Sans dossier, les outils de fichiers et le shell n'ont pas d'objet.
-        if self.folder.is_none() {
-            names.retain(|n| matches!(n.as_str(), "http_fetch" | "ask" | "memory" | "skills"));
-        }
-
         let (social, plain): (Vec<String>, Vec<String>) = names
             .iter()
             .cloned()
@@ -227,6 +228,11 @@ impl Team {
         agent
             .system
             .push_str(&format!("\nSkills (read one with skill_load):{index}"));
+        // Sans les documents, le bot reste utilisable.
+        let _ = docs::sync(&self.global);
+        tools.push(Arc::new(DocTool {
+            global: self.global.clone(),
+        }));
         tools.push(Arc::new(SkillTool {
             library: library.clone(),
             author: bot.name.clone(),
@@ -274,6 +280,46 @@ impl Team {
         }
         agent = agent.with_tools(tools, policy, context);
         Ok(agent)
+    }
+}
+
+fn uses_files(tool: &str) -> bool {
+    !matches!(tool, "http_fetch" | "ask" | "memory" | "skills")
+}
+
+struct DocTool {
+    global: PathBuf,
+}
+
+impl Tool for DocTool {
+    fn def(&self) -> ToolDef {
+        let number = json!({"type": "integer"});
+        def(
+            "doc_read",
+            "Read a shared document; without `name`, list them.",
+            json!({"name": {"type": "string"}, "offset": number, "limit": number}),
+            &[],
+        )
+    }
+
+    fn access(&self, args: &Value, _: &Context) -> Result<Access, String> {
+        Ok(Access::Talk(
+            args["name"].as_str().unwrap_or_default().into(),
+        ))
+    }
+
+    fn run(&self, call: Call, _: Context) -> BoxFuture<'static, Result<String, String>> {
+        let global = self.global.clone();
+        async move {
+            let number = |key: &str| call.args[key].as_u64().map(|n| n as usize);
+            docs::read(
+                &global,
+                call.args["name"].as_str().filter(|n| !n.is_empty()),
+                number("offset").unwrap_or(1),
+                number("limit").unwrap_or(usize::MAX),
+            )
+        }
+        .boxed()
     }
 }
 
@@ -755,6 +801,7 @@ fn create(team: &Team, config: &Config, parent: &BotSpec, args: &Value) -> Resul
         context_window: parent.context_window,
         light_model: parent.light_model.clone(),
         reflect_every: parent.reflect_every,
+        judge_model: parent.judge_model.clone(),
     };
     let root = team.project.as_ref().unwrap_or(&team.global);
     config

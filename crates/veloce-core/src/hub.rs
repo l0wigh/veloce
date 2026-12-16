@@ -122,6 +122,25 @@ impl Hub {
             .map_err(Self::memory)
     }
 
+    /// Ferme la conversation puis change son dossier ; `None` pour le défaut.
+    pub async fn set_folder(
+        &self,
+        id: i64,
+        folder: Option<&str>,
+    ) -> Result<Conversation, ConfigError> {
+        // Vérifié avant de fermer quoi que ce soit.
+        let folder = self.team.in_folder(folder)?.folder_name();
+        self.open.lock().unwrap().remove(&id);
+        let store = self.team.store()?;
+        released(|| store.set_folder(id, folder.as_deref()))
+            .await
+            .map_err(Self::memory)?;
+        store
+            .conversation(id)
+            .map_err(Self::memory)?
+            .ok_or_else(|| Self::memory(format!("conversation {id} introuvable")))
+    }
+
     pub async fn delete_bot(&self, name: &str, data: bool) -> Result<Vec<String>, ConfigError> {
         let store = self.team.store()?;
         let involved = if data {

@@ -342,10 +342,10 @@ impl Import {
                     .push(format!("bot {} déjà présent : ignoré", bot.name));
                 continue;
             }
-            if bot.policy == Profile::Yolo {
+            if bot.policy > Profile::Auto {
                 bot.policy = Profile::Auto;
                 self.notes
-                    .push(format!("{} : yolo ramené à auto", bot.name));
+                    .push(format!("{} : yolo ou smart ramené à auto", bot.name));
             }
             if bot.can_create_bots {
                 bot.can_create_bots = false;

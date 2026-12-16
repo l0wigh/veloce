@@ -220,3 +220,11 @@ Une entrée par étape terminée. Plan de référence : [PLAN.md](PLAN.md).
 - **Vérifié :** 56 tests (un échoue si une commande ou un outil n'est pas documenté), clippy propre, `skill list|show|rollback` et `docs` dans un `VELOCE_HOME` temporaire.
 - **Limites :** un modèle sans support des outils reçoit désormais `skill_load` et peut refuser la requête.
 - **Non vérifié :** l'effet des skills sur un vrai modèle.
+
+## 2026-12-16 — Dossier par défaut et profil `smart`
+- **Fait :** sans dossier, une conversation travaille dans `default_folder` (`~/veloce-work`) et garde ses outils ; `veloce conv folder`, `conversation.set_folder` ; profil `smart` avec juge (`judge_model` par bot), événement `judged`.
+- **Choix :** le juge autorise ou renvoie à l'humain, ne refuse jamais ; règles `ask`, écritures git/`.veloce` et arguments de plus de 16 ko ne lui sont pas soumis ; un bot de projet ou d'un pack ne peut pas être `smart`.
+- **Vérifié :** `cargo test`, clippy propre ; TUI contre un faux modèle : juge qui autorise et qui hésite, dossier par défaut, `/cd`.
+- **Limites :** la qualité des verdicts dépend du modèle choisi et n'a pas été éprouvée ; un juge peut être trompé par les arguments qu'il lit ; les avis ne sont pas conservés dans l'historique.
+- **Non vérifié :** un vrai modèle juge.
+- **Ensuite :** `smart` est devenu le profil par défaut (bots sans `policy`, `bot new`, `init`) ; bots de projet et de pack restent en `auto`. Skill intégré `veloce-docs` (la doc complète, sans shell) ; `veloce-basics` corrigé pour le dossier par défaut.

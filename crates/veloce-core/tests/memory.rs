@@ -245,22 +245,31 @@ async fn a_conversation_cannot_be_opened_twice() {
 }
 
 #[tokio::test]
-async fn without_a_folder_there_are_no_file_tools() {
-    let (mut team, script) = team("nofolder", "tools=['read','shell','memory']\n");
+async fn without_a_folder_the_default_one_is_used() {
+    let (mut team, script) = team("nofolder", "tools=['read','shell']\n");
+    let default = team.global.parent().unwrap().join("defaut");
+    let config = format!(
+        "default_folder='{}'\n[providers.s]\nkind='mock'\n",
+        default.display()
+    );
+    std::fs::write(team.global.join("config.toml"), config).unwrap();
     team.folder = None;
     once(&team, "salut").await;
     let requests = script.requests.lock().unwrap().clone();
     let tools: Vec<&str> = requests[0].tools.iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(
-        tools,
-        [
-            "memory_save",
-            "memory_search",
-            "memory_forget",
-            "skill_load"
-        ]
-    );
-    assert!(!requests[0].system.contains("folder"));
+    assert_eq!(tools, ["read", "shell", "doc_read", "skill_load"]);
+    let real = default.canonicalize().unwrap();
+    assert!(requests[0].system.contains(&real.display().to_string()));
+}
+
+#[test]
+fn a_default_folder_that_is_too_broad_is_refused() {
+    let (team, _) = team("broad", "");
+    for folder in ["/", "~", "relatif", team.global.to_str().unwrap()] {
+        let config = format!("default_folder='{folder}'\n");
+        std::fs::write(team.global.join("config.toml"), config).unwrap();
+        assert!(team.config().unwrap().default_folder().is_err(), "{folder}");
+    }
 }
 
 #[test]

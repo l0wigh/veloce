@@ -31,7 +31,7 @@ enum Cmd {
         /// Sort le flux d'événements brut, un JSON par ligne.
         #[arg(long)]
         json: bool,
-        /// Remplace le profil du bot : strict, auto ou yolo.
+        /// Remplace le profil du bot : strict, auto, smart ou yolo.
         #[arg(long, value_parser = parse_profile)]
         profile: Option<Profile>,
         /// Ouvre une nouvelle conversation ; les autres sont conservées.
@@ -40,7 +40,7 @@ enum Cmd {
         /// Reprend la conversation de ce numéro, dans son dossier.
         #[arg(long, conflicts_with_all = ["new", "no_folder"])]
         conv: Option<i64>,
-        /// Discute sans donner accès aux fichiers.
+        /// Travaille dans le dossier par défaut plutôt que dans le dossier courant.
         #[arg(long)]
         no_folder: bool,
         /// Dossier de travail, au lieu du dossier courant. Les bots sollicités
@@ -48,7 +48,7 @@ enum Cmd {
         #[arg(long, conflicts_with_all = ["conv", "no_folder"])]
         folder: Option<std::path::PathBuf>,
     },
-    /// Liste les conversations, ou en supprime une.
+    /// Liste les conversations, en supprime une ou change son dossier.
     Conv {
         #[command(subcommand)]
         command: Option<ConvCmd>,
@@ -132,6 +132,15 @@ enum SkillCmd {
 
 #[derive(Subcommand)]
 enum ConvCmd {
+    /// Change le dossier de travail d'une conversation.
+    Folder {
+        id: i64,
+        #[arg(required_unless_present = "default", conflicts_with = "default")]
+        folder: Option<std::path::PathBuf>,
+        /// Revient au dossier par défaut.
+        #[arg(long)]
+        default: bool,
+    },
     /// Efface définitivement une conversation.
     Rm {
         id: i64,
@@ -242,8 +251,9 @@ fn parse_profile(name: &str) -> Result<Profile, String> {
     match name {
         "strict" => Ok(Profile::Strict),
         "auto" => Ok(Profile::Auto),
+        "smart" => Ok(Profile::Smart),
         "yolo" => Ok(Profile::Yolo),
-        _ => Err("strict, auto ou yolo".into()),
+        _ => Err("strict, auto, smart ou yolo".into()),
     }
 }
 
@@ -416,7 +426,7 @@ fn conversations() -> Result<()> {
     for c in store.conversations().map_err(anyhow::Error::msg)? {
         // Une conversation ouverte puis quittée sans message n'a pas de titre.
         if !c.title.is_empty() {
-            let folder = c.folder.as_deref().unwrap_or("(sans dossier)");
+            let folder = c.folder.as_deref().unwrap_or("(dossier par défaut)");
             println!(
                 "{}\t{}\t{}\t{}",
                 c.id,
@@ -427,6 +437,18 @@ fn conversations() -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn set_folder(id: i64, folder: Option<std::path::PathBuf>) -> Result<()> {
+    let mut team = team(None)?;
+    let store = team.open_store()?;
+    (team.folder, team.project) = (None, None);
+    if let Some(folder) = &folder {
+        enter(&mut team, folder)?;
+    }
+    store
+        .set_folder(id, team.folder_name().as_deref())
+        .map_err(anyhow::Error::msg)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -468,7 +490,10 @@ fn chat_session(
     };
     let session = Session::resume(team, &conversation)?;
     if !json {
-        let folder = conversation.folder.as_deref().unwrap_or("sans dossier");
+        let folder = conversation
+            .folder
+            .as_deref()
+            .unwrap_or("dossier par défaut");
         eprintln!(
             "(conversation {} ; {} ; {} messages)",
             conversation.id,
@@ -509,7 +534,8 @@ fn bot(command: BotCmd) -> Result<()> {
                 model,
                 max_tokens: None,
                 tools,
-                policy: Profile::Auto,
+                policy: Profile::default(),
+                judge_model: None,
                 can_create_bots: false,
                 parent: None,
                 context_window: None,
@@ -726,6 +752,9 @@ fn main() -> Result<()> {
         Cmd::Conv {
             command: Some(ConvCmd::Rm { id, yes }),
         } => remove_conversation(id, yes),
+        Cmd::Conv {
+            command: Some(ConvCmd::Folder { id, folder, .. }),
+        } => set_folder(id, folder),
         Cmd::Clean => wipe(),
         Cmd::Export {
             file,
