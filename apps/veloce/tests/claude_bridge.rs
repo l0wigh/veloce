@@ -67,6 +67,7 @@ fn request(messages: Vec<Message>) -> Request {
         messages,
         max_tokens: None,
         tools: vec![tool("read"), tool("write")],
+        session: None,
     }
 }
 

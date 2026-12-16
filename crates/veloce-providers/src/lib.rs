@@ -31,6 +31,9 @@ pub struct Request {
     pub messages: Vec<Message>,
     pub max_tokens: Option<u32>,
     pub tools: Vec<ToolDef>,
+    /// Conversation identifier sent in the session header, when the provider
+    /// has one. Absent, the provider's identifier for the process is used.
+    pub session: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

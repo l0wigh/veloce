@@ -197,6 +197,7 @@ impl Archive {
             messages: vec![Message::text(Role::User, text)],
             max_tokens: None,
             tools: Vec::new(),
+            session: Some(session_of(&self.conv)),
         });
         let (mut summary, mut usage) = (String::new(), Usage::default());
         while let Some(chunk) = stream.next().await {
@@ -228,5 +229,29 @@ pub(crate) fn recall_def() -> ToolDef {
         description: "Read an archived message of this conversation by id, or search them.".into(),
         schema: json!({"type": "object", "properties": {
             "id": {"type": "integer"}, "query": {"type": "string"}}}),
+    }
+}
+
+/// Session identifier sent to the provider for a conversation key. Stable from
+/// one run to the next (FNV-1a), distinct between conversations, and it does not
+/// show the key itself.
+pub(crate) fn session_of(conv: &str) -> String {
+    let hash = conv.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("veloce-{hash:016x}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::session_of;
+
+    #[test]
+    fn session_is_stable_and_distinct_per_conversation() {
+        assert_eq!(session_of("chat#1"), session_of("chat#1"));
+        assert_ne!(session_of("chat#1"), session_of("chat#2"));
+        assert_ne!(session_of("chat#1"), session_of("chat#1/lead"));
+        assert!(session_of("chat#1").starts_with("veloce-"));
+        assert!(!session_of("chat#1").contains("chat"));
     }
 }

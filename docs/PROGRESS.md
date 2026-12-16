@@ -264,7 +264,7 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Done:** `opencode` (Zen) and `opencode-go` built-in providers, with `OPENCODE_API_KEY` and `x-opencode-session`; added to `init` (default model `deepseek-v4.1-flash`, config and `env` templates), `--provider` help (English and French) and `docs/LLM.md`.
 - **Verified:** 98 tests, clippy and fmt clean; the session header and `veloce/<version>` User-Agent received by a fake local server.
 - **Not verified:** real chat call to OpenCode (no key).
-- **Limits:** on `opencode` (Zen), Claude models (Anthropic API format) and GPT models (`/responses`) do not work through the OpenAI format; only the other models are usable. Existing defect, not fixed: the session identifier is set once per provider and process (`with_session_header` in `crates/veloce-providers/src/openai.rs`), not per conversation, so under `serve` all conversations share the same OpenCode session.
+- **Limits:** on `opencode` (Zen), Claude models (Anthropic API format) and GPT models (`/responses`) do not work through the OpenAI format; only the other models are usable. Defect fixed on 2026-12-16: the session identifier is now per conversation (see that entry).
 
 ## 2026-12-16 — Claude and GPT models on OpenCode Zen
 - **Done:** provider kind `opencode-zen`, used by the built-in `opencode` and by the `init` template: `claude-*` goes to `{base}/messages` (existing Anthropic adapter), `gpt-*` to `{base}/responses` (new adapter), the others to `/chat/completions`. A separate kind leaves every other provider unchanged.
@@ -304,3 +304,10 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Verified:** 14 + 7 + 2 tests in `veloce` and `veloce-i18n` pass; clippy `-D warnings` and `cargo fmt --check` clean.
 - **Not verified:** the rendered `doctor` text on a machine without bubblewrap (no such machine checked here; bwrap is installed on this one).
 - **Limits:** the wording is a warning only: no change to the policy. Under landlock or no sandbox, a shell command still asks for approval, except under `yolo`, which allows it. Nothing forces `Ask` yet. `doctor` cannot tell "bubblewrap installed but unable to run" (user namespaces disabled) from "absent": the detection in `sandbox::detect` does not distinguish them.
+
+## 2026-12-16 — Session identifier per conversation
+- **Done:** `Request` has an optional `session`. The OpenAI-compatible, Anthropic and Responses clients send it in the configured session header, and keep the process identifier when it is absent. Core sets it to an FNV-1a hash of the conversation key (`chat#<id>`, `chat#<id>/<bot>` for an `ask` whose conversation exists, `room:…`): stable across restarts, distinct per conversation. Compaction uses its conversation's key; the judge sends none.
+- **Verified:** `cargo test --offline` passes, 129 tests (127 before, 2 new: each of the three Zen routes sends one session per conversation and falls back without one; the hash is stable and distinct per conversation). Clippy `-D warnings` and `cargo fmt --check` clean.
+- **Not verified:** a real OpenCode server (only the fake one); that OpenCode's cache actually improves.
+- **Limits:** the hash does not include the data directory (the store exposes no path to `core`), so two installs with the same key and conversation number would share a session. A bot called by `ask` without a conversation of its own sends no session (fallback).
+

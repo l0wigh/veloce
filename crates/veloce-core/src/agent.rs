@@ -13,7 +13,7 @@ use veloce_tools::{Call, Context, Tool, truncate};
 
 use crate::pricing::{self, Pricing};
 
-use crate::context::{Archive, RECALL, recall_def};
+use crate::context::{Archive, RECALL, recall_def, session_of};
 use crate::judge::{Case, judge};
 use crate::team::{ASK, Delegate};
 
@@ -324,6 +324,7 @@ impl Agent {
                 messages,
                 max_tokens: self.bot.max_tokens,
                 tools,
+                session: self.archive.as_ref().map(|a| session_of(a.key())),
             });
             let mut calls = Vec::new();
             let stop_reason = loop {
@@ -547,6 +548,7 @@ impl Agent {
             messages: vec![Message::text(Role::User, transcript(&messages, every))],
             max_tokens: None,
             tools,
+            session: self.archive.as_ref().map(|a| session_of(a.key())),
         });
         let mut calls = Vec::new();
         while let Some(chunk) = stream.next().await {

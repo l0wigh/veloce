@@ -45,11 +45,50 @@ fn request() -> Request {
         messages: vec![Message::text(Role::User, "hi")],
         max_tokens: None,
         tools: Vec::new(),
+        session: None,
     }
 }
 
 async fn collect(provider: &dyn Provider) -> Vec<Result<Chunk, ProviderError>> {
     provider.stream(request()).collect().await
+}
+
+/// Session header that `OpencodeZen` sends for `model` when the request has `session`.
+async fn session_header(model: &str, session: Option<&str>) -> String {
+    let (url, server) = serve("200 OK", String::new()).await;
+    let provider = OpencodeZen::new(&format!("{url}/v1"), "secret".into())
+        .unwrap()
+        .with_session_header("x-opencode-session".into());
+    let mut request = request();
+    request.model = model.into();
+    request.session = session.map(str::to_owned);
+    let _ = provider.stream(request).collect::<Vec<_>>().await;
+    let (headers, _) = server.await.unwrap();
+    headers
+        .lines()
+        .find_map(|line| line.strip_prefix("x-opencode-session: "))
+        .unwrap()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn zen_sends_the_session_of_each_conversation_on_every_route() {
+    // `gpt-` goes to /responses, `claude-` to /messages, the others to /chat/completions.
+    for model in ["m", "gpt-5", "claude-haiku"] {
+        assert_eq!(
+            session_header(model, Some("conv-a")).await,
+            "conv-a",
+            "{model}"
+        );
+        assert_eq!(
+            session_header(model, Some("conv-b")).await,
+            "conv-b",
+            "{model}"
+        );
+        // Without a session, the identifier of the process is kept.
+        let fallback = session_header(model, None).await;
+        assert!(fallback.starts_with("veloce-"), "{model}: {fallback}");
+    }
 }
 
 fn sse(events: &[Value]) -> String {

@@ -90,6 +90,7 @@ pub(crate) async fn judge(
         messages: vec![Message::text(Role::User, question.to_string())],
         max_tokens: None,
         tools: Vec::new(),
+        session: None,
     });
     let answer = async {
         let mut text = String::new();

@@ -108,7 +108,7 @@ impl Provider for Responses {
             .bearer_auth(&self.api_key)
             .json(&body(&request));
         if let Some((header, id)) = &self.session {
-            http = http.header(header, id);
+            http = http.header(header, request.session.as_deref().unwrap_or(id.as_str()));
         }
         let (url, per_minute) = (self.url.clone(), self.per_minute);
         Box::pin(try_stream! {
