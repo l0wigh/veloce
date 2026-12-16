@@ -32,6 +32,9 @@
     min-height: 0;
     overflow-y: auto;
     padding: var(--v-space-4);
+    /* Room for the header floating above. */
+    padding-top: calc(var(--v-header) + env(safe-area-inset-top) + var(--v-space-2));
+    scroll-padding-top: calc(var(--v-header) + env(safe-area-inset-top));
   }
   .column {
     display: flex;

@@ -15,6 +15,7 @@
     Spinner,
   } from "../../lib/ui";
   import { router } from "../../lib/router/router.svelte";
+  import type { Conversation } from "../../lib/proto/Conversation";
   import type { Undone } from "../../lib/proto/Undone";
   import { visible } from "../permissions/visible";
   import Composer from "./Composer.svelte";
@@ -68,6 +69,18 @@
       showError(e);
     } finally {
       undoing = false;
+    }
+  }
+
+  const chosen = ({ provider, model }: Conversation) =>
+    provider && model ? { provider, model } : undefined;
+
+  async function useBotModel() {
+    try {
+      await conversations.setModel(id, undefined);
+      chats.open(id);
+    } catch (e) {
+      showError(e);
     }
   }
 
@@ -128,6 +141,10 @@
     {:else if view.error}
       <EmptyState title={t("load_failed")} message={view.error}>
         <Button variant="primary" onclick={() => chats.open(id)}>{t("retry")}</Button>
+        <!-- A provider removed since it was chosen must not lock the conversation. -->
+        {#if conversations.get(id)?.model && session.can("conversation.set_model")}
+          <Button onclick={useBotModel}>{t("use_bot_model")}</Button>
+        {/if}
         <a href="/" onclick={router.follow}>{t("back_list")}</a>
       </EmptyState>
     {:else}
@@ -176,7 +193,14 @@
       </div>
     {/if}
     {#if conversation && !view.error && session.can("message.send")}
-      <Composer {id} {bot} {running} reasoning={conversation.reasoning} onsent={toLatest} />
+      <Composer
+        {id}
+        {bot}
+        {running}
+        reasoning={conversation.reasoning}
+        model={chosen(conversation)}
+        onsent={toLatest}
+      />
     {/if}
   </div>
 </div>
@@ -206,6 +230,9 @@
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: var(--v-space-4);
+    /* Room for the header floating above. */
+    padding-top: calc(var(--v-header) + env(safe-area-inset-top) + var(--v-space-2));
+    scroll-padding-top: calc(var(--v-header) + env(safe-area-inset-top));
   }
   .column {
     display: flex;
@@ -255,10 +282,13 @@
   }
   .user {
     align-self: flex-end;
-    max-width: 88%;
-    padding: var(--v-space-3) var(--v-space-4);
-    border-radius: var(--v-radius-md);
+    width: fit-content;
+    max-width: 94%;
+    padding: calc(var(--v-space-2) + 2px) calc(var(--v-space-3) + 2px);
+    border-radius: var(--v-radius-bubble);
+    border-bottom-right-radius: var(--v-radius-tail);
     background: var(--v-surface-2);
+    font-size: var(--v-text);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }

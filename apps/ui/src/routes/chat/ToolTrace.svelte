@@ -1,9 +1,11 @@
 <script lang="ts">
   import { ui } from "../../lib/stores";
   import type { ToolBlock } from "../../lib/stores/transcript";
-  import { Button, Chip, Spinner } from "../../lib/ui";
+  import { Button, Icon, Spinner } from "../../lib/ui";
+  import type { IconName } from "../../lib/ui/Icon.svelte";
   import ToolInput from "../permissions/ToolInput.svelte";
   import { visible } from "../permissions/visible";
+  import Disclosure from "./Disclosure.svelte";
   import { t } from "./messages";
   import { describe, status, title } from "./tools";
 
@@ -12,30 +14,39 @@
   let open = $state(false);
   const described = $derived(describe(block.name, block.args));
   const progress = $derived(status(block, running));
-  const tones = {
-    running: "accent",
-    waiting: "accent",
-    done: "ok",
-    failed: "danger",
-    refused: "danger",
-    stopped: "neutral",
-  } as const;
+  const icons: Record<typeof progress, IconName> = {
+    running: "chevron", // the spinner takes its place
+    waiting: "bell",
+    done: "check",
+    failed: "close",
+    refused: "close",
+    stopped: "stop",
+  };
+  const alert = $derived(progress === "failed" || progress === "refused");
 </script>
 
-<details bind:open>
-  <summary>
-    {#if progress === "running"}<Spinner size={12} />{/if}
+<Disclosure bind:open {alert}>
+  {#snippet summary()}
+    <span class="state {progress}">
+      {#if progress === "running"}
+        <Spinner size={14} />
+      {:else}
+        <Icon name={icons[progress]} size={14} />
+      {/if}
+    </span>
     <span class="what">
       <span class="title">{title(described)}</span>
       {#if described.target}<span class="target mono">{visible(described.target)}</span>{/if}
     </span>
-    {#if block.judged}
-      <Chip tone={block.judged.allowed ? "ok" : "info"}>
-        {t(block.judged.allowed ? "checked_ok" : "checked_no")}
-      </Chip>
-    {/if}
-    <Chip tone={tones[progress]}>{t(`status_${progress}`)}</Chip>
-  </summary>
+    <span class="badges">
+      {#if block.judged}
+        <span class="badge {block.judged.allowed ? 'done' : 'unsure'}">
+          {t(block.judged.allowed ? "checked_ok" : "checked_no")}
+        </span>
+      {/if}
+      <span class="badge {progress}">{t(`status_${progress}`)}</span>
+    </span>
+  {/snippet}
   <!-- Built only when asked for: results can be large. -->
   {#if open}
     <div class="details">
@@ -52,7 +63,7 @@
       {/if}
     </div>
   {/if}
-</details>
+</Disclosure>
 {#if progress === "waiting"}
   <div>
     <Button small variant="primary" onclick={() => (ui.permissionsOpen = true)}>
@@ -62,46 +73,67 @@
 {/if}
 
 <style>
-  details {
-    border: 1px solid var(--v-border);
-    border-radius: var(--v-radius-sm);
-    background: var(--v-glass);
-  }
-  summary {
+  .state {
     display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: var(--v-space-2);
-    min-height: var(--v-touch);
-    padding: var(--v-space-1) var(--v-space-3);
-    cursor: pointer;
-    font-size: var(--v-text-sm);
+    flex-shrink: 0;
   }
   .what {
+    flex: 1 1 auto;
     display: flex;
-    flex: 1;
-    flex-wrap: wrap;
     align-items: baseline;
     gap: var(--v-space-2);
     min-width: 0;
   }
-  .title {
-    font-weight: 600;
-  }
+  .title,
   .target {
-    min-width: 0;
-    max-width: 100%;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
-    color: var(--v-muted);
+  }
+  /* The target gives way first. */
+  .title {
+    flex-shrink: 0;
+    max-width: 100%;
+  }
+  .target {
+    min-width: 0;
+    font-size: var(--v-text-xs);
+  }
+  .badges {
+    display: flex;
+    flex-shrink: 0;
+    gap: var(--v-space-2);
+    font-size: var(--v-text-xs);
+    line-height: 1.4;
+    white-space: nowrap;
+  }
+  .done {
+    color: var(--v-ok);
+  }
+  .running,
+  .waiting {
+    color: var(--v-accent);
+  }
+  .unsure {
+    color: var(--v-info);
+  }
+  .failed,
+  .refused {
+    color: var(--v-danger);
+  }
+  .badge.failed,
+  .badge.refused {
+    padding: 0 var(--v-space-2);
+    border-radius: var(--v-radius-pill);
+    background: var(--v-danger-soft);
+    font-weight: 600;
   }
   .details {
     display: flex;
     flex-direction: column;
     gap: var(--v-space-3);
-    padding: var(--v-space-3);
-    border-top: 1px solid var(--v-border);
+    padding-top: var(--v-space-2);
+    color: var(--v-ink);
   }
   .label {
     margin-bottom: var(--v-space-1);

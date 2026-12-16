@@ -49,6 +49,48 @@ select {
   outline: 2px solid var(--v-accent);
   outline-offset: 2px;
 }
+/* Translucent, blurred, with an edge that catches the light. */
+.liquid-glass {
+  position: relative;
+  overflow: hidden;
+  background: var(--v-glass-bg);
+  -webkit-backdrop-filter: blur(var(--v-glass-blur));
+  backdrop-filter: blur(var(--v-glass-blur));
+  box-shadow: inset 0 1px 1px var(--v-glass-inset);
+}
+@supports (mask-composite: exclude) or (-webkit-mask-composite: xor) {
+  .liquid-glass::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    padding: 1.4px;
+    border-radius: inherit;
+    background: linear-gradient(
+      180deg,
+      var(--v-glass-edge-strong) 0%,
+      var(--v-glass-edge-soft) 20%,
+      transparent 40%,
+      transparent 60%,
+      var(--v-glass-edge-soft) 80%,
+      var(--v-glass-edge-strong) 100%
+    );
+    /* Only the padding shows: the edge. Any opaque colour makes a mask. */
+    -webkit-mask:
+      linear-gradient(var(--v-ink) 0 0) content-box,
+      linear-gradient(var(--v-ink) 0 0);
+    -webkit-mask-composite: xor;
+    mask:
+      linear-gradient(var(--v-ink) 0 0) content-box,
+      linear-gradient(var(--v-ink) 0 0);
+    mask-composite: exclude;
+    pointer-events: none;
+  }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .liquid-glass {
+    background: var(--v-surface);
+  }
+}
 .muted {
   color: var(--v-muted);
 }

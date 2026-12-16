@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { AvatarState } from "../../lib/avatar/identity";
   import type { Turn } from "../../lib/stores/transcript";
-  import { Avatar, Chip, Markdown, Spinner } from "../../lib/ui";
+  import { Avatar, Chip, Icon, Markdown, Spinner } from "../../lib/ui";
   import { visible } from "../permissions/visible";
+  import Disclosure from "./Disclosure.svelte";
   import { cost, tokens, truncated } from "./format";
   import { t } from "./messages";
   import ToolTrace from "./ToolTrace.svelte";
@@ -30,17 +31,21 @@
     {#each turn.blocks as block, i (i)}
       {#if block.kind === "text"}
         <Markdown source={block.text} />
+        {#if running && i === turn.blocks.length - 1}
+          <span class="caret" aria-hidden="true"></span>
+        {/if}
       {:else if block.kind === "reasoning"}
-        <details class="thinking">
-          <summary>
+        <Disclosure>
+          {#snippet summary()}
+            <Icon name="sparkles" size={14} />
             {#if running && i === turn.blocks.length - 1}
-              <Spinner size={12} />{t("thinking_live")}
+              <span class="live">{t("thinking_live")}</span>
             {:else}
               {t("thinking")}
             {/if}
-          </summary>
-          <div class="thought"><Markdown source={block.text} /></div>
-        </details>
+          {/snippet}
+          <Markdown source={block.text} />
+        </Disclosure>
       {:else if block.kind === "tool"}
         <ToolTrace {block} {running} />
         {#if block.delegated}<Self turn={block.delegated} nested />{/if}
@@ -106,26 +111,43 @@
     gap: var(--v-space-3);
     min-width: 0;
   }
-  .thinking summary {
-    display: flex;
-    align-items: center;
-    gap: var(--v-space-2);
-    min-height: var(--v-touch);
-    cursor: pointer;
-    color: var(--v-muted);
-    font-size: var(--v-text-sm);
+  @media (prefers-reduced-motion: no-preference) {
+    .live {
+      background: linear-gradient(
+          90deg,
+          var(--v-muted) 30%,
+          var(--v-ink) 50%,
+          var(--v-muted) 70%
+        )
+        0 0 / 200% 100%;
+      background-clip: text;
+      -webkit-background-clip: text;
+      color: transparent;
+      animation: shimmer 1.8s linear infinite;
+    }
+    .caret {
+      animation: pulse 1s ease-in-out infinite alternate;
+    }
   }
-  /* A flex summary has no marker of its own: without one it reads as text. */
-  .thinking summary::after {
-    content: "›";
+  @keyframes shimmer {
+    from {
+      background-position: 100% 0;
+    }
+    to {
+      background-position: -100% 0;
+    }
   }
-  .thinking[open] summary::after {
-    transform: rotate(90deg);
+  @keyframes pulse {
+    to {
+      opacity: 0.25;
+    }
   }
-  .thought {
-    padding-left: var(--v-space-3);
-    border-left: 2px solid var(--v-border-strong);
-    color: var(--v-muted);
+  .caret {
+    width: 3px;
+    height: 1em;
+    margin-top: calc(-1 * var(--v-space-2));
+    border-radius: var(--v-radius-pill);
+    background: var(--v-accent);
   }
   .divider {
     color: var(--v-subtle);
