@@ -362,3 +362,8 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Not verified:** real nginx, certbot and DuckDNS; a real phone, Safari or Firefox; reasoning levels against a real model; `nginx -t` on the generated block.
 - **Added at the end:** `veloce web caddy`, the simplest reverse proxy (and the one on the development machine). Caddy has no built-in rate limit, unlike the nginx block.
 - **Left:** a permission request still waiting is lost when the server restarts (history is saved at the end of a turn); no Web Push notifications yet.
+
+## 2026-12-16 — Version 0.3.0 prepared
+- **Done:** version bumped to 0.3.0; static x86_64 release candidate with the web interface (13,193,648 bytes).
+- **Verified:** upgrade from the released 0.2.0 binary (conversations and bots read, a turn run, 0.2.0 still reads the data); the candidate serves the interface and refuses an unpaired browser.
+- **Not done:** trial by the user, merge into `master`, push, signature, GitHub release. x86_64 only.
