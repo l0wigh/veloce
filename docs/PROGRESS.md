@@ -278,3 +278,9 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Not verified:** no real provider call; concurrent processes writing.
 - **Limits:** a turn with several model calls can spend more than 1 ms writing. No row for a cancelled or failed call, nor for a compaction that returns an empty summary; a judge that reports no tokens gets no row. A backup that contains figures cannot be read by 0.1.0.
 - **Backlog:** spending cap per room or conversation (postponed after 0.2.0; it must be able to stop a running `ask` chain).
+
+## 2026-12-16 — Checkpoint purge
+- **Done:** checkpoints are purged on the first write of each new turn: at most 50 turns per workspace (`MAX_TURNS`), and turns older than 30 days (`MAX_AGE_NANOS`, age read from the turn id). The newest turn is always kept, so `undo` still works. A purge error is ignored and never fails a write. Constants in `checkpoint.rs`, no config option.
+- **Verified:** `cargo test --offline -p veloce-policy` (5 tests, 4 new: cap of 50 keeps the newest, a turn older than 30 days is removed, `undo` after a purge, the newest old turn is kept); clippy `-D warnings` and `cargo fmt --check` clean.
+- **Not verified:** the write-does-not-fail path when the purge errors; concurrent write and undo; disk usage on a real history.
+- **Limits:** the purge runs only when a new turn starts, so a workspace with old turns keeps them until its next turn. Turn directories whose names are not numbers are never purged.
