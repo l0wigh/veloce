@@ -138,7 +138,7 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Verified:** `cargo test`: 31 passed, 0 failed; clippy clean; resuming and `--new` tried with the mock provider.
 - **Measurements (release):** binary 9.7 MB (< 15 MB), `chat` startup 8.7 ms with the database (< 15 ms).
 - **Deviations from the plan:** no `veloce-store` or `veloce-context` crates (a module is enough); no `team:` scope; context size estimated at 4 bytes per token.
-- **Limits:** a room's transcript is not replayed (each bot keeps its view); two simultaneous sessions of the same bot in the same folder mix up their conversation; the quality of summaries is not checked.
+- **Limits:** a room's transcript is not replayed (each bot keeps its view); two simultaneous sessions of the same bot in the same folder mix up their conversation (since fixed: a conversation opens only once, see "Conversations independent of the folder"); the quality of summaries is not checked.
 - **Not verified:** memory and compaction with a real model.
 - **Next:** real trial, then M4 (skills + reflection).
 
@@ -315,3 +315,9 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Done:** an open session or room takes a changed `[prices]` at the next turn (`Session::refresh` and `Room::refresh` also copy the pricing of the freshly built bot; no extra config read). The one-hour delay between two price fetches is now common to the process, by price file and address, so bots rebuilt for each `ask` no longer retry after a failure.
 - **Verified:** `cargo test --offline`, clippy `-D warnings` and `cargo fmt --check` clean; 3 new tests, each failing without its fix.
 - **Limits:** the delay is per process: a new `veloce` process tries again at once.
+
+## 2026-12-16 — Simultaneous sessions of a bot
+- **Finding:** the M3 limit (two sessions of a bot in a folder mixing their conversation) no longer reproduces: `Archive::open` takes a non-blocking file lock per archive key. A second `chat`, or `serve`, on an open conversation is refused; `chat --new` gets its own. No change to the code.
+- **Done:** M3 limit marked as fixed; one test with two sessions open at once.
+- **Verified:** with the binary and the mock provider: two `chat`, `chat` then `serve --stdio`, `chat --new`, six first starts at once (one passes, five are refused). The new test fails with the lock neutralised. `cargo test --offline`, clippy `-D warnings` and `cargo fmt --check` clean.
+- **Limits:** the second session is refused rather than given a conversation of its own, and the message does not mention `--new`; `serve` keeps a conversation locked once opened.

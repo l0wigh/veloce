@@ -246,6 +246,23 @@ async fn a_conversation_cannot_be_opened_twice() {
 }
 
 #[tokio::test]
+async fn two_open_sessions_of_a_bot_never_share_messages() {
+    let (team, script) = team("parallel", "");
+    let mut first = session(&team);
+    say(&mut first, "one").await;
+    // The latest conversation is taken: it cannot be joined.
+    assert!(Session::from_team(team.clone(), "a").is_err());
+    let other = team.conversation("a", true).unwrap();
+    let mut second = Session::resume(team, &other).unwrap().spawn();
+    say(&mut second, "two").await;
+    say(&mut first, "three").await;
+    say(&mut second, "four").await;
+    let requests = script.requests.lock().unwrap().clone();
+    assert_eq!(texts(&requests[2]), ["one", "ok", "three"]);
+    assert_eq!(texts(&requests[3]), ["two", "ok", "four"]);
+}
+
+#[tokio::test]
 async fn without_a_folder_the_default_one_is_used() {
     let (mut team, script) = team("nofolder", "tools=['read','shell']\n");
     let default = team.global.parent().unwrap().join("fallback");
