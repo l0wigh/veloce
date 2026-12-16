@@ -416,8 +416,12 @@ impl Store {
         // Date and title of the conversation, if it is a conversation.
         if let Some(number) = conv.strip_prefix(CHAT) {
             let title: String = match message.role {
+                // One line: the words of two lines stay apart.
                 Role::User => message
                     .plain_text()
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
                     .chars()
                     .filter(|c| !c.is_control())
                     .take(60)

@@ -6,6 +6,9 @@ server is the one that served the page. Contract: `../../docs/PROTOCOL.md`.
 `bun install`, then `bun run dev | check | test | build`. In development, run
 `veloce serve --listen 127.0.0.1:7879`: Vite forwards `/api`, `/ws`, `/health`.
 
+`bun run e2e` drives the built interface against a real `veloce serve` with a
+throwaway home (`e2e/`); once, `bunx playwright install chromium-headless-shell`.
+
 ## Who owns what
 
 | Folder | Screens and paths |

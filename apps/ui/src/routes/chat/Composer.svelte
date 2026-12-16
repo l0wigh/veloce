@@ -136,15 +136,32 @@
   .bar {
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
     gap: var(--v-space-2);
   }
   .action {
     margin-left: auto;
   }
+  /* The thinking level gives way, so that Send stays on its line. */
+  .effort {
+    min-width: 0;
+  }
   .effort :global(label) {
     flex-direction: row;
     align-items: center;
     gap: var(--v-space-2);
+  }
+  .effort :global(select) {
+    min-width: 0;
+  }
+  /* On a phone the word goes above, so that the levels stay readable. */
+  @media (max-width: 799px) {
+    .bar {
+      align-items: flex-end;
+    }
+    .effort :global(label) {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 0;
+    }
   }
 </style>
