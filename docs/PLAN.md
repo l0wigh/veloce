@@ -162,6 +162,7 @@ Le dossier `/home/debian/veloce` est vide : on part de zéro.
 - `veloce undo`
 - `veloce serve`
 - `veloce update`
+- `veloce docs` : documentation destinée aux modèles (`docs/LLM.md`)
 - `veloce conv [rm <id>]`, `veloce clean`
 - `veloce export <fichier> [--bots a,b [--level bot|memoire|complet]]`, `veloce import <fichier> [--folder <dossier>]`
 - Sortie streaming colorée, avec le nom de chaque bot. `--json` produit le flux d'événements brut, ce qui permet de tester et de scripter.
@@ -174,7 +175,8 @@ Le dossier `/home/debian/veloce` est vide : on part de zéro.
 5. **M4 — Skills + réflexion** : index, `skill_load`/`skill_write`, versions, boucle de réflexion, hot-reload.
 6. **M5 — Serve + update** : transport WebSocket et stdio, `veloce serve`, auto-update signé, Gemini.
 7. **M6 — Données** : suppression réelle de conversations et de bots, remise à zéro, sauvegarde/restauration, packs de bots.
-8. **Après la v0.1** : TUI ratatui, UI web commune Tauri 2 (desktop + mobile), client MCP, adaptateurs mémoire (Otcho, Mnemosyne), embeddings, déclencheurs planifiés (cron, webhooks).
+8. **M7 — Aide aux modèles** : skills intégrés `veloce-*` pour tous les bots, `docs/LLM.md`.
+9. **Après la v0.1** : TUI ratatui, UI web commune Tauri 2 (desktop + mobile), client MCP, adaptateurs mémoire (Otcho, Mnemosyne), embeddings, déclencheurs planifiés (cron, webhooks).
 
 Principales dépendances :
 - runtime et réseau : `tokio`, `reqwest` (rustls), `eventsource-stream` ;

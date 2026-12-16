@@ -251,7 +251,15 @@ async fn without_a_folder_there_are_no_file_tools() {
     once(&team, "salut").await;
     let requests = script.requests.lock().unwrap().clone();
     let tools: Vec<&str> = requests[0].tools.iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(tools, ["memory_save", "memory_search", "memory_forget"]);
+    assert_eq!(
+        tools,
+        [
+            "memory_save",
+            "memory_search",
+            "memory_forget",
+            "skill_load"
+        ]
+    );
     assert!(!requests[0].system.contains("folder"));
 }
 

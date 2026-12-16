@@ -1,0 +1,133 @@
+//! Skills intégrés et documentation des outils.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use veloce_core::{Room, RoomSpec, Session, Skills, Store, Team};
+use veloce_proto::{Command, Event};
+use veloce_providers::{MockProvider, Request};
+
+const NAMES: [&str; 3] = ["veloce-basics", "veloce-team", "veloce-memory"];
+
+fn team(test: &str, tools: &str) -> (Team, Arc<MockProvider>, PathBuf) {
+    let root = std::env::temp_dir().join(format!("veloce-core-{test}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let home = root.join("home");
+    std::fs::create_dir_all(home.join("bots")).unwrap();
+    std::fs::create_dir_all(root.join("ws")).unwrap();
+    std::fs::write(home.join("config.toml"), "[providers.s]\nkind='mock'\n").unwrap();
+    for name in ["a", "b"] {
+        let spec = format!("name='{name}'\nprovider='s'\nmodel='m'\n{tools}");
+        std::fs::write(home.join(format!("bots/{name}.toml")), spec).unwrap();
+    }
+    let mock = Arc::new(MockProvider::default());
+    let shared = mock.clone();
+    let folder = root.join("ws").canonicalize().unwrap();
+    let mut team = Team::new(home.clone(), None, Some(folder));
+    team.providers = Arc::new(move |_, _| Ok(shared.clone()));
+    team.open_store().unwrap();
+    (team, mock, home)
+}
+
+async fn first_request(team: Team, mock: &MockProvider) -> Request {
+    let mut handle = Session::from_team(team, "a").unwrap().spawn();
+    let command = Command::SendMessage { text: "hi".into() };
+    handle.commands.send(command).await.unwrap();
+    while !handle.events.recv().await.unwrap().ends_turn() {}
+    mock.requests().remove(0)
+}
+
+fn user_skill(home: &std::path::Path, name: &str, description: &str) {
+    let dir = home.join("skills").join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    let text = format!("---\nname: {name}\ndescription: {description}\n---\ncontenu {name}\n");
+    std::fs::write(dir.join("SKILL.md"), text).unwrap();
+}
+
+#[tokio::test]
+async fn a_bot_without_any_tool_still_gets_the_built_in_skills_only() {
+    let (team, mock, home) = team("bare", "");
+    user_skill(&home, "perso", "Privé");
+    let request = first_request(team, &mock).await;
+    for name in NAMES {
+        assert!(request.system.contains(&format!("- {name}: ")), "{name}");
+    }
+    assert!(!request.system.contains("perso"));
+    let tools: Vec<&str> = request.tools.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(tools, ["skill_load"]);
+}
+
+#[test]
+fn built_in_skills_cannot_be_replaced_and_are_never_cut_from_the_index() {
+    let (_, _, home) = team("reserved", "");
+    user_skill(&home, "veloce-basics", "Faux");
+    for i in 0..40 {
+        user_skill(&home, &format!("a{i}"), &"x".repeat(120));
+    }
+    let skills = Skills {
+        global: home.clone(),
+        project: None,
+    };
+    let index = skills.index();
+    for name in NAMES {
+        assert!(index.contains(&format!("- {name}: ")), "{name}");
+    }
+    assert!(index.len() <= 2_000 && !index.contains("Faux"));
+    assert!(
+        skills
+            .load("veloce-basics")
+            .unwrap()
+            .contains("Permissions")
+    );
+
+    let store = Store::open(&home.join("veloce.db")).unwrap();
+    for name in ["veloce-basics", "Veloce-x"] {
+        let refused = skills.write(&store, "a", name, "d", "corps", true);
+        assert!(refused.is_err(), "{name}");
+    }
+    assert!(skills.diff(&store, "veloce-team").is_err());
+    assert!(skills.rollback(&store, "veloce-team", None).is_err());
+}
+
+/// Un outil ajouté sans être documenté fait échouer les tests.
+#[tokio::test]
+async fn every_tool_is_documented() {
+    let tools = "tools=['read','write','edit','glob','grep','shell','http_fetch','ask',\
+                 'memory','skills']\ncan_create_bots=true\n";
+    let (team, mock, _) = team("docs", tools);
+    let spec = RoomSpec {
+        bots: vec!["a".into(), "b".into()],
+        mode: Default::default(),
+        lead: None,
+    };
+    // Le mock répète ce qu'il lit : sans plafond, les bots se répondraient sans
+    // fin et chaque requête gardée en mémoire serait plus grosse que la dernière.
+    let room = Room::new(team, spec).unwrap().max_turns(Some(1));
+    let mut handle = room.spawn();
+    let command = Command::SendMessage { text: "go".into() };
+    handle.commands.send(command).await.unwrap();
+    while handle.events.recv().await.unwrap() != Event::Idle {}
+
+    let skills: String = NAMES
+        .iter()
+        .map(|n| veloce_core::skills::load_core(n).unwrap())
+        .collect();
+    let docs = include_str!("../../../docs/LLM.md");
+    let mut names: Vec<String> = mock.requests()[0]
+        .tools
+        .iter()
+        .map(|t| t.name.clone())
+        .collect();
+    assert!(names.len() >= 18, "{names:?}");
+    names.push("recall".into());
+    for name in names {
+        // `read`, `write`… : entre accents graves, pour ne pas compter la prose.
+        let cited = |text: &str| {
+            [format!("`{name}`"), format!("`{name}(")]
+                .iter()
+                .any(|c| text.contains(c.as_str()))
+        };
+        assert!(cited(&skills), "{name} absent des skills intégrés");
+        assert!(cited(docs), "{name} absent de docs/LLM.md");
+    }
+}

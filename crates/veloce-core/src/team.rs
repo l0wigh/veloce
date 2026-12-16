@@ -14,7 +14,7 @@ use veloce_tools::{Call, Context, Tool, builtins};
 
 use crate::agent::{Agent, PASS};
 use crate::config::{self, Config, ConfigError};
-use crate::skills::Skills;
+use crate::skills::{self, Skills};
 
 pub(crate) const ASK: &str = "ask";
 
@@ -214,26 +214,30 @@ impl Team {
         }
 
         let peers = peers(&config, &bot.name);
-        if let Some(store) = self
+        // Tout bot lit les skills intégrés ; les autres demandent l'outil `skills`.
+        let library = self
             .store
             .as_ref()
             .filter(|_| social.iter().any(|n| n == "skills"))
-        {
-            let skills = self.skills();
-            let index = skills.index();
-            if !index.is_empty() {
-                agent
-                    .system
-                    .push_str(&format!("\nSkills (read one with skill_load):{index}"));
-            }
-            for write in [false, true] {
-                tools.push(Arc::new(SkillTool {
-                    skills: skills.clone(),
-                    store: store.clone(),
-                    author: bot.name.clone(),
-                    write,
-                }));
-            }
+            .map(|store| (self.skills(), store.clone()));
+        let index = match &library {
+            Some((skills, _)) => skills.index(),
+            None => skills::core_index(),
+        };
+        agent
+            .system
+            .push_str(&format!("\nSkills (read one with skill_load):{index}"));
+        tools.push(Arc::new(SkillTool {
+            library: library.clone(),
+            author: bot.name.clone(),
+            write: false,
+        }));
+        if library.is_some() {
+            tools.push(Arc::new(SkillTool {
+                library,
+                author: bot.name.clone(),
+                write: true,
+            }));
         }
         if social.iter().any(|n| n == "ask") && depth < MAX_DEPTH && !peers.is_empty() {
             tools.push(Arc::new(Ask { peers }));
@@ -401,8 +405,8 @@ impl Tool for MemoryTool {
 }
 
 struct SkillTool {
-    skills: Skills,
-    store: Arc<Store>,
+    /// Absent sans l'outil `skills` : seuls les intégrés se lisent.
+    library: Option<(Skills, Arc<Store>)>,
     author: String,
     write: bool,
 }
@@ -444,10 +448,13 @@ impl Tool for SkillTool {
     }
 
     fn run(&self, call: Call, _: Context) -> BoxFuture<'static, Result<String, String>> {
-        let (skills, store) = (self.skills.clone(), self.store.clone());
+        let library = self.library.clone();
         let (author, write, global) = (self.author.clone(), self.write, self.is_global(&call.args));
         async move {
             let name = arg(&call.args, "name")?;
+            let Some((skills, store)) = library else {
+                return skills::load_core(&name);
+            };
             if !write {
                 return skills.load(&name);
             }
@@ -468,7 +475,8 @@ impl Tool for SkillTool {
 impl SkillTool {
     /// Sans projet, un skill ne peut être que global.
     fn is_global(&self, args: &Value) -> bool {
-        args["scope"] == "global" || self.skills.project.is_none()
+        let project = self.library.as_ref().and_then(|l| l.0.project.as_ref());
+        args["scope"] == "global" || project.is_none()
     }
 }
 

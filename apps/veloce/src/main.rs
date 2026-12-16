@@ -104,7 +104,12 @@ enum Cmd {
     Room(RoomCmd),
     /// Annule les écritures de fichiers du dernier tour, dans ce dossier.
     Undo,
+    /// Affiche la documentation destinée aux modèles.
+    Docs,
 }
+
+/// Embarquée, pour qu'un agent l'obtienne sans le dépôt.
+const DOCS: &str = include_str!("../../../docs/LLM.md");
 
 #[derive(Subcommand)]
 enum SkillCmd {
@@ -328,7 +333,11 @@ fn skill(command: SkillCmd) -> Result<()> {
     match command {
         SkillCmd::List => {
             for s in skills.list() {
-                let scope = if s.project { "projet" } else { "global" };
+                let scope = match (s.core, s.project) {
+                    (true, _) => "intégré",
+                    (_, true) => "projet",
+                    _ => "global",
+                };
                 println!("{}\t{scope}\t{}", s.name, clean(&s.description));
             }
         }
@@ -709,6 +718,10 @@ fn main() -> Result<()> {
         Cmd::Room(command) => room(command),
         Cmd::Memory(command) => memory(command),
         Cmd::Skill(command) => skill(command),
+        Cmd::Docs => {
+            print!("{DOCS}");
+            Ok(())
+        }
         Cmd::Conv { command: None } => conversations(),
         Cmd::Conv {
             command: Some(ConvCmd::Rm { id, yes }),
@@ -735,5 +748,26 @@ fn main() -> Result<()> {
             no_folder,
             folder,
         } => chat_session(&bot, profile, new, conv, no_folder, folder, json),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    use super::*;
+
+    /// Une commande ajoutée sans être documentée fait échouer les tests.
+    #[test]
+    fn every_command_is_documented() {
+        let cli = Cli::command();
+        for command in cli.get_subcommands() {
+            let name = format!("veloce {}", command.get_name());
+            assert!(DOCS.contains(&name), "{name}");
+            for sub in command.get_subcommands() {
+                let name = format!("{name} {}", sub.get_name());
+                assert!(DOCS.contains(&name), "{name}");
+            }
+        }
     }
 }

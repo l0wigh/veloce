@@ -11,12 +11,63 @@ const MAX_DESCRIPTION: usize = 120;
 /// Taille de l'index injecté dans le prompt système.
 const MAX_INDEX: usize = 2_000;
 
+/// Skills intégrés au binaire, lisibles par tous les bots et non modifiables.
+const CORE: &[(&str, &str)] = &[
+    (
+        "veloce-basics",
+        include_str!("../skills/veloce-basics/SKILL.md"),
+    ),
+    (
+        "veloce-team",
+        include_str!("../skills/veloce-team/SKILL.md"),
+    ),
+    (
+        "veloce-memory",
+        include_str!("../skills/veloce-memory/SKILL.md"),
+    ),
+];
+/// Préfixe réservé aux skills intégrés.
+const RESERVED: &str = "veloce-";
+
+fn reserved(name: &str) -> bool {
+    name.to_ascii_lowercase().starts_with(RESERVED)
+}
+
+fn description(text: &str) -> String {
+    field(text, "description")
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_DESCRIPTION)
+        .collect()
+}
+
+fn core_text(name: &str) -> Option<&'static str> {
+    CORE.iter().find(|c| c.0 == name).map(|c| c.1)
+}
+
+/// Skill intégré, pour les bots qui n'ont pas accès aux autres.
+pub fn load_core(name: &str) -> Result<String, String> {
+    core_text(name)
+        .map(str::to_owned)
+        .ok_or_else(|| format!("unknown skill: {name}"))
+}
+
+/// Les skills intégrés seuls, au format de l'index.
+pub fn core_index() -> String {
+    CORE.iter()
+        .map(|(name, text)| format!("\n- {name}: {}", description(text)))
+        .collect()
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Skill {
     pub name: String,
     pub description: String,
     pub path: PathBuf,
     pub project: bool,
+    /// Intégré au binaire : sans fichier.
+    pub core: bool,
 }
 
 /// Emplacements des skills ; celui du projet l'emporte.
@@ -72,25 +123,31 @@ impl Skills {
             for entry in entries.filter_map(Result::ok) {
                 let name = entry.file_name().to_string_lossy().into_owned();
                 let path = entry.path().join("SKILL.md");
-                let Some(text) = valid_name(&name).then(|| read(&path)).flatten() else {
+                let usable = valid_name(&name) && !reserved(&name);
+                let Some(text) = usable.then(|| read(&path)).flatten() else {
                     continue;
                 };
-                let description = field(&text, "description")
-                    .unwrap_or_default()
-                    .chars()
-                    .filter(|c| !c.is_control())
-                    .take(MAX_DESCRIPTION)
-                    .collect();
                 let skill = Skill {
                     name: name.clone(),
-                    description,
+                    description: description(&text),
                     path,
                     project,
+                    core: false,
                 };
                 found.insert(name, skill);
             }
         }
-        found.into_values().collect()
+        // Les intégrés d'abord : la limite de l'index ne les coupe jamais.
+        CORE.iter()
+            .map(|(name, text)| Skill {
+                name: (*name).to_owned(),
+                description: description(text),
+                path: PathBuf::new(),
+                project: false,
+                core: true,
+            })
+            .chain(found.into_values())
+            .collect()
     }
 
     pub fn find(&self, name: &str) -> Result<Skill, String> {
@@ -100,7 +157,21 @@ impl Skills {
             .ok_or_else(|| format!("unknown skill: {name}"))
     }
 
+    /// Un skill qui a un fichier et des versions.
+    fn editable(&self, name: &str) -> Result<Skill, String> {
+        let skill = self.find(name)?;
+        if skill.core {
+            return Err(format!(
+                "{name} est intégré à Veloce : ni versions ni retour"
+            ));
+        }
+        Ok(skill)
+    }
+
     pub fn load(&self, name: &str) -> Result<String, String> {
+        if let Some(text) = core_text(name) {
+            return Ok(text.to_owned());
+        }
         read(&self.find(name)?.path).ok_or_else(|| format!("cannot read skill {name}"))
     }
 
@@ -129,6 +200,9 @@ impl Skills {
     ) -> Result<usize, String> {
         if !valid_name(name) {
             return Err("name: letters, digits, - and _ only".into());
+        }
+        if reserved(name) {
+            return Err(format!("names starting with {RESERVED} are built in"));
         }
         if body.len() > MAX_BODY {
             return Err(format!("content longer than {MAX_BODY} bytes"));
@@ -192,7 +266,7 @@ impl Skills {
 
     /// Revient à la version `to`, par défaut la précédente.
     pub fn rollback(&self, store: &Store, name: &str, to: Option<usize>) -> Result<usize, String> {
-        let skill = self.find(name)?;
+        let skill = self.editable(name)?;
         let history = store.skill_versions(&skill.path.display().to_string())?;
         let current = read(&skill.path).unwrap_or_default();
         let target = match to {
@@ -205,7 +279,7 @@ impl Skills {
 
     /// Différences entre la version précédente et l'actuelle.
     pub fn diff(&self, store: &Store, name: &str) -> Result<String, String> {
-        let skill = self.find(name)?;
+        let skill = self.editable(name)?;
         let history = store.skill_versions(&skill.path.display().to_string())?;
         let current = read(&skill.path).unwrap_or_default();
         let previous = history

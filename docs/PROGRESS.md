@@ -212,3 +212,11 @@ Une entrée par étape terminée. Plan de référence : [PLAN.md](PLAN.md).
 - **Fait :** `export --bots … --level bot|memoire|complet` ; import d'un pack dans une installation en service, conversations et messages renumérotés ; `import --folder`.
 - **Choix :** le dossier d'origine des conversations d'un pack n'est jamais repris ; les souvenirs sont affichés avant confirmation ; un bot déjà présent est ignoré avec ses données.
 - **Limites :** `complet` n'emporte pas ce qu'un bot a retenu en étant sollicité dans les conversations d'autres bots, ni dans les salons.
+
+## 2026-12-16 — M7 : skills intégrés et documentation pour modèles
+- **Fait :** `veloce-basics`, `veloce-team`, `veloce-memory`, embarqués, indexés dans le prompt de tous les bots ; `skill_load` toujours fourni ; `docs/LLM.md` et `veloce docs`.
+- **Choix :** noms `veloce-*` réservés ; sans l'outil `skills`, un bot ne lit que les intégrés.
+- **Corrigé :** un nouveau test tournait sans fin (deux bots mock en mode `free` sans plafond) et épuisait la mémoire ; le salon est plafonné à un tour.
+- **Vérifié :** 56 tests (un échoue si une commande ou un outil n'est pas documenté), clippy propre, `skill list|show|rollback` et `docs` dans un `VELOCE_HOME` temporaire.
+- **Limites :** un modèle sans support des outils reçoit désormais `skill_load` et peut refuser la requête.
+- **Non vérifié :** l'effet des skills sur un vrai modèle.

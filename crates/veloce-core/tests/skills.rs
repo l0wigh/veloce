@@ -151,7 +151,7 @@ async fn strict_bots_need_approval_to_write_a_skill() {
             .iter()
             .any(|e| matches!(e, Event::PermissionAsked { .. }))
     );
-    assert!(team.skills().list().is_empty());
+    assert!(team.skills().list().iter().all(|s| s.core));
 }
 
 #[cfg(unix)]
@@ -164,7 +164,7 @@ fn a_linked_skill_is_neither_read_nor_overwritten() {
     let dir = skills.project.clone().unwrap().join("skills/leak");
     std::fs::create_dir_all(&dir).unwrap();
     std::os::unix::fs::symlink(&outside, dir.join("SKILL.md")).unwrap();
-    assert!(skills.list().is_empty());
+    assert!(skills.list().iter().all(|s| s.core));
     let store = team.store.clone().unwrap();
     assert!(skills.write(&store, "a", "leak", "d", "b", false).is_err());
 }
