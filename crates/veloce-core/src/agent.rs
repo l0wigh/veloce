@@ -198,6 +198,16 @@ impl Agent {
     pub(crate) fn finish(&mut self) -> Outcome {
         self.state.close();
         let done = std::mem::take(&mut self.state.done);
+        // A provider may still wait for results, after an interruption.
+        let calls: Vec<String> = done
+            .iter()
+            .flat_map(|m| &m.content)
+            .filter_map(|p| match p {
+                ContentPart::ToolCall(c) => Some(c.id.clone()),
+                _ => None,
+            })
+            .collect();
+        self.provider.end_turn(&calls);
         let text = done
             .iter()
             .filter(|m| m.role == Role::Assistant)
@@ -441,6 +451,9 @@ impl Agent {
                 }
             }
         }
+        // Their results go nowhere.
+        let ids: Vec<String> = calls.iter().map(|c| c.id.clone()).collect();
+        self.provider.end_turn(&ids);
         for (i, mut call) in calls.into_iter().take(3).enumerate() {
             call.id = format!("reflect-{id}-{i}");
             match self.call(id, &call, checkpoint, events, permissions).await {

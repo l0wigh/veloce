@@ -2,6 +2,7 @@
 
 mod anthropic;
 mod claude_code;
+mod claude_mcp;
 mod gemini;
 mod mock;
 mod openai;
@@ -57,6 +58,10 @@ pub type ChunkStream = BoxStream<'static, Result<Chunk, ProviderError>>;
 
 pub trait Provider: Send + Sync {
     fn stream(&self, request: Request) -> ChunkStream;
+
+    /// The turn that made these tool calls is over: no result will come for
+    /// those still without one, and what was kept for them can be released.
+    fn end_turn(&self, _call_ids: &[String]) {}
 }
 
 pub(crate) fn http_client() -> Result<reqwest::Client, ProviderError> {

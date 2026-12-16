@@ -2174,6 +2174,7 @@ dependencies = [
  "async-stream",
  "eventsource-stream",
  "futures",
+ "libc",
  "reqwest",
  "serde_json",
  "thiserror",

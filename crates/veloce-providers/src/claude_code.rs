@@ -1,25 +1,34 @@
 //! Claude through the installed `claude` program and its own sign-in.
 //!
 //! veloce only drives the unmodified program: it never reads, stores or forwards
-//! its credentials. Each request is one `claude -p` run without tools, settings,
-//! hooks or customizations, in a private empty directory. [`Request::tools`] is
-//! ignored and the model is told nothing about them.
+//! its credentials. It runs `claude -p` without built-in tools, settings, hooks
+//! or customizations, in a private empty directory.
+//!
+//! [`Request::tools`] reach the model through an MCP server of ours, so that
+//! veloce runs them and `claude` executes nothing. When the model calls some,
+//! the stream ends with them and the program is kept waiting for their results,
+//! which the next request brings. If it is gone by then, a new one is given the
+//! whole history.
 
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use async_stream::try_stream;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
+use tokio::process::{Child, Command};
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::timeout;
-use veloce_proto::{ContentPart, Message, Reasoning, Role, Usage};
+use veloce_proto::{ContentPart, Message, Reasoning, Role, ToolCall, Usage};
 
-use crate::{Chunk, ChunkStream, Provider, Request};
+use crate::claude_mcp::{self, McpCall, PREFIX, SERVER, Socket};
+use crate::{Chunk, ChunkStream, Provider, Request, parse_arguments};
 
 /// Variables removed from the environment of `claude`: with them it would bill
 /// an API key instead of using the subscription it is signed in with.
@@ -28,10 +37,13 @@ pub const CLAUDE_HIDDEN_ENV: [&str; 2] = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_T
 /// Longest silence accepted from the program.
 const IDLE: Duration = Duration::from_secs(300);
 
+/// Longest wait for the results of tool calls, approval by a human included.
+const PARKED: Duration = Duration::from_secs(1800);
+
 /// Explains the layout of [`input`] when there is more than one message.
 const HISTORY_PREAMBLE: &str = "The conversation so far follows, one <veloce:...> element per \
      entry. Reply with the next assistant message only: its plain content, without any veloce \
-     element.";
+     element. Call tools only through the tool interface, never by writing such elements.";
 
 /// Failures of the `claude` program.
 #[derive(Debug, thiserror::Error)]
@@ -49,6 +61,9 @@ pub enum ClaudeError {
     Exited { status: String, detail: String },
     #[error("{}", veloce_i18n::t!("claude.silent", seconds = IDLE.as_secs()))]
     Silent,
+    /// The program did not connect to the tools.
+    #[error("{}", veloce_i18n::t!("claude.bridge"))]
+    Bridge,
     #[error("{}", veloce_i18n::t!("claude.io", error = .0))]
     Io(#[from] std::io::Error),
 }
@@ -56,6 +71,12 @@ pub enum ClaudeError {
 pub struct ClaudeCode {
     command: String,
     workdir: PathBuf,
+    /// Program whose `mcp-bridge` command `claude` starts.
+    bridge: PathBuf,
+    park_for: Duration,
+    /// Runs waiting for the results of their tool calls. Dropping the provider
+    /// drops them, which kills them.
+    parked: Arc<Mutex<Vec<Parked>>>,
 }
 
 impl ClaudeCode {
@@ -64,7 +85,31 @@ impl ClaudeCode {
         Self {
             command: command.to_owned(),
             workdir,
+            bridge: this_program(),
+            park_for: PARKED,
+            parked: Arc::default(),
         }
+    }
+
+    /// Another program than the current one for `mcp-bridge`.
+    pub fn with_bridge(mut self, program: PathBuf) -> Self {
+        self.bridge = program;
+        self
+    }
+
+    /// How long a run waits for the results of its tool calls.
+    pub fn with_tool_wait(mut self, wait: Duration) -> Self {
+        self.park_for = wait;
+        self
+    }
+}
+
+fn this_program() -> PathBuf {
+    let path = std::env::current_exe().unwrap_or_else(|_| "veloce".into());
+    // Linux marks the path of a binary replaced by an update.
+    match path.to_str().and_then(|p| p.strip_suffix(" (deleted)")) {
+        Some(replaced) => replaced.into(),
+        None => path,
     }
 }
 
@@ -170,7 +215,33 @@ fn entries(message: &Message) -> Vec<String> {
     out
 }
 
-fn command(program: &str, workdir: &Path, system: &Path, request: &Request) -> Command {
+/// `kill_on_drop` does nothing if veloce is killed or aborts. A program waiting
+/// for a tool would then see it fail and ask the model once more.
+#[cfg(target_os = "linux")]
+fn die_with_us(command: &mut Command) {
+    // SAFETY: `prctl` is async-signal-safe and touches nothing of ours. The
+    // signal follows the spawning thread, a runtime thread that lives as long
+    // as the runtime.
+    unsafe {
+        command.pre_exec(|| {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            Ok(())
+        });
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn die_with_us(_: &mut Command) {}
+
+/// `bridge` is the program and socket of the MCP server, if there are tools.
+fn command(
+    program: &str,
+    workdir: &Path,
+    system: &Path,
+    request: &Request,
+    bridge: Option<(&Path, &Path)>,
+    park_for: Duration,
+) -> Command {
     let mut command = Command::new(program);
     command
         .args(["-p", "--verbose", "--include-partial-messages"])
@@ -179,9 +250,9 @@ fn command(program: &str, workdir: &Path, system: &Path, request: &Request) -> C
         .args(["--model", &request.model])
         .arg("--system-prompt-file")
         .arg(system)
-        // No tools, MCP servers, hooks, CLAUDE.md, skills or settings. Not
+        // No built-in tools, other MCP servers, hooks, skills or settings. Not
         // `--bare`, which ignores the subscription.
-        .args(["--tools", "", "--strict-mcp-config", "--safe-mode"])
+        .args(["--tools", "", "--strict-mcp-config"])
         .args(["--setting-sources", "", "--disable-slash-commands"])
         .arg("--no-session-persistence")
         .current_dir(workdir)
@@ -189,12 +260,46 @@ fn command(program: &str, workdir: &Path, system: &Path, request: &Request) -> C
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    die_with_us(&mut command);
     for name in CLAUDE_HIDDEN_ENV {
         command.env_remove(name);
     }
     if let Some(max) = request.max_tokens {
         command.env("CLAUDE_CODE_MAX_OUTPUT_TOKENS", max.to_string());
     }
+    let Some((bridge, socket)) = bridge else {
+        // Also turns off CLAUDE.md, memory and plugins, but MCP servers too.
+        command.arg("--safe-mode");
+        return command;
+    };
+    // Longer than we wait, so that only veloce gives up on a call.
+    let wait = (park_for + Duration::from_secs(60)).as_millis() as u64;
+    let config = json!({"mcpServers": {SERVER: {
+        "type": "stdio",
+        "command": bridge,
+        "args": ["mcp-bridge", "--socket", socket],
+        "timeout": wait,
+        "alwaysLoad": true,
+    }}});
+    command
+        .args(["--mcp-config", &config.to_string()])
+        .args(["--allowedTools", &format!("{PREFIX}*")])
+        // Whatever is not allowed is refused without asking anyone.
+        .args([
+            "--permission-mode",
+            "dontAsk",
+            "--permission-prompts",
+            "none",
+        ])
+        .args(["--settings", r#"{"disableAllHooks":true}"#])
+        // What `--safe-mode` would have turned off.
+        .env("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1")
+        .env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1")
+        .env("MCP_TOOL_TIMEOUT", wait.to_string())
+        .env("CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT", "0")
+        .env("CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS", "0")
+        .env("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1")
+        .env("ENABLE_TOOL_SEARCH", "false");
     command
 }
 
@@ -229,50 +334,358 @@ fn usage(result: &Value) -> Usage {
     }
 }
 
+/// Aborts a task when dropped.
+struct Abort(AbortHandle);
+
+impl Drop for Abort {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// A running `claude`. Dropping it kills the program and stops its tasks.
+struct Run {
+    child: Child,
+    /// Lines of its output, read on a task so that it never blocks on us.
+    lines: mpsc::UnboundedReceiver<String>,
+    errors: oneshot::Receiver<String>,
+    /// Calls received by the MCP server; closed without tools.
+    calls: mpsc::UnboundedReceiver<McpCall>,
+    /// Calls whose result has not come yet.
+    waiting: Vec<McpCall>,
+    /// Results that the program has not asked for yet.
+    results: Vec<(ToolCall, String, bool)>,
+    /// Usage already given in the `Done` of earlier requests.
+    reported: Usage,
+    _tasks: JoinSet<()>,
+    _system: PromptFile,
+}
+
+impl Run {
+    fn start(
+        program: &str,
+        workdir: &Path,
+        bridge: &Path,
+        park_for: Duration,
+        request: &Request,
+    ) -> Result<Self, ClaudeError> {
+        let system = PromptFile::create(workdir, &request.system)?;
+        let mut tasks = JoinSet::new();
+        let (sender, calls) = mpsc::unbounded_channel();
+        let mut socket = None;
+        if !request.tools.is_empty() {
+            let (dir, listener) = Socket::bind()?;
+            socket = Some(dir.path());
+            tasks.spawn(claude_mcp::serve(
+                dir,
+                listener,
+                request.tools.clone(),
+                sender,
+            ));
+        }
+        let bridge = socket.as_deref().map(|socket| (bridge, socket));
+        let mut child = command(program, workdir, &system.0, request, bridge, park_for)
+            .spawn()
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => ClaudeError::Missing(program.to_owned()),
+                _ => ClaudeError::Io(e),
+            })?;
+        let (Some(mut stdin), Some(stdout), Some(mut stderr)) =
+            (child.stdin.take(), child.stdout.take(), child.stderr.take())
+        else {
+            return Err(ClaudeError::Io(std::io::ErrorKind::BrokenPipe.into()));
+        };
+        // All on their own task, so that no full pipe blocks the program.
+        // A failed write shows up as the exit of the program.
+        let line = format!("{}\n", input(&request.messages));
+        tasks.spawn(async move {
+            let _ = stdin.write_all(line.as_bytes()).await;
+        });
+        let (sender, lines) = mpsc::unbounded_channel();
+        tasks.spawn(async move {
+            let mut lines = BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                if sender.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let (sender, errors) = oneshot::channel();
+        tasks.spawn(async move {
+            let mut bytes = Vec::new();
+            let _ = stderr.read_to_end(&mut bytes).await;
+            let _ = sender.send(String::from_utf8_lossy(&bytes).trim().to_owned());
+        });
+        Ok(Self {
+            child,
+            lines,
+            errors,
+            calls,
+            waiting: Vec::new(),
+            results: Vec::new(),
+            reported: Usage::default(),
+            _tasks: tasks,
+            _system: system,
+        })
+    }
+
+    /// Gives each waiting call its result, if it has come.
+    fn answer(&mut self) {
+        let mut i = 0;
+        while i < self.waiting.len() {
+            let call = &self.waiting[i];
+            let found = self
+                .results
+                .iter()
+                .position(|(asked, ..)| match &call.tool_use_id {
+                    Some(id) => *id == asked.id,
+                    None => call.name == asked.name && call.arguments == asked.arguments,
+                });
+            match found {
+                Some(found) => {
+                    let (_, content, is_error) = self.results.remove(found);
+                    self.waiting.remove(i).answer(&content, is_error);
+                }
+                None => i += 1,
+            }
+        }
+    }
+
+    /// Why the program ended without a result.
+    async fn exited(mut self) -> ClaudeError {
+        let status = match self.child.wait().await {
+            Ok(status) => status,
+            Err(e) => return ClaudeError::Io(e),
+        };
+        // A process left behind by the program could keep the pipe open.
+        let detail = match timeout(Duration::from_secs(2), self.errors).await {
+            Ok(Ok(text)) => tail(&text, 500),
+            _ => String::new(),
+        };
+        ClaudeError::Exited {
+            status: status.to_string(),
+            detail,
+        }
+    }
+}
+
+/// A run suspended on tool calls, with what was asked of it.
+struct Parked {
+    id: u64,
+    /// The request it answers.
+    request: Request,
+    calls: Vec<ToolCall>,
+    run: Run,
+    _expiry: Abort,
+}
+
+fn lock(parked: &Mutex<Vec<Parked>>) -> MutexGuard<'_, Vec<Parked>> {
+    parked.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn park(
+    parked: &Arc<Mutex<Vec<Parked>>>,
+    wait: Duration,
+    request: Request,
+    calls: Vec<ToolCall>,
+    run: Run,
+) {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let map: Weak<_> = Arc::downgrade(parked);
+    let mut list = lock(parked);
+    let expiry = tokio::spawn(async move {
+        tokio::time::sleep(wait).await;
+        if let Some(map) = map.upgrade() {
+            lock(&map).retain(|p| p.id != id);
+        }
+    });
+    list.push(Parked {
+        id,
+        request,
+        calls,
+        run,
+        _expiry: Abort(expiry.abort_handle()),
+    });
+}
+
+/// The results `request` brings for the calls of `parked`, if it continues it:
+/// same setup and history, followed by those calls and their results.
+fn results(parked: &Parked, request: &Request) -> Option<Vec<(ToolCall, String, bool)>> {
+    let old = &parked.request;
+    let [head @ .., assistant, tool] = request.messages.as_slice() else {
+        return None;
+    };
+    if old.model != request.model
+        || old.system != request.system
+        || old.max_tokens != request.max_tokens
+        || old.tools != request.tools
+        || old.messages != head
+        || assistant.role != Role::Assistant
+        || tool.role != Role::Tool
+        || tool.content.len() != parked.calls.len()
+    {
+        return None;
+    }
+    let calls = assistant.content.iter().filter_map(|p| match p {
+        ContentPart::ToolCall(call) => Some(call),
+        _ => None,
+    });
+    if !calls.eq(&parked.calls) {
+        return None;
+    }
+    parked
+        .calls
+        .iter()
+        .zip(&tool.content)
+        .map(|(call, part)| match part {
+            ContentPart::ToolResult {
+                call_id,
+                content,
+                is_error,
+            } if *call_id == call.id => Some((call.clone(), content.clone(), *is_error)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Takes the run that `request` continues. A run whose calls get their results
+/// in another context is of no use any more: it is killed.
+fn resume(parked: &Mutex<Vec<Parked>>, request: &Request) -> Option<Run> {
+    let answered: Vec<&str> = request
+        .messages
+        .last()?
+        .content
+        .iter()
+        .filter_map(|p| match p {
+            ContentPart::ToolResult { call_id, .. } => Some(call_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut list = lock(parked);
+    let mine = |p: &Parked| p.calls.iter().any(|c| answered.contains(&c.id.as_str()));
+    while let Some(i) = list.iter().position(mine) {
+        let mut found = list.swap_remove(i);
+        let Some(results) = results(&found, request) else {
+            continue;
+        };
+        // Dead, or its bridge is.
+        if !matches!(found.run.child.try_wait(), Ok(None)) || found.run.calls.is_closed() {
+            continue;
+        }
+        found.run.results = results;
+        return Some(found.run);
+    }
+    None
+}
+
+/// Usage of one message of the model, from its `message_start` event.
+fn started(usage: &Value) -> Usage {
+    let count = |name: &str| usage[name].as_u64().unwrap_or(0);
+    let cache_read_tokens = count("cache_read_input_tokens");
+    let cache_write_tokens = count("cache_creation_input_tokens");
+    Usage {
+        input_tokens: count("input_tokens") + cache_read_tokens + cache_write_tokens,
+        output_tokens: count("output_tokens"),
+        cache_read_tokens,
+        cache_write_tokens,
+    }
+}
+
+fn add(total: &mut Usage, part: Usage) {
+    total.input_tokens += part.input_tokens;
+    total.output_tokens += part.output_tokens;
+    total.cache_read_tokens += part.cache_read_tokens;
+    total.cache_write_tokens += part.cache_write_tokens;
+}
+
+/// `total` minus `part`, field by field.
+fn without(total: Usage, part: Usage) -> Usage {
+    Usage {
+        input_tokens: total.input_tokens.saturating_sub(part.input_tokens),
+        output_tokens: total.output_tokens.saturating_sub(part.output_tokens),
+        cache_read_tokens: total
+            .cache_read_tokens
+            .saturating_sub(part.cache_read_tokens),
+        cache_write_tokens: total
+            .cache_write_tokens
+            .saturating_sub(part.cache_write_tokens),
+    }
+}
+
+/// A `tool_use` block being received.
+struct Block {
+    id: String,
+    name: String,
+    input: Value,
+    partial: String,
+}
+
+enum Next {
+    Line(Option<String>),
+    Call(McpCall),
+}
+
 impl Provider for ClaudeCode {
     fn stream(&self, request: Request) -> ChunkStream {
         let (program, workdir) = (self.command.clone(), self.workdir.clone());
+        let (bridge, park_for) = (self.bridge.clone(), self.park_for);
+        let parked = self.parked.clone();
         Box::pin(try_stream! {
-            let system = PromptFile::create(&workdir, &request.system).map_err(ClaudeError::Io)?;
-            // Dropping the stream drops the child, which kills it.
-            let mut child = command(&program, &workdir, &system.0, &request)
-                .spawn()
-                .map_err(|e| match e.kind() {
-                    std::io::ErrorKind::NotFound => ClaudeError::Missing(program.clone()),
-                    _ => ClaudeError::Io(e),
-                })?;
-            let (Some(mut stdin), Some(stdout), Some(mut stderr)) =
-                (child.stdin.take(), child.stdout.take(), child.stderr.take())
-            else {
-                Err(ClaudeError::Io(std::io::ErrorKind::BrokenPipe.into()))?;
-                return;
+            let start = || Run::start(&program, &workdir, &bridge, park_for, &request);
+            // Dropping the stream drops the run, which kills the program.
+            let (mut run, mut resumed) = match resume(&parked, &request) {
+                Some(run) => (run, true),
+                None => (start()?, false),
             };
-            // Both on their own task, so that no full pipe blocks the reading.
-            // A failed write shows up as the exit of the program.
-            let line = format!("{}\n", input(&request.messages));
-            tokio::spawn(async move { stdin.write_all(line.as_bytes()).await });
-            let errors = tokio::spawn(async move {
-                let mut bytes = Vec::new();
-                let _ = stderr.read_to_end(&mut bytes).await;
-                String::from_utf8_lossy(&bytes).trim().to_owned()
-            });
-
-            let mut lines = BufReader::new(stdout).lines();
             let mut thinking = String::new();
             let mut kind = String::new();
             let mut rejected = false;
-            let mut done = None;
+            let mut block: Option<Block> = None;
+            let mut calls: Vec<ToolCall> = Vec::new();
+            let mut message = Usage::default();
 
-            while let Some(line) = timeout(IDLE, lines.next_line())
-                .await
-                .map_err(|_| ClaudeError::Silent)?
-                .map_err(ClaudeError::Io)?
-            {
+            let (usage, stop_reason) = loop {
+                run.answer();
+                let next = timeout(IDLE, async {
+                    tokio::select! {
+                        biased;
+                        Some(call) = run.calls.recv() => Next::Call(call),
+                        line = run.lines.recv() => Next::Line(line),
+                    }
+                });
+                let line = match next.await.map_err(|_| ClaudeError::Silent)? {
+                    Next::Call(call) => {
+                        run.waiting.push(call);
+                        continue;
+                    }
+                    Next::Line(Some(line)) => line,
+                    // Lost while it was waiting: the history replaces it.
+                    Next::Line(None) if resumed => {
+                        run = start()?;
+                        resumed = false;
+                        continue;
+                    }
+                    Next::Line(None) => {
+                        Err(run.exited().await)?;
+                        return;
+                    }
+                };
                 let Ok(data) = serde_json::from_str::<Value>(&line) else {
                     continue;
                 };
                 match data["type"].as_str().unwrap_or_default() {
+                    "system" => {
+                        let failed = |servers: &Vec<Value>| {
+                            servers.iter().any(|s| s["name"] == SERVER && s["status"] == "failed")
+                        };
+                        if data["mcp_servers"].as_array().is_some_and(failed) {
+                            Err(ClaudeError::Bridge)?;
+                        }
+                    }
                     "stream_event" => {
+                        // It went past the point where it was waiting.
+                        resumed = false;
                         let event = &data["event"];
                         let delta = &event["delta"];
                         if let Some(text) = delta["text"].as_str() {
@@ -281,10 +694,74 @@ impl Provider for ClaudeCode {
                         if let Some(text) = delta["thinking"].as_str() {
                             thinking.push_str(text);
                         }
-                        if event["type"] == "content_block_stop" && !thinking.is_empty() {
-                            // Without signature: no other call can verify it.
-                            let text = std::mem::take(&mut thinking);
-                            yield Chunk::Reasoning(Reasoning { text, ..Reasoning::default() });
+                        match event["type"].as_str().unwrap_or_default() {
+                            "message_start" => {
+                                message = started(&event["message"]["usage"]);
+                                calls.clear();
+                            }
+                            "content_block_start" => {
+                                let content = &event["content_block"];
+                                let name = content["name"]
+                                    .as_str()
+                                    .and_then(|n| n.strip_prefix(PREFIX))
+                                    .filter(|n| request.tools.iter().any(|t| t.name == *n));
+                                // Claude answers itself for a tool it does not have.
+                                block = name
+                                    .filter(|_| content["type"] == "tool_use")
+                                    .map(|name| Block {
+                                        id: content["id"].as_str().unwrap_or_default().to_owned(),
+                                        name: name.to_owned(),
+                                        input: content["input"].clone(),
+                                        partial: String::new(),
+                                    });
+                            }
+                            "content_block_delta" => {
+                                if let (Some(block), Some(part)) =
+                                    (block.as_mut(), delta["partial_json"].as_str())
+                                {
+                                    block.partial.push_str(part);
+                                }
+                            }
+                            "content_block_stop" => {
+                                if !thinking.is_empty() {
+                                    // Without signature: no other call can verify it.
+                                    let text = std::mem::take(&mut thinking);
+                                    yield Chunk::Reasoning(Reasoning { text, ..Reasoning::default() });
+                                }
+                                if let Some(block) = block.take() {
+                                    let arguments = if block.partial.is_empty()
+                                        && block.input.is_object()
+                                    {
+                                        block.input
+                                    } else {
+                                        parse_arguments(block.partial)
+                                    };
+                                    calls.push(ToolCall {
+                                        id: block.id,
+                                        name: block.name,
+                                        arguments,
+                                    });
+                                }
+                            }
+                            "message_delta" => {
+                                if let Some(output) = event["usage"]["output_tokens"].as_u64() {
+                                    message.output_tokens = output;
+                                }
+                            }
+                            "message_stop" if !calls.is_empty() => {
+                                for call in &calls {
+                                    yield Chunk::ToolCall(call.clone());
+                                }
+                                add(&mut run.reported, message);
+                                // Kept before `Done`, after which nobody polls.
+                                park(&parked, park_for, request.clone(), calls, run);
+                                yield Chunk::Done {
+                                    usage: message,
+                                    stop_reason: Some("tool_use".into()),
+                                };
+                                return;
+                            }
+                            _ => {}
                         }
                     }
                     "assistant" => {
@@ -300,27 +777,25 @@ impl Provider for ClaudeCode {
                             Err(failure(&data, &kind, rejected))?;
                         }
                         let stop_reason = data["stop_reason"].as_str().map(str::to_owned);
-                        done = Some((usage(&data), stop_reason));
-                        break;
+                        // The result counts the whole run.
+                        break (without(usage(&data), run.reported), stop_reason);
                     }
                     _ => {}
                 }
-            }
-
-            let Some((usage, stop_reason)) = done else {
-                let status = child.wait().await.map_err(ClaudeError::Io)?;
-                // A process left behind by the program could keep the pipe open.
-                let detail = match timeout(Duration::from_secs(2), errors).await {
-                    Ok(Ok(text)) => tail(&text, 500),
-                    _ => String::new(),
-                };
-                Err(ClaudeError::Exited { status: status.to_string(), detail })?;
-                return;
             };
-            // Lets the program finish on its own before it is killed.
-            tokio::spawn(async move { timeout(Duration::from_secs(10), child.wait()).await });
+            // Lets the program finish on its own before it is killed, with its
+            // pipes still read. The system prompt file is removed now.
+            let Run { mut child, lines, _tasks, .. } = run;
+            tokio::spawn(async move {
+                let _pipes = (lines, _tasks);
+                let _ = timeout(Duration::from_secs(10), child.wait()).await;
+            });
             yield Chunk::Done { usage, stop_reason };
         })
+    }
+
+    fn end_turn(&self, call_ids: &[String]) {
+        lock(&self.parked).retain(|p| !p.calls.iter().any(|c| call_ids.contains(&c.id)));
     }
 }
 

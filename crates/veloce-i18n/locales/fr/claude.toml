@@ -6,6 +6,7 @@ failed = "Claude Code : {detail}"
 exited = "Claude Code s'est arrêté avant la fin de la réponse ({status}) : {detail}"
 silent = "Claude Code n'a rien envoyé depuis {seconds} secondes"
 io = "impossible de lancer Claude Code : {error}"
+bridge = "les outils n'ont pas pu être branchés à Claude Code (`veloce mcp-bridge`)"
 
 [login]
 failed = "`{command}` a échoué ({status})"

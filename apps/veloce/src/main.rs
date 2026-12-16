@@ -3,6 +3,7 @@ mod doctor;
 mod envfile;
 mod init;
 mod login;
+mod mcp_bridge;
 mod serve;
 mod service;
 mod uninstall;
@@ -147,6 +148,12 @@ enum Cmd {
     /// Manages translations.
     #[command(subcommand)]
     Lang(LangCmd),
+    // Started by `claude`, for the bots of the `claude-code` provider.
+    #[command(hide = true)]
+    McpBridge {
+        #[arg(long)]
+        socket: std::path::PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -886,11 +893,14 @@ fn localize(mut command: clap::Command, path: &str) -> clap::Command {
 }
 
 fn main() -> Result<()> {
-    // Before any thread exists: it sets environment variables.
-    if let Some(global) = config::global_dir() {
-        envfile::load(&global)?;
+    // The bridge only copies bytes: it needs neither the keys nor the language.
+    if std::env::args_os().nth(1).is_none_or(|a| a != "mcp-bridge") {
+        // Before any thread exists: it sets environment variables.
+        if let Some(global) = config::global_dir() {
+            envfile::load(&global)?;
+        }
+        init_language();
     }
-    init_language();
     let matches = localize(Cli::command(), "cli").get_matches();
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     match cli.command {
@@ -930,6 +940,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         Cmd::Lang(command) => lang(command),
+        Cmd::McpBridge { socket } => mcp_bridge::run(&socket),
         Cmd::Room(command) => room(command),
         Cmd::Memory(command) => memory(command),
         Cmd::Skill(command) => skill(command),
@@ -1003,7 +1014,7 @@ mod tests {
     #[test]
     fn every_command_is_documented() {
         let cli = Cli::command();
-        for command in cli.get_subcommands() {
+        for command in cli.get_subcommands().filter(|c| !c.is_hide_set()) {
             let name = format!("veloce {}", command.get_name());
             assert!(DOCS.contains(&name), "{name}");
             for sub in command.get_subcommands() {

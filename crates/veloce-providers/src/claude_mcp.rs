@@ -1,0 +1,156 @@
+//! The MCP server `claude` reaches through `veloce mcp-bridge`, which only
+//! copies bytes between its standard streams and our unix socket.
+
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixListener;
+use tokio::sync::mpsc::{self, UnboundedSender};
+use veloce_proto::ToolDef;
+
+/// Name under which `claude` knows the server: its tools are `mcp__veloce__*`.
+pub(crate) const SERVER: &str = "veloce";
+pub(crate) const PREFIX: &str = "mcp__veloce__";
+
+/// A private directory holding the socket. Removed on drop.
+pub(crate) struct Socket(PathBuf);
+
+impl Socket {
+    /// Not in the veloce directory: the path of a unix socket is limited to
+    /// about a hundred bytes.
+    pub fn bind() -> std::io::Result<(Self, UnixListener)> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let base = std::env::var_os("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .filter(|dir| dir.is_dir())
+            .unwrap_or_else(std::env::temp_dir);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos());
+        let dir = base.join(format!(
+            "veloce-{}-{}-{nanos:x}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        // Not recursive: an existing directory, maybe someone else's, fails.
+        std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        let socket = Self(dir);
+        let listener = UnixListener::bind(socket.path())?;
+        std::fs::set_permissions(socket.path(), std::fs::Permissions::from_mode(0o600))?;
+        Ok((socket, listener))
+    }
+
+    pub fn path(&self) -> PathBuf {
+        self.0.join("mcp.sock")
+    }
+}
+
+impl Drop for Socket {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(self.path());
+        let _ = std::fs::remove_dir(&self.0);
+    }
+}
+
+/// A `tools/call` waiting for its answer.
+pub(crate) struct McpCall {
+    /// Identifier of the `tool_use` block, which Claude Code passes along.
+    pub tool_use_id: Option<String>,
+    /// Plain veloce name.
+    pub name: String,
+    pub arguments: Value,
+    id: Value,
+    out: UnboundedSender<Value>,
+}
+
+impl McpCall {
+    pub fn answer(self, content: &str, is_error: bool) {
+        let result = json!({"content": [{"type": "text", "text": content}], "isError": is_error});
+        let _ = self
+            .out
+            .send(json!({"jsonrpc": "2.0", "id": self.id, "result": result}));
+    }
+}
+
+/// Serves the one connection of the bridge. `socket` is removed as soon as it
+/// is made: nothing else can then connect.
+pub(crate) async fn serve(
+    socket: Socket,
+    listener: UnixListener,
+    tools: Vec<ToolDef>,
+    calls: UnboundedSender<McpCall>,
+) {
+    let Ok((stream, _)) = listener.accept().await else {
+        return;
+    };
+    drop((listener, socket));
+    let (read, mut write) = stream.into_split();
+    let (out, mut queue) = mpsc::unbounded_channel::<Value>();
+    let writer = async move {
+        while let Some(message) = queue.recv().await {
+            let line = format!("{message}\n");
+            if write.write_all(line.as_bytes()).await.is_err() {
+                break;
+            }
+        }
+    };
+    let reader = async move {
+        let mut lines = BufReader::new(read).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            let Ok(mut message) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            let id = message["id"].take();
+            let params = message["params"].take();
+            // Notifications and answers need nothing.
+            let Some(method) = message["method"].as_str().filter(|_| !id.is_null()) else {
+                continue;
+            };
+            let result = match method {
+                "initialize" => json!({
+                    "protocolVersion": params["protocolVersion"].as_str().unwrap_or("2025-06-18"),
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": SERVER, "version": env!("CARGO_PKG_VERSION")},
+                }),
+                "ping" => json!({}),
+                "tools/list" => json!({"tools": tools.iter().map(|t| json!({
+                    "name": t.name, "description": t.description, "inputSchema": t.schema,
+                })).collect::<Vec<_>>()}),
+                "tools/call" => {
+                    let name = params["name"].as_str().unwrap_or_default().to_owned();
+                    let call = McpCall {
+                        tool_use_id: params["_meta"]["claudecode/toolUseId"]
+                            .as_str()
+                            .map(str::to_owned),
+                        arguments: params["arguments"].clone(),
+                        id,
+                        out: out.clone(),
+                        name,
+                    };
+                    if tools.iter().any(|t| t.name == call.name) {
+                        let _ = calls.send(call);
+                    } else {
+                        let message = format!("unknown tool: {}", call.name);
+                        call.answer(&message, true);
+                    }
+                    continue;
+                }
+                _ => {
+                    let error = json!({"code": -32601, "message": "method not found"});
+                    let _ = out.send(json!({"jsonrpc": "2.0", "id": id, "error": error}));
+                    continue;
+                }
+            };
+            let _ = out.send(json!({"jsonrpc": "2.0", "id": id, "result": result}));
+        }
+    };
+    // Either side closing ends the server, which closes `calls`.
+    tokio::select! {
+        () = writer => {}
+        () = reader => {}
+    }
+}
