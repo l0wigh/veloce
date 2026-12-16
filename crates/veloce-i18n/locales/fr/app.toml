@@ -123,7 +123,7 @@ done = "Mis à jour : {current} → {offered}. Relancer `veloce serve` s'il tour
 [cli]
 "about" = "Harnais IA multi-bots"
 "init" = "Crée la configuration globale et des bots d'exemple."
-"init.provider" = "Provider du bot par défaut : anthropic, openai, openrouter, ollama ou claude-code."
+"init.provider" = "Provider du bot par défaut : anthropic, openai, openrouter, opencode, opencode-go, ollama ou claude-code."
 "init.model" = "Modèle du bot par défaut."
 "init.yes" = "Ne pose aucune question, pour les scripts."
 "service" = "Lance `veloce serve` comme service systemd utilisateur."

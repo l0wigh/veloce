@@ -30,8 +30,8 @@ struct Cli {
 enum Cmd {
     /// Creates the global configuration and example bots.
     Init {
-        /// Provider of the default bot: anthropic, openai, openrouter, ollama
-        /// or claude-code.
+        /// Provider of the default bot: anthropic, openai, openrouter,
+        /// opencode, opencode-go, ollama or claude-code.
         #[arg(long)]
         provider: Option<String>,
         /// Model of the default bot.

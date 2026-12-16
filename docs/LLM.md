@@ -38,6 +38,10 @@ url = "https://example.org/releases/latest"
 public_key = "RWQ..."           # minisign
 ```
 
+Among the built-in providers, `opencode` (OpenCode Zen) and `opencode-go` (OpenCode Go) share
+the key `OPENCODE_API_KEY`. On `opencode`, Claude and GPT models do not work: they are not
+served through `/chat/completions`.
+
 ### Claude with a subscription (`claude-code`)
 ```toml
 [providers.claude-code]

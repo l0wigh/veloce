@@ -13,6 +13,8 @@ const PROVIDERS: &[(&str, &str)] = &[
     ("anthropic", "claude-sonnet-5-5"),
     ("openai", "gpt-6.1-sol"),
     ("openrouter", "anthropic/claude-sonnet-5.5"),
+    ("opencode", "deepseek-v4.1-flash"),
+    ("opencode-go", "deepseek-v4.1-flash"),
     ("ollama", "qwen3"),
     ("claude-code", "claude-sonnet-5-5"),
 ];
@@ -24,6 +26,7 @@ const ENV: &str = r#"# Variables read by veloce at startup, for the command line
 # ANTHROPIC_API_KEY=
 # OPENAI_API_KEY=
 # OPENROUTER_API_KEY=
+# OPENCODE_API_KEY=
 "#;
 
 const FILES: &[(&str, &str)] = &[
@@ -44,6 +47,18 @@ api_key_env = "OPENAI_API_KEY"
 kind = "openai"
 base_url = "https://openrouter.ai/api/v1"
 api_key_env = "OPENROUTER_API_KEY"
+
+[providers.opencode]
+kind = "openai"
+base_url = "https://opencode.ai/inference/v1"
+api_key_env = "OPENCODE_API_KEY"
+session_header = "x-opencode-session"
+
+[providers.opencode-go]
+kind = "openai"
+base_url = "https://opencode.ai/zen/go/v1"
+api_key_env = "OPENCODE_API_KEY"
+session_header = "x-opencode-session"
 
 [providers.ollama]
 kind = "openai"

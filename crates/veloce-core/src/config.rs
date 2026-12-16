@@ -219,30 +219,58 @@ fn read(path: &Path) -> Result<Option<String>, ConfigError> {
 pub fn built_in_providers() -> BTreeMap<String, ProviderConfig> {
     use ProviderKind::{Anthropic, ClaudeCode, Gemini, OpenAi};
     [
-        ("anthropic", Anthropic, None, Some("ANTHROPIC_API_KEY")),
-        ("claude-code", ClaudeCode, None, None),
-        ("gemini", Gemini, None, Some("GEMINI_API_KEY")),
-        ("ollama", OpenAi, Some("http://localhost:11434/v1"), None),
+        (
+            "anthropic",
+            Anthropic,
+            None,
+            Some("ANTHROPIC_API_KEY"),
+            None,
+        ),
+        ("claude-code", ClaudeCode, None, None, None),
+        ("gemini", Gemini, None, Some("GEMINI_API_KEY"), None),
+        (
+            "ollama",
+            OpenAi,
+            Some("http://localhost:11434/v1"),
+            None,
+            None,
+        ),
         (
             "openai",
             OpenAi,
             Some("https://api.openai.com/v1"),
             Some("OPENAI_API_KEY"),
+            None,
+        ),
+        (
+            "opencode",
+            OpenAi,
+            Some("https://opencode.ai/inference/v1"),
+            Some("OPENCODE_API_KEY"),
+            Some("x-opencode-session"),
+        ),
+        (
+            "opencode-go",
+            OpenAi,
+            Some("https://opencode.ai/zen/go/v1"),
+            Some("OPENCODE_API_KEY"),
+            Some("x-opencode-session"),
         ),
         (
             "openrouter",
             OpenAi,
             Some("https://openrouter.ai/api/v1"),
             Some("OPENROUTER_API_KEY"),
+            None,
         ),
     ]
     .into_iter()
-    .map(|(name, kind, url, key)| {
+    .map(|(name, kind, url, key, session)| {
         let provider = ProviderConfig {
             kind,
             base_url: url.map(str::to_owned),
             api_key_env: key.map(str::to_owned),
-            session_header: None,
+            session_header: session.map(str::to_owned),
             requests_per_minute: None,
             command: None,
         };
@@ -610,5 +638,33 @@ impl Config {
             )),
             ProviderKind::Mock => Arc::new(MockProvider::default()),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opencode_providers_are_built_in() {
+        let providers = built_in_providers();
+        for (name, url) in [
+            ("opencode", "https://opencode.ai/inference/v1"),
+            ("opencode-go", "https://opencode.ai/zen/go/v1"),
+        ] {
+            let provider = &providers[name];
+            assert!(matches!(provider.kind, ProviderKind::OpenAi));
+            assert_eq!(provider.base_url.as_deref(), Some(url));
+            assert_eq!(provider.api_key_env.as_deref(), Some("OPENCODE_API_KEY"));
+            assert_eq!(
+                provider.session_header.as_deref(),
+                Some("x-opencode-session")
+            );
+        }
+        for (name, provider) in &providers {
+            if !name.starts_with("opencode") {
+                assert_eq!(provider.session_header, None, "{name}");
+            }
+        }
     }
 }

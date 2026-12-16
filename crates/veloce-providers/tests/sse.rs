@@ -63,7 +63,9 @@ async fn openai_streams_text_and_usage() {
                "prompt_tokens_details": {"cached_tokens": 8}}}),
     ]) + "data: [DONE]\n\n";
     let (url, server) = serve("200 OK", body).await;
-    let provider = OpenAiCompat::new(&url, Some("secret".into())).unwrap();
+    let provider = OpenAiCompat::new(&url, Some("secret".into()))
+        .unwrap()
+        .with_session_header("x-opencode-session".into());
 
     let chunks: Vec<Chunk> = collect(&provider)
         .await
@@ -74,6 +76,8 @@ async fn openai_streams_text_and_usage() {
 
     assert!(headers.starts_with("post /chat/completions"));
     assert!(headers.contains("authorization: bearer secret"));
+    assert!(headers.contains("x-opencode-session: veloce-"));
+    assert!(headers.contains(concat!("user-agent: veloce/", env!("CARGO_PKG_VERSION"))));
     assert_eq!(
         sent["messages"][0],
         json!({"role": "system", "content": "sys"})

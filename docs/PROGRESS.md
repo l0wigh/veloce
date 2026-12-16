@@ -259,3 +259,9 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Done:** repository `l0wigh/veloce` public; releases built statically with musl; v0.1.0 published (x86_64 only), signed with minisign.
 - **Verified:** signature and checksum of the uploaded files; the real `curl … | sh` in a temporary HOME, then `update --check`, `provider list` and `uninstall --purge`.
 - **Not verified:** `--service` against a real systemd; another distribution; a real `veloce update` to a newer version.
+
+## 2026-12-16 — Built-in OpenCode providers
+- **Done:** `opencode` (Zen) and `opencode-go` built-in providers, with `OPENCODE_API_KEY` and `x-opencode-session`; added to `init` (default model `deepseek-v4.1-flash`, config and `env` templates), `--provider` help (English and French) and `docs/LLM.md`.
+- **Verified:** 98 tests, clippy and fmt clean; the session header and `veloce/<version>` User-Agent received by a fake local server.
+- **Not verified:** real chat call to OpenCode (no key).
+- **Limits:** on `opencode` (Zen), Claude models (Anthropic API format) and GPT models (`/responses`) do not work through the OpenAI format; only the other models are usable. Existing defect, not fixed: the session identifier is set once per provider and process (`with_session_header` in `crates/veloce-providers/src/openai.rs`), not per conversation, so under `serve` all conversations share the same OpenCode session.
