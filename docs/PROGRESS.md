@@ -278,6 +278,7 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Not verified:** no real provider call; concurrent processes writing.
 - **Limits:** a turn with several model calls can spend more than 1 ms writing. No row for a cancelled or failed call, nor for a compaction that returns an empty summary; a judge that reports no tokens gets no row. A backup that contains figures cannot be read by 0.1.0.
 - **Backlog:** spending cap per room or conversation (postponed after 0.2.0; it must be able to stop a running `ask` chain).
+- **Backlog:** usage write cost. One commit per model call (0.52 ms average, up to 5.2 ms on ext4), so a turn with many tool calls exceeds the 1 ms per turn overhead goal. Kept as is for 0.2.0 (every call recorded at once). Options later: batch the rows at the end of the turn (loses a crashed turn's figures) or `synchronous=NORMAL` (affects the whole database).
 
 ## 2026-12-16 — Checkpoint purge
 - **Done:** checkpoints are purged on the first write of each new turn: at most 50 turns per workspace (`MAX_TURNS`), and turns older than 30 days (`MAX_AGE_NANOS`, age read from the turn id). The newest turn is always kept, so `undo` still works. A purge error is ignored and never fails a write. Constants in `checkpoint.rs`, no config option.
