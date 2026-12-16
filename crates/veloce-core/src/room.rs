@@ -1,4 +1,4 @@
-//! Salon : plusieurs bots et des humains, un seul orateur à la fois.
+//! Room: several bots and humans, a single speaker at a time.
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -17,19 +17,19 @@ pub struct Room {
     spec: RoomSpec,
     link: Link,
     agents: BTreeMap<String, Agent>,
-    /// (auteur, texte).
+    /// (author, text).
     transcript: Vec<(String, String)>,
-    /// Nombre de messages déjà lus par chaque bot.
+    /// Number of messages already read by each bot.
     read: BTreeMap<String, usize>,
     queue: VecDeque<String>,
-    /// Tours consécutifs sans message.
+    /// Consecutive turns without a message.
     silent: usize,
-    /// Plafond optionnel de tours de bots par message humain.
+    /// Optional cap on bot turns per human message.
     max_turns: Option<usize>,
     turns: usize,
 }
 
-/// Bots @mentionnés, dans l'ordre du salon.
+/// @mentioned bots, in room order.
 fn mentions(text: &str, bots: &[String]) -> Vec<String> {
     let named: Vec<&str> = text
         .split('@')
@@ -92,7 +92,7 @@ impl Room {
         Ok(room)
     }
 
-    /// Chaque bot reprend et conserve sa vue du salon `name`.
+    /// Each bot resumes and keeps its view of the room `name`.
     pub fn remember(mut self, name: &str) -> Result<Self, ConfigError> {
         if let Some(store) = self.team.store.clone() {
             for (bot, agent) in &mut self.agents {
@@ -117,7 +117,7 @@ impl Room {
         Ok(agent)
     }
 
-    /// Applique les changements de configuration faits depuis le dernier tour.
+    /// Applies the configuration changes made since the last turn.
     fn refresh(&mut self, name: &str) {
         match self.build(name) {
             Ok(fresh) => {
@@ -129,7 +129,7 @@ impl Room {
                     }
                 }
             }
-            // Un bot retiré quitte le salon ; un fichier en cours d'édition est ignoré.
+            // A removed bot leaves the room; a file being edited is ignored.
             Err(ConfigError::UnknownBot(_)) => {
                 self.agents.remove(name);
             }
@@ -143,7 +143,7 @@ impl Room {
         }
     }
 
-    /// Ajoute un message et décide qui parlera.
+    /// Adds a message and decides who will speak.
     fn post(&mut self, from: &str, text: String) {
         let mentioned: Vec<String> = mentions(&text, &self.spec.bots)
             .into_iter()
@@ -159,7 +159,7 @@ impl Room {
                 }
             }
             RoomMode::Free => {
-                // Les mentionnés passent devant.
+                // The mentioned ones go first.
                 for bot in mentioned.into_iter().rev() {
                     self.queue.retain(|b| *b != bot);
                     self.queue.push_front(bot);
@@ -181,7 +181,7 @@ impl Room {
         }
     }
 
-    /// Ce que le bot n'a pas encore lu.
+    /// What the bot has not read yet.
     fn input(&mut self, name: &str) -> String {
         let seen = self.read.insert(name.to_owned(), self.transcript.len());
         let mut lines: Vec<String> = self.transcript[seen.unwrap_or(0)..]
@@ -223,7 +223,7 @@ impl Room {
             }
             _ => {}
         }
-        // Le destinataire d'une note passe en premier.
+        // The recipient of a note goes first.
         let notes: Vec<String> = self
             .link
             .notes
@@ -239,7 +239,7 @@ impl Room {
         }
     }
 
-    /// Démarre le salon sur le runtime tokio courant.
+    /// Starts the room on the current tokio runtime.
     pub fn spawn(self) -> Handle {
         let (handle, commands, events) = Handle::pair();
         tokio::spawn(self.run(commands, events));
@@ -251,7 +251,7 @@ impl Room {
         let mut id = 0;
         let mut busy = false;
         loop {
-            // Les interventions reçues entrent dans le salon avant l'orateur suivant.
+            // Interventions received enter the room before the next speaker.
             while let Ok(command) = commands.try_recv() {
                 queued.push_back(command);
             }

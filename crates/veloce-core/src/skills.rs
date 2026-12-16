@@ -1,5 +1,5 @@
-//! Skills : savoir-faire en `SKILL.md`, indexés en une ligne, chargés à la
-//! demande, et versionnés à chaque écriture.
+//! Skills: know-how in `SKILL.md`, indexed in one line, loaded on demand,
+//! and versioned at each write.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -8,10 +8,10 @@ use veloce_memory::Store;
 
 const MAX_BODY: usize = 8_000;
 const MAX_DESCRIPTION: usize = 120;
-/// Taille de l'index injecté dans le prompt système.
+/// Size of the index injected into the system prompt.
 const MAX_INDEX: usize = 2_000;
 
-/// Skills intégrés au binaire, lisibles par tous les bots et non modifiables.
+/// Skills built into the binary, readable by all bots and not modifiable.
 const CORE: &[(&str, &str)] = &[
     (
         "veloce-basics",
@@ -30,7 +30,7 @@ const CORE: &[(&str, &str)] = &[
         include_str!("../skills/veloce-docs/SKILL.md"),
     ),
 ];
-/// Préfixe réservé aux skills intégrés.
+/// Prefix reserved for built-in skills.
 const RESERVED: &str = "veloce-";
 
 fn reserved(name: &str) -> bool {
@@ -50,14 +50,14 @@ fn core_text(name: &str) -> Option<&'static str> {
     CORE.iter().find(|c| c.0 == name).map(|c| c.1)
 }
 
-/// Skill intégré, pour les bots qui n'ont pas accès aux autres.
+/// Built-in skill, for the bots that have no access to the others.
 pub fn load_core(name: &str) -> Result<String, String> {
     core_text(name)
         .map(str::to_owned)
         .ok_or_else(|| format!("unknown skill: {name}"))
 }
 
-/// Les skills intégrés seuls, au format de l'index.
+/// The built-in skills alone, in the index format.
 pub fn core_index() -> String {
     CORE.iter()
         .map(|(name, text)| format!("\n- {name}: {}", description(text)))
@@ -70,15 +70,15 @@ pub struct Skill {
     pub description: String,
     pub path: PathBuf,
     pub project: bool,
-    /// Intégré au binaire : sans fichier.
+    /// Built into the binary: no file.
     pub core: bool,
 }
 
-/// Emplacements des skills ; celui du projet l'emporte.
+/// Skill locations; the project one wins.
 #[derive(Debug, Clone)]
 pub struct Skills {
     pub global: PathBuf,
-    /// `<dossier>/.veloce`, absent hors projet.
+    /// `<folder>/.veloce`, absent outside a project.
     pub project: Option<PathBuf>,
 }
 
@@ -90,7 +90,7 @@ fn valid_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// Valeur d'une clé de l'en-tête `---`.
+/// Value of a key of the `---` header.
 fn field(text: &str, key: &str) -> Option<String> {
     let header = text.strip_prefix("---\n")?.split("\n---").next()?;
     header.lines().find_map(|line| {
@@ -99,8 +99,8 @@ fn field(text: &str, key: &str) -> Option<String> {
     })
 }
 
-/// Lit un skill sans jamais suivre un lien : un dépôt cloné pourrait sinon
-/// faire lire un fichier extérieur.
+/// Reads a skill without ever following a link: otherwise a cloned repository
+/// could have an outside file read.
 fn read(path: &Path) -> Option<String> {
     let dir = path.parent()?;
     let linked = [dir, path]
@@ -141,7 +141,7 @@ impl Skills {
                 found.insert(name, skill);
             }
         }
-        // Les intégrés d'abord : la limite de l'index ne les coupe jamais.
+        // Built-ins first: the index limit never cuts them.
         CORE.iter()
             .map(|(name, text)| Skill {
                 name: (*name).to_owned(),
@@ -161,13 +161,11 @@ impl Skills {
             .ok_or_else(|| format!("unknown skill: {name}"))
     }
 
-    /// Un skill qui a un fichier et des versions.
+    /// A skill that has a file and versions.
     fn editable(&self, name: &str) -> Result<Skill, String> {
         let skill = self.find(name)?;
         if skill.core {
-            return Err(format!(
-                "{name} est intégré à Veloce : ni versions ni retour"
-            ));
+            return Err(veloce_i18n::t!("core.skills.built_in", name = name));
         }
         Ok(skill)
     }
@@ -179,7 +177,7 @@ impl Skills {
         read(&self.find(name)?.path).ok_or_else(|| format!("cannot read skill {name}"))
     }
 
-    /// Une ligne par skill, pour le prompt système.
+    /// One line per skill, for the system prompt.
     pub fn index(&self) -> String {
         let mut index = String::new();
         for skill in self.list() {
@@ -192,7 +190,7 @@ impl Skills {
         index
     }
 
-    /// Crée ou remplace un skill. Renvoie son numéro de version.
+    /// Creates or replaces a skill. Returns its version number.
     pub fn write(
         &self,
         store: &Store,
@@ -252,7 +250,7 @@ impl Skills {
     ) -> Result<usize, String> {
         let key = path.display().to_string();
         let mut history = store.skill_versions(&key)?;
-        // Une retouche faite à la main devient une version, pour ne pas la perdre.
+        // A change made by hand becomes a version, so as not to lose it.
         if let Some(current) = read(path)
             && history.last().is_none_or(|v| v.content != current)
         {
@@ -268,7 +266,7 @@ impl Skills {
         Ok(version)
     }
 
-    /// Revient à la version `to`, par défaut la précédente.
+    /// Goes back to version `to`, by default the previous one.
     pub fn rollback(&self, store: &Store, name: &str, to: Option<usize>) -> Result<usize, String> {
         let skill = self.editable(name)?;
         let history = store.skill_versions(&skill.path.display().to_string())?;
@@ -277,11 +275,14 @@ impl Skills {
             Some(n) => n.checked_sub(1).and_then(|i| history.get(i)),
             None => history.iter().rev().find(|v| v.content != current),
         };
-        let content = target.ok_or("aucune version à restaurer")?.content.clone();
+        let content = target
+            .ok_or_else(|| veloce_i18n::t!("core.skills.nothing_to_restore"))?
+            .content
+            .clone();
         self.save(store, &skill.path, "(rollback)", |_| content)
     }
 
-    /// Différences entre la version précédente et l'actuelle.
+    /// Differences between the previous version and the current one.
     pub fn diff(&self, store: &Store, name: &str) -> Result<String, String> {
         let skill = self.editable(name)?;
         let history = store.skill_versions(&skill.path.display().to_string())?;
@@ -295,7 +296,7 @@ impl Skills {
     }
 }
 
-/// Différences ligne à ligne (plus longue sous-suite commune).
+/// Line by line differences (longest common subsequence).
 fn diff(old: &str, new: &str) -> String {
     let (a, b): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
     let mut common = vec![vec![0usize; b.len() + 1]; a.len() + 1];

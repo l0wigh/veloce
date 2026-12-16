@@ -1,4 +1,4 @@
-//! Skills : index, chargement, versions et réflexion.
+//! Skills: index, loading, versions and reflection.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -11,7 +11,7 @@ use veloce_providers::{Chunk, ChunkStream, Provider, Request};
 
 #[derive(Clone, Default)]
 struct Script {
-    /// Appels du bot, puis ceux du modèle léger en réflexion.
+    /// Calls of the bot, then those of the light model during reflection.
     calls: Arc<Mutex<VecDeque<(&'static str, Value)>>>,
     lessons: Arc<Mutex<VecDeque<(&'static str, Value)>>>,
     requests: Arc<Mutex<Vec<Request>>>,
@@ -94,13 +94,13 @@ async fn a_written_skill_is_indexed_then_loaded_and_can_be_rolled_back() {
         ("skill_write", skill("step two")),
     ]);
     let mut handle = Session::from_team(team.clone(), "a").unwrap().spawn();
-    say(&mut handle, "apprends").await;
+    say(&mut handle, "learn this").await;
     script
         .calls
         .lock()
         .unwrap()
         .push_back(("skill_load", json!({"name": "deploy"})));
-    say(&mut handle, "utilise").await;
+    say(&mut handle, "use it").await;
 
     let requests = script.requests.lock().unwrap().clone();
     let last = requests.last().unwrap();
@@ -128,9 +128,9 @@ async fn reflection_records_a_skill_every_n_messages() {
         .unwrap()
         .push_back(("skill_write", skill("learned")));
     let mut handle = Session::from_team(team.clone(), "a").unwrap().spawn();
-    let first = say(&mut handle, "un").await;
+    let first = say(&mut handle, "one").await;
     assert!(!first.iter().any(|e| matches!(e, Event::Learned { .. })));
-    let second = say(&mut handle, "deux").await;
+    let second = say(&mut handle, "two").await;
     assert!(second.iter().any(|e| matches!(e, Event::Learned { .. })));
     assert!(team.skills().load("deploy").unwrap().contains("learned"));
 }

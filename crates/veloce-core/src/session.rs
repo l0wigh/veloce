@@ -1,4 +1,4 @@
-//! Une conversation avec un bot, pilotée par le protocole.
+//! A conversation with a bot, driven by the protocol.
 
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -16,12 +16,12 @@ use crate::team::Team;
 
 pub struct Session {
     agent: Agent,
-    /// Source de rechargement à chaud.
+    /// Source for hot reloading.
     team: Option<(Team, String)>,
     next_id: u64,
 }
 
-/// Côté interface du transport in-process. Fermer `commands` arrête la session.
+/// Interface side of the in-process transport. Closing `commands` stops the session.
 pub struct Handle {
     pub commands: mpsc::Sender<Command>,
     pub events: mpsc::Receiver<Event>,
@@ -35,8 +35,8 @@ impl Handle {
     }
 }
 
-/// Exécute un tour en écoutant les commandes. `None` si l'interface est partie ;
-/// les messages reçus pendant le tour vont dans `queued`.
+/// Runs a turn while listening to commands. `None` if the interface is gone;
+/// messages received during the turn go to `queued`.
 pub(crate) async fn drive(
     agent: &mut Agent,
     id: u64,
@@ -74,8 +74,8 @@ impl Session {
         }
     }
 
-    /// Session dont le bot suit les changements de configuration.
-    /// Avec une base ouverte, reprend la dernière conversation du bot.
+    /// Session whose bot follows configuration changes.
+    /// With an open database, resumes the latest conversation of the bot.
     pub fn from_team(team: Team, name: &str) -> Result<Self, ConfigError> {
         if team.store.is_some() {
             let conversation = team.conversation(name, false)?;
@@ -86,7 +86,7 @@ impl Session {
         Ok(session)
     }
 
-    /// Reprend une conversation précise. `team.folder` doit être le sien.
+    /// Resumes a specific conversation. `team.folder` must be its own.
     pub fn resume(team: Team, conversation: &Conversation) -> Result<Self, ConfigError> {
         let name = conversation.bot.clone();
         let mut agent = team.agent(&name)?;
@@ -100,13 +100,13 @@ impl Session {
         Ok(session)
     }
 
-    /// Messages repris d'une conversation précédente.
+    /// Messages resumed from a previous conversation.
     pub fn remembered(&self) -> usize {
         self.agent.remembered()
     }
 
     fn refresh(&mut self) {
-        // Une définition momentanément invalide laisse le bot tel quel.
+        // A momentarily invalid definition leaves the bot as is.
         if let Some(Ok(fresh)) = self.team.as_ref().map(|(team, name)| team.agent(name)) {
             if self.agent.same_setup(&fresh) {
                 self.agent.guard = fresh.guard;
@@ -126,7 +126,7 @@ impl Session {
         self
     }
 
-    /// Démarre la session sur le runtime tokio courant.
+    /// Starts the session on the current tokio runtime.
     pub fn spawn(self) -> Handle {
         let (handle, commands, events) = Handle::pair();
         tokio::spawn(self.run(commands, events));
@@ -143,7 +143,7 @@ impl Session {
                     None => return,
                 },
             };
-            // `Cancel` et `Permission` hors d'un tour sont sans objet.
+            // `Cancel` and `Permission` outside a turn are meaningless.
             let Command::SendMessage { text } = command else {
                 continue;
             };
@@ -156,7 +156,7 @@ impl Session {
             else {
                 return;
             };
-            // Une réponse partielle reste dans l'historique ; un tour sans rien en sort.
+            // A partial answer stays in the history; a turn with nothing leaves it.
             if let Some(message) = self.agent.finish().warning {
                 let _ = events.send(Event::Warning { message }).await;
             }

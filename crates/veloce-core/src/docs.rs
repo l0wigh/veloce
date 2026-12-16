@@ -1,11 +1,11 @@
-//! `~/.veloce/docs/` : documents que tous les bots peuvent lire, avec ou sans
-//! dossier de travail. Ils ne peuvent pas y écrire.
+//! `~/.veloce/docs/`: documents that every bot can read, with or without a
+//! working folder. They cannot write to it.
 
 use std::path::{Path, PathBuf};
 
 use veloce_policy::{is_secret, resolve};
 
-/// Référence de Veloce, récrite pour suivre la version du binaire.
+/// Veloce reference, rewritten to follow the version of the binary.
 const REFERENCE: &str = include_str!("../../../docs/LLM.md");
 const REFERENCE_NAME: &str = "veloce.md";
 const MAX_FILES: usize = 200;
@@ -25,10 +25,10 @@ pub fn sync(global: &Path) -> std::io::Result<()> {
     std::fs::write(file, REFERENCE)
 }
 
-/// Le chemin réel de `name`, s'il reste dans le dossier des documents.
+/// The real path of `name`, if it stays inside the documents folder.
 fn inside(root: &Path, name: &str) -> Result<PathBuf, String> {
     let path = resolve(root, name)?;
-    // Un lien symbolique ne doit pas ouvrir le reste du disque.
+    // A symbolic link must not open up the rest of the disk.
     if !path.starts_with(root) || is_secret(Path::new(name)) || is_secret(&path) {
         return Err(format!("{name}: not a readable document"));
     }
@@ -58,7 +58,7 @@ fn walk(root: &Path, dir: &Path, depth: usize, found: &mut Vec<String>) {
     }
 }
 
-/// Sans `name`, la liste des documents ; sinon ses lignes à partir d'`offset`.
+/// Without `name`, the list of documents; otherwise its lines from `offset`.
 pub fn read(
     global: &Path,
     name: Option<&str>,
@@ -93,14 +93,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         sync(&root).unwrap();
         std::fs::write(root.join("config.toml"), "secret").unwrap();
-        std::fs::write(root.join("docs/a.md"), "un\ndeux\ntrois\n").unwrap();
-        std::fs::write(root.join("docs/.env"), "CLE=1").unwrap();
-        std::os::unix::fs::symlink(root.join("config.toml"), root.join("docs/lien")).unwrap();
+        std::fs::write(root.join("docs/a.md"), "one\ntwo\nthree\n").unwrap();
+        std::fs::write(root.join("docs/.env"), "KEY=1").unwrap();
+        std::os::unix::fs::symlink(root.join("config.toml"), root.join("docs/link")).unwrap();
 
         assert_eq!(read(&root, None, 1, 9).unwrap(), "a.md\nveloce.md");
-        assert_eq!(read(&root, Some("a.md"), 2, 1).unwrap(), "deux");
+        assert_eq!(read(&root, Some("a.md"), 2, 1).unwrap(), "two");
         let outside = root.join("config.toml");
-        for name in ["../config.toml", "lien", ".env", outside.to_str().unwrap()] {
+        for name in ["../config.toml", "link", ".env", outside.to_str().unwrap()] {
             assert!(read(&root, Some(name), 1, 9).is_err(), "{name}");
         }
     }

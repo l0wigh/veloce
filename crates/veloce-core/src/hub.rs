@@ -1,29 +1,29 @@
-//! Conversations ouvertes, partagées entre plusieurs interfaces : c'est ce qui
-//! permet à deux fenêtres de voir la même chose.
+//! Open conversations, shared between several interfaces: this is what lets
+//! two windows see the same thing.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use tokio::sync::{broadcast, mpsc};
-use veloce_memory::chat_key;
+use veloce_memory::{Store, chat_key};
 use veloce_proto::{Command, Conversation, Event, Message};
 
 use crate::config::ConfigError;
 use crate::session::{Handle, Session};
 use crate::team::Team;
 
-/// Sans réponse dans ce délai, une demande de permission est refusée.
+/// Without an answer within this delay, a permission request is refused.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(600);
 
 struct Live {
     commands: mpsc::Sender<Command>,
     events: broadcast::Sender<Event>,
-    /// Demande en attente, redonnée à une interface qui arrive.
+    /// Pending request, given again to an interface that arrives.
     pending: Mutex<Option<(String, Event)>>,
 }
 
-/// Ce que reçoit une interface qui ouvre une conversation.
+/// What an interface receives when it opens a conversation.
 pub struct Opened {
     pub conversation: Conversation,
     pub summary: Option<String>,
@@ -45,11 +45,23 @@ fn asked(event: &Event) -> Option<&str> {
     }
 }
 
-/// Réessaie le temps qu'une session fermée relâche son verrou.
-async fn released<T>(mut action: impl FnMut() -> Result<T, String>) -> Result<T, String> {
+fn not_found(id: i64) -> String {
+    veloce_i18n::t!("core.hub.conversation_not_found", id = id)
+}
+
+/// Retries while a closed session releases its lock.
+async fn released<T>(
+    store: &Store,
+    mut action: impl FnMut() -> Result<T, String>,
+) -> Result<T, String> {
+    // The store's own "already open" error, whatever its wording or language.
+    let busy = {
+        let _held = store.claim("hub:probe");
+        store.claim("hub:probe").err()
+    };
     for _ in 0..50 {
         match action() {
-            Err(e) if e.contains("déjà ouverte") => {
+            Err(e) if Some(&e) == busy.as_ref() => {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
             done => return done,
@@ -58,7 +70,7 @@ async fn released<T>(mut action: impl FnMut() -> Result<T, String>) -> Result<T,
     action()
 }
 
-/// Ne tient qu'une référence faible : retirer la conversation du hub la ferme.
+/// Holds only a weak reference: removing the conversation from the hub closes it.
 async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
     while let Some(event) = events.recv().await {
         let Some(live) = live.upgrade() else {
@@ -78,13 +90,13 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
         if event.ends_turn() {
             *live.pending.lock().unwrap() = None;
         }
-        // Personne à l'écoute n'est pas une erreur.
+        // Nobody listening is not an error.
         let _ = live.events.send(event);
     }
 }
 
 impl Live {
-    /// Ne transmet que la réponse à la demande en cours.
+    /// Only forwards the answer to the current request.
     async fn answer(&self, call_id: String, allow: bool) -> bool {
         let matched = self
             .pending
@@ -101,7 +113,7 @@ impl Live {
 }
 
 impl Hub {
-    /// `team` doit avoir une base ouverte.
+    /// `team` must have an open database.
     pub fn new(team: Team) -> Self {
         Self {
             team,
@@ -113,32 +125,32 @@ impl Hub {
         ConfigError::Memory(e)
     }
 
-    /// Ferme puis efface une conversation.
+    /// Closes then erases a conversation.
     pub async fn delete_conversation(&self, id: i64) -> Result<(), ConfigError> {
         self.open.lock().unwrap().remove(&id);
         let store = self.team.store()?;
-        released(|| store.delete_conversation(id))
+        released(store, || store.delete_conversation(id))
             .await
             .map_err(Self::memory)
     }
 
-    /// Ferme la conversation puis change son dossier ; `None` pour le défaut.
+    /// Closes the conversation then changes its folder; `None` for the default.
     pub async fn set_folder(
         &self,
         id: i64,
         folder: Option<&str>,
     ) -> Result<Conversation, ConfigError> {
-        // Vérifié avant de fermer quoi que ce soit.
+        // Checked before closing anything.
         let folder = self.team.in_folder(folder)?.folder_name();
         self.open.lock().unwrap().remove(&id);
         let store = self.team.store()?;
-        released(|| store.set_folder(id, folder.as_deref()))
+        released(store, || store.set_folder(id, folder.as_deref()))
             .await
             .map_err(Self::memory)?;
         store
             .conversation(id)
             .map_err(Self::memory)?
-            .ok_or_else(|| Self::memory(format!("conversation {id} introuvable")))
+            .ok_or_else(|| Self::memory(not_found(id)))
     }
 
     pub async fn delete_bot(&self, name: &str, data: bool) -> Result<Vec<String>, ConfigError> {
@@ -152,9 +164,11 @@ impl Hub {
         for id in involved.map_err(Self::memory)? {
             self.open.lock().unwrap().remove(&id);
         }
-        released(|| crate::data::delete_bot(&self.team.global, None, store, name, data))
-            .await
-            .map_err(Self::memory)
+        released(store, || {
+            crate::data::delete_bot(&self.team.global, None, store, name, data)
+        })
+        .await
+        .map_err(Self::memory)
     }
 
     pub fn bots(&self) -> Result<Vec<String>, ConfigError> {
@@ -177,7 +191,7 @@ impl Hub {
             .store()?
             .conversation(id)
             .map_err(Self::memory)?
-            .ok_or_else(|| Self::memory(format!("conversation {id} introuvable")))?;
+            .ok_or_else(|| Self::memory(not_found(id)))?;
         let mut open = self.open.lock().unwrap();
         if let Some(live) = open.get(&id)
             && !live.commands.is_closed()
@@ -216,12 +230,12 @@ impl Hub {
 
     pub async fn send(&self, id: i64, text: String) -> Result<(), ConfigError> {
         let (live, _) = self.live(id)?;
-        // Les autres fenêtres voient ce qui a été écrit.
+        // The other windows see what was written.
         let _ = live.events.send(Event::UserMessage { text: text.clone() });
         live.commands
             .send(Command::SendMessage { text })
             .await
-            .map_err(|_| Self::memory("la conversation s'est arrêtée".into()))
+            .map_err(|_| Self::memory(veloce_i18n::t!("core.hub.conversation_stopped")))
     }
 
     pub async fn cancel(&self, id: i64) -> Result<(), ConfigError> {
@@ -230,7 +244,7 @@ impl Hub {
         Ok(())
     }
 
-    /// `false` si cette demande n'est plus en attente.
+    /// `false` if this request is no longer pending.
     pub async fn answer(&self, id: i64, call_id: String, allow: bool) -> Result<bool, ConfigError> {
         let (live, _) = self.live(id)?;
         Ok(live.answer(call_id, allow).await)

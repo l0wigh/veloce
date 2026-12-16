@@ -47,9 +47,9 @@ async fn say(handle: &mut Handle, text: &str) -> Vec<Event> {
 #[tokio::test]
 async fn session_keeps_history_and_drops_failed_turns() {
     let mock = MockProvider::scripted([
-        Ok("un deux".into()),
-        Err("panne".into()),
-        Ok("trois".into()),
+        Ok("one two".into()),
+        Err("failure".into()),
+        Ok("three".into()),
     ]);
     let mut handle = Session::new(bot(), "Be brief.", Arc::new(mock.clone())).spawn();
 
@@ -72,7 +72,7 @@ async fn session_keeps_history_and_drops_failed_turns() {
         .iter()
         .map(|m| m.plain_text())
         .collect();
-    assert_eq!(history, ["a", "un deux", "c"]);
+    assert_eq!(history, ["a", "one two", "c"]);
 }
 
 fn write(root: &Path, file: &str, content: &str) {
@@ -81,7 +81,7 @@ fn write(root: &Path, file: &str, content: &str) {
     std::fs::write(path, content).unwrap();
 }
 
-/// Dossier temporaire vide, propre à un test.
+/// Empty temporary folder, specific to a test.
 fn temp(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("veloce-test-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -143,12 +143,12 @@ fn persona_cannot_escape_its_folder() {
     ));
 }
 
-/// Émet un morceau puis ne termine jamais.
+/// Emits one piece then never finishes.
 struct Stuck;
 
 impl Provider for Stuck {
     fn stream(&self, _: Request) -> ChunkStream {
-        let first = stream::iter([Ok(Chunk::Text("début".into()))]);
+        let first = stream::iter([Ok(Chunk::Text("start".into()))]);
         Box::pin(first.chain(stream::pending()))
     }
 }
@@ -167,7 +167,7 @@ async fn cancel_interrupts_a_turn() {
     assert_eq!(handle.events.recv().await, Some(Event::Cancelled { id: 1 }));
 }
 
-/// Rejoue un appel d'outil puis répond.
+/// Replays a tool call then answers.
 #[derive(Clone)]
 struct Caller {
     call: ToolCall,
@@ -182,7 +182,7 @@ impl Provider for Caller {
         let chunk = if first {
             Chunk::ToolCall(self.call.clone())
         } else {
-            Chunk::Text("fini".into())
+            Chunk::Text("done".into())
         };
         let done = Chunk::Done {
             usage: Default::default(),
@@ -232,13 +232,13 @@ fn results(events: &[Event]) -> Vec<(bool, String)> {
 
 #[tokio::test]
 async fn tool_loop_writes_then_undo_restores() {
-    let args = json!({"path": "a.txt", "content": "neuf"});
+    let args = json!({"path": "a.txt", "content": "new"});
     let (mut handle, caller, workspace) = agent("loop", "write", args);
-    std::fs::write(workspace.join("a.txt"), "ancien").unwrap();
+    std::fs::write(workspace.join("a.txt"), "old").unwrap();
 
     let events = say(&mut handle, "go").await;
     assert!(!results(&events)[0].0);
-    assert_eq!(std::fs::read(workspace.join("a.txt")).unwrap(), b"neuf");
+    assert_eq!(std::fs::read(workspace.join("a.txt")).unwrap(), b"new");
 
     let requests = caller.requests.lock().unwrap().clone();
     let roles: Vec<Role> = requests[1].messages.iter().map(|m| m.role).collect();
@@ -250,7 +250,7 @@ async fn tool_loop_writes_then_undo_restores() {
         .unwrap()
         .unwrap();
     assert_eq!(undone.restored.len(), 1);
-    assert_eq!(std::fs::read(workspace.join("a.txt")).unwrap(), b"ancien");
+    assert_eq!(std::fs::read(workspace.join("a.txt")).unwrap(), b"old");
 }
 
 #[tokio::test]
@@ -290,7 +290,7 @@ async fn cancel_during_a_permission_keeps_history_valid() {
         handle.events.recv().await,
         Some(Event::Cancelled { .. })
     ));
-    say(&mut handle, "encore").await;
+    say(&mut handle, "again").await;
     let requests = caller.requests.lock().unwrap().clone();
     let roles: Vec<Role> = requests[1].messages.iter().map(|m| m.role).collect();
     assert_eq!(roles, [Role::User, Role::Assistant, Role::Tool, Role::User]);
@@ -307,7 +307,7 @@ fn policy_matrix() {
             true,
         )
         .unwrap();
-    // Le projet ne peut pas s'accorder de droits.
+    // The project cannot grant itself rights.
     policy
         .add_rules(
             "[[rules]]\ntool='shell'\npattern='*'\naction='allow'",
@@ -347,13 +347,13 @@ fn symlinks_are_resolved_before_the_policy() {
     let root = temp("symlink").canonicalize().unwrap();
     std::fs::create_dir_all(root.join("ws")).unwrap();
     std::os::unix::fs::symlink("/etc", root.join("ws/link")).unwrap();
-    std::os::unix::fs::symlink("/nulle-part", root.join("ws/dangling")).unwrap();
+    std::os::unix::fs::symlink("/nowhere", root.join("ws/dangling")).unwrap();
     let ws = root.join("ws");
     assert!(resolve(&ws, "link/hosts").unwrap().starts_with("/etc"));
     assert!(resolve(&ws, "dangling").is_err());
 }
 
-/// Le sandbox cache le dossier personnel, les secrets, le réseau et l'environnement.
+/// The sandbox hides the home directory, secrets, network and environment.
 #[tokio::test]
 async fn sandbox_isolates_commands() {
     if !veloce_policy::sandbox::available() {
@@ -373,7 +373,7 @@ async fn sandbox_isolates_commands() {
     assert!(!ws.join("made").exists());
 }
 
-/// Le repli landlock empêche d'écrire hors du dossier.
+/// The landlock fallback prevents writing outside the folder.
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn landlock_limits_writes_to_the_workspace() {

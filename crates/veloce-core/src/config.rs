@@ -1,7 +1,7 @@
-//! Configuration : global `~/.veloce/`, surchargé par `<projet>/.veloce/`.
+//! Configuration: global `~/.veloce/`, overridden by `<project>/.veloce/`.
 //!
-//! Sécurité : les providers ne sont lus que dans la config globale. Sinon un
-//! dépôt cloné pourrait rediriger une clé API vers son propre serveur.
+//! Security: providers are only read from the global config. Otherwise a
+//! cloned repository could redirect an API key to its own server.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -14,43 +14,43 @@ use veloce_providers::{Anthropic, Gemini, MockProvider, OpenAiCompat, Provider, 
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
-    #[error("lecture de {path} : {source}")]
+    #[error("{}", veloce_i18n::t!("core.config.io", path = .path.display(), error = .source))]
     Io {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error("{path} : {source}")]
+    #[error("{}", veloce_i18n::t!("core.config.parse", path = .path.display(), error = .source))]
     Parse {
         path: PathBuf,
         source: Box<toml::de::Error>,
     },
-    #[error("nom invalide « {0} » (lettres, chiffres, - et _ uniquement)")]
+    #[error("{}", veloce_i18n::t!("core.config.invalid_name", name = .0))]
     InvalidName(String),
-    #[error("bot inconnu : {0}")]
+    #[error("{}", veloce_i18n::t!("core.config.unknown_bot", name = .0))]
     UnknownBot(String),
-    #[error("provider inconnu : {0} (à déclarer dans la config globale)")]
+    #[error("{}", veloce_i18n::t!("core.config.unknown_provider", name = .0))]
     UnknownProvider(String),
-    #[error("persona introuvable : {0}")]
+    #[error("{}", veloce_i18n::t!("core.config.unknown_persona", name = .0))]
     UnknownPersona(String),
-    #[error("variable d'environnement {0} absente ou vide")]
+    #[error("{}", veloce_i18n::t!("core.config.missing_key", name = .0))]
     MissingKey(String),
-    #[error("provider {0} : `base_url` manquante")]
+    #[error("{}", veloce_i18n::t!("core.config.missing_url", name = .0))]
     MissingUrl(String),
-    #[error("provider {0} : `api_key_env` manquant")]
+    #[error("{}", veloce_i18n::t!("core.config.missing_key_name", name = .0))]
     MissingKeyName(String),
     #[error("{0}")]
     Tool(String),
-    #[error("existe déjà : {0}")]
+    #[error("{}", veloce_i18n::t!("core.config.exists", name = .0))]
     Exists(String),
     #[error("{0}")]
     Memory(String),
-    #[error("salon inconnu : {0}")]
+    #[error("{}", veloce_i18n::t!("core.config.unknown_room", name = .0))]
     UnknownRoom(String),
-    #[error("salon invalide : {0}")]
+    #[error("{}", veloce_i18n::t!("core.config.invalid_room", reason = .0))]
     InvalidRoom(String),
-    #[error("default_folder {0}")]
+    #[error("{}", veloce_i18n::t!("core.config.default_folder", reason = .0))]
     DefaultFolder(String),
-    #[error("policy : {0}")]
+    #[error("{}", veloce_i18n::t!("core.config.policy", error = .0))]
     Policy(String),
     #[error(transparent)]
     Provider(#[from] ProviderError),
@@ -59,19 +59,19 @@ pub enum ConfigError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ProviderKind {
-    /// Toute API compatible `/chat/completions`.
+    /// Any `/chat/completions` compatible API.
     OpenAi,
     Anthropic,
     Gemini,
     Mock,
 }
 
-/// Source des mises à jour ; lue dans la seule config globale.
+/// Source of updates; read from the global config only.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateConfig {
     pub url: String,
-    /// Clé publique minisign.
+    /// Minisign public key.
     pub public_key: String,
 }
 
@@ -83,10 +83,10 @@ pub struct ProviderConfig {
     pub base_url: Option<String>,
     #[serde(default)]
     pub api_key_env: Option<String>,
-    /// Nom d'un en-tête portant l'identifiant de conversation (type `openai`).
+    /// Name of a header carrying the conversation identifier (`openai` kind).
     #[serde(default)]
     pub session_header: Option<String>,
-    /// Plafond optionnel, partagé par tous les bots de ce provider.
+    /// Optional cap, shared by all the bots of this provider.
     #[serde(default)]
     pub requests_per_minute: Option<u32>,
 }
@@ -112,22 +112,22 @@ pub struct Config {
     /// Language of the text shown to people; global config only.
     pub lang: Option<String>,
     default_folder: Option<PathBuf>,
-    /// Par ordre de priorité croissante.
+    /// By increasing order of priority.
     roots: Vec<PathBuf>,
 }
 
-/// Qui parle après un message dans un salon.
+/// Who speaks after a message in a room.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RoomMode {
-    /// Seuls les bots @mentionnés.
+    /// Only the @mentioned bots.
     Mention,
-    /// Chacun son tour, jusqu'à ce que tous passent.
+    /// Each in turn, until all of them pass.
     RoundRobin,
-    /// Chacun réagit aux nouveaux messages, ou passe.
+    /// Each reacts to new messages, or passes.
     #[default]
     Free,
-    /// Un bot chef distribue la parole.
+    /// A lead bot hands out the floor.
     Orchestrated,
 }
 
@@ -137,12 +137,12 @@ pub struct RoomSpec {
     pub bots: Vec<String>,
     #[serde(default)]
     pub mode: RoomMode,
-    /// Chef d'un salon `orchestrated`.
+    /// Lead of an `orchestrated` room.
     #[serde(default)]
     pub lead: Option<String>,
 }
 
-/// Écrit un fichier qui ne doit pas déjà exister.
+/// Writes a file that must not already exist.
 fn create(path: &Path, content: &str) -> Result<(), ConfigError> {
     let io = |source: std::io::Error| match source.kind() {
         std::io::ErrorKind::AlreadyExists => ConfigError::Exists(path.display().to_string()),
@@ -162,7 +162,7 @@ fn create(path: &Path, content: &str) -> Result<(), ConfigError> {
     std::io::Write::write_all(&mut file, content.as_bytes()).map_err(io)
 }
 
-/// Dossier global : `$VELOCE_HOME`, sinon `~/.veloce`.
+/// Global folder: `$VELOCE_HOME`, else `~/.veloce`.
 pub fn global_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("VELOCE_HOME") {
         return Some(dir.into());
@@ -172,8 +172,8 @@ pub fn global_dir() -> Option<PathBuf> {
         .map(|home| PathBuf::from(home).join(".veloce"))
 }
 
-/// Premier `.veloce/` trouvé en remontant depuis `start`. Ni le dossier global
-/// ni celui de `$HOME` (distinct quand `VELOCE_HOME` est défini) n'est un projet.
+/// First `.veloce/` found going up from `start`. Neither the global folder
+/// nor the one of `$HOME` (distinct when `VELOCE_HOME` is set) is a project.
 pub fn project_dir(start: &Path, global: &Path) -> Option<PathBuf> {
     let home = std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".veloce"));
     start
@@ -191,7 +191,7 @@ fn valid_name(name: &str) -> Result<(), ConfigError> {
         .ok_or_else(|| ConfigError::InvalidName(name.to_owned()))
 }
 
-/// `Ok(None)` si le fichier n'existe pas.
+/// `Ok(None)` if the file does not exist.
 fn read(path: &Path) -> Result<Option<String>, ConfigError> {
     match std::fs::read_to_string(path) {
         Ok(text) => Ok(Some(text)),
@@ -246,7 +246,7 @@ impl Config {
                 }
                 let Some(text) = read(&path)? else { continue };
                 let mut bot: BotSpec = parse(&path, &text)?;
-                // Un dépôt cloné ne peut pas lever les garde-fous.
+                // A cloned repository cannot lift the safeguards.
                 if root != global && bot.policy > Profile::Auto {
                     bot.policy = Profile::Auto;
                 }
@@ -257,7 +257,7 @@ impl Config {
         Ok(config)
     }
 
-    /// Écrit un nouveau bot et sa persona dans `root`, sans rien écraser.
+    /// Writes a new bot and its persona into `root`, without overwriting anything.
     pub fn create_bot(&self, root: &Path, bot: &BotSpec, persona: &str) -> Result<(), ConfigError> {
         valid_name(&bot.name)?;
         if self.bots.contains_key(&bot.name) {
@@ -271,7 +271,7 @@ impl Config {
         create(&root.join("bots").join(format!("{}.toml", bot.name)), &text)
     }
 
-    /// Fichier qui définit ce bot, celui du projet d'abord.
+    /// File that defines this bot, the project one first.
     pub fn bot_file(&self, name: &str) -> Result<PathBuf, ConfigError> {
         valid_name(name)?;
         self.roots
@@ -282,7 +282,7 @@ impl Config {
             .ok_or_else(|| ConfigError::UnknownBot(name.to_owned()))
     }
 
-    /// Une persona du nom du bot qu'aucun autre n'utilise.
+    /// A persona named after the bot that no other bot uses.
     fn owns_persona(&self, name: &str) -> bool {
         !self
             .bots
@@ -290,7 +290,7 @@ impl Config {
             .any(|b| b.name != name && b.persona.as_deref() == Some(name))
     }
 
-    /// Réécrit la définition d'un bot existant, et sa persona si elle est donnée.
+    /// Rewrites the definition of an existing bot, and its persona if given.
     pub fn update_bot(&self, bot: &BotSpec, persona: Option<&str>) -> Result<(), ConfigError> {
         let file = self.bot_file(&bot.name)?;
         let mut bot = bot.clone();
@@ -317,7 +317,7 @@ impl Config {
         write(&file, &text)
     }
 
-    /// Supprime la définition d'un bot, et sa persona si elle n'est qu'à lui.
+    /// Deletes the definition of a bot, and its persona if it is its alone.
     pub fn remove_bot(&self, name: &str) -> Result<(), ConfigError> {
         valid_name(name)?;
         let persona = self.owns_persona(name);
@@ -359,19 +359,23 @@ impl Config {
     }
 
     fn check_room(&self, room: &RoomSpec) -> Result<(), ConfigError> {
-        let invalid = |why: &str| Err(ConfigError::InvalidRoom(why.into()));
+        let invalid = |why: String| Err(ConfigError::InvalidRoom(why));
         if room.bots.is_empty() {
-            return invalid("aucun bot");
+            return invalid(veloce_i18n::t!("core.config.room_no_bot"));
         }
         for (i, bot) in room.bots.iter().enumerate() {
             self.bot(bot)?;
             if room.bots[..i].contains(bot) {
-                return invalid("bot en double");
+                return invalid(veloce_i18n::t!("core.config.room_duplicate_bot"));
             }
         }
         match &room.lead {
-            Some(lead) if !room.bots.contains(lead) => invalid("le chef doit être membre"),
-            None if room.mode == RoomMode::Orchestrated => invalid("`orchestrated` exige un chef"),
+            Some(lead) if !room.bots.contains(lead) => {
+                invalid(veloce_i18n::t!("core.config.room_lead_not_member"))
+            }
+            None if room.mode == RoomMode::Orchestrated => {
+                invalid(veloce_i18n::t!("core.config.room_needs_lead"))
+            }
             _ => Ok(()),
         }
     }
@@ -395,8 +399,8 @@ impl Config {
         Err(ConfigError::UnknownPersona(name.clone()))
     }
 
-    /// Dossier de travail des conversations qui n'en ont pas : `default_folder`
-    /// de la config globale, sinon `~/veloce-work`. Créé au besoin.
+    /// Working folder of the conversations that have none: `default_folder`
+    /// from the global config, else `~/veloce-work`. Created if needed.
     pub fn default_folder(&self) -> Result<PathBuf, ConfigError> {
         let home = std::env::var_os("HOME")
             .or_else(|| std::env::var_os("USERPROFILE"))
@@ -408,30 +412,36 @@ impl Config {
             },
             None => home
                 .as_ref()
-                .ok_or_else(|| ConfigError::DefaultFolder("HOME introuvable".into()))?
+                .ok_or_else(|| ConfigError::DefaultFolder(veloce_i18n::t!("core.config.no_home")))?
                 .join("veloce-work"),
         };
-        let fail = |why: &str| ConfigError::DefaultFolder(format!("{} : {why}", wanted.display()));
+        let fail = |why: &str| {
+            ConfigError::DefaultFolder(veloce_i18n::t!(
+                "core.config.folder_error",
+                path = wanted.display(),
+                error = why
+            ))
+        };
         if !wanted.is_absolute() {
-            return Err(fail("chemin absolu attendu"));
+            return Err(fail(&veloce_i18n::t!("core.config.folder_not_absolute")));
         }
         std::fs::create_dir_all(&wanted).map_err(|e| fail(&e.to_string()))?;
         let folder = wanted.canonicalize().map_err(|e| fail(&e.to_string()))?;
         let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_owned());
-        // Tout le dossier personnel serait alors exposé aux commandes.
+        // The whole home directory would then be exposed to commands.
         if home.is_some_and(|h| real(&h).starts_with(&folder)) {
-            return Err(fail("trop large, choisir un sous-dossier"));
+            return Err(fail(&veloce_i18n::t!("core.config.folder_too_broad")));
         }
         if let Some(global) = self.roots.first()
             && folder.starts_with(real(global))
         {
-            return Err(fail("dans le dossier privé de Veloce"));
+            return Err(fail(&veloce_i18n::t!("core.config.folder_private")));
         }
         Ok(folder)
     }
 
-    /// Policy d'un bot : `policy.toml` global, puis celui du projet, qui ne
-    /// peut que restreindre.
+    /// Policy of a bot: global `policy.toml`, then the project one, which can
+    /// only restrict.
     pub fn policy(&self, profile: Profile, workspace: PathBuf) -> Result<Policy, ConfigError> {
         let global = self.roots.first().cloned().unwrap_or_default();
         let mut policy = Policy::new(profile, workspace, global);

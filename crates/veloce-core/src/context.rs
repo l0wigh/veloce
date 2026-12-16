@@ -1,5 +1,5 @@
-//! Contexte minimal : archive, élagage des vieux résultats et compaction.
-//! Tout ce qui sort de la fenêtre reste accessible par `recall`.
+//! Minimal context: archive, pruning of old results and compaction.
+//! Everything that leaves the window stays reachable through `recall`.
 
 use std::sync::Arc;
 
@@ -10,28 +10,28 @@ use veloce_proto::{ContentPart, Message, Role, ToolDef, Usage};
 use veloce_providers::{Chunk, Provider, Request};
 
 pub(crate) const RECALL: &str = "recall";
-/// Fenêtre supposée quand le bot ne la précise pas, en tokens.
+/// Window assumed when the bot does not set it, in tokens.
 const DEFAULT_WINDOW: u64 = 64_000;
-/// Tours gardés en clair après une compaction.
+/// Turns kept verbatim after a compaction.
 const KEEP_TURNS: usize = 4;
-/// Un résultat d'outil plus long est élagué une fois ancien.
+/// A longer tool result is pruned once old.
 const BIG_RESULT: usize = 2_000;
 
 const SUMMARY_PROMPT: &str = "You compact a conversation so that it can continue without it. \
 Reply with the new summary only, merging the previous one. Sections: facts, decisions, open \
 tasks, files touched. Cite source message ids as #12. Keep exact names, numbers and paths.";
 
-/// Partie durable d'une conversation.
+/// Durable part of a conversation.
 pub(crate) struct Archive {
     pub store: Arc<Store>,
     conv: String,
     _lock: Lock,
-    /// Id de chaque message de l'historique, dans le même ordre.
+    /// Id of each message of the history, in the same order.
     ids: Vec<i64>,
     pub summary: Option<String>,
 }
 
-/// Indices où commencent les tours.
+/// Indices where turns start.
 fn turn_starts(history: &[Message]) -> Vec<usize> {
     history
         .iter()
@@ -41,7 +41,7 @@ fn turn_starts(history: &[Message]) -> Vec<usize> {
         .collect()
 }
 
-/// Estimation grossière : quatre octets par token.
+/// Rough estimate: four bytes per token.
 fn tokens(messages: &[Message]) -> u64 {
     messages
         .iter()
@@ -64,7 +64,7 @@ impl Archive {
         Ok((archive, history))
     }
 
-    /// Clé de la conversation dans la base.
+    /// Key of the conversation in the database.
     pub fn key(&self) -> &str {
         &self.conv
     }
@@ -73,7 +73,7 @@ impl Archive {
         self.store.user_turns(&self.conv)
     }
 
-    /// Archive les messages apparus depuis le dernier appel.
+    /// Archives the messages that appeared since the last call.
     pub fn save(&mut self, history: &[Message]) -> Result<(), String> {
         for message in &history[self.ids.len()..] {
             self.ids.push(self.store.append(&self.conv, message)?);
@@ -81,7 +81,7 @@ impl Archive {
         Ok(())
     }
 
-    /// Remplace les gros résultats des anciens tours par un renvoi à l'archive.
+    /// Replaces the big results of old turns with a reference to the archive.
     pub fn prune(&self, history: &mut [Message]) {
         let starts = turn_starts(history);
         let Some(&recent) = starts.iter().rev().nth(2) else {
@@ -101,7 +101,7 @@ impl Archive {
         }
     }
 
-    /// Résumé placé en tête de l'historique.
+    /// Summary placed at the head of the history.
     pub fn preamble(&self) -> Option<Message> {
         self.summary.as_ref().map(|summary| {
             Message::text(
@@ -111,7 +111,7 @@ impl Archive {
         })
     }
 
-    /// `recall` n'est proposé que s'il y a quelque chose à retrouver.
+    /// `recall` is only offered if there is something to retrieve.
     pub fn needs_recall(&self, history: &[Message]) -> bool {
         self.summary.is_some()
             || history.iter().flat_map(|m| &m.content).any(
@@ -139,9 +139,9 @@ impl Archive {
         })
     }
 
-    /// Au-delà de 70 % de la fenêtre, résume les anciens tours en les fusionnant
-    /// au résumé existant. Renvoie le nombre de messages sortis de la fenêtre.
-    /// Interrompu en cours de route, l'historique reste intact.
+    /// Beyond 70% of the window, summarises the old turns by merging them
+    /// into the existing summary. Returns the number of messages that left the window.
+    /// If interrupted midway, the history stays intact.
     pub async fn compact(
         &mut self,
         history: &mut Vec<Message>,
@@ -156,14 +156,14 @@ impl Archive {
             return Ok(None);
         }
         let starts = turn_starts(history);
-        // On garde moins de tours si les derniers suffisent à remplir la fenêtre.
+        // Fewer turns are kept if the latest ones are enough to fill the window.
         let cut = (1..=KEEP_TURNS.min(starts.len()))
             .rev()
             .map(|keep| starts[starts.len() - keep])
             .find(|&cut| tokens(&history[cut..]) <= limit / 2)
             .or(starts.last().copied())
             .unwrap_or(0);
-        // Seuls les messages déjà archivés peuvent sortir de la fenêtre.
+        // Only already archived messages can leave the window.
         let cut = cut.min(self.ids.len());
         if cut == 0 {
             return Ok(None);
@@ -207,7 +207,7 @@ impl Archive {
             }
         }
         if summary.trim().is_empty() {
-            return Err("résumé vide".into());
+            return Err(veloce_i18n::t!("core.context.empty_summary"));
         }
         self.store
             .summarize(&self.conv, &summary, self.ids[cut - 1])?;

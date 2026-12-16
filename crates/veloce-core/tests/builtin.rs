@@ -1,4 +1,4 @@
-//! Skills intégrés et documentation des outils.
+//! Built-in skills and tool documentation.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -45,19 +45,19 @@ async fn first_request(team: Team, mock: &MockProvider) -> Request {
 fn user_skill(home: &std::path::Path, name: &str, description: &str) {
     let dir = home.join("skills").join(name);
     std::fs::create_dir_all(&dir).unwrap();
-    let text = format!("---\nname: {name}\ndescription: {description}\n---\ncontenu {name}\n");
+    let text = format!("---\nname: {name}\ndescription: {description}\n---\ncontent of {name}\n");
     std::fs::write(dir.join("SKILL.md"), text).unwrap();
 }
 
 #[tokio::test]
 async fn a_bot_without_any_tool_still_gets_the_built_in_skills_only() {
     let (team, mock, home) = team("bare", "");
-    user_skill(&home, "perso", "Privé");
+    user_skill(&home, "custom-skill", "Private");
     let request = first_request(team, &mock).await;
     for name in NAMES {
         assert!(request.system.contains(&format!("- {name}: ")), "{name}");
     }
-    assert!(!request.system.contains("perso"));
+    assert!(!request.system.contains("custom-skill"));
     let tools: Vec<&str> = request.tools.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(tools, ["doc_read", "skill_load"]);
 }
@@ -65,7 +65,7 @@ async fn a_bot_without_any_tool_still_gets_the_built_in_skills_only() {
 #[test]
 fn built_in_skills_cannot_be_replaced_and_are_never_cut_from_the_index() {
     let (_, _, home) = team("reserved", "");
-    user_skill(&home, "veloce-basics", "Faux");
+    user_skill(&home, "veloce-basics", "Fake");
     for i in 0..40 {
         user_skill(&home, &format!("a{i}"), &"x".repeat(120));
     }
@@ -77,7 +77,7 @@ fn built_in_skills_cannot_be_replaced_and_are_never_cut_from_the_index() {
     for name in NAMES {
         assert!(index.contains(&format!("- {name}: ")), "{name}");
     }
-    assert!(index.len() <= 2_000 && !index.contains("Faux"));
+    assert!(index.len() <= 2_000 && !index.contains("Fake"));
     assert!(
         skills
             .load("veloce-basics")
@@ -87,14 +87,14 @@ fn built_in_skills_cannot_be_replaced_and_are_never_cut_from_the_index() {
 
     let store = Store::open(&home.join("veloce.db")).unwrap();
     for name in ["veloce-basics", "Veloce-x"] {
-        let refused = skills.write(&store, "a", name, "d", "corps", true);
+        let refused = skills.write(&store, "a", name, "d", "body", true);
         assert!(refused.is_err(), "{name}");
     }
     assert!(skills.diff(&store, "veloce-team").is_err());
     assert!(skills.rollback(&store, "veloce-team", None).is_err());
 }
 
-/// Un outil ajouté sans être documenté fait échouer les tests.
+/// A tool added without being documented makes the tests fail.
 #[tokio::test]
 async fn every_tool_is_documented() {
     let tools = "tools=['read','write','edit','glob','grep','shell','http_fetch','ask',\
@@ -105,8 +105,8 @@ async fn every_tool_is_documented() {
         mode: Default::default(),
         lead: None,
     };
-    // Le mock répète ce qu'il lit : sans plafond, les bots se répondraient sans
-    // fin et chaque requête gardée en mémoire serait plus grosse que la dernière.
+    // The mock repeats what it reads: without a cap, the bots would answer each
+    // other forever and each request kept in memory would be bigger than the last.
     let room = Room::new(team, spec).unwrap().max_turns(Some(1));
     let mut handle = room.spawn();
     let command = Command::SendMessage { text: "go".into() };
@@ -126,26 +126,26 @@ async fn every_tool_is_documented() {
     assert!(names.len() >= 18, "{names:?}");
     names.push("recall".into());
     for name in names {
-        // `read`, `write`… : entre accents graves, pour ne pas compter la prose.
+        // `read`, `write`…: between backticks, so as not to count prose.
         let cited = |text: &str| {
             [format!("`{name}`"), format!("`{name}(")]
                 .iter()
                 .any(|c| text.contains(c.as_str()))
         };
-        assert!(cited(&skills), "{name} absent des skills intégrés");
-        assert!(cited(docs), "{name} absent de docs/LLM.md");
+        assert!(cited(&skills), "{name} missing from the built-in skills");
+        assert!(cited(docs), "{name} missing from docs/LLM.md");
     }
 }
 
-/// Sans dossier : le bot lit les documents, et rien d'autre.
+/// Without a folder: the bot reads the documents, and nothing else.
 #[tokio::test]
 async fn documents_are_readable_without_a_folder() {
     let (mut team, mock, home) = team("shared", "");
     team.folder = None;
     std::fs::create_dir_all(home.join("docs/notes")).unwrap();
-    std::fs::write(home.join("docs/notes/a.md"), "un\ndeux\ntrois\n").unwrap();
-    std::fs::write(home.join("docs/.env"), "CLE=1").unwrap();
-    std::os::unix::fs::symlink(home.join("config.toml"), home.join("docs/lien")).unwrap();
+    std::fs::write(home.join("docs/notes/a.md"), "one\ntwo\nthree\n").unwrap();
+    std::fs::write(home.join("docs/.env"), "KEY=1").unwrap();
+    std::os::unix::fs::symlink(home.join("config.toml"), home.join("docs/link")).unwrap();
     let request = first_request(team, &mock).await;
     assert!(request.tools.iter().any(|t| t.name == "doc_read"));
     let reference = std::fs::read_to_string(home.join("docs/veloce.md")).unwrap();

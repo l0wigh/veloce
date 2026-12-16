@@ -1,5 +1,5 @@
-//! Construit les bots à partir de la configuration et leur donne les outils
-//! pour se parler et en créer d'autres.
+//! Builds the bots from the configuration and gives them the tools
+//! to talk to each other and create others.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -19,13 +19,13 @@ use crate::skills::{self, Skills};
 
 pub(crate) const ASK: &str = "ask";
 
-/// Profondeur maximale de `ask` imbriqués.
+/// Maximum depth of nested `ask`.
 const MAX_DEPTH: u8 = 3;
 
 pub type ProviderFactory =
     Arc<dyn Fn(&Config, &str) -> Result<Arc<dyn Provider>, ConfigError> + Send + Sync>;
 
-/// Note privée déposée par `send`.
+/// Private note left by `send`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Note {
     pub from: String,
@@ -37,26 +37,26 @@ pub struct Note {
 pub struct Team {
     pub global: PathBuf,
     pub project: Option<PathBuf>,
-    /// Canonique ; `None` : aucun accès aux fichiers ni au shell.
+    /// Canonical; `None`: no access to files or shell.
     pub folder: Option<PathBuf>,
-    /// Remplace le profil des bots.
+    /// Overrides the profile of the bots.
     pub profile: Option<Profile>,
     pub providers: ProviderFactory,
-    /// Mémoire et conversations ; absente, rien n'est conservé.
+    /// Memory and conversations; if absent, nothing is kept.
     pub store: Option<Arc<Store>>,
 }
 
-/// Droits qu'un bot sollicité ne peut pas dépasser.
+/// Rights that a called bot cannot exceed.
 #[derive(Clone)]
 pub(crate) struct Ceiling {
     tools: Vec<String>,
     profile: Profile,
 }
 
-/// Ce qui relie un bot à un salon.
+/// What ties a bot to a room.
 #[derive(Clone, Default)]
 pub(crate) struct Link {
-    /// Membres du salon ; vide hors salon, où `send` et `pass` n'existent pas.
+    /// Members of the room; empty outside a room, where `send` and `pass` do not exist.
     pub members: Vec<String>,
     pub notes: Arc<Mutex<Vec<Note>>>,
 }
@@ -80,12 +80,12 @@ impl Team {
         Ok(store)
     }
 
-    /// Dossier des conversations, tel qu'il est enregistré.
+    /// Folder of the conversations, as it is recorded.
     pub fn folder_name(&self) -> Option<String> {
         self.folder.as_ref().map(|f| f.display().to_string())
     }
 
-    /// Dernière conversation de ce bot dans ce dossier, ou une neuve.
+    /// Latest conversation of this bot in this folder, or a new one.
     pub fn conversation(&self, bot: &str, new: bool) -> Result<Conversation, ConfigError> {
         let store = self.store()?;
         let folder = self.folder_name();
@@ -104,8 +104,8 @@ impl Team {
         }
     }
 
-    /// La même équipe dans un autre dossier, avec la config de projet qui s'y
-    /// trouve ; `None` pour le dossier par défaut.
+    /// The same team in another folder, with the project config found
+    /// there; `None` for the default folder.
     pub fn in_folder(&self, folder: Option<&str>) -> Result<Team, ConfigError> {
         let mut team = self.clone();
         (team.folder, team.project) = (None, None);
@@ -113,7 +113,9 @@ impl Team {
             let path = std::fs::canonicalize(folder)
                 .ok()
                 .filter(|p| p.is_dir())
-                .ok_or_else(|| ConfigError::Memory(format!("dossier {folder} introuvable")))?;
+                .ok_or_else(|| {
+                    ConfigError::Memory(veloce_i18n::t!("core.folder_not_found", path = folder))
+                })?;
             team.project = config::project_dir(&path, &team.global);
             team.folder = Some(path);
         }
@@ -123,10 +125,10 @@ impl Team {
     pub(crate) fn store(&self) -> Result<&Arc<Store>, ConfigError> {
         self.store
             .as_ref()
-            .ok_or_else(|| ConfigError::Memory("aucune base ouverte".into()))
+            .ok_or_else(|| ConfigError::Memory(veloce_i18n::t!("core.team.no_store")))
     }
 
-    /// Skills globaux et, dans un dossier, ceux de son projet.
+    /// Global skills and, inside a folder, those of its project.
     pub fn skills(&self) -> Skills {
         let project = self
             .project
@@ -139,7 +141,7 @@ impl Team {
         }
     }
 
-    /// Portées visibles par un bot.
+    /// Scopes visible to a bot.
     pub fn scopes(&self, bot: &str) -> Vec<String> {
         let project = self.folder_name().map(|f| format!("project:{f}"));
         std::iter::once(format!("bot:{bot}"))
@@ -148,12 +150,12 @@ impl Team {
             .collect()
     }
 
-    /// Relit la configuration : les changements prennent effet au tour suivant.
+    /// Rereads the configuration: changes take effect at the next turn.
     pub fn config(&self) -> Result<Config, ConfigError> {
         Config::load(&self.global, self.project.as_deref())
     }
 
-    /// Bot prêt à converser, hors salon.
+    /// Bot ready to converse, outside a room.
     pub fn agent(&self, name: &str) -> Result<Agent, ConfigError> {
         self.build(name, &Link::default(), None, 0)
     }
@@ -176,7 +178,7 @@ impl Team {
         }
         let persona = config.persona(&bot)?;
         let provider = (self.providers)(&config, &bot.provider)?;
-        // Le dossier par défaut n'est créé que pour un bot qui s'en servira.
+        // The default folder is only created for a bot that will use it.
         let workspace = match &self.folder {
             Some(folder) => folder.clone(),
             None if names.iter().any(|n| uses_files(n)) => config.default_folder()?,
@@ -215,7 +217,7 @@ impl Team {
         }
 
         let peers = peers(&config, &bot.name);
-        // Tout bot lit les skills intégrés ; les autres demandent l'outil `skills`.
+        // Every bot reads the built-in skills; the others require the `skills` tool.
         let library = self
             .store
             .as_ref()
@@ -228,7 +230,7 @@ impl Team {
         agent
             .system
             .push_str(&format!("\nSkills (read one with skill_load):{index}"));
-        // Sans les documents, le bot reste utilisable.
+        // Without the documents, the bot remains usable.
         let _ = docs::sync(&self.global);
         tools.push(Arc::new(DocTool {
             global: self.global.clone(),
@@ -323,7 +325,7 @@ impl Tool for DocTool {
     }
 }
 
-/// Taille maximale des souvenirs épinglés injectés (environ 150 tokens).
+/// Maximum size of the pinned memories injected (about 150 tokens).
 const MAX_PINNED: usize = 600;
 
 fn pinned(store: &Store, scopes: &[String]) -> Result<String, ConfigError> {
@@ -348,7 +350,7 @@ enum Recollection {
 
 struct MemoryTool {
     store: Arc<Store>,
-    /// `me`, `project`, `global`, dans cet ordre.
+    /// `me`, `project`, `global`, in this order.
     scopes: Vec<String>,
     kind: Recollection,
 }
@@ -356,7 +358,7 @@ struct MemoryTool {
 fn scope(args: &Value, scopes: &[String]) -> Result<String, String> {
     let find = |prefix: &str| scopes.iter().find(|s| s.starts_with(prefix)).cloned();
     match args["scope"].as_str() {
-        // Sans dossier, le souvenir par défaut reste propre au bot.
+        // Without a folder, the default memory stays private to the bot.
         None => find("project:").or_else(|| find("bot:")),
         Some("me") => find("bot:"),
         Some("project") => find("project:"),
@@ -366,7 +368,7 @@ fn scope(args: &Value, scopes: &[String]) -> Result<String, String> {
     .ok_or_else(|| "scope unavailable here: me, project (needs a folder) or global".into())
 }
 
-/// La policy ne distingue que la portée globale des autres.
+/// The policy only tells the global scope apart from the others.
 fn remember(scope: &str) -> Access {
     Access::Remember(if scope == "global" { "global" } else { "local" }.into())
 }
@@ -407,7 +409,8 @@ impl Tool for MemoryTool {
             }
             Recollection::Forget => {
                 let id = args["id"].as_i64().ok_or("argument `id` required")?;
-                remember(&self.store.get(id)?.ok_or("no such memory")?.scope)
+                let found = veloce_i18n::in_english(|| self.store.get(id))?;
+                remember(&found.ok_or("no such memory")?.scope)
             }
         })
     }
@@ -415,7 +418,7 @@ impl Tool for MemoryTool {
     fn run(&self, call: Call, _: Context) -> BoxFuture<'static, Result<String, String>> {
         let (store, scopes, kind) = (self.store.clone(), self.scopes.clone(), self.kind);
         async move {
-            match kind {
+            veloce_i18n::in_english(|| match kind {
                 Recollection::Save => {
                     let id = store.put(
                         &scope(&call.args, &scopes)?,
@@ -444,14 +447,14 @@ impl Tool for MemoryTool {
                         Err("no such memory".into())
                     }
                 }
-            }
+            })
         }
         .boxed()
     }
 }
 
 struct SkillTool {
-    /// Absent sans l'outil `skills` : seuls les intégrés se lisent.
+    /// Absent without the `skills` tool: only the built-ins can be read.
     library: Option<(Skills, Arc<Store>)>,
     author: String,
     write: bool,
@@ -497,36 +500,38 @@ impl Tool for SkillTool {
         let library = self.library.clone();
         let (author, write, global) = (self.author.clone(), self.write, self.is_global(&call.args));
         async move {
-            let name = arg(&call.args, "name")?;
-            let Some((skills, store)) = library else {
-                return skills::load_core(&name);
-            };
-            if !write {
-                return skills.load(&name);
-            }
-            let version = skills.write(
-                &store,
-                &author,
-                &name,
-                &arg(&call.args, "description")?,
-                &arg(&call.args, "content")?,
-                global,
-            )?;
-            Ok(format!("version {version}"))
+            veloce_i18n::in_english(|| {
+                let name = arg(&call.args, "name")?;
+                let Some((skills, store)) = library else {
+                    return skills::load_core(&name);
+                };
+                if !write {
+                    return skills.load(&name);
+                }
+                let version = skills.write(
+                    &store,
+                    &author,
+                    &name,
+                    &arg(&call.args, "description")?,
+                    &arg(&call.args, "content")?,
+                    global,
+                )?;
+                Ok(format!("version {version}"))
+            })
         }
         .boxed()
     }
 }
 
 impl SkillTool {
-    /// Sans projet, un skill ne peut être que global.
+    /// Without a project, a skill can only be global.
     fn is_global(&self, args: &Value) -> bool {
         let project = self.library.as_ref().and_then(|l| l.0.project.as_ref());
         args["scope"] == "global" || project.is_none()
     }
 }
 
-/// Les autres bots, décrits par la première ligne de leur persona.
+/// The other bots, described by the first line of their persona.
 fn peers(config: &Config, me: &str) -> String {
     config
         .bots
@@ -541,7 +546,7 @@ fn peers(config: &Config, me: &str) -> String {
                 .chars()
                 .take(80)
                 .collect();
-            format!("- {} : {about}", b.name)
+            format!("- {}: {about}", b.name)
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -616,7 +621,7 @@ impl Tool for SendNote {
     }
 }
 
-/// De quoi solliciter d'autres bots sans leur donner plus de droits que soi.
+/// What it takes to call on other bots without giving them more rights than oneself.
 #[derive(Clone)]
 pub(crate) struct Delegate {
     pub team: Team,
@@ -626,7 +631,7 @@ pub(crate) struct Delegate {
 }
 
 impl Delegate {
-    /// `(bot, question)` demandés.
+    /// The requested `(bot, question)`.
     pub fn parse(&self, args: &Value) -> Result<(String, String), String> {
         let name = arg(args, "bot")?;
         if name == self.from {
@@ -636,15 +641,18 @@ impl Delegate {
     }
 
     pub fn agent(&self, name: &str) -> Result<Agent, String> {
-        self.team
-            .build(name, &Link::default(), Some(&self.ceiling), self.depth + 1)
-            .map_err(|e| e.to_string())
+        // The error goes back to the calling model.
+        veloce_i18n::in_english(|| {
+            self.team
+                .build(name, &Link::default(), Some(&self.ceiling), self.depth + 1)
+                .map_err(|e| e.to_string())
+        })
     }
 }
 
-/// Déclaration de `ask` ; l'agent l'exécute lui-même, il a l'interface sous la main.
+/// Declaration of `ask`; the agent runs it itself, it has the interface at hand.
 struct Ask {
-    /// Bots disponibles, une ligne chacun.
+    /// Available bots, one line each.
     peers: String,
 }
 
@@ -725,32 +733,34 @@ impl Tool for BotTool {
     fn run(&self, call: Call, _: Context) -> BoxFuture<'static, Result<String, String>> {
         let (team, parent, kind) = (self.team.clone(), self.parent.clone(), self.kind);
         async move {
-            let config = team.config().map_err(|e| e.to_string())?;
-            match kind {
-                Manage::List => Ok(config
-                    .bots
-                    .values()
-                    .map(|b| format!("{}\t{}", b.name, b.model))
-                    .collect::<Vec<_>>()
-                    .join("\n")),
-                Manage::Create => create(&team, &config, &parent, &call.args),
-                Manage::Configure => configure(&config, &parent, &call.args),
-                Manage::Retire => {
-                    let name = arg(&call.args, "name")?;
-                    let bot = config.bot(&name).map_err(|e| e.to_string())?;
-                    if bot.parent.as_ref() != Some(&parent.name) {
-                        return Err(format!("{name} was not created by you"));
+            veloce_i18n::in_english(|| {
+                let config = team.config().map_err(|e| e.to_string())?;
+                match kind {
+                    Manage::List => Ok(config
+                        .bots
+                        .values()
+                        .map(|b| format!("{}\t{}", b.name, b.model))
+                        .collect::<Vec<_>>()
+                        .join("\n")),
+                    Manage::Create => create(&team, &config, &parent, &call.args),
+                    Manage::Configure => configure(&config, &parent, &call.args),
+                    Manage::Retire => {
+                        let name = arg(&call.args, "name")?;
+                        let bot = config.bot(&name).map_err(|e| e.to_string())?;
+                        if bot.parent.as_ref() != Some(&parent.name) {
+                            return Err(format!("{name} was not created by you"));
+                        }
+                        config.remove_bot(&name).map_err(|e| e.to_string())?;
+                        Ok(format!("{name} retired"))
                     }
-                    config.remove_bot(&name).map_err(|e| e.to_string())?;
-                    Ok(format!("{name} retired"))
                 }
-            }
+            })
         }
         .boxed()
     }
 }
 
-/// Outils demandés, tous possédés par le parent.
+/// Requested tools, all owned by the parent.
 fn granted(parent: &BotSpec, args: &Value) -> Result<Option<Vec<String>>, String> {
     let Some(list) = args["tools"].as_array() else {
         return Ok(None);
@@ -784,7 +794,7 @@ fn configure(config: &Config, parent: &BotSpec, args: &Value) -> Result<String, 
     Ok(format!("{name} updated"))
 }
 
-/// L'enfant reçoit un sous-ensemble des droits du parent.
+/// The child receives a subset of the parent's rights.
 fn create(team: &Team, config: &Config, parent: &BotSpec, args: &Value) -> Result<String, String> {
     let name = arg(args, "name")?;
     let tools = granted(parent, args)?.unwrap_or_default();

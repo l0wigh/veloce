@@ -1,4 +1,4 @@
-//! Conversations conservées, compaction et souvenirs.
+//! Kept conversations, compaction and memories.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -11,7 +11,7 @@ use veloce_providers::{Chunk, ChunkStream, Provider, Request};
 
 #[derive(Clone, Default)]
 struct Script {
-    /// `(outil, arguments)` à appeler avant de répondre.
+    /// `(tool, arguments)` to call before answering.
     calls: Arc<Mutex<VecDeque<(&'static str, Value)>>>,
     requests: Arc<Mutex<Vec<Request>>>,
 }
@@ -78,7 +78,7 @@ async fn say(handle: &mut Handle, text: &str) -> Vec<Event> {
     }
 }
 
-/// Un message dans une session fermée ensuite, comme un lancement de la CLI.
+/// One message in a session closed afterwards, like a run of the CLI.
 async fn once(team: &Team, text: &str) {
     let mut handle = session(team);
     say(&mut handle, text).await;
@@ -110,26 +110,23 @@ fn last_result(request: &Request) -> String {
 #[tokio::test]
 async fn a_conversation_survives_a_restart() {
     let (team, script) = team("restart", "");
-    once(&team, "je m'appelle Ada").await;
-    once(&team, "qui suis-je ?").await;
+    once(&team, "my name is Ada").await;
+    once(&team, "who am I?").await;
     let requests = script.requests.lock().unwrap().clone();
-    assert_eq!(
-        texts(&requests[1]),
-        ["je m'appelle Ada", "ok", "qui suis-je ?"]
-    );
+    assert_eq!(texts(&requests[1]), ["my name is Ada", "ok", "who am I?"]);
 
     team.conversation("a", true).unwrap();
-    once(&team, "encore").await;
+    once(&team, "again").await;
     let requests = script.requests.lock().unwrap().clone();
-    assert_eq!(texts(&requests[2]), ["encore"]);
+    assert_eq!(texts(&requests[2]), ["again"]);
 }
 
 #[tokio::test]
 async fn compaction_then_recall_returns_the_exact_detail() {
     let (team, script) = team("compact", "context_window=600\n");
     let mut handle = session(&team);
-    say(&mut handle, "le code est ZX-4471").await;
-    let filler = "blabla ".repeat(60);
+    say(&mut handle, "the code is ZX-4471").await;
+    let filler = "filler ".repeat(60);
     let mut compacted = false;
     for _ in 0..8 {
         let events = say(&mut handle, &filler).await;
@@ -142,7 +139,7 @@ async fn compaction_then_recall_returns_the_exact_detail() {
         .lock()
         .unwrap()
         .push_back(("recall", json!({"query": "code ZX"})));
-    say(&mut handle, "quel était le code ?").await;
+    say(&mut handle, "what was the code?").await;
     let requests = script.requests.lock().unwrap().clone();
     let last = requests.last().unwrap();
     assert!(texts(last)[0].contains("facts: see #1"));
@@ -156,7 +153,7 @@ async fn old_big_results_are_pruned_but_recoverable() {
     let (team, script) = team("prune", "tools=['read']\n");
     std::fs::write(
         team.folder.clone().unwrap().join("big"),
-        "donnée ".repeat(600),
+        "record ".repeat(600),
     )
     .unwrap();
     script
@@ -165,7 +162,7 @@ async fn old_big_results_are_pruned_but_recoverable() {
         .unwrap()
         .push_back(("read", json!({"path": "big"})));
     let mut handle = session(&team);
-    for text in ["lis", "un", "deux", "trois"] {
+    for text in ["read it", "one", "two", "three"] {
         say(&mut handle, text).await;
     }
     let requests = script.requests.lock().unwrap().clone();
@@ -178,34 +175,34 @@ async fn old_big_results_are_pruned_but_recoverable() {
         .lock()
         .unwrap()
         .push_back(("recall", json!({"id": id})));
-    say(&mut handle, "relis").await;
+    say(&mut handle, "read again").await;
     let requests = script.requests.lock().unwrap().clone();
-    assert!(last_result(requests.last().unwrap()).contains("donnée donnée"));
+    assert!(last_result(requests.last().unwrap()).contains("record record"));
 }
 
 #[tokio::test]
 async fn pinned_memories_reach_later_conversations() {
     let (team, script) = team("pinned", "tools=['memory']\n");
-    let save = json!({"text": "préfère le français", "scope": "me", "pinned": true});
+    let save = json!({"text": "prefers short answers", "scope": "me", "pinned": true});
     script
         .calls
         .lock()
         .unwrap()
         .push_back(("memory_save", save));
-    once(&team, "retiens ça").await;
-    once(&team, "salut").await;
+    once(&team, "remember this").await;
+    once(&team, "hello").await;
     let requests = script.requests.lock().unwrap().clone();
-    assert!(!requests[0].system.contains("préfère"));
+    assert!(!requests[0].system.contains("prefers"));
     assert!(
         requests
             .last()
             .unwrap()
             .system
-            .contains("- préfère le français")
+            .contains("- prefers short answers")
     );
 }
 
-/// Un souvenir global influence tous les projets : il demande une validation.
+/// A global memory influences every project: it asks for a validation.
 #[tokio::test]
 async fn writing_global_memory_asks_first() {
     let (team, script) = team("global", "tools=['memory']\n");
@@ -228,7 +225,7 @@ async fn writing_global_memory_asks_first() {
                 handle.commands.send(answer).await.unwrap();
                 break;
             }
-            event => assert!(!event.ends_turn(), "aucune demande"),
+            event => assert!(!event.ends_turn(), "no permission request"),
         }
     }
 }
@@ -238,8 +235,12 @@ async fn a_conversation_cannot_be_opened_twice() {
     let (team, _) = team("twice", "");
     let _first = session(&team);
     let second = Session::from_team(team.clone(), "a");
-    assert!(second.is_err_and(|e| e.to_string().contains("déjà ouverte")));
-    // Une autre conversation reste possible.
+    // The store's own "already open" error, whatever its wording.
+    let store = team.store.clone().unwrap();
+    let _held = store.claim("probe").unwrap();
+    let busy = store.claim("probe").err().unwrap();
+    assert!(second.is_err_and(|e| e.to_string().contains(&busy)));
+    // Another conversation remains possible.
     let other = team.conversation("a", true).unwrap();
     assert!(Session::resume(team, &other).is_ok());
 }
@@ -247,14 +248,14 @@ async fn a_conversation_cannot_be_opened_twice() {
 #[tokio::test]
 async fn without_a_folder_the_default_one_is_used() {
     let (mut team, script) = team("nofolder", "tools=['read','shell']\n");
-    let default = team.global.parent().unwrap().join("defaut");
+    let default = team.global.parent().unwrap().join("fallback");
     let config = format!(
         "default_folder='{}'\n[providers.s]\nkind='mock'\n",
         default.display()
     );
     std::fs::write(team.global.join("config.toml"), config).unwrap();
     team.folder = None;
-    once(&team, "salut").await;
+    once(&team, "hello").await;
     let requests = script.requests.lock().unwrap().clone();
     let tools: Vec<&str> = requests[0].tools.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(tools, ["read", "shell", "doc_read", "skill_load"]);
@@ -265,7 +266,7 @@ async fn without_a_folder_the_default_one_is_used() {
 #[test]
 fn a_default_folder_that_is_too_broad_is_refused() {
     let (team, _) = team("broad", "");
-    for folder in ["/", "~", "relatif", team.global.to_str().unwrap()] {
+    for folder in ["/", "~", "relative", team.global.to_str().unwrap()] {
         let config = format!("default_folder='{folder}'\n");
         std::fs::write(team.global.join("config.toml"), config).unwrap();
         assert!(team.config().unwrap().default_folder().is_err(), "{folder}");
@@ -277,7 +278,7 @@ fn conversations_from_the_first_layout_are_kept() {
     let (team, _) = team("migrate", "");
     let folder = team.folder_name().unwrap();
     let store = team.store.clone().unwrap();
-    let message = Message::text(Role::User, "ancien");
+    let message = Message::text(Role::User, "old");
     store.append(&format!("chat:{folder}:a"), &message).unwrap();
 
     let reopened = Store::open(&team.global.join("veloce.db")).unwrap();
@@ -287,8 +288,8 @@ fn conversations_from_the_first_layout_are_kept() {
     assert_eq!(messages[0].1, message);
 }
 
-/// Un lead délègue : le développeur écrit dans le même dossier, demande la
-/// permission à l'humain, et garde la mémoire des demandes précédentes.
+/// A lead delegates: the developer writes in the same folder, asks the human
+/// for permission, and keeps the memory of earlier requests.
 #[tokio::test]
 async fn a_delegated_bot_works_in_the_folder_and_reaches_the_user() {
     let (team, script) = team("lead", "tools=['ask','write','shell']\n");
@@ -296,7 +297,7 @@ async fn a_delegated_bot_works_in_the_folder_and_reaches_the_user() {
     std::fs::write(team.global.join("bots/dev.toml"), dev).unwrap();
     let ask = |q: &str| ("ask", json!({"bot": "dev", "question": q}));
     script.calls.lock().unwrap().extend([
-        ask("écris f"),
+        ask("write f"),
         ("write", json!({"path": "f", "content": "x"})),
         ("shell", json!({"command": "rm f"})),
     ]);
@@ -325,9 +326,9 @@ async fn a_delegated_bot_works_in_the_folder_and_reaches_the_user() {
     assert!(asked);
     assert!(team.folder.as_ref().unwrap().join("f").exists());
 
-    script.calls.lock().unwrap().push_back(ask("et ensuite ?"));
-    say(&mut handle, "suite").await;
+    script.calls.lock().unwrap().push_back(ask("and then?"));
+    say(&mut handle, "next").await;
     let requests = script.requests.lock().unwrap().clone();
     let second = requests.iter().rfind(|r| r.model == "d").unwrap();
-    assert_eq!(texts(second)[0], "a: écris f");
+    assert_eq!(texts(second)[0], "a: write f");
 }

@@ -1,7 +1,7 @@
-//! Suppression, remise à zéro, export et import.
+//! Deletion, reset, export and import.
 //!
-//! Seul le dossier global est concerné : les `.veloce/` des projets
-//! appartiennent à leurs dépôts.
+//! Only the global folder is concerned: the `.veloce/` of projects
+//! belong to their repositories.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -17,7 +17,7 @@ type Result<T> = std::result::Result<T, String>;
 
 const FORMAT: &str = "veloce-export";
 const MAX_EXPORT: u64 = 500_000_000;
-/// Marque les chemins du dossier global, qui change d'une machine à l'autre.
+/// Marks the paths of the global folder, which differs from one machine to another.
 const GLOBAL: &str = "~global/";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,14 +27,14 @@ pub enum Kind {
     Pack,
 }
 
-/// Ce qu'un pack emporte en plus des bots.
+/// What a pack carries in addition to the bots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
-    /// Définitions, personas et skills nommés.
+    /// Definitions, personas and named skills.
     Bot,
-    /// Et les souvenirs personnels des bots.
+    /// And the personal memories of the bots.
     Memory,
-    /// Et leurs conversations.
+    /// And their conversations.
     Full,
 }
 
@@ -46,12 +46,12 @@ impl std::str::FromStr for Level {
             "bot" => Ok(Self::Bot),
             "memoire" => Ok(Self::Memory),
             "complet" => Ok(Self::Full),
-            _ => Err("niveaux : bot, memoire, complet".into()),
+            _ => Err(veloce_i18n::t!("core.data.levels")),
         }
     }
 }
 
-/// Ne garde des données que ce qui appartient aux `bots`.
+/// Keeps from the data only what belongs to the `bots`.
 fn owned_by(mut data: Dump, bots: &BTreeSet<String>, level: Level) -> Dump {
     data.conversations
         .retain(|c| level == Level::Full && bots.contains(&c.1));
@@ -72,13 +72,17 @@ pub struct Export {
     format: String,
     version: u32,
     pub kind: Kind,
-    /// Chemin relatif au dossier global → contenu.
+    /// Path relative to the global folder → content.
     pub files: BTreeMap<String, String>,
     pub data: Option<Dump>,
 }
 
 fn show(e: impl std::fmt::Display) -> String {
     e.to_string()
+}
+
+fn path_error(path: &Path, error: &dyn std::fmt::Display) -> String {
+    veloce_i18n::t!("core.data.path_error", path = path.display(), error = error)
 }
 
 fn valid_name(name: &str) -> bool {
@@ -88,7 +92,7 @@ fn valid_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// Les seuls chemins qu'un export peut contenir.
+/// The only paths an export may contain.
 fn allowed(path: &str, kind: Kind) -> bool {
     let named = |file: &str, ext: &str| file.strip_suffix(ext).is_some_and(valid_name);
     let backup = kind == Kind::Backup;
@@ -102,7 +106,7 @@ fn allowed(path: &str, kind: Kind) -> bool {
     }
 }
 
-/// Un fichier du dossier global, sans suivre de lien.
+/// A file of the global folder, without following links.
 fn read_file(global: &Path, relative: &str) -> Option<String> {
     let path = global.join(relative);
     let plain = path.symlink_metadata().is_ok_and(|m| m.is_file());
@@ -143,7 +147,7 @@ impl Export {
         }
     }
 
-    /// Sauvegarde complète, hors jeton et points d'undo.
+    /// Full backup, excluding the token and undo points.
     pub fn backup(global: &Path, store: &Store) -> Result<Self> {
         let mut export = Self::new(Kind::Backup);
         export.add(global, "config.toml".into());
@@ -167,8 +171,8 @@ impl Export {
         Ok(export)
     }
 
-    /// Bots globaux, leurs personas, les skills nommés, et selon `level` leurs
-    /// souvenirs et conversations.
+    /// Global bots, their personas, the named skills, and depending on `level`
+    /// their memories and conversations.
     pub fn pack(
         global: &Path,
         store: &Store,
@@ -181,7 +185,7 @@ impl Export {
         for name in bots {
             let bot = config.bot(name).map_err(show)?;
             if !export.add(global, format!("bots/{name}.toml")) {
-                return Err(format!("{name} : le fichier doit s'appeler {name}.toml"));
+                return Err(veloce_i18n::t!("core.data.bot_file_name", name = name));
             }
             if let Some(persona) = &bot.persona {
                 export.add(global, format!("personas/{persona}.md"));
@@ -189,7 +193,7 @@ impl Export {
         }
         for name in skills {
             if !export.add(global, format!("skills/{name}/SKILL.md")) {
-                return Err(format!("skill global introuvable : {name}"));
+                return Err(veloce_i18n::t!("core.data.skill_not_found", name = name));
             }
         }
         if level > Level::Bot {
@@ -199,7 +203,7 @@ impl Export {
         Ok(export)
     }
 
-    /// Écrit dans un fichier neuf, lisible par son seul propriétaire.
+    /// Writes into a new file, readable by its owner only.
     pub fn write(&self, path: &Path) -> Result<()> {
         let json = serde_json::to_vec(self).map_err(show)?;
         let mut options = std::fs::OpenOptions::new();
@@ -209,43 +213,46 @@ impl Export {
         options
             .open(path)
             .and_then(|mut file| file.write_all(&json))
-            .map_err(|e| format!("{} : {e}", path.display()))
+            .map_err(|e| path_error(path, &e))
     }
 
     pub fn read(path: &Path) -> Result<Self> {
-        let fail = |e: &dyn std::fmt::Display| format!("{} : {e}", path.display());
+        let fail = |e: &dyn std::fmt::Display| path_error(path, e);
         let meta = std::fs::metadata(path).map_err(|e| fail(&e))?;
         if meta.len() > MAX_EXPORT {
-            return Err(fail(&"trop gros"));
+            return Err(fail(&veloce_i18n::t!("core.data.too_big")));
         }
         let export: Export = serde_json::from_slice(&std::fs::read(path).map_err(|e| fail(&e))?)
             .map_err(|e| fail(&e))?;
         if export.format != FORMAT || export.version != 1 {
-            return Err(fail(&"format d'export inconnu"));
+            return Err(fail(&veloce_i18n::t!("core.data.unknown_format")));
         }
         if let Some(bad) = export.files.keys().find(|p| !allowed(p, export.kind)) {
-            return Err(fail(&format!("chemin refusé : {bad:?}")));
+            return Err(fail(&veloce_i18n::t!(
+                "core.data.refused_path",
+                path = format!("{bad:?}")
+            )));
         }
         if export.kind == Kind::Backup && export.data.is_none() {
-            return Err(fail(&"contenu incohérent"));
+            return Err(fail(&veloce_i18n::t!("core.data.inconsistent")));
         }
         Ok(export)
     }
 }
 
-/// Import préparé : à montrer à l'humain avant `apply`.
+/// Prepared import: to be shown to the human before `apply`.
 #[derive(Debug)]
 pub struct Import {
-    /// Fichiers qui seront créés ; aucun n'existe déjà.
+    /// Files that will be created; none exists already.
     pub files: BTreeMap<String, String>,
-    /// Ce que l'import change ou laisse de côté.
+    /// What the import changes or leaves aside.
     pub notes: Vec<String>,
     kind: Kind,
     data: Option<Dump>,
 }
 
 impl Import {
-    /// `folder` : dossier donné aux conversations d'un pack.
+    /// `folder`: folder given to the conversations of a pack.
     pub fn prepare(
         global: &Path,
         store: &Store,
@@ -270,7 +277,8 @@ impl Import {
 
     fn keep(&mut self, global: &Path, path: String, content: String) {
         if global.join(&path).symlink_metadata().is_ok() {
-            self.notes.push(format!("conservé tel quel : {path}"));
+            self.notes
+                .push(veloce_i18n::t!("core.data.kept", path = path));
         } else {
             self.files.insert(path, content);
         }
@@ -283,38 +291,40 @@ impl Import {
         files: BTreeMap<String, String>,
     ) -> Result<()> {
         if !store.is_empty()? {
-            return Err(
-                "une sauvegarde se restaure sur une installation sans conversation ni \
-                        souvenir : lancer `veloce clean` d'abord"
-                    .into(),
-            );
+            return Err(veloce_i18n::t!("core.data.restore_not_empty"));
         }
         for (path, content) in files {
             self.keep(global, path, content);
         }
-        // Ces deux fichiers décident où partent les clés et ce qui est permis.
+        // These two files decide where keys go and what is allowed.
         for name in ["config.toml", "policy.toml"] {
             if let Some(content) = self.files.get(name) {
-                self.notes
-                    .push(format!("{name} sera installé :\n{content}"));
+                self.notes.push(veloce_i18n::t!(
+                    "core.data.will_install",
+                    name = name,
+                    content = content
+                ));
             }
         }
-        let data = self.data.as_mut().ok_or("sauvegarde sans données")?;
+        let data = self
+            .data
+            .as_mut()
+            .ok_or_else(|| veloce_i18n::t!("core.data.backup_without_data"))?;
         for version in &mut data.skill_versions {
             if let Some(rest) = version.1.strip_prefix(GLOBAL) {
                 version.1 = global.join(rest).display().to_string();
             }
         }
-        self.notes.push(format!(
-            "{} conversations, {} messages, {} souvenirs",
-            data.conversations.len(),
-            data.messages.len(),
-            data.memories.len()
+        self.notes.push(veloce_i18n::t!(
+            "core.data.summary",
+            conversations = data.conversations.len(),
+            messages = data.messages.len(),
+            memories = data.memories.len()
         ));
         Ok(())
     }
 
-    /// Un pack vient d'un tiers : ses bots n'obtiennent aucun privilège.
+    /// A pack comes from a third party: its bots get no privilege.
     fn pack(
         &mut self,
         global: &Path,
@@ -330,42 +340,49 @@ impl Import {
         let mut installed = BTreeSet::new();
         for path in bots {
             let text = files.remove(&path).unwrap_or_default();
-            let mut bot: BotSpec = toml::from_str(&text).map_err(|e| format!("{path} : {e}"))?;
+            let mut bot: BotSpec =
+                toml::from_str(&text).map_err(|e| path_error(Path::new(&path), &e))?;
             if path != format!("bots/{}.toml", bot.name) {
-                return Err(format!("{path} : le nom du bot ne correspond pas"));
+                return Err(veloce_i18n::t!("core.data.name_mismatch", path = path));
             }
             if bot.persona.as_deref().is_some_and(|p| !valid_name(p)) {
-                return Err(format!("{path} : persona invalide"));
+                return Err(veloce_i18n::t!("core.data.invalid_persona", path = path));
             }
             if config.bots.contains_key(&bot.name) {
                 self.notes
-                    .push(format!("bot {} déjà présent : ignoré", bot.name));
+                    .push(veloce_i18n::t!("core.data.bot_present", name = bot.name));
                 continue;
             }
             if bot.policy > Profile::Auto {
                 bot.policy = Profile::Auto;
                 self.notes
-                    .push(format!("{} : yolo ou smart ramené à auto", bot.name));
+                    .push(veloce_i18n::t!("core.data.policy_lowered", name = bot.name));
             }
             if bot.can_create_bots {
                 bot.can_create_bots = false;
-                self.notes
-                    .push(format!("{} : création de bots désactivée", bot.name));
+                self.notes.push(veloce_i18n::t!(
+                    "core.data.creation_disabled",
+                    name = bot.name
+                ));
             }
             bot.parent = None;
             let tools = if bot.tools.is_empty() {
-                "aucun".into()
+                veloce_i18n::t!("core.data.no_tools")
             } else {
                 bot.tools.join(", ")
             };
-            self.notes.push(format!(
-                "bot {} ({}/{}) ; outils : {tools}",
-                bot.name, bot.provider, bot.model
+            self.notes.push(veloce_i18n::t!(
+                "core.data.bot",
+                name = bot.name,
+                provider = bot.provider,
+                model = bot.model,
+                tools = tools
             ));
             if !config.providers.contains_key(&bot.provider) {
-                self.notes.push(format!(
-                    "{} : provider {} absent de ta config",
-                    bot.name, bot.provider
+                self.notes.push(veloce_i18n::t!(
+                    "core.data.missing_provider",
+                    name = bot.name,
+                    provider = bot.provider
                 ));
             }
             personas.extend(bot.persona.clone());
@@ -383,15 +400,15 @@ impl Import {
                 }
             } else {
                 self.notes
-                    .push(format!("skill global, suivi par tous tes bots : {path}"));
+                    .push(veloce_i18n::t!("core.data.global_skill", path = path));
                 self.keep(global, path, content);
             }
         }
         Ok(installed)
     }
 
-    /// Souvenirs et conversations des seuls bots installés. Ils seront relus par
-    /// le modèle : les souvenirs sont montrés en entier avant confirmation.
+    /// Memories and conversations of the installed bots only. They will be read back
+    /// by the model: memories are shown in full before confirmation.
     fn pack_data(&mut self, installed: &BTreeSet<String>, folder: Option<&Path>) -> Result<()> {
         let Some(data) = self.data.take() else {
             return Ok(());
@@ -400,29 +417,34 @@ impl Import {
         let folder = folder
             .map(|f| {
                 let path = f.canonicalize().ok().filter(|p| p.is_dir());
-                path.ok_or_else(|| format!("dossier {} introuvable", f.display()))
+                path.ok_or_else(|| veloce_i18n::t!("core.folder_not_found", path = f.display()))
             })
             .transpose()?;
-        // Le dossier d'origine ouvrirait des fichiers d'ici à des bots d'ailleurs.
+        // The original folder would open local files to bots from elsewhere.
         for conversation in &mut data.conversations {
             conversation.2 = folder.as_ref().map(|f| f.display().to_string());
         }
         for (_, scope, text, pinned, _) in &data.memories {
-            let pin = if *pinned { ", épinglé" } else { "" };
-            self.notes.push(format!(
-                "souvenir ({scope}{pin}) : {}",
-                text.replace('\n', " ")
-            ));
+            let text = text.replace('\n', " ");
+            self.notes.push(if *pinned {
+                veloce_i18n::t!("core.data.pinned_memory", scope = scope, text = text)
+            } else {
+                veloce_i18n::t!("core.data.memory", scope = scope, text = text)
+            });
         }
         for (_, bot, _, title, _) in &data.conversations {
-            self.notes.push(format!("conversation ({bot}) : {title}"));
+            self.notes.push(veloce_i18n::t!(
+                "core.data.conversation",
+                bot = bot,
+                title = title
+            ));
         }
         self.data = Some(data);
         Ok(())
     }
 
     pub fn apply(self, global: &Path, store: &Store) -> Result<()> {
-        // La base d'abord : en cas d'échec, aucun fichier n'a été écrit.
+        // The database first: on failure, no file has been written.
         if let Some(data) = &self.data {
             match self.kind {
                 Kind::Backup => {
@@ -442,7 +464,7 @@ impl Import {
                 .create_new(true)
                 .open(&target)
                 .and_then(|mut file| file.write_all(content.as_bytes()))
-                .map_err(|e| format!("{} : {e}", target.display()))?;
+                .map_err(|e| path_error(&target, &e))?;
             if self.kind == Kind::Pack && path.starts_with("skills/") {
                 store.add_skill_version(&target.display().to_string(), "(import)", content)?;
             }
@@ -451,14 +473,14 @@ impl Import {
     }
 }
 
-/// Efface tout sauf la config, la policy et le jeton du serveur.
+/// Erases everything except the config, the policy and the server token.
 pub fn clean(global: &Path, store: &Store) -> Result<()> {
     let _locks = store.claim_all()?;
     store.wipe()?;
     for dir in ["bots", "personas", "rooms", "skills", "checkpoints"] {
         match std::fs::remove_dir_all(global.join(dir)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                return Err(format!("{dir} : {e}"));
+                return Err(path_error(Path::new(dir), &e));
             }
             _ => {}
         }
@@ -466,7 +488,7 @@ pub fn clean(global: &Path, store: &Store) -> Result<()> {
     Ok(())
 }
 
-/// Retire `bot` des salons ; renvoie ce qui a changé.
+/// Removes `bot` from the rooms; returns what changed.
 fn leave_rooms(roots: &[PathBuf], bot: &str) -> Result<Vec<String>> {
     let mut changes = Vec::new();
     for dir in roots.iter().map(|r| r.join("rooms")) {
@@ -485,7 +507,7 @@ fn leave_rooms(roots: &[PathBuf], bot: &str) -> Result<Vec<String>> {
             let name = file.trim_end_matches(".toml");
             if room.bots.is_empty() {
                 std::fs::remove_file(&path).map_err(show)?;
-                changes.push(format!("salon {name} supprimé (vide)"));
+                changes.push(veloce_i18n::t!("core.data.room_deleted", name = name));
                 continue;
             }
             if room.lead.as_deref() == Some(bot) {
@@ -495,13 +517,13 @@ fn leave_rooms(roots: &[PathBuf], bot: &str) -> Result<Vec<String>> {
                 }
             }
             std::fs::write(&path, toml::to_string(&room).map_err(show)?).map_err(show)?;
-            changes.push(format!("retiré du salon {name}"));
+            changes.push(veloce_i18n::t!("core.data.left_room", name = name));
         }
     }
     Ok(changes)
 }
 
-/// Supprime un bot, et avec `data` ses conversations et souvenirs.
+/// Deletes a bot, and with `data` its conversations and memories.
 pub fn delete_bot(
     global: &Path,
     project: Option<&Path>,
@@ -511,7 +533,7 @@ pub fn delete_bot(
 ) -> Result<Vec<String>> {
     let config = Config::load(global, project).map_err(show)?;
     config.bot_file(name).map_err(show)?;
-    // Les données d'abord : c'est la seule étape qui peut être refusée.
+    // The data first: it is the only step that can be refused.
     if data {
         store.delete_bot_data(name)?;
     }

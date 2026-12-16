@@ -1,4 +1,4 @@
-//! Cœur de Veloce : configuration, bots, sessions et salons. Aucune interface ici.
+//! Veloce core: configuration, bots, sessions and rooms. No interface here.
 
 pub mod agent;
 pub mod config;

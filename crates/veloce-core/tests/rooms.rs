@@ -1,4 +1,4 @@
-//! Scénarios multi-bots avec des réponses scriptées, une file par modèle.
+//! Multi-bot scenarios with scripted answers, one queue per model.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
@@ -46,7 +46,7 @@ impl Provider for Script {
             .unwrap()
             .get_mut(&request.model)
             .and_then(VecDeque::pop_front)
-            .unwrap_or(Step::Say("encore"));
+            .unwrap_or(Step::Say("again"));
         self.requests.lock().unwrap().push(request);
         let chunk = match step {
             Step::Say(text) => Chunk::Text(text.into()),
@@ -68,7 +68,7 @@ fn pass() -> Step {
     Step::Call("pass", json!({}))
 }
 
-/// Bots `(nom, champs TOML supplémentaires)`, dont le modèle porte le nom.
+/// `(name, extra TOML fields)` bots, whose model bears the name.
 fn team(test: &str, bots: &[(&str, &str)]) -> (Team, Script, PathBuf) {
     let root = std::env::temp_dir().join(format!("veloce-room-{test}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -105,7 +105,7 @@ async fn send(handle: &Handle, text: &str) {
     handle.commands.send(command).await.unwrap();
 }
 
-/// Orateurs successifs jusqu'au retour au calme.
+/// Successive speakers until things calm down.
 async fn until_idle(handle: &mut Handle) -> (Vec<String>, Vec<Event>) {
     let (mut speakers, mut events) = (Vec::new(), Vec::new());
     loop {
@@ -148,7 +148,7 @@ async fn two_bots_exchange_200_turns_without_limit() {
     while turns < 200 {
         match handle.events.recv().await.unwrap() {
             Event::MessageEnd { .. } => turns += 1,
-            Event::Idle => panic!("arrêt après {turns} tours"),
+            Event::Idle => panic!("stopped after {turns} turns"),
             _ => {}
         }
     }
@@ -159,24 +159,21 @@ async fn two_bots_exchange_200_turns_without_limit() {
 #[tokio::test]
 async fn free_room_stops_when_everyone_passes() {
     let (team, script, _) = team("free", &[("a", ""), ("b", "")]);
-    script.plan("a", [Step::Say("salut b"), pass()]);
+    script.plan("a", [Step::Say("hi b"), pass()]);
     script.plan("b", [pass()]);
     let mut handle = room(team, &["a", "b"], RoomMode::Free, None);
     send(&handle, "go").await;
     let (speakers, _) = until_idle(&mut handle).await;
     assert_eq!(speakers, ["a", "b"]);
-    assert_eq!(
-        last_input(&script.requests("b")[0]),
-        "human: go\na: salut b"
-    );
+    assert_eq!(last_input(&script.requests("b")[0]), "human: go\na: hi b");
 }
 
 #[tokio::test]
 async fn mention_room_only_wakes_the_named_bot() {
     let (team, script, _) = team("mention", &[("a", ""), ("b", "")]);
-    script.plan("b", [Step::Say("oui")]);
+    script.plan("b", [Step::Say("yes")]);
     let mut handle = room(team, &["a", "b"], RoomMode::Mention, None);
-    send(&handle, "@b es-tu là ?").await;
+    send(&handle, "@b are you there?").await;
     assert_eq!(until_idle(&mut handle).await.0, ["b"]);
 }
 
@@ -194,8 +191,8 @@ async fn round_robin_alternates_until_a_silent_round() {
 #[tokio::test]
 async fn orchestrated_lead_hands_out_the_floor() {
     let (team, script, _) = team("lead", &[("boss", ""), ("dev", "")]);
-    script.plan("boss", [Step::Say("@dev à toi"), Step::Say("terminé")]);
-    script.plan("dev", [Step::Say("fait")]);
+    script.plan("boss", [Step::Say("@dev your turn"), Step::Say("finished")]);
+    script.plan("dev", [Step::Say("done")]);
     let mut handle = room(team, &["boss", "dev"], RoomMode::Orchestrated, Some("boss"));
     send(&handle, "go").await;
     let speakers = until_idle(&mut handle).await.0;
@@ -206,16 +203,16 @@ async fn orchestrated_lead_hands_out_the_floor() {
 async fn a_private_note_reaches_only_its_recipient() {
     let (team, script, _) = team("note", &[("a", ""), ("b", ""), ("c", "")]);
     let note = json!({"to": "c", "message": "secret"});
-    script.plan("a", [Step::Call("send", note), Step::Say("fait")]);
+    script.plan("a", [Step::Call("send", note), Step::Say("done")]);
     script.plan("b", [pass()]);
     script.plan("c", [pass()]);
     let mut handle = room(team, &["a", "b", "c"], RoomMode::Mention, None);
-    send(&handle, "@a vas-y").await;
+    send(&handle, "@a go ahead").await;
     assert_eq!(until_idle(&mut handle).await.0, ["a", "c"]);
     assert!(last_input(&script.requests("c")[0]).contains("a (private): secret"));
 }
 
-/// Un bot restreint ne gagne rien en questionnant un bot plus puissant.
+/// A restricted bot gains nothing by questioning a more powerful one.
 #[tokio::test]
 async fn ask_answers_without_escalating() {
     let (team, script, _) = team(
@@ -226,7 +223,7 @@ async fn ask_answers_without_escalating() {
         ],
     );
     let question = json!({"bot": "strong", "question": "2+2 ?"});
-    script.plan("weak", [Step::Call("ask", question), Step::Say("merci")]);
+    script.plan("weak", [Step::Call("ask", question), Step::Say("thanks")]);
     script.plan("strong", [Step::Say("4")]);
     let mut session = Session::from_team(team, "weak").unwrap().spawn();
     send(&session, "go").await;
@@ -280,17 +277,17 @@ async fn bot_create_refuses_escalation() {
 async fn persona_is_reloaded_without_losing_history() {
     let (team, script, home) = team("reload", &[("a", "persona='p'\n")]);
     std::fs::create_dir_all(home.join("personas")).unwrap();
-    std::fs::write(home.join("personas/p.md"), "avant").unwrap();
+    std::fs::write(home.join("personas/p.md"), "first persona").unwrap();
     let mut handle = room(team, &["a"], RoomMode::Mention, None);
-    send(&handle, "@a un").await;
+    send(&handle, "@a one").await;
     until_idle(&mut handle).await;
-    std::fs::write(home.join("personas/p.md"), "après").unwrap();
-    send(&handle, "@a deux").await;
+    std::fs::write(home.join("personas/p.md"), "second persona").unwrap();
+    send(&handle, "@a two").await;
     until_idle(&mut handle).await;
 
     let requests = script.requests("a");
-    assert!(requests[0].system.contains("avant"));
-    assert!(requests[1].system.contains("après"));
+    assert!(requests[0].system.contains("first persona"));
+    assert!(requests[1].system.contains("second persona"));
     assert_eq!(requests[1].messages.len(), 3);
 }
 
@@ -307,8 +304,8 @@ async fn a_written_pass_does_not_wake_the_others() {
     assert_eq!(passed.count(), 2);
 }
 
-/// Un parent modifie son enfant sans pouvoir lui donner plus que ses droits,
-/// et ne touche pas aux autres bots.
+/// A parent modifies its child without being able to give it more than its own
+/// rights, and does not touch the other bots.
 #[tokio::test]
 async fn bot_configure_is_limited_to_children_and_own_rights() {
     let (team, script, home) = team(
@@ -320,14 +317,14 @@ async fn bot_configure_is_limited_to_children_and_own_rights() {
         ],
     );
     std::fs::create_dir_all(home.join("personas")).unwrap();
-    std::fs::write(home.join("personas/shared.md"), "commune").unwrap();
+    std::fs::write(home.join("personas/shared.md"), "common").unwrap();
     let configure = |args: Value| Step::Call("bot_configure", args);
     script.plan(
         "boss",
         [
             configure(json!({"name": "other", "model": "x"})),
             configure(json!({"name": "kid", "tools": ["shell"]})),
-            configure(json!({"name": "kid", "persona": "nouvelle", "tools": ["read"]})),
+            configure(json!({"name": "kid", "persona": "updated", "tools": ["read"]})),
             Step::Say("ok"),
         ],
     );
@@ -344,9 +341,9 @@ async fn bot_configure_is_limited_to_children_and_own_rights() {
     let config = team.config().unwrap();
     let kid = config.bot("kid").unwrap();
     assert_eq!(kid.tools, ["read"]);
-    assert_eq!(config.persona(kid).unwrap(), "nouvelle");
+    assert_eq!(config.persona(kid).unwrap(), "updated");
 
-    // La persona partagée survit à la suppression d'un de ses utilisateurs.
+    // The shared persona survives the deletion of one of its users.
     config.remove_bot("other").unwrap();
     assert!(home.join("personas/shared.md").exists());
 }

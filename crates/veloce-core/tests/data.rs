@@ -1,4 +1,4 @@
-//! Suppression, remise à zéro, export et import.
+//! Deletion, reset, export and import.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -21,10 +21,10 @@ fn put(home: &Path, file: &str, content: &str) {
     std::fs::write(path, content).unwrap();
 }
 
-/// Deux bots, un salon, une persona.
+/// Two bots, a room, a persona.
 fn install(home: &Path) -> Arc<Store> {
     put(home, "config.toml", "[providers.m]\nkind='mock'\n");
-    put(home, "serve.token", "JETON-TRES-SECRET");
+    put(home, "serve.token", "VERY-SECRET-TOKEN");
     for name in ["a", "b"] {
         let spec = format!("name='{name}'\nprovider='m'\nmodel='x'\npersona='{name}'\n");
         put(home, &format!("bots/{name}.toml"), &spec);
@@ -38,7 +38,7 @@ fn say(store: &Store, key: &str, text: &str) {
     store.append(key, &Message::text(Role::User, text)).unwrap();
 }
 
-/// Le texte est-il encore quelque part dans les fichiers de la base ?
+/// Is the text still somewhere in the database files?
 fn on_disk(home: &Path, needle: &str) -> bool {
     ["veloce.db", "veloce.db-wal"].iter().any(|f| {
         std::fs::read(home.join(f))
@@ -56,7 +56,7 @@ fn a_deleted_conversation_leaves_no_trace() {
     say(&store, &key, "xylophone");
     say(&store, &format!("{key}/b"), "marimba");
     store.summarize(&key, "glockenspiel", 1).unwrap();
-    say(&store, &format!("chat#{kept}"), "tambour");
+    say(&store, &format!("chat#{kept}"), "drum");
 
     let held = store.claim(&key).unwrap();
     assert!(store.delete_conversation(doomed).is_err());
@@ -76,16 +76,16 @@ fn deleting_a_bot_can_take_its_data_with_it() {
     let store = install(&home);
     let own = store.create_conversation("b", None).unwrap().id;
     let other = store.create_conversation("a", None).unwrap().id;
-    say(&store, &format!("chat#{own}"), "propre");
-    say(&store, &format!("chat#{other}"), "autre");
-    say(&store, &format!("chat#{other}/b"), "sollicite");
-    say(&store, "room:r:/x/y:b", "salon");
-    say(&store, "room:r:/x/y:a", "voisin");
-    store.put("bot:b", "souvenir-b", false).unwrap();
-    store.put("global", "commun", false).unwrap();
+    say(&store, &format!("chat#{own}"), "own");
+    say(&store, &format!("chat#{other}"), "other");
+    say(&store, &format!("chat#{other}/b"), "consulted");
+    say(&store, "room:r:/x/y:b", "in room");
+    say(&store, "room:r:/x/y:a", "neighbor");
+    store.put("bot:b", "memory-b", false).unwrap();
+    store.put("global", "shared", false).unwrap();
 
     let changes = data::delete_bot(&home, None, &store, "b", true).unwrap();
-    assert_eq!(changes, ["retiré du salon r"]);
+    assert_eq!(changes, ["removed from room r"]);
     assert!(!home.join("bots/b.toml").exists() && !home.join("personas/b.md").exists());
     let left: Vec<String> = store
         .dump()
@@ -102,30 +102,34 @@ fn deleting_a_bot_can_take_its_data_with_it() {
 fn backup_clean_and_restore_give_the_same_install() {
     let home = temp("backup");
     let store = install(&home);
-    let id = store.create_conversation("a", Some("/projet")).unwrap().id;
+    let id = store.create_conversation("a", Some("/project")).unwrap().id;
     let key = format!("chat#{id}");
-    say(&store, &key, "le code est ZX-4471");
-    store.summarize(&key, "résumé #1", 0).unwrap();
-    store.put("global", "souvenir", true).unwrap();
+    say(&store, &key, "the code is ZX-4471");
+    store.summarize(&key, "summary #1", 0).unwrap();
+    store.put("global", "a memory", true).unwrap();
     let skill = home.join("skills/s/SKILL.md");
     put(&home, "skills/s/SKILL.md", "v1");
     store
         .add_skill_version(&skill.display().to_string(), "a", "v1")
         .unwrap();
-    let file = temp("backup-file").join("sauvegarde.json");
+    let file = temp("backup-file").join("backup.json");
     Export::backup(&home, &store).unwrap().write(&file).unwrap();
-    assert!(!std::fs::read_to_string(&file).unwrap().contains("JETON"));
+    assert!(
+        !std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("VERY-SECRET-TOKEN")
+    );
     assert!(Export::backup(&home, &store).unwrap().write(&file).is_err());
 
     let refused = Import::prepare(&home, &store, Export::read(&file).unwrap(), None);
-    assert!(refused.is_err(), "restauration sur une base non vide");
+    assert!(refused.is_err(), "restore onto a non-empty database");
 
     data::clean(&home, &store).unwrap();
     assert!(store.is_empty().unwrap() && !home.join("bots").exists());
     assert!(home.join("config.toml").exists() && home.join("serve.token").exists());
     assert!(!on_disk(&home, "ZX-4471"));
 
-    // Vers une autre installation : les chemins des skills suivent.
+    // To another installation: skill paths follow.
     let other = temp("backup-other");
     let fresh = Store::open(&other.join("veloce.db")).unwrap();
     Import::prepare(&other, &fresh, Export::read(&file).unwrap(), None)
@@ -134,10 +138,10 @@ fn backup_clean_and_restore_give_the_same_install() {
         .unwrap();
     assert_eq!(
         fresh.recall(&key, 1).unwrap().unwrap(),
-        "le code est ZX-4471"
+        "the code is ZX-4471"
     );
-    assert_eq!(fresh.latest("a", Some("/projet")).unwrap().unwrap().id, id);
-    assert_eq!(fresh.load(&key).unwrap().0.unwrap(), "résumé #1");
+    assert_eq!(fresh.latest("a", Some("/project")).unwrap().unwrap().id, id);
+    assert_eq!(fresh.load(&key).unwrap().0.unwrap(), "summary #1");
     let moved = other.join("skills/s/SKILL.md").display().to_string();
     assert_eq!(fresh.skill_versions(&moved).unwrap().len(), 1);
     assert_eq!(
@@ -205,7 +209,7 @@ async fn deleting_a_bot_closes_conversations_that_consulted_it() {
     team.store = Some(store.clone());
     let hub = Hub::new(team);
     let id = hub.create("a", None).unwrap().id;
-    say(&store, &format!("chat#{id}/b"), "consulte");
+    say(&store, &format!("chat#{id}/b"), "consulted");
     let mut opened = hub.open(id).unwrap();
     hub.delete_bot("b", true).await.unwrap();
     assert!(opened.events.recv().await.is_err());
@@ -218,24 +222,24 @@ fn pack_levels_join_an_install_already_in_use() {
     let source = temp("level-source");
     let store = install(&source);
     let id = store
-        .create_conversation("a", Some("/ailleurs"))
+        .create_conversation("a", Some("/elsewhere"))
         .unwrap()
         .id;
     let key = format!("chat#{id}");
-    say(&store, &key, "le code est ZX-4471");
+    say(&store, &key, "the code is ZX-4471");
     let cited = store.dump().unwrap().messages[0].0;
     store
         .summarize(
             &key,
-            &format!("code au message #{cited}, voir ticket #999"),
+            &format!("code in message #{cited}, see ticket #999"),
             cited,
         )
         .unwrap();
-    say(&store, &key, "suite");
-    say(&store, &format!("{key}/b"), "avis de b");
-    store.put("bot:a", "préfère Rust", true).unwrap();
-    store.put("bot:b", "secret de b", false).unwrap();
-    store.put("global", "privé", false).unwrap();
+    say(&store, &key, "next");
+    say(&store, &format!("{key}/b"), "opinion of b");
+    store.put("bot:a", "prefers Rust", true).unwrap();
+    store.put("bot:b", "secret of b", false).unwrap();
+    store.put("global", "confidential", false).unwrap();
 
     for (level, conversations, memories) in [
         (Level::Bot, 0, 0),
@@ -248,14 +252,14 @@ fn pack_levels_join_an_install_already_in_use() {
             .write(&file)
             .unwrap();
         let text = std::fs::read_to_string(&file).unwrap();
-        assert!(!text.contains("secret de b") && !text.contains("privé"));
+        assert!(!text.contains("secret of b") && !text.contains("confidential"));
 
-        // Une installation qui a déjà ses propres numéros.
+        // An installation that already has its own numbers.
         let home = temp("level-target");
         let target = Store::open(&home.join("veloce.db")).unwrap();
         let mine = target.create_conversation("z", None).unwrap().id;
         for _ in 0..3 {
-            say(&target, &format!("chat#{mine}"), "à moi");
+            say(&target, &format!("chat#{mine}"), "mine");
         }
         Import::prepare(&home, &target, Export::read(&file).unwrap(), None)
             .unwrap()
@@ -271,11 +275,11 @@ fn pack_levels_join_an_install_already_in_use() {
             let (summary, rest) = target.load(&format!("chat#{new}")).unwrap();
             assert_eq!(rest.len(), 1);
             let summary = summary.unwrap();
-            assert!(summary.ends_with("voir ticket #999"));
+            assert!(summary.ends_with("see ticket #999"));
             let at: i64 = summary.split(['#', ',']).nth(1).unwrap().parse().unwrap();
             assert_ne!(at, cited);
             let found = target.recall(&format!("chat#{new}"), at).unwrap().unwrap();
-            assert_eq!(found, "le code est ZX-4471");
+            assert_eq!(found, "the code is ZX-4471");
         }
     }
 }
