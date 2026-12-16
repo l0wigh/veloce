@@ -8,6 +8,7 @@ mod mock;
 mod models;
 mod openai;
 mod opencode;
+mod reasoning;
 mod responses;
 mod retry;
 

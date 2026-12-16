@@ -1,12 +1,14 @@
 //! OpenAI `/responses`. Stateless (`store: false`): the whole history is sent
-//! each time, and reasoning is not kept.
+//! each time, and reasoning is shown but not kept.
 
 use async_stream::try_stream;
 use eventsource_stream::Eventsource;
 use futures::StreamExt;
 use serde_json::{Value, json};
-use veloce_proto::{ContentPart, Message, Role, ToolCall, Usage};
+use veloce_proto::{ContentPart, Effort, Message, Role, ToolCall, Usage};
 
+use crate::openai::effort_value;
+use crate::reasoning::{Attempt, Fallback};
 use crate::{Chunk, ChunkStream, Provider, ProviderError, Request, http_client, parse_arguments};
 
 pub(crate) struct Responses {
@@ -14,6 +16,7 @@ pub(crate) struct Responses {
     pub(crate) per_minute: Option<u32>,
     url: String,
     api_key: String,
+    reasoning: Fallback,
     pub(crate) session: Option<(String, String)>,
 }
 
@@ -24,6 +27,7 @@ impl Responses {
             per_minute: None,
             url: format!("{}/responses", base_url.trim_end_matches('/')),
             api_key,
+            reasoning: Fallback::default(),
             session: None,
         })
     }
@@ -58,6 +62,43 @@ fn body(request: &Request) -> Value {
             .collect();
     }
     body
+}
+
+/// `reasoning.effort`, with summaries so that there is something to show while
+/// the model thinks. They need a verified organization at OpenAI, hence the
+/// attempt without them.
+fn attempts(request: &Request) -> Vec<Attempt> {
+    let plain = body(request);
+    let Some(effort) = request.reasoning else {
+        return vec![Attempt::plain(plain)];
+    };
+    let with = |value: &str, summary: bool| {
+        let mut body = plain.clone();
+        body["reasoning"] = json!({"effort": value});
+        if summary {
+            body["reasoning"]["summary"] = json!("auto");
+        }
+        body
+    };
+    let model = &request.model;
+    let value = effort_value(effort);
+    let mut attempts = Vec::new();
+    if effort != Effort::Off {
+        let setting = format!("{value} summary");
+        attempts.push(Attempt::exact(model, &setting, with(value, true)));
+    }
+    attempts.push(Attempt::exact(model, value, with(value, false)));
+    if effort == Effort::Max {
+        attempts.push(Attempt::adjusted(
+            model,
+            "high",
+            with("high", false),
+            effort,
+            "high",
+        ));
+    }
+    attempts.push(Attempt::dropped(model, plain, effort));
+    attempts
 }
 
 fn push_items(out: &mut Vec<Value>, message: &Message) {
@@ -102,22 +143,24 @@ fn usage(u: &Value) -> Usage {
 
 impl Provider for Responses {
     fn stream(&self, request: Request) -> ChunkStream {
-        let mut http = self
-            .client
-            .post(&self.url)
-            .bearer_auth(&self.api_key)
-            .json(&body(&request));
+        let attempts = attempts(&request);
+        let fallback = self.reasoning.clone();
+        let mut http = self.client.post(&self.url).bearer_auth(&self.api_key);
         if let Some((header, id)) = &self.session {
             http = http.header(header, request.session.as_deref().unwrap_or(id.as_str()));
         }
         let (url, per_minute) = (self.url.clone(), self.per_minute);
         Box::pin(try_stream! {
-            let response = crate::retry::send(http, &url, per_minute).await?;
+            let (response, warning) = fallback.send(http, &url, per_minute, attempts).await?;
+            if let Some(warning) = warning {
+                yield Chunk::Warning(warning);
+            }
             let mut events = response.bytes_stream().eventsource();
             let mut total = Usage::default();
             let mut stop_reason = None;
             let mut complete = false;
             let mut calls = Vec::new();
+            let mut thought = false;
 
             while let Some(event) = events.next().await {
                 let event = event.map_err(|e| ProviderError::Stream(e.to_string()))?;
@@ -134,6 +177,16 @@ impl Provider for Responses {
                         if let Some(text) = data["delta"].as_str().filter(|t| !t.is_empty()) {
                             yield Chunk::Text(text.to_owned());
                         }
+                    }
+                    "response.reasoning_summary_text.delta" | "response.reasoning_text.delta" => {
+                        if let Some(text) = data["delta"].as_str().filter(|t| !t.is_empty()) {
+                            thought = true;
+                            yield Chunk::ReasoningDelta(text.to_owned());
+                        }
+                    }
+                    // Keeps the successive summaries apart.
+                    "response.reasoning_summary_part.added" if thought => {
+                        yield Chunk::ReasoningDelta("\n\n".into());
                     }
                     "response.output_item.done" if data["item"]["type"] == "function_call" => {
                         let field =

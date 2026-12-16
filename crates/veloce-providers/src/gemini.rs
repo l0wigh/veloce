@@ -4,8 +4,9 @@ use async_stream::try_stream;
 use eventsource_stream::Eventsource;
 use futures::StreamExt;
 use serde_json::{Value, json};
-use veloce_proto::{ContentPart, Message, Reasoning, Role, ToolCall, Usage};
+use veloce_proto::{ContentPart, Effort, Message, Reasoning, Role, ToolCall, Usage};
 
+use crate::reasoning::{Attempt, Fallback};
 use crate::{Chunk, ChunkStream, Provider, ProviderError, Request, http_client};
 
 /// Marks Gemini signatures, which another provider must not receive.
@@ -16,6 +17,7 @@ pub struct Gemini {
     per_minute: Option<u32>,
     base_url: String,
     api_key: String,
+    reasoning: Fallback,
 }
 
 impl Gemini {
@@ -31,6 +33,7 @@ impl Gemini {
             per_minute: None,
             base_url: base_url.trim_end_matches('/').to_owned(),
             api_key,
+            reasoning: Fallback::default(),
         })
     }
 }
@@ -116,20 +119,90 @@ fn body(request: &Request) -> Value {
     body
 }
 
+/// `thinkingConfig`: a token budget for the 2.5 models, a level for the later
+/// ones (and for the `-latest` aliases, which point to them).
+fn attempts(request: &Request) -> Vec<Attempt> {
+    let plain = body(request);
+    let Some(effort) = request.reasoning else {
+        return vec![Attempt::plain(plain)];
+    };
+    let with = |mut thinking: Value| {
+        // Thought summaries, to show while the model thinks.
+        if effort != Effort::Off {
+            thinking["includeThoughts"] = json!(true);
+        }
+        let mut body = plain.clone();
+        body["generationConfig"]["thinkingConfig"] = thinking;
+        body
+    };
+    let model = request.model.as_str();
+    let budget = |tokens: u32| with(json!({"thinkingBudget": tokens}));
+    let level = |name: &str| with(json!({"thinkingLevel": name}));
+    let exact_level = |name: &str| Attempt::exact(model, name, level(name));
+    let other_level = |name: &str| Attempt::adjusted(model, name, level(name), effort, name);
+
+    let pro = model.contains("pro");
+    let mut attempts = if model.contains("2.5") {
+        match (effort, pro) {
+            // The 2.5 Pro models cannot stop thinking; 128 is their minimum.
+            (Effort::Off, true) => {
+                vec![Attempt::adjusted(
+                    model,
+                    "128",
+                    budget(128),
+                    effort,
+                    "128 tokens",
+                )]
+            }
+            _ => {
+                let tokens = match effort {
+                    Effort::Off => 0,
+                    Effort::Low => 1024,
+                    Effort::Medium => 8192,
+                    Effort::High => 16384,
+                    Effort::Max if pro => 32768,
+                    Effort::Max => 24576,
+                };
+                vec![Attempt::exact(model, &tokens.to_string(), budget(tokens))]
+            }
+        }
+    } else {
+        match effort {
+            // Thinking cannot be turned off: the lowest level of the model.
+            Effort::Off if pro => vec![other_level("low")],
+            Effort::Off => vec![other_level("minimal"), other_level("low")],
+            Effort::Low => vec![exact_level("low")],
+            Effort::Medium => vec![exact_level("medium"), other_level("high")],
+            Effort::High => vec![exact_level("high")],
+            // `xhigh` appeared with Gemini 4; `high` is the top before it.
+            Effort::Max if model.contains("gemini-4") => {
+                vec![exact_level("xhigh"), exact_level("high")]
+            }
+            Effort::Max => vec![exact_level("high")],
+        }
+    };
+    attempts.push(Attempt::dropped(model, plain, effort));
+    attempts
+}
+
 impl Provider for Gemini {
     fn stream(&self, request: Request) -> ChunkStream {
         let url = format!(
             "{}/models/{}:streamGenerateContent?alt=sse",
             self.base_url, request.model
         );
+        let attempts = attempts(&request);
+        let fallback = self.reasoning.clone();
         let http = self
             .client
             .post(&url)
-            .header("x-goog-api-key", &self.api_key)
-            .json(&body(&request));
+            .header("x-goog-api-key", &self.api_key);
         let per_minute = self.per_minute;
         Box::pin(try_stream! {
-            let response = crate::retry::send(http, &url, per_minute).await?;
+            let (response, warning) = fallback.send(http, &url, per_minute, attempts).await?;
+            if let Some(warning) = warning {
+                yield Chunk::Warning(warning);
+            }
             let mut events = response.bytes_stream().eventsource();
             let mut usage = Usage::default();
             let mut stop_reason = None;
@@ -155,10 +228,12 @@ impl Provider for Gemini {
                         let signature = Some(format!("{SIGNATURE}{signature}"));
                         yield Chunk::Reasoning(Reasoning { signature, ..Reasoning::default() });
                     }
-                    if let Some(text) = part["text"].as_str().filter(|t| !t.is_empty())
-                        && part["thought"] != true
-                    {
-                        yield Chunk::Text(text.to_owned());
+                    if let Some(text) = part["text"].as_str().filter(|t| !t.is_empty()) {
+                        yield if part["thought"] == true {
+                            Chunk::ReasoningDelta(text.to_owned())
+                        } else {
+                            Chunk::Text(text.to_owned())
+                        };
                     }
                     if let Some(call) = part.get("functionCall") {
                         calls += 1;

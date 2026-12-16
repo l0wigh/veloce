@@ -217,8 +217,9 @@ async fn openai_assembles_tool_calls() {
         .into_iter()
         .map(Result::unwrap)
         .collect();
-    assert!(matches!(&chunks[0], Chunk::Reasoning(r) if r.text == "hm"));
-    assert!(matches!(&chunks[1], Chunk::ToolCall(c)
+    assert_eq!(chunks[0], Chunk::ReasoningDelta("hm".into()));
+    assert!(matches!(&chunks[1], Chunk::Reasoning(r) if r.text == "hm"));
+    assert!(matches!(&chunks[2], Chunk::ToolCall(c)
         if c.id == "c1" && c.name == "read" && c.arguments == json!({"path": "a"})));
 }
 

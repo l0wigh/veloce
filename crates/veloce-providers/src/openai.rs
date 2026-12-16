@@ -7,8 +7,9 @@ use async_stream::try_stream;
 use eventsource_stream::Eventsource;
 use futures::StreamExt;
 use serde_json::{Value, json};
-use veloce_proto::{ContentPart, Message, Reasoning, Role, ToolCall, Usage};
+use veloce_proto::{ContentPart, Effort, Message, Reasoning, Role, ToolCall, Usage};
 
+use crate::reasoning::{Attempt, Fallback};
 use crate::{Chunk, ChunkStream, Provider, ProviderError, Request, http_client, parse_arguments};
 
 pub struct OpenAiCompat {
@@ -16,6 +17,7 @@ pub struct OpenAiCompat {
     per_minute: Option<u32>,
     url: String,
     api_key: Option<String>,
+    reasoning: Fallback,
     /// Conversation header and identifier, required by some gateways.
     pub(crate) session: Option<(String, String)>,
 }
@@ -34,6 +36,7 @@ impl OpenAiCompat {
             per_minute: None,
             url,
             api_key,
+            reasoning: Fallback::default(),
             session: None,
         })
     }
@@ -78,6 +81,65 @@ fn body(request: &Request) -> Value {
             .collect();
     }
     body
+}
+
+/// `reasoning_effort`, or the `reasoning` object of OpenRouter. Ollama and the
+/// other compatible servers take the former.
+fn attempts(request: &Request, openrouter: bool) -> Vec<Attempt> {
+    let plain = body(request);
+    let Some(effort) = request.reasoning else {
+        return vec![Attempt::plain(plain)];
+    };
+    let with = |value: &str| {
+        let mut body = plain.clone();
+        if openrouter {
+            body["reasoning"] = json!({"effort": value});
+        } else {
+            body["reasoning_effort"] = json!(value);
+        }
+        body
+    };
+    let model = &request.model;
+    let value = effort_value(effort);
+    let mut attempts = vec![Attempt::exact(model, value, with(value))];
+    if effort == Effort::Max {
+        attempts.push(Attempt::adjusted(
+            model,
+            "high",
+            with("high"),
+            effort,
+            "high",
+        ));
+    }
+    attempts.push(Attempt::dropped(model, plain, effort));
+    attempts
+}
+
+/// The level as the OpenAI APIs name it.
+pub(crate) fn effort_value(effort: Effort) -> &'static str {
+    match effort {
+        Effort::Off => "none",
+        other => other.as_str(),
+    }
+}
+
+/// The reasoning streamed in a delta, and whether it is the `reasoning_content`
+/// field, the only one kept and sent back.
+fn reasoning_delta(delta: &Value) -> Option<(String, bool)> {
+    let text = |v: &Value| v.as_str().filter(|t| !t.is_empty()).map(str::to_owned);
+    if let Some(t) = text(&delta["reasoning_content"]) {
+        return Some((t, true));
+    }
+    // Ollama and OpenRouter use `reasoning`; OpenRouter also details it.
+    let other = text(&delta["reasoning"]).or_else(|| {
+        let details = delta["reasoning_details"].as_array()?;
+        let joined: String = details
+            .iter()
+            .filter_map(|d| d["text"].as_str().or_else(|| d["summary"].as_str()))
+            .collect();
+        (!joined.is_empty()).then_some(joined)
+    })?;
+    Some((other, false))
 }
 
 fn push_message(out: &mut Vec<Value>, message: &Message) {
@@ -126,7 +188,9 @@ fn usage(u: &Value) -> Usage {
 
 impl Provider for OpenAiCompat {
     fn stream(&self, request: Request) -> ChunkStream {
-        let mut http = self.client.post(&self.url).json(&body(&request));
+        let attempts = attempts(&request, self.url.contains("openrouter.ai"));
+        let fallback = self.reasoning.clone();
+        let mut http = self.client.post(&self.url);
         if let Some(key) = &self.api_key {
             http = http.bearer_auth(key);
         }
@@ -135,7 +199,10 @@ impl Provider for OpenAiCompat {
         }
         let (url, per_minute) = (self.url.clone(), self.per_minute);
         Box::pin(try_stream! {
-            let response = crate::retry::send(http, &url, per_minute).await?;
+            let (response, warning) = fallback.send(http, &url, per_minute, attempts).await?;
+            if let Some(warning) = warning {
+                yield Chunk::Warning(warning);
+            }
             let mut events = response.bytes_stream().eventsource();
             let mut total = Usage::default();
             let mut stop_reason = None;
@@ -159,11 +226,14 @@ impl Provider for OpenAiCompat {
                     total = usage(u);
                 }
                 let choice = &data["choices"][0];
+                if let Some((text, kept)) = reasoning_delta(&choice["delta"]) {
+                    if kept {
+                        reasoning.push_str(&text);
+                    }
+                    yield Chunk::ReasoningDelta(text);
+                }
                 if let Some(text) = choice["delta"]["content"].as_str().filter(|t| !t.is_empty()) {
                     yield Chunk::Text(text.to_owned());
-                }
-                if let Some(text) = choice["delta"]["reasoning_content"].as_str() {
-                    reasoning.push_str(text);
                 }
                 for fragment in choice["delta"]["tool_calls"].as_array().into_iter().flatten() {
                     let call = calls.entry(fragment["index"].as_u64().unwrap_or(0)).or_default();
