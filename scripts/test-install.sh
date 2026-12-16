@@ -169,7 +169,21 @@ grep -q 'code.claude.com/docs/en/setup' "$work/out" || fail "no claude instructi
 veloce service install
 systemctl --user try-restart veloce.service
 veloce doctor" ] || fail "wrong calls: $(cat "$FAKE_LOG")"
+# No screen: a phone or another computer is the way in.
+grep -q 'next step.*veloce pair$' "$work/out" || fail "no next step without a display"
+shortcut=$work/home/.local/share/applications/veloce.desktop
+[ ! -e "$shortcut" ] || fail "shortcut without a display"
 ok "install"
+
+run DISPLAY=:0 SSH_CONNECTION=x -- --service || fail "install over ssh"
+grep -q 'veloce pair$' "$work/out" && [ ! -e "$shortcut" ] || fail "ssh taken for a desktop"
+run DISPLAY=:0 -- --service || fail "install on a desktop"
+grep -q 'veloce open$' "$work/out" || fail "no next step on a desktop"
+grep -q "^Exec=\"$bin\" open\$" "$shortcut" || fail "no shortcut"
+rm "$shortcut"
+run WAYLAND_DISPLAY=w -- || fail "install without service"
+! grep -q 'next step' "$work/out" && [ ! -e "$shortcut" ] || fail "web hints without the service"
+ok "next step and desktop shortcut"
 
 : >"$FAKE_LOG"
 echo mine >"$data/config.toml"

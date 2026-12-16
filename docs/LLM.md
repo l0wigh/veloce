@@ -164,7 +164,10 @@ markdown. Names starting with `veloce-` are reserved for the built-in skills.
 | `veloce export <file> [--bots a,b [--skills x] [--level bot\|memory\|full]]` | backup, or bot pack |
 | `veloce import <file> [--folder d] [--yes]` | restores a backup (empty install only) or adds a pack |
 | `veloce clean` | erases everything but config, policy, token and `docs/`; asks to type `erase` |
-| `veloce serve [--stdio] [--listen addr]` | JSON-RPC for interfaces |
+| `veloce serve [--stdio] [--listen addr]` | web interface and JSON-RPC |
+| `veloce open [--port n]` | pairs and opens the browser of this computer (prints the link without a display) |
+| `veloce pair [--port n]` | QR code, link and code for a phone or another computer; needs `[web] public_url` |
+| `veloce web nginx --domain name [--port n]` | prints the nginx server blocks and records `[web] public_url` |
 | `veloce update [--check]` | installs the latest signed release |
 | `veloce docs` | prints this document |
 | `veloce provider list`, `veloce provider models <p>` | providers (built-in ones need no config) and their models |

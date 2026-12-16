@@ -122,6 +122,36 @@ install_binary() {
     say "installed $prefix/veloce"
 }
 
+# Menu entry that runs `veloce open`, on a desktop only.
+desktop_shortcut() {
+    [ -z "${SSH_CONNECTION:-}" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || return 0
+    # Characters that a desktop file would read otherwise.
+    case $prefix in
+        *[\"\`\$\\%]*) return 0 ;;
+    esac
+    apps=${XDG_DATA_HOME:-$HOME/.local/share}/applications
+    mkdir -p "$apps" 2>/dev/null &&
+        printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Veloce' \
+            "Exec=\"$prefix/veloce\" open" 'Terminal=false' 'Categories=Utility;' \
+            >"$apps/veloce.desktop" 2>/dev/null ||
+        { warn "warning: the desktop shortcut could not be written"; return 0; }
+    say "added Veloce to the applications menu"
+}
+
+# The one thing left to do to use the web interface.
+next_step() {
+    command=veloce
+    case ":$PATH:" in
+        *":$prefix:"*) ;;
+        *) command=$prefix/veloce ;;
+    esac
+    if [ -z "${SSH_CONNECTION:-}" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+        say "next step, to use Veloce in your browser: $command open"
+    else
+        say "next step, to use Veloce from your phone or computer: $command pair"
+    fi
+}
+
 main() {
     set -eu
     version=${VELOCE_VERSION:-$release_version}
@@ -192,6 +222,11 @@ main() {
     # A fresh install has no key or sign-in yet: not a failure of the install.
     "$prefix/veloce" doctor </dev/null ||
         warn "veloce is installed; fix what doctor reports above (keys go in the veloce 'env' file), then run: veloce doctor"
+    # Without the service there is nothing for the browser to reach.
+    if [ -n "$service" ]; then
+        desktop_shortcut
+        next_step
+    fi
 }
 
 # The braces make a cut anywhere in this line a syntax error.

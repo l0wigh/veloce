@@ -250,6 +250,15 @@ pub fn status() -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn start() -> Result<()> {
+    systemctl(&["start", UNIT])
+}
+
+/// Says nothing, for callers that print something else on stdout.
+pub(crate) fn restart() -> Result<()> {
+    systemctl(&["try-restart", UNIT])
+}
+
 /// Restarts the service if it is running, after an update.
 pub fn restart_if_running() -> Result<()> {
     if state() == State::Running {

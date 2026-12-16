@@ -1,0 +1,38 @@
+[web]
+not_veloce = "ce qui répond là n'est pas veloce"
+
+[web.server]
+starting = "Démarrage du service veloce…"
+not_installed = "Veloce n'est pas lancé ({address}). Lancez `veloce service install`, puis de nouveau cette commande."
+silent = "Veloce ne répond pas sur {address}. Lancez `veloce serve --listen 127.0.0.1:{port}` dans un autre terminal, puis de nouveau cette commande."
+service_silent = "Le service veloce ne répond pas sur {address}. Pour savoir pourquoi : journalctl --user -u veloce"
+
+[web.open]
+opened = "Veloce s'ouvre dans votre navigateur."
+visit = "Ouvrez ce lien dans le navigateur de cet ordinateur (valable 60 secondes, une fois) :"
+elsewhere = "Pour un téléphone ou un autre ordinateur, utilisez plutôt `veloce pair`."
+
+[web.pair]
+scan = "Scannez ce QR code avec votre téléphone :"
+link = "Ou ouvrez ce lien sur l'autre appareil :"
+code = "Ou allez sur {address} et tapez ce code :"
+validity = "Valable 5 minutes, pour un seul appareil."
+not_https = "attention : {address} n'est pas en https : la connexion n'est pas chiffrée."
+no_public_url = """
+Un téléphone a besoin de l'adresse où joindre Veloce, et aucune n'est réglée.
+Avec un nom de domaine qui pointe vers cette machine (gratuit sur duckdns.org), lancez :
+  veloce web nginx --domain votrenom.duckdns.org
+puis de nouveau `veloce pair`. Sur cet ordinateur seulement, `veloce open` suffit."""
+
+[web.nginx]
+bad_domain = "« {domain} » n'est pas un nom de domaine. Donnez le nom seul, par exemple : votrenom.duckdns.org"
+no_config = "impossible de lire {path} : lancez d'abord `veloce init`"
+not_written = "impossible d'écrire {path}"
+recorded = "Adresse publique {url} enregistrée dans {path}."
+restart_serve = "Redémarrez `veloce serve`, pour qu'il accepte cette adresse."
+certificate = """
+1. Obtenez un certificat (ports 80 et 443 ouverts, {domain} pointant vers cette machine).
+   Sur Debian ou Ubuntu :"""
+paste = "2. Mettez ceci dans /etc/nginx/sites-available/veloce (veloce n'y écrit rien) :"
+enable = "3. Activez-le :"
+finish = "4. Gardez veloce lancé après déconnexion, vérifiez, puis connectez votre téléphone :"
