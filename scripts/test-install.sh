@@ -13,7 +13,7 @@ ok() { echo "ok: $*"; }
 
 # Only these tools are on PATH: the real minisign, claude, etc. stay hidden.
 mkdir -p "$work/tools" "$work/fake" "$work/signer" "$work/home" "$work/project/scripts"
-for tool in sh curl sha256sum uname mktemp mkdir cp mv rm chmod cmp cat cut sed head grep dirname ls; do
+for tool in sh curl sha256sum uname mktemp mkdir cp mv rm chmod cmp cat cut sed head grep dirname ls id; do
     ln -s "$(command -v "$tool")" "$work/tools/$tool"
 done
 script() { cat >"$1"; chmod 755 "$1"; }
@@ -24,6 +24,7 @@ echo "veloce $*" >>"$FAKE_LOG"
 case $1 in
     --version) echo "veloce 0.1.0" ;;
     init)
+        case " $* " in *" --help "*) echo "      --no-bots"; exit 0 ;; esac
         mkdir -p "$HOME/.veloce"
         [ -f "$HOME/.veloce/config.toml" ] || echo "# $*" >"$HOME/.veloce/config.toml" ;;
     uninstall)
@@ -42,6 +43,15 @@ script "$work/signer/cross" <<'FAKE'
 echo "cross $*" >>"$FAKE_LOG"
 mkdir -p target/aarch64-unknown-linux-musl/release
 cp "$FAKE_BINARY" target/aarch64-unknown-linux-musl/release/veloce
+FAKE
+script "$work/signer/bun" <<'FAKE'
+#!/bin/sh
+echo "bun $*" >>"$FAKE_LOG"
+case $1 in
+    run)
+        [ -z "${FAKE_BUN_FAILS:-}" ] || exit 1
+        mkdir -p dist && echo ui >dist/index.html ;;
+esac
 FAKE
 # A "signature" is the trusted comment, then the checksum of the file.
 script "$work/signer/minisign" <<'FAKE'
@@ -79,16 +89,31 @@ FAKE
 export FAKE_LOG="$work/log" FAKE_BINARY="$work/fake/veloce"
 : >"$FAKE_LOG"
 cp "$repo_dir/scripts/release.sh" "$repo_dir/scripts/install.sh.in" "$work/project/scripts/"
+mkdir -p "$work/project/apps/ui"
 printf '[workspace.package]\nversion = "0.1.0"\n' >"$work/project/Cargo.toml"
 printf 'untrusted comment: fake\nRWfakeKey+/0\n' >"$work/key.pub"
 
 release() {
     env -i HOME="$work/home" PATH="$work/signer:$work/tools" FAKE_LOG="$FAKE_LOG" FAKE_BINARY="$FAKE_BINARY" \
-        sh "$work/project/scripts/release.sh" "$@" "$work/key.key" >"$work/out" 2>&1
+        FAKE_BUN_FAILS="${FAKE_BUN_FAILS:-}" sh "$work/project/scripts/release.sh" "$@" "$work/key.key" >"$work/out" 2>&1
 }
 dist=$work/project/dist
 
+FAKE_BUN_FAILS=1
+! release --no-upload || fail "release without a web interface"
+grep -q 'web interface did not build' "$work/out" || fail "no build failure message"
+FAKE_BUN_FAILS=
+mv "$work/signer/bun" "$work/bun"
+! release --no-upload || fail "release without bun"
+grep -q 'bun is not installed' "$work/out" || fail "no bun message"
+! grep -q '^cargo ' "$FAKE_LOG" || fail "cargo ran without a web interface"
+mv "$work/bun" "$work/signer/bun"
+: >"$FAKE_LOG"
+
 release --no-upload || fail "release.sh --no-upload"
+[ "$(grep -e '^bun ' -e '^cargo ' "$FAKE_LOG" | cut -d' ' -f1-3 | head -3)" = "bun install --frozen-lockfile
+bun run build
+cargo build --release" ] || fail "the web interface is not built before cargo"
 ! grep -q '^gh ' "$FAKE_LOG" || fail "--no-upload called gh"
 grep -q 'url=https://github.com/L0Wigh/veloce/releases/latest/download key=RWfakeKey+/0' "$FAKE_LOG" ||
     fail "update source not given to the build"
@@ -115,6 +140,11 @@ path="$work/fake-path:$work/tools"
 mkdir "$work/fake-path"
 cp "$work/fake/systemctl" "$work/fake-path/"
 rm "$work/fake/systemctl"
+script "$work/fake-path/loginctl" <<'FAKE'
+#!/bin/sh
+echo "loginctl $*" >>"$FAKE_LOG"
+[ -z "${FAKE_NO_LINGER:-}" ]
+FAKE
 
 # Piped, like `curl | sh`. Extra variables: `run VAR=value -- options`.
 run() {
@@ -165,15 +195,32 @@ run -- --provider claude-code --model some-model --service --yes || fail "instal
 cmp -s "$bin" "$dist/veloce-linux-$arch" || fail "wrong binary"
 grep -q 'is not in your PATH' "$work/out" || fail "no PATH warning"
 grep -q 'code.claude.com/docs/en/setup' "$work/out" || fail "no claude instructions"
-[ "$(grep -v -e '--version' "$FAKE_LOG")" = "veloce init --provider claude-code --model some-model --yes
+[ "$(grep -v -e '--version' -e '--help' "$FAKE_LOG")" = "veloce init --provider claude-code --model some-model --yes
 veloce service install
+loginctl enable-linger
 systemctl --user try-restart veloce.service
 veloce doctor" ] || fail "wrong calls: $(cat "$FAKE_LOG")"
 # No screen: a phone or another computer is the way in.
-grep -q 'next step.*veloce pair$' "$work/out" || fail "no next step without a display"
+grep -q 'web nginx --domain' "$work/out" && grep -q '2\. .*veloce pair$' "$work/out" ||
+    fail "no next steps without a display"
 shortcut=$work/home/.local/share/applications/veloce.desktop
 [ ! -e "$shortcut" ] || fail "shortcut without a display"
 ok "install"
+
+: >"$FAKE_LOG"
+run -- --service || fail "install for the web"
+grep -q '^veloce init --no-bots --yes$' "$FAKE_LOG" || fail "bots made before the web assistant"
+: >"$FAKE_LOG"
+run -- || fail "install for the command line"
+grep -q '^veloce init --yes$' "$FAKE_LOG" || fail "no example bots without the service"
+! grep -q loginctl "$FAKE_LOG" || fail "linger without the service"
+run FAKE_NO_LINGER=1 -- --service || fail "install without linger"
+grep -q 'sudo loginctl enable-linger' "$work/out" || fail "no linger instructions"
+: >"$FAKE_LOG"
+run DISPLAY=:0 -- --service || fail "desktop install"
+! grep -q loginctl "$FAKE_LOG" || fail "linger on a desktop"
+rm "$work/home/.local/share/applications/veloce.desktop"
+ok "web install: no example bots, linger"
 
 run DISPLAY=:0 SSH_CONNECTION=x -- --service || fail "install over ssh"
 grep -q 'veloce pair$' "$work/out" && [ ! -e "$shortcut" ] || fail "ssh taken for a desktop"

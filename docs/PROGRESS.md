@@ -340,3 +340,16 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Done:** version bumped to 0.2.0. Since v0.1.0: OpenCode providers (`opencode`, `opencode-go`), cost tracking and `veloce usage`, purge of old checkpoints, one conversation per open window with a clear message, bubblewrap and landlock removed (see above).
 - **Verified:** `cargo test --offline`, 133 passed; clippy, `cargo fmt --check` and `scripts/test-install.sh` clean; static x86_64 binary built, 12,239,152 bytes, prints `veloce 0.2.0`.
 - **Not done:** signature (the minisign key asks for its password), tag, push, GitHub release. x86_64 only (no `cross`).
+
+## 2026-12-16 — Web interface (desktop and phone) and reasoning levels
+- **Done:**
+  - `veloce serve` serves the interface (Svelte, `apps/ui`, embedded in the binary) and the WebSocket on one port, with Host/Origin checks and a strict CSP. Contract: `docs/PROTOCOL.md`.
+  - Screens: conversations, chat with tool traces, permission requests, bots, providers, first-run assistant, usage, settings; installable on a home screen; English and French.
+  - Pairing: each browser is a revocable device (hashed secrets, `HttpOnly` cookie, single-use link, QR code or 8-character code). `veloce open`, `veloce pair`, `veloce web nginx --domain`, `[web] public_url`, web checks in `doctor`.
+  - Reasoning level (`off` to `max`) per bot, conversation or message, mapped for Anthropic, claude-code, OpenAI-compatible, Responses and Gemini.
+  - Release and install: `release.sh` builds the interface with bun first and stops if bun is missing or the build fails; `install.sh --service` without `--provider`/`--model` creates no example bot (`init --no-bots`), so the first-run assistant appears, enables lingering on a machine without a screen, and prints the two commands to connect a phone.
+  - Docs: `README.md`, `docs/VPS.md` (French and English), web section of `docs/LLM.md`.
+- **Verified:** `cargo test --workspace` (214 passed), `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check`, UI `bun run test` (67 passed) and `bun run check` (0 errors), `scripts/test-install.sh` (fake cargo, bun, systemctl, loginctl). `release.sh --no-upload` with a throwaway key: static x86_64 binary of 13,160,880 bytes with the interface embedded (12,239,152 before; budget 15 MB); `veloce --version` in 3.2 ms median, 5.4 ms p95 (200 runs). With the binary, a temporary `VELOCE_HOME` and port 7991: `init --no-bots`, `web nginx`, `pair`, `POST /api/pair`, `open`.
+- **Not verified:** no real model call, with or without a reasoning level (fake servers only: the parameter names and accepted values may differ on the real APIs); no real phone (QR scan, "Add to home screen", whether the installed icon keeps the pairing on iOS); no real nginx, certbot or DuckDNS; the installer on a fresh VPS (real `systemctl`, `loginctl enable-linger`); no aarch64 build.
+- **Limits:** devices are revoked from the interface only (no command). The service always listens on port 7878. `install.sh --version` of a release without `--no-bots` falls back to the example bots. The install line in the docs needs a published release with the interface.
+- **To do before release:** version bump (still 0.2.0), signature with the real key, tag and GitHub release.

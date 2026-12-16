@@ -31,6 +31,27 @@ human and to each other. User-facing messages are translated: `VELOCE_LANG`, els
 - API keys are removed from the environment of shell commands. This limits easy leaks; it is
   not isolation.
 
+## Web interface
+`veloce serve` serves the interface and the WebSocket on one port (`127.0.0.1:7878`), from the
+same binary: the interface always matches the server. Run it as a service with
+`veloce service install` (`install.sh --service`). On a server, `loginctl enable-linger` keeps it
+running after logout.
+
+- This computer: `veloce open`. Elsewhere: an HTTPS reverse proxy (`veloce web nginx --domain
+  name`, which records `[web] public_url`), then `veloce pair`. Step by step: `docs/VPS.md`.
+- Every browser is a paired device with its own cookie; no right comes from being on the
+  loopback. A link or code is single use (60 s for `open`, 5 minutes for `pair`). Devices are
+  listed, renamed and revoked in the interface (no command for it); one unused for 90 days
+  expires.
+- Only the hosts `127.0.0.1`, `localhost`, `[::1]` (with the port) and that of `public_url` are
+  accepted. `serve` reads `public_url` when it starts.
+- A paired device can do all that the interface does: approve tool calls, create bots, store API
+  keys. Treat it like a login to the machine.
+- With no bot, the interface starts a first-run assistant (provider, key, model, bot).
+  `install.sh --service` without `--provider` or `--model` creates no example bot.
+- The interface installs on a home screen ("Add to Home screen"); it needs HTTPS, except on
+  this computer.
+
 ## File formats
 
 `config.toml` (global only):
@@ -178,7 +199,7 @@ markdown. Names starting with `veloce-` are reserved for the built-in skills.
 | `veloce bot model [n] [--provider p] [--model m]` | changes provider and model |
 | `veloce bot set [n] [--tools a,b] [--policy x] [--persona t] [--light-model m] [--judge-model m] [--can-create-bots true] [--reasoning off\|low\|medium\|high\|max\|default]` | changes settings; a menu without options |
 | `veloce bot show <n>` | prints a bot's definition |
-| `veloce init [--provider p] [--model m] [--yes]` | global config and example bots; never overwrites |
+| `veloce init [--provider p] [--model m] [--no-bots] [--yes]` | global config and example bots (none with `--no-bots`); never overwrites |
 | `veloce service install`, `veloce service uninstall`, `veloce service status` | `serve` as a systemd user service |
 | `veloce doctor [--json]` | checks the installation; non-zero exit on error |
 | `veloce uninstall [--purge] [--yes]` | removes service and binary; data kept unless `--purge` |

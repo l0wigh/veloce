@@ -24,6 +24,7 @@ while [ $# -gt 0 ]; do
 done
 
 command -v minisign >/dev/null || die "minisign is not installed"
+command -v bun >/dev/null || die "bun is not installed (https://bun.sh): it builds the web interface"
 [ -z "$upload" ] || command -v gh >/dev/null || die "gh is not installed (or use --no-upload)"
 pubkey=${VELOCE_UPDATE_PUBKEY:-$(sed -n 2p "${key%.key}.pub")}
 [ -n "$pubkey" ] || die "no public key: set VELOCE_UPDATE_PUBKEY"
@@ -33,6 +34,13 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 # Compiled into the binary: where `veloce update` looks, and whom it trusts.
 export VELOCE_UPDATE_URL="https://github.com/$repo/releases/latest/download"
 export VELOCE_UPDATE_PUBKEY="$pubkey"
+
+# The web interface is embedded in the binary. Built here, from scratch: without
+# it, cargo would embed a placeholder page and the release would have no UI.
+rm -rf apps/ui/dist
+(cd apps/ui && bun install --frozen-lockfile && bun run build) ||
+    die "the web interface did not build"
+[ -f apps/ui/dist/index.html ] || die "the web interface did not build: no apps/ui/dist/index.html"
 
 mkdir -p dist
 rm -f dist/veloce-linux-* dist/install.sh

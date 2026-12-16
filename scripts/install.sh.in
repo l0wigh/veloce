@@ -17,7 +17,7 @@ Installs veloce $release_version. Never asks anything when piped.
   --prefix DIR    where to put the binary                VELOCE_PREFIX (~/.local/bin)
   --provider P    provider of the default bot            VELOCE_PROVIDER
   --model M       model of the default bot               VELOCE_MODEL
-  --service       run \`veloce serve\` as a user service   VELOCE_SERVICE=1
+  --service       web interface, as a user service       VELOCE_SERVICE=1
   --yes           no confirmation                        VELOCE_YES=1
   --uninstall     remove veloce, keep its data           VELOCE_UNINSTALL=1
   --purge         with --uninstall, erase the data too   VELOCE_PURGE=1
@@ -124,7 +124,7 @@ install_binary() {
 
 # Menu entry that runs `veloce open`, on a desktop only.
 desktop_shortcut() {
-    [ -z "${SSH_CONNECTION:-}" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || return 0
+    on_a_desktop || return 0
     # Characters that a desktop file would read otherwise.
     case $prefix in
         *[\"\`\$\\%]*) return 0 ;;
@@ -138,17 +138,35 @@ desktop_shortcut() {
     say "added Veloce to the applications menu"
 }
 
-# The one thing left to do to use the web interface.
+on_a_desktop() {
+    [ -z "${SSH_CONNECTION:-}" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]
+}
+
+# Without a screen (a server reached over SSH), systemd would stop the user
+# service at logout.
+keep_running() {
+    on_a_desktop && return 0
+    if command -v loginctl >/dev/null 2>&1 && loginctl enable-linger </dev/null >/dev/null 2>&1; then
+        say "veloce keeps running after you log out"
+    else
+        warn "warning: veloce will stop when you log out. To keep it running:"
+        warn "  sudo loginctl enable-linger $(id -un)"
+    fi
+}
+
+# What is left to do to use the web interface.
 next_step() {
     command=veloce
     case ":$PATH:" in
         *":$prefix:"*) ;;
         *) command=$prefix/veloce ;;
     esac
-    if [ -z "${SSH_CONNECTION:-}" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    if on_a_desktop; then
         say "next step, to use Veloce in your browser: $command open"
     else
-        say "next step, to use Veloce from your phone or computer: $command pair"
+        say "next step, to use Veloce from your phone or computer, type these two commands:"
+        say "  1. $command web nginx --domain YOUR-NAME.duckdns.org"
+        say "  2. $command pair"
     fi
 }
 
@@ -211,9 +229,18 @@ main() {
     fi
 
     # stdin is this script when piped: no command may read it or prompt.
-    "$prefix/veloce" init ${provider:+--provider "$provider"} ${model:+--model "$model"} --yes </dev/null
+    # With the web interface and no bot asked for, create none: its first-run
+    # assistant then helps to choose a provider and make one. A release
+    # installed with --version may not know the option.
+    no_bots=
+    if [ -n "$service" ] && [ -z "$provider$model" ] &&
+        "$prefix/veloce" init --help </dev/null 2>/dev/null | grep -q -e --no-bots; then
+        no_bots=--no-bots
+    fi
+    "$prefix/veloce" init ${provider:+--provider "$provider"} ${model:+--model "$model"} $no_bots --yes </dev/null
     if [ -n "$service" ]; then
         "$prefix/veloce" service install </dev/null
+        keep_running
     fi
     # A running service still holds the previous binary.
     if [ -n "$changed" ] && command -v systemctl >/dev/null 2>&1; then

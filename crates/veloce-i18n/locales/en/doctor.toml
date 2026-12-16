@@ -19,7 +19,7 @@ invalid = "config or bots unreadable: {error}"
 
 [doctor.bots]
 ok = "bots: {names}"
-none = "no bots: run `veloce init` or `veloce bot new`"
+none = "no bots yet: create one in the web interface, or run `veloce bot new`"
 invalid = "bot {name}: {error}"
 
 [doctor.provider]

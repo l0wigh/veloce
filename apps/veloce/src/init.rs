@@ -99,6 +99,8 @@ model = "mock"
 pub struct Options {
     pub provider: Option<String>,
     pub model: Option<String>,
+    /// Configuration only: the web assistant makes the first bot.
+    pub no_bots: bool,
     /// Read by the caller: nothing is asked here.
     #[allow(dead_code)]
     pub yes: bool,
@@ -110,6 +112,7 @@ pub fn run(root: &Path, options: Options) -> Result<()> {
     let Options {
         provider,
         model,
+        no_bots,
         yes: _,
     } = options;
     // Checked before anything is written.
@@ -142,6 +145,9 @@ pub fn run(root: &Path, options: Options) -> Result<()> {
     let asked = provider.is_some() || model.is_some();
 
     for (file, content) in FILES {
+        if no_bots && (file.starts_with("bots/") || file.starts_with("personas/")) {
+            continue;
+        }
         let path = root.join(file);
         let content = content.replace("{model}", &atlas);
         let created = create(&path, &content, 0o666)?;
@@ -151,7 +157,12 @@ pub fn run(root: &Path, options: Options) -> Result<()> {
     }
     create(&root.join("env"), ENV, 0o600)?;
 
-    println!("\n{}", t!("app.init.next"));
+    let next = if no_bots {
+        t!("app.init.next_no_bots")
+    } else {
+        t!("app.init.next")
+    };
+    println!("\n{next}");
     Ok(())
 }
 
