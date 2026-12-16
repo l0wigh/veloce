@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, anyhow};
 use serde_json::{Value, json};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use veloce_proto::{Envelope, Event};
 
@@ -147,6 +147,11 @@ pub struct Client {
     pub open: HashMap<i64, JoinHandle<()>>,
     /// Other background notifications, such as `activity`.
     pub tasks: Vec<JoinHandle<()>>,
+    /// `activity.subscribe` already answered on this connection.
+    pub watching: bool,
+    /// Dropped once the answer is queued: a task waiting on it then notifies
+    /// only after the result it completes.
+    pub answered: Option<oneshot::Sender<()>>,
 }
 
 impl Drop for Client {
@@ -164,6 +169,8 @@ impl Client {
             device,
             open: HashMap::new(),
             tasks: Vec::new(),
+            watching: false,
+            answered: None,
         }
     }
 
@@ -209,6 +216,7 @@ impl Client {
         if self.out.send(answer.to_string()).await.is_err() {
             return false;
         }
+        self.answered = None;
         match after {
             Some(line) => self.out.send(line).await.is_ok(),
             None => true,

@@ -25,6 +25,9 @@ pub struct Dump {
     /// Absent from packs and from older exports.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub usage: Vec<UsageRow>,
+    /// (conversation, level), for those that have their own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasoning: Vec<(i64, String)>,
 }
 
 /// Replaces each `#<old>` cited in a summary with the new number.
@@ -81,6 +84,15 @@ fn drop_key(db: &Connection, key: &str) -> rusqlite::Result<()> {
     db.execute("DELETE FROM messages WHERE conv = ?1", [key])?;
     db.execute("DELETE FROM summaries WHERE conv = ?1", [key])?;
     Ok(())
+}
+
+fn set_level(db: &Connection, id: i64, level: &str) -> Result<()> {
+    db.execute(
+        "UPDATE conversations SET reasoning = ?1 WHERE id = ?2",
+        params![level, id],
+    )
+    .map(drop)
+    .map_err(text)
 }
 
 /// The figures outlive the conversation; its number may be given again.
@@ -281,6 +293,11 @@ impl Store {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )?,
             usage: usage::rows(&tx)?,
+            reasoning: all(
+                &tx,
+                "SELECT id, reasoning FROM conversations WHERE reasoning IS NOT NULL ORDER BY id",
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?,
         })
     }
 
@@ -308,7 +325,11 @@ impl Store {
                 params![bot, folder, title, updated],
             )
             .map_err(text)?;
-            keys.insert(chat_key(*old), chat_key(tx.last_insert_rowid()));
+            let new = tx.last_insert_rowid();
+            keys.insert(chat_key(*old), chat_key(new));
+            if let Some((_, level)) = dump.reasoning.iter().find(|r| r.0 == *old) {
+                set_level(&tx, new, level)?;
+            }
         }
         let moved = |key: &str| {
             let new = keys.get(root(key)).ok_or_else(|| {
@@ -378,6 +399,9 @@ impl Store {
                 params![c.0, c.1, c.2, c.3, c.4],
             )
             .map_err(text)?;
+        }
+        for (id, level) in &dump.reasoning {
+            set_level(&tx, *id, level)?;
         }
         for m in &dump.messages {
             let message: Message = serde_json::from_str(&m.2).map_err(|e| e.to_string())?;

@@ -2,12 +2,16 @@
 //! two windows see the same thing.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, Weak};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use tokio::sync::{broadcast, mpsc};
 use veloce_memory::{UsageRow, chat_key};
-use veloce_proto::{Command, Conversation, Effort, Event, Message};
+use veloce_policy::Checkpoints;
+use veloce_proto::{
+    Activity, Command, Conversation, ConversationState, Effort, Event, Message, Undone,
+};
 
 use crate::config::ConfigError;
 use crate::session::{Handle, Session};
@@ -15,12 +19,44 @@ use crate::team::Team;
 
 /// Without an answer within this delay, a permission request is refused.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(600);
+/// Longest title, in characters.
+const MAX_TITLE: usize = 200;
 
 struct Live {
+    id: i64,
+    /// Folder of the conversation; it is closed when the folder changes.
+    folder: Option<String>,
     commands: mpsc::Sender<Command>,
     events: broadcast::Sender<Event>,
+    status: Mutex<Status>,
+    activity: broadcast::Sender<Activity>,
+}
+
+#[derive(Default)]
+struct Status {
+    /// Messages sent whose turn has not ended.
+    turns: usize,
     /// Pending request, given again to an interface that arrives.
-    pending: Mutex<Option<(String, Event)>>,
+    pending: Option<(String, Event)>,
+    /// Last state published.
+    told: Option<ConversationState>,
+}
+
+impl Status {
+    fn state(&self) -> ConversationState {
+        if self.pending.is_some() {
+            ConversationState::Permission
+        } else if self.turns > 0 {
+            ConversationState::Running
+        } else {
+            ConversationState::Idle
+        }
+    }
+}
+
+/// A poisoned lock still holds usable data.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// What an interface receives when it opens a conversation.
@@ -35,6 +71,10 @@ pub struct Opened {
 pub struct Hub {
     team: Team,
     open: Mutex<HashMap<i64, Arc<Live>>>,
+    /// Never blocks: a subscriber too slow loses the oldest changes.
+    activity: broadcast::Sender<Activity>,
+    /// Held while a turn starts and while one is undone: never both at once.
+    folders: Mutex<()>,
 }
 
 fn asked(event: &Event) -> Option<&str> {
@@ -87,7 +127,7 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
             let call_id = call_id.to_owned();
             let now = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
             event = dated(event, (now + ANSWER_TIMEOUT).as_secs());
-            *live.pending.lock().unwrap() = Some((call_id.clone(), event.clone()));
+            live.update(|s| s.pending = Some((call_id.clone(), event.clone())));
             let live = Arc::downgrade(&live);
             tokio::spawn(async move {
                 tokio::time::sleep(ANSWER_TIMEOUT).await;
@@ -96,28 +136,65 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
                 }
             });
         }
-        if event.ends_turn() {
-            *live.pending.lock().unwrap() = None;
+        if event.ends_turn() || matches!(event, Event::Passed { .. }) {
+            live.update(|s| {
+                s.turns = s.turns.saturating_sub(1);
+                s.pending = None;
+            });
         }
         // Nobody listening is not an error.
         let _ = live.events.send(event);
     }
+    // The session is gone: nothing runs anymore.
+    if let Some(live) = live.upgrade() {
+        live.update(|s| (s.turns, s.pending) = (0, None));
+    }
 }
 
 impl Live {
+    /// Changes the status, publishing the state if it is another one. The
+    /// lock is held while publishing, so that changes arrive in order.
+    fn update<T>(&self, change: impl FnOnce(&mut Status) -> T) -> T {
+        let mut status = lock(&self.status);
+        let done = change(&mut status);
+        let state = status.state();
+        if status.told.unwrap_or(ConversationState::Idle) != state {
+            status.told = Some(state);
+            self.publish(state);
+        }
+        done
+    }
+
+    fn publish(&self, state: ConversationState) {
+        // Nobody subscribed is not an error.
+        let _ = self.activity.send(Activity {
+            conversation: self.id,
+            state,
+        });
+    }
+
+    fn state(&self) -> ConversationState {
+        lock(&self.status).state()
+    }
+
     /// Only forwards the answer to the current request.
     async fn answer(&self, call_id: String, allow: bool) -> bool {
-        let matched = self
-            .pending
-            .lock()
-            .unwrap()
-            .take_if(|(id, _)| *id == call_id)
-            .is_some();
+        let matched = self.update(|s| s.pending.take_if(|(id, _)| *id == call_id).is_some());
         if matched {
             let answer = Command::Permission { call_id, allow };
             let _ = self.commands.send(answer).await;
         }
         matched
+    }
+}
+
+/// A conversation closed while it was working is no longer doing anything.
+impl Drop for Live {
+    fn drop(&mut self) {
+        let told = lock(&self.status).told;
+        if told.is_some_and(|s| s != ConversationState::Idle) {
+            self.publish(ConversationState::Idle);
+        }
     }
 }
 
@@ -127,6 +204,8 @@ impl Hub {
         Self {
             team,
             open: Mutex::default(),
+            activity: broadcast::channel(256).0,
+            folders: Mutex::default(),
         }
     }
 
@@ -161,10 +240,115 @@ impl Hub {
         released(|| store.set_folder(id, folder.as_deref()))
             .await
             .map_err(Self::memory)?;
-        store
-            .conversation(id)
+        self.conversation(id)
+    }
+
+    /// The conversation as the interfaces see it.
+    pub fn conversation(&self, id: i64) -> Result<Conversation, ConfigError> {
+        let conversation = self.team.store()?.conversation(id);
+        conversation
             .map_err(Self::memory)?
+            .map(|c| self.stated(c))
             .ok_or_else(|| Self::memory(not_found(id)))
+    }
+
+    /// Adds what an open conversation is doing.
+    fn stated(&self, mut conversation: Conversation) -> Conversation {
+        let open = lock(&self.open);
+        conversation.state = open
+            .get(&conversation.id)
+            .filter(|live| !live.commands.is_closed())
+            .map(|live| live.state());
+        conversation
+    }
+
+    pub fn rename(&self, id: i64, title: &str) -> Result<Conversation, ConfigError> {
+        let title: String = title
+            .chars()
+            .filter(|c| !c.is_control())
+            .collect::<String>()
+            .trim()
+            .chars()
+            .take(MAX_TITLE)
+            .collect();
+        if title.is_empty() {
+            return Err(Self::memory(veloce_i18n::t!("core.hub.empty_title")));
+        }
+        self.team
+            .store()?
+            .rename(id, &title)
+            .map_err(Self::memory)?;
+        self.conversation(id)
+    }
+
+    /// Level of the next turns; `None` for the bot's.
+    pub fn set_reasoning(
+        &self,
+        id: i64,
+        reasoning: Option<Effort>,
+    ) -> Result<Conversation, ConfigError> {
+        self.team
+            .store()?
+            .set_reasoning(id, reasoning)
+            .map_err(Self::memory)?;
+        self.conversation(id)
+    }
+
+    /// Changes of state of the open conversations.
+    pub fn watch(&self) -> broadcast::Receiver<Activity> {
+        self.activity.subscribe()
+    }
+
+    /// State of every open conversation.
+    pub fn activity(&self) -> Vec<Activity> {
+        let mut all: Vec<Activity> = lock(&self.open)
+            .values()
+            .filter(|live| !live.commands.is_closed())
+            .map(|live| Activity {
+                conversation: live.id,
+                state: live.state(),
+            })
+            .collect();
+        all.sort_by_key(|a| a.conversation);
+        all
+    }
+
+    /// Where the tools of a conversation in `folder` work.
+    fn workspace(&self, folder: Option<&str>) -> Result<PathBuf, ConfigError> {
+        let team = self.team.in_folder(folder)?;
+        match &team.folder {
+            Some(folder) => Ok(folder.clone()),
+            None => team.config()?.default_folder(),
+        }
+    }
+
+    /// As `veloce undo` in the folder of the conversation: reverts `write` and
+    /// `edit` of the last turn. Refused while a turn of this server runs there.
+    pub fn undo(&self, id: i64) -> Result<Undone, ConfigError> {
+        let conversation = self.conversation(id)?;
+        let workspace = self.workspace(conversation.folder.as_deref())?;
+        let _gate = lock(&self.folders);
+        let busy: Vec<Option<String>> = lock(&self.open)
+            .values()
+            .filter(|live| live.state() != ConversationState::Idle)
+            .map(|live| live.folder.clone())
+            .collect();
+        let here = |folder: &Option<String>| {
+            self.workspace(folder.as_deref())
+                .is_ok_and(|w| w == workspace)
+        };
+        if busy.iter().any(here) {
+            return Err(Self::memory(veloce_i18n::t!("core.hub.undo_running")));
+        }
+        let undone = Checkpoints::new(&self.team.global, &workspace)
+            .undo()
+            .map_err(|e| Self::memory(e.to_string()))?
+            .unwrap_or_default();
+        let shown = |paths: Vec<PathBuf>| paths.iter().map(|p| p.display().to_string()).collect();
+        Ok(Undone {
+            restored: shown(undone.restored),
+            skipped: shown(undone.skipped),
+        })
     }
 
     pub async fn delete_bot(&self, name: &str, data: bool) -> Result<Vec<String>, ConfigError> {
@@ -188,7 +372,8 @@ impl Hub {
     }
 
     pub fn conversations(&self) -> Result<Vec<Conversation>, ConfigError> {
-        self.team.store()?.conversations().map_err(Self::memory)
+        let all = self.team.store()?.conversations().map_err(Self::memory)?;
+        Ok(all.into_iter().map(|c| self.stated(c)).collect())
     }
 
     /// Every recorded model call.
@@ -199,7 +384,8 @@ impl Hub {
     pub fn create(&self, bot: &str, folder: Option<&str>) -> Result<Conversation, ConfigError> {
         let team = self.team.in_folder(folder)?;
         team.config()?.bot(bot)?;
-        team.conversation(bot, true)
+        let created = team.conversation(bot, true)?;
+        self.conversation(created.id)
     }
 
     fn live(&self, id: i64) -> Result<(Arc<Live>, Conversation), ConfigError> {
@@ -218,9 +404,12 @@ impl Hub {
         let team = self.team.in_folder(conversation.folder.as_deref())?;
         let Handle { commands, events } = Session::resume(team, &conversation)?.spawn();
         let live = Arc::new(Live {
+            id,
+            folder: conversation.folder.clone(),
             commands,
             events: broadcast::channel(1024).0,
-            pending: Mutex::default(),
+            status: Mutex::default(),
+            activity: self.activity.clone(),
         });
         tokio::spawn(forward(Arc::downgrade(&live), events));
         open.insert(id, live.clone());
@@ -235,9 +424,9 @@ impl Hub {
             .store()?
             .load(&chat_key(id))
             .map_err(Self::memory)?;
-        let pending = live.pending.lock().unwrap().as_ref().map(|p| p.1.clone());
+        let pending = lock(&live.status).pending.as_ref().map(|p| p.1.clone());
         Ok(Opened {
-            conversation,
+            conversation: self.stated(conversation),
             summary,
             history: saved.into_iter().map(|(_, m)| m).collect(),
             events,
@@ -245,20 +434,30 @@ impl Hub {
         })
     }
 
-    /// `reasoning` overrides the level for this turn only.
+    /// `reasoning` overrides the level for this turn only; without it, the
+    /// conversation's applies, then the bot's.
     pub async fn send(
         &self,
         id: i64,
         text: String,
         reasoning: Option<Effort>,
     ) -> Result<(), ConfigError> {
-        let (live, _) = self.live(id)?;
+        let (live, conversation) = self.live(id)?;
+        let reasoning = reasoning.or(conversation.reasoning);
+        // Reserved first: a caller that gives up must not leave a turn counted.
+        let room = live
+            .commands
+            .reserve()
+            .await
+            .map_err(|_| Self::memory(veloce_i18n::t!("core.hub.conversation_stopped")))?;
+        {
+            let _gate = lock(&self.folders);
+            live.update(|s| s.turns += 1);
+        }
         // The other windows see what was written.
         let _ = live.events.send(Event::UserMessage { text: text.clone() });
-        live.commands
-            .send(Command::SendMessage { text, reasoning })
-            .await
-            .map_err(|_| Self::memory(veloce_i18n::t!("core.hub.conversation_stopped")))
+        room.send(Command::SendMessage { text, reasoning });
+        Ok(())
     }
 
     pub async fn cancel(&self, id: i64) -> Result<(), ConfigError> {
