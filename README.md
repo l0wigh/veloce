@@ -19,7 +19,7 @@ curl -fsSL https://github.com/L0Wigh/veloce/releases/latest/download/install.sh 
 - **On a server (VPS), to use it from your phone or computer:**
 
   ```sh
-  veloce web nginx --domain yourname.duckdns.org   # follow what it prints
+  veloce web caddy --domain yourname.duckdns.org   # or `web nginx`; follow what it prints
   veloce pair                                      # scan the QR code
   ```
 

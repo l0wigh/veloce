@@ -21,7 +21,8 @@ not_https = "attention : {address} n'est pas en https : la connexion n'est pas c
 no_public_url = """
 Un téléphone a besoin de l'adresse où joindre Veloce, et aucune n'est réglée.
 Avec un nom de domaine qui pointe vers cette machine (gratuit sur duckdns.org), lancez :
-  veloce web nginx --domain votrenom.duckdns.org
+  veloce web caddy --domain votrenom.duckdns.org
+(ou `veloce web nginx` si vous utilisez nginx)
 puis de nouveau `veloce pair`. Sur cet ordinateur seulement, `veloce open` suffit."""
 
 [web.nginx]
@@ -35,4 +36,8 @@ certificate = """
    Sur Debian ou Ubuntu :"""
 paste = "2. Mettez ceci dans /etc/nginx/sites-available/veloce (veloce n'y écrit rien) :"
 enable = "3. Activez-le :"
-finish = "4. Gardez veloce lancé après déconnexion, vérifiez, puis connectez votre téléphone :"
+finish = "Gardez veloce lancé après déconnexion, vérifiez, puis connectez votre téléphone :"
+
+[web.caddy]
+paste = "1. Ports 80 et 443 ouverts, {domain} pointant vers cette machine. Ajoutez ensuite ceci à la fin\n   de /etc/caddy/Caddyfile (veloce n'y écrit rien ; installez d'abord Caddy au besoin) :"
+reload = "2. Rechargez Caddy, qui obtient le certificat tout seul :"

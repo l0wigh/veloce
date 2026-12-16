@@ -360,4 +360,5 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Accepted risks:** a paired device is as powerful as a shell on the server; a stranger can keep the *typed* code locked (link and QR still work); on a shared desktop the 60 s link of `veloce open` shows in the process list; on 127.0.0.1 cookies are not separated by port.
 - **Verified (merged code):** `cargo test` 219 passed; clippy `-D warnings` and `cargo fmt --check` clean; 67 UI tests; 19 end-to-end tests; `scripts/test-install.sh`.
 - **Not verified:** real nginx, certbot and DuckDNS; a real phone, Safari or Firefox; reasoning levels against a real model; `nginx -t` on the generated block.
+- **Added at the end:** `veloce web caddy`, the simplest reverse proxy (and the one on the development machine). Caddy has no built-in rate limit, unlike the nginx block.
 - **Left:** a permission request still waiting is lost when the server restarts (history is saved at the end of a turn); no Web Push notifications yet.

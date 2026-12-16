@@ -78,7 +78,7 @@
       <Button variant="primary" onclick={create}>{t("new_code")}</Button>
     {:else}
       {#if isLocalLink(pairing.url)}
-        <p class="warning">{t("local_only")} <code class="mono">veloce web nginx</code></p>
+        <p class="warning">{t("local_only")} <code class="mono">veloce web caddy</code></p>
       {/if}
       <p>{t("scan")}</p>
       <QrImage svg={pairing.qr_svg} label={t("qr")} />

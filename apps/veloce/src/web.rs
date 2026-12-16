@@ -1,5 +1,5 @@
 //! The command line side of the web interface: `veloce open`, `veloce pair`,
-//! `veloce web nginx`, and what `veloce doctor` and `veloce uninstall` need.
+//! `veloce web caddy|nginx`, and what `veloce doctor` and `veloce uninstall` need.
 
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -31,6 +31,16 @@ const BROWSER_WAIT: Duration = Duration::from_secs(3);
 
 #[derive(Subcommand)]
 pub enum Command {
+    /// Prints the Caddy setup for a domain name, and records it as the public
+    /// address. The simplest: Caddy gets the certificate by itself.
+    Caddy {
+        /// Domain name that points to this machine, such as `me.duckdns.org`.
+        #[arg(long)]
+        domain: String,
+        /// Port `veloce serve` listens on.
+        #[arg(long, default_value_t = DEFAULT_PORT)]
+        port: u16,
+    },
     /// Prints the nginx setup for a domain name, and records it as the public
     /// address.
     Nginx {
@@ -45,6 +55,7 @@ pub enum Command {
 
 pub fn run(command: Command) -> Result<()> {
     match command {
+        Command::Caddy { domain, port } => caddy(&domain, port),
         Command::Nginx { domain, port } => nginx(&domain, port),
     }
 }
@@ -328,11 +339,8 @@ fn set_public_url(path: &Path, url: &str) -> Result<bool> {
     Ok(true)
 }
 
-/// `veloce web nginx`. The server blocks go to stdout, everything else to
-/// stderr, so that the output can be piped into a file. Nothing in `/etc` is
-/// touched.
-fn nginx(typed: &str, port: u16) -> Result<()> {
-    let domain = domain_name(typed)?;
+/// Records `https://<domain>` as the public address of this installation.
+fn record(domain: &str, port: u16) -> Result<()> {
     let global = config::global_dir().context(t!("app.no_home"))?;
     let path = global.join("config.toml");
     let url = format!("https://{domain}");
@@ -349,6 +357,42 @@ fn nginx(typed: &str, port: u16) -> Result<()> {
             eprintln!("{}", t!("web.nginx.restart_serve"));
         }
     }
+    Ok(())
+}
+
+/// What to do once the reverse proxy answers.
+fn finish(step: u8) {
+    eprintln!("\n{step}. {}\n", t!("web.nginx.finish"));
+    eprintln!("  loginctl enable-linger");
+    eprintln!("  veloce doctor");
+    eprintln!("  veloce pair");
+}
+
+/// Caddy keeps the Host header, carries WebSockets and renews certificates
+/// without being told to.
+fn caddy_block(domain: &str, port: u16) -> String {
+    format!("{domain} {{\n\treverse_proxy 127.0.0.1:{port}\n}}\n")
+}
+
+/// `veloce web caddy`. Like `nginx`, nothing in `/etc` is touched: the file
+/// may already serve other sites.
+fn caddy(typed: &str, port: u16) -> Result<()> {
+    let domain = domain_name(typed)?;
+    record(&domain, port)?;
+    eprintln!("\n{}\n", t!("web.caddy.paste", domain = domain));
+    println!("{}", caddy_block(&domain, port));
+    eprintln!("{}\n", t!("web.caddy.reload"));
+    eprintln!("  sudo systemctl reload caddy");
+    finish(3);
+    Ok(())
+}
+
+/// `veloce web nginx`. The server blocks go to stdout, everything else to
+/// stderr, so that the output can be piped into a file. Nothing in `/etc` is
+/// touched.
+fn nginx(typed: &str, port: u16) -> Result<()> {
+    let domain = domain_name(typed)?;
+    record(&domain, port)?;
     eprintln!("\n{}\n", t!("web.nginx.certificate", domain = domain));
     eprintln!("  sudo apt install nginx certbot python3-certbot-nginx");
     eprintln!(
@@ -359,10 +403,7 @@ fn nginx(typed: &str, port: u16) -> Result<()> {
     eprintln!("{}\n", t!("web.nginx.enable"));
     eprintln!("  sudo ln -s /etc/nginx/sites-available/veloce /etc/nginx/sites-enabled/");
     eprintln!("  sudo nginx -t && sudo systemctl reload nginx");
-    eprintln!("\n{}\n", t!("web.nginx.finish"));
-    eprintln!("  loginctl enable-linger");
-    eprintln!("  veloce doctor");
-    eprintln!("  veloce pair");
+    finish(4);
     Ok(())
 }
 
@@ -455,6 +496,14 @@ mod tests {
             assert!(block.contains(line), "{line}");
         }
         assert_eq!(block.matches('{').count(), block.matches('}').count());
+    }
+
+    #[test]
+    fn the_caddy_block_names_the_site_and_the_port() {
+        assert_eq!(
+            caddy_block("me.duckdns.org", 7878),
+            "me.duckdns.org {\n\treverse_proxy 127.0.0.1:7878\n}\n"
+        );
     }
 
     #[test]

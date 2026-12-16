@@ -21,7 +21,18 @@ L'installateur lance Veloce en service et fait en sorte qu'il continue après vo
 affiche `sudo loginctl enable-linger …`, tapez cette commande. Si ensuite la commande `veloce` est
 introuvable, déconnectez-vous et reconnectez-vous.
 
-## 3. HTTPS avec nginx et certbot
+## 3. HTTPS
+
+Le plus simple est **Caddy** : il obtient et renouvelle le certificat tout seul.
+
+```sh
+veloce web caddy --domain monnom.duckdns.org
+```
+
+Ajoutez le bloc affiché à la fin de `/etc/caddy/Caddyfile`, puis `sudo systemctl reload caddy`
+et `veloce doctor`. Les autres sites du fichier ne changent pas.
+
+### Variante : nginx et certbot
 
 ```sh
 veloce web nginx --domain monnom.duckdns.org
@@ -81,8 +92,8 @@ code, un lien ou un code d'appairage.
    443 (not 7878).
 2. Install: `curl -fsSL https://github.com/L0Wigh/veloce/releases/latest/download/install.sh | sh -s -- --service`.
    If it prints a `sudo loginctl enable-linger` line, run it, so that veloce survives your logout.
-3. `veloce web nginx --domain yourname.duckdns.org`, then follow what it prints (certbot, nginx).
-   Check with `veloce doctor`.
+3. `veloce web caddy --domain yourname.duckdns.org`, then follow what it prints (Caddy gets the
+   certificate by itself; `veloce web nginx` if you use nginx). Check with `veloce doctor`.
 4. `veloce pair`, then scan the QR code (or type the code on the site). Single use, 5 minutes.
    The first time, an assistant helps you set up a provider and your first bot. Further devices:
    **Settings → Devices → Add a device**.

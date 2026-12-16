@@ -21,7 +21,8 @@ not_https = "warning: {address} is not https: the connection is not encrypted."
 no_public_url = """
 A phone needs the address where it can reach Veloce, and none is set.
 With a domain name pointing to this machine (free at duckdns.org), run:
-  veloce web nginx --domain yourname.duckdns.org
+  veloce web caddy --domain yourname.duckdns.org
+(or `veloce web nginx` if you use nginx)
 then `veloce pair` again. On this computer only, `veloce open` is enough."""
 
 [web.nginx]
@@ -35,4 +36,8 @@ certificate = """
    On Debian or Ubuntu:"""
 paste = "2. Put this in /etc/nginx/sites-available/veloce (veloce writes nothing there):"
 enable = "3. Enable it:"
-finish = "4. Keep veloce running after you log out, check, then connect your phone:"
+finish = "Keep veloce running after you log out, check, then connect your phone:"
+
+[web.caddy]
+paste = "1. Ports 80 and 443 open, {domain} pointing to this machine. Then add this at the end of\n   /etc/caddy/Caddyfile (veloce writes nothing there; install Caddy first if needed):"
+reload = "2. Reload Caddy, which gets the certificate by itself:"

@@ -37,7 +37,7 @@ same binary: the interface always matches the server. Run it as a service with
 `veloce service install` (`install.sh --service`). On a server, `loginctl enable-linger` keeps it
 running after logout.
 
-- This computer: `veloce open`. Elsewhere: an HTTPS reverse proxy (`veloce web nginx --domain
+- This computer: `veloce open`. Elsewhere: an HTTPS reverse proxy (`veloce web caddy --domain
   name`, which records `[web] public_url`), then `veloce pair`. Step by step: `docs/VPS.md`.
 - Every browser is a paired device with its own cookie; no right comes from being on the
   loopback. A link or code is single use (60 s for `open`, 5 minutes for `pair`). Devices are
@@ -189,6 +189,7 @@ markdown. Names starting with `veloce-` are reserved for the built-in skills.
 | `veloce serve [--stdio] [--listen addr]` | web interface and JSON-RPC |
 | `veloce open [--port n]` | pairs and opens the browser of this computer (prints the link without a display) |
 | `veloce pair [--port n]` | QR code, link and code for a phone or another computer; needs `[web] public_url` |
+| `veloce web caddy --domain name [--port n]` | prints the Caddy site block and records `[web] public_url` |
 | `veloce web nginx --domain name [--port n]` | prints the nginx server blocks and records `[web] public_url` |
 | `veloce update [--check]` | installs the latest signed release |
 | `veloce docs` | prints this document |

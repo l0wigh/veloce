@@ -165,7 +165,7 @@ next_step() {
         say "next step, to use Veloce in your browser: $command open"
     else
         say "next step, to use Veloce from your phone or computer, type these two commands:"
-        say "  1. $command web nginx --domain YOUR-NAME.duckdns.org"
+        say "  1. $command web caddy --domain YOUR-NAME.duckdns.org"
         say "  2. $command pair"
     fi
 }
