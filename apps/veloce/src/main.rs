@@ -8,7 +8,7 @@ use clap::{Parser, Subcommand};
 use veloce_core::hub::Hub;
 use veloce_core::{Config, MemoryStore, Room, RoomMode, RoomSpec, Session, Team, config};
 use veloce_policy::Checkpoints;
-use veloce_proto::Profile;
+use veloce_proto::{BotSpec, Profile};
 
 #[derive(Parser)]
 #[command(name = "veloce", version, about = "Harnais IA multi-bots")]
@@ -156,6 +156,29 @@ struct RoomOptions {
 enum BotCmd {
     /// Liste les bots disponibles.
     List,
+    /// Crée un bot.
+    New {
+        name: String,
+        #[arg(long)]
+        provider: String,
+        #[arg(long)]
+        model: String,
+        /// Personnalité, en une ou quelques phrases.
+        #[arg(long, default_value = "")]
+        persona: String,
+        /// Outils autorisés, séparés par des virgules.
+        #[arg(long, value_delimiter = ',')]
+        tools: Vec<String>,
+    },
+    /// Ouvre la définition d'un bot dans `$EDITOR`.
+    Edit { name: String },
+    /// Supprime un bot. Ses conversations sont conservées.
+    Rm {
+        name: String,
+        /// Sans demander confirmation.
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 fn load() -> Result<Config> {
@@ -401,19 +424,82 @@ fn chat_session(
     block_on(chat::run(session, conversation.id, json))
 }
 
-fn main() -> Result<()> {
-    match Cli::parse().command {
-        Cmd::Init => init::run(&config::global_dir().context("HOME introuvable")?),
-        Cmd::Bot(BotCmd::List) => {
-            let config = load()?;
+fn bot(command: BotCmd) -> Result<()> {
+    let team = team(None)?;
+    let config = team.config()?;
+    match command {
+        BotCmd::List => {
             if config.bots.is_empty() {
                 println!("Aucun bot. Lancer `veloce init`.");
             }
             for bot in config.bots.values() {
                 println!("{}\t{}/{}", bot.name, bot.provider, bot.model);
             }
-            Ok(())
         }
+        BotCmd::New {
+            name,
+            provider,
+            model,
+            persona,
+            tools,
+        } => {
+            anyhow::ensure!(
+                config.providers.contains_key(&provider),
+                "provider inconnu : {provider}"
+            );
+            let spec = BotSpec {
+                persona: Some(name.clone()),
+                name,
+                provider,
+                model,
+                max_tokens: None,
+                tools,
+                policy: Profile::Auto,
+                can_create_bots: false,
+                parent: None,
+                context_window: None,
+                light_model: None,
+                reflect_every: None,
+            };
+            let root = team.project.as_ref().unwrap_or(&team.global);
+            config.create_bot(root, &spec, &persona)?;
+            println!("Bot {} créé dans {}", spec.name, root.display());
+        }
+        BotCmd::Edit { name } => {
+            let file = config.bot_file(&name)?;
+            let editor = std::env::var("EDITOR").unwrap_or_else(|_| "vi".into());
+            // `EDITOR` peut porter des options, comme `code --wait`.
+            let mut words = editor.split_whitespace();
+            let status = std::process::Command::new(words.next().context("EDITOR vide")?)
+                .args(words)
+                .arg(&file)
+                .status()?;
+            anyhow::ensure!(status.success(), "l'éditeur a échoué");
+            team.config()
+                .context("le fichier est invalide : relancer `veloce bot edit`")?;
+        }
+        BotCmd::Rm { name, yes } => {
+            let file = config.bot_file(&name)?;
+            if !yes {
+                print!("Supprimer {} ? [o/N] ", file.display());
+                std::io::Write::flush(&mut std::io::stdout())?;
+                let mut answer = String::new();
+                std::io::stdin().read_line(&mut answer)?;
+                if !matches!(answer.trim(), "o" | "oui" | "y" | "yes") {
+                    return Ok(());
+                }
+            }
+            config.remove_bot(&name)?;
+            println!("Bot {name} supprimé.");
+        }
+    }
+    Ok(())
+}
+
+fn main() -> Result<()> {
+    match Cli::parse().command {
+        Cmd::Init => init::run(&config::global_dir().context("HOME introuvable")?),
+        Cmd::Bot(command) => bot(command),
         Cmd::Undo => {
             let global = config::global_dir().context("HOME introuvable")?;
             let workspace = std::env::current_dir()?.canonicalize()?;

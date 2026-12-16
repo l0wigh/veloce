@@ -84,6 +84,9 @@ pub struct ProviderConfig {
     /// Nom d'un en-tête portant l'identifiant de conversation (type `openai`).
     #[serde(default)]
     pub session_header: Option<String>,
+    /// Plafond optionnel, partagé par tous les bots de ce provider.
+    #[serde(default)]
+    pub requests_per_minute: Option<u32>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -160,12 +163,14 @@ pub fn global_dir() -> Option<PathBuf> {
         .map(|home| PathBuf::from(home).join(".veloce"))
 }
 
-/// Premier `.veloce/` trouvé en remontant depuis `start`, hors dossier global.
+/// Premier `.veloce/` trouvé en remontant depuis `start`. Ni le dossier global
+/// ni celui de `$HOME` (distinct quand `VELOCE_HOME` est défini) n'est un projet.
 pub fn project_dir(start: &Path, global: &Path) -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".veloce"));
     start
         .ancestors()
         .map(|d| d.join(".veloce"))
-        .find(|d| d.is_dir() && d != global)
+        .find(|d| d.is_dir() && d != global && Some(d) != home.as_ref())
 }
 
 fn valid_name(name: &str) -> Result<(), ConfigError> {
@@ -255,12 +260,62 @@ impl Config {
         create(&root.join("bots").join(format!("{}.toml", bot.name)), &text)
     }
 
-    /// Supprime la définition d'un bot et sa persona du même nom.
+    /// Fichier qui définit ce bot, celui du projet d'abord.
+    pub fn bot_file(&self, name: &str) -> Result<PathBuf, ConfigError> {
+        valid_name(name)?;
+        self.roots
+            .iter()
+            .rev()
+            .map(|r| r.join("bots").join(format!("{name}.toml")))
+            .find(|p| p.is_file())
+            .ok_or_else(|| ConfigError::UnknownBot(name.to_owned()))
+    }
+
+    /// Une persona du nom du bot qu'aucun autre n'utilise.
+    fn owns_persona(&self, name: &str) -> bool {
+        !self
+            .bots
+            .values()
+            .any(|b| b.name != name && b.persona.as_deref() == Some(name))
+    }
+
+    /// Réécrit la définition d'un bot existant, et sa persona si elle est donnée.
+    pub fn update_bot(&self, bot: &BotSpec, persona: Option<&str>) -> Result<(), ConfigError> {
+        let file = self.bot_file(&bot.name)?;
+        let mut bot = bot.clone();
+        let write = |path: &Path, text: &str| {
+            std::fs::write(path, text).map_err(|source| ConfigError::Io {
+                path: path.to_owned(),
+                source,
+            })
+        };
+        if let Some(text) = persona {
+            if !self.owns_persona(&bot.name) {
+                return Err(ConfigError::Exists(format!("persona {}", bot.name)));
+            }
+            bot.persona = Some(bot.name.clone());
+            let root = file.parent().and_then(Path::parent).unwrap_or(&file);
+            let dir = root.join("personas");
+            std::fs::create_dir_all(&dir).map_err(|source| ConfigError::Io {
+                path: dir.clone(),
+                source,
+            })?;
+            write(&dir.join(format!("{}.md", bot.name)), text)?;
+        }
+        let text = toml::to_string(&bot).map_err(|e| ConfigError::Tool(e.to_string()))?;
+        write(&file, &text)
+    }
+
+    /// Supprime la définition d'un bot, et sa persona si elle n'est qu'à lui.
     pub fn remove_bot(&self, name: &str) -> Result<(), ConfigError> {
         valid_name(name)?;
+        let persona = self.owns_persona(name);
         for root in &self.roots {
-            for file in [format!("bots/{name}.toml"), format!("personas/{name}.md")] {
-                let path = root.join(file);
+            let mut files = vec![root.join("bots").join(format!("{name}.toml"))];
+            if persona {
+                files.push(root.join("personas").join(format!("{name}.md")));
+            }
+            for path in files {
                 match std::fs::remove_file(&path) {
                     Err(source) if source.kind() != std::io::ErrorKind::NotFound => {
                         return Err(ConfigError::Io { path, source });
@@ -364,28 +419,35 @@ impl Config {
                 .as_deref()
                 .ok_or_else(|| ConfigError::MissingUrl(name.into()))
         };
+        let limit = config.requests_per_minute;
         Ok(match config.kind {
             ProviderKind::OpenAi => {
                 let mut provider = OpenAiCompat::new(url()?, key)?;
                 if let Some(header) = &config.session_header {
                     provider = provider.with_session_header(header.clone());
                 }
-                Arc::new(provider)
+                Arc::new(provider.with_rate_limit(limit))
             }
-            ProviderKind::Anthropic => Arc::new(Anthropic::new(
-                config
-                    .base_url
-                    .as_deref()
-                    .unwrap_or("https://api.anthropic.com"),
-                key.ok_or_else(|| ConfigError::MissingKeyName(name.into()))?,
-            )?),
-            ProviderKind::Gemini => Arc::new(Gemini::new(
-                config
-                    .base_url
-                    .as_deref()
-                    .unwrap_or("https://generativelanguage.googleapis.com/v1beta"),
-                key.ok_or_else(|| ConfigError::MissingKeyName(name.into()))?,
-            )?),
+            ProviderKind::Anthropic => Arc::new(
+                Anthropic::new(
+                    config
+                        .base_url
+                        .as_deref()
+                        .unwrap_or("https://api.anthropic.com"),
+                    key.ok_or_else(|| ConfigError::MissingKeyName(name.into()))?,
+                )?
+                .with_rate_limit(limit),
+            ),
+            ProviderKind::Gemini => Arc::new(
+                Gemini::new(
+                    config
+                        .base_url
+                        .as_deref()
+                        .unwrap_or("https://generativelanguage.googleapis.com/v1beta"),
+                    key.ok_or_else(|| ConfigError::MissingKeyName(name.into()))?,
+                )?
+                .with_rate_limit(limit),
+            ),
             ProviderKind::Mock => Arc::new(MockProvider::default()),
         })
     }

@@ -6,24 +6,29 @@ use futures::StreamExt;
 use serde_json::{Value, json};
 use veloce_proto::{ContentPart, Reasoning, Role, ToolCall, Usage};
 
-use crate::{
-    Chunk, ChunkStream, Provider, ProviderError, Request, check_status, http_client,
-    parse_arguments,
-};
+use crate::{Chunk, ChunkStream, Provider, ProviderError, Request, http_client, parse_arguments};
 
 const DEFAULT_MAX_TOKENS: u32 = 8192;
 
 pub struct Anthropic {
     client: reqwest::Client,
+    per_minute: Option<u32>,
     url: String,
     api_key: String,
 }
 
 impl Anthropic {
+    /// Plafond de requêtes par minute, partagé entre les bots.
+    pub fn with_rate_limit(mut self, per_minute: Option<u32>) -> Self {
+        self.per_minute = per_minute;
+        self
+    }
+
     pub fn new(base_url: &str, api_key: String) -> Result<Self, ProviderError> {
         let url = format!("{}/v1/messages", base_url.trim_end_matches('/'));
         Ok(Self {
             client: http_client()?,
+            per_minute: None,
             url,
             api_key,
         })
@@ -113,8 +118,9 @@ impl Provider for Anthropic {
             .header("x-api-key", &self.api_key)
             .header("anthropic-version", "2023-06-01")
             .json(&body(&request));
+        let (url, per_minute) = (self.url.clone(), self.per_minute);
         Box::pin(try_stream! {
-            let response = check_status(http.send().await?).await?;
+            let response = crate::retry::send(http, &url, per_minute).await?;
             let mut events = response.bytes_stream().eventsource();
             let mut usage = Usage::default();
             let mut stop_reason = None;

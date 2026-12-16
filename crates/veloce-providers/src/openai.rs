@@ -9,13 +9,11 @@ use futures::StreamExt;
 use serde_json::{Value, json};
 use veloce_proto::{ContentPart, Message, Reasoning, Role, ToolCall, Usage};
 
-use crate::{
-    Chunk, ChunkStream, Provider, ProviderError, Request, check_status, http_client,
-    parse_arguments,
-};
+use crate::{Chunk, ChunkStream, Provider, ProviderError, Request, http_client, parse_arguments};
 
 pub struct OpenAiCompat {
     client: reqwest::Client,
+    per_minute: Option<u32>,
     url: String,
     api_key: Option<String>,
     /// En-tête et identifiant de conversation, exigés par certaines passerelles.
@@ -23,10 +21,17 @@ pub struct OpenAiCompat {
 }
 
 impl OpenAiCompat {
+    /// Plafond de requêtes par minute, partagé entre les bots.
+    pub fn with_rate_limit(mut self, per_minute: Option<u32>) -> Self {
+        self.per_minute = per_minute;
+        self
+    }
+
     pub fn new(base_url: &str, api_key: Option<String>) -> Result<Self, ProviderError> {
         let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
         Ok(Self {
             client: http_client()?,
+            per_minute: None,
             url,
             api_key,
             session: None,
@@ -128,8 +133,9 @@ impl Provider for OpenAiCompat {
         if let Some((header, id)) = &self.session {
             http = http.header(header, id);
         }
+        let (url, per_minute) = (self.url.clone(), self.per_minute);
         Box::pin(try_stream! {
-            let response = check_status(http.send().await?).await?;
+            let response = crate::retry::send(http, &url, per_minute).await?;
             let mut events = response.bytes_stream().eventsource();
             let mut total = Usage::default();
             let mut stop_reason = None;

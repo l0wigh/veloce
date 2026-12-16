@@ -104,6 +104,8 @@ pub fn command(line: &str, workspace: &Path, private: &Path, mode: Mode) -> Comm
     } else {
         let mut c = Command::new("sh");
         c.arg("-c").current_dir(workspace);
+        #[cfg(target_os = "linux")]
+        confine(&mut c, workspace, mode);
         c
     };
     c.arg(line).env_clear();
@@ -116,4 +118,35 @@ pub fn command(line: &str, workspace: &Path, private: &Path, mode: Mode) -> Comm
     #[cfg(unix)]
     c.process_group(0);
     c
+}
+
+/// Repli sans bubblewrap : landlock limite les écritures au workspace. Ni le
+/// réseau ni les lectures ne sont restreints, d'où la validation maintenue.
+#[cfg(target_os = "linux")]
+pub fn confine(command: &mut Command, workspace: &Path, mode: Mode) {
+    use landlock::{
+        ABI, Access, AccessFs, Ruleset, RulesetAttr, RulesetCreatedAttr, path_beneath_rules,
+    };
+
+    let abi = ABI::V3;
+    let mut writable = vec![PathBuf::from("/tmp"), PathBuf::from("/dev")];
+    if mode != Mode::ReadOnly {
+        writable.push(workspace.to_owned());
+    }
+    let ruleset = Ruleset::default()
+        .handle_access(AccessFs::from_all(abi))
+        .and_then(|r| r.create())
+        .and_then(|r| r.add_rules(path_beneath_rules(["/"], AccessFs::from_read(abi))))
+        .and_then(|r| r.add_rules(path_beneath_rules(writable, AccessFs::from_all(abi))));
+    let mut ruleset = ruleset.ok();
+    // SAFETY: après `fork`, on ne fait qu'appliquer un jeu de règles déjà construit.
+    unsafe {
+        command.pre_exec(move || match ruleset.take() {
+            Some(rules) => rules
+                .restrict_self()
+                .map(drop)
+                .map_err(|_| std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
+            None => Ok(()),
+        });
+    }
 }

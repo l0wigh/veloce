@@ -6,21 +6,29 @@ use futures::StreamExt;
 use serde_json::{Value, json};
 use veloce_proto::{ContentPart, Message, Reasoning, Role, ToolCall, Usage};
 
-use crate::{Chunk, ChunkStream, Provider, ProviderError, Request, check_status, http_client};
+use crate::{Chunk, ChunkStream, Provider, ProviderError, Request, http_client};
 
 /// Marque les signatures de Gemini, qu'un autre provider ne doit pas recevoir.
 pub(crate) const SIGNATURE: &str = "gemini:";
 
 pub struct Gemini {
     client: reqwest::Client,
+    per_minute: Option<u32>,
     base_url: String,
     api_key: String,
 }
 
 impl Gemini {
+    /// Plafond de requêtes par minute, partagé entre les bots.
+    pub fn with_rate_limit(mut self, per_minute: Option<u32>) -> Self {
+        self.per_minute = per_minute;
+        self
+    }
+
     pub fn new(base_url: &str, api_key: String) -> Result<Self, ProviderError> {
         Ok(Self {
             client: http_client()?,
+            per_minute: None,
             base_url: base_url.trim_end_matches('/').to_owned(),
             api_key,
         })
@@ -116,11 +124,12 @@ impl Provider for Gemini {
         );
         let http = self
             .client
-            .post(url)
+            .post(&url)
             .header("x-goog-api-key", &self.api_key)
             .json(&body(&request));
+        let per_minute = self.per_minute;
         Box::pin(try_stream! {
-            let response = check_status(http.send().await?).await?;
+            let response = crate::retry::send(http, &url, per_minute).await?;
             let mut events = response.bytes_stream().eventsource();
             let mut usage = Usage::default();
             let mut stop_reason = None;

@@ -193,3 +193,10 @@ Une entrée par étape terminée. Plan de référence : [PLAN.md](PLAN.md).
 - **Non vérifié :** remplacement réel du binaire (aucune release publiée).
 - **Écarts au plan :** pas de vérification en arrière-plan, pas de canal `nightly`, pas de redémarrage automatique de `serve`.
 - **Reste pour la v0.1 :** retries et limites de débit des providers ; `bot new|edit|rm` et `bot_configure` ; landlock ; dépôt de releases et clé de signature.
+
+## 2026-12-16 — Compléments v0.1
+- **Fait :** nouvelles tentatives (429 et 5xx, 4 essais, `retry-after`) et `requests_per_minute` par provider ; `veloce bot new|edit|rm` et outil `bot_configure` ; repli landlock quand bubblewrap manque ; `scripts/release.sh` (construit et signe, ne publie rien).
+- **Corrigé :** avec `VELOCE_HOME` défini, `~/.veloce` était pris pour la config d'un projet.
+- **Vérifié :** `cargo test` : 45 réussis, 0 échec ; clippy propre ; binaire 10,4 Mo ; commandes `bot` essayées.
+- **Non vérifié :** `requests_per_minute` (pas de test) ; `scripts/release.sh` (minisign et clé à fournir).
+- **Reste :** publier une première version (adresse et clé à choisir) ; essais réels d'Anthropic, Gemini, `serve` avec une interface et `update`.

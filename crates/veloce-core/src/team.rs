@@ -248,7 +248,12 @@ impl Team {
             });
         }
         if bot.can_create_bots {
-            for kind in [Manage::Create, Manage::List, Manage::Retire] {
+            for kind in [
+                Manage::Create,
+                Manage::Configure,
+                Manage::List,
+                Manage::Retire,
+            ] {
                 tools.push(Arc::new(BotTool {
                     team: self.clone(),
                     parent: bot.clone(),
@@ -615,6 +620,7 @@ impl Tool for Ask {
 #[derive(Clone, Copy)]
 enum Manage {
     Create,
+    Configure,
     List,
     Retire,
 }
@@ -636,6 +642,14 @@ impl Tool for BotTool {
                        "tools": {"type": "array", "items": {"type": "string"}},
                        "model": {"type": "string"}}),
                 &["name", "persona"],
+            ),
+            Manage::Configure => def(
+                "bot_configure",
+                "Change a bot you created.",
+                json!({"name": name, "persona": {"type": "string"},
+                       "tools": {"type": "array", "items": {"type": "string"}},
+                       "model": {"type": "string"}}),
+                &["name"],
             ),
             Manage::List => def("bot_list", "List the bots.", json!({}), &[]),
             Manage::Retire => def(
@@ -666,6 +680,7 @@ impl Tool for BotTool {
                     .collect::<Vec<_>>()
                     .join("\n")),
                 Manage::Create => create(&team, &config, &parent, &call.args),
+                Manage::Configure => configure(&config, &parent, &call.args),
                 Manage::Retire => {
                     let name = arg(&call.args, "name")?;
                     let bot = config.bot(&name).map_err(|e| e.to_string())?;
@@ -681,19 +696,44 @@ impl Tool for BotTool {
     }
 }
 
+/// Outils demandés, tous possédés par le parent.
+fn granted(parent: &BotSpec, args: &Value) -> Result<Option<Vec<String>>, String> {
+    let Some(list) = args["tools"].as_array() else {
+        return Ok(None);
+    };
+    let tools: Vec<String> = list
+        .iter()
+        .map(|t| t.as_str().map(str::to_owned).ok_or("tools: list of names"))
+        .collect::<Result<_, _>>()?;
+    match tools.iter().find(|t| !parent.tools.contains(t)) {
+        Some(extra) => Err(format!("you do not have the tool {extra}")),
+        None => Ok(Some(tools)),
+    }
+}
+
+fn configure(config: &Config, parent: &BotSpec, args: &Value) -> Result<String, String> {
+    let name = arg(args, "name")?;
+    let mut bot = config.bot(&name).map_err(|e| e.to_string())?.clone();
+    if bot.parent.as_ref() != Some(&parent.name) {
+        return Err(format!("{name} was not created by you"));
+    }
+    if let Some(tools) = granted(parent, args)? {
+        bot.tools = tools;
+    }
+    if let Some(model) = args["model"].as_str() {
+        bot.model = model.to_owned();
+    }
+    bot.policy = bot.policy.min(parent.policy);
+    config
+        .update_bot(&bot, args["persona"].as_str())
+        .map_err(|e| e.to_string())?;
+    Ok(format!("{name} updated"))
+}
+
 /// L'enfant reçoit un sous-ensemble des droits du parent.
 fn create(team: &Team, config: &Config, parent: &BotSpec, args: &Value) -> Result<String, String> {
     let name = arg(args, "name")?;
-    let tools: Vec<String> = match args["tools"].as_array() {
-        None => Vec::new(),
-        Some(list) => list
-            .iter()
-            .map(|t| t.as_str().map(str::to_owned).ok_or("tools: list of names"))
-            .collect::<Result<_, _>>()?,
-    };
-    if let Some(extra) = tools.iter().find(|t| !parent.tools.contains(t)) {
-        return Err(format!("you do not have the tool {extra}"));
-    }
+    let tools = granted(parent, args)?.unwrap_or_default();
     let bot = BotSpec {
         name: name.clone(),
         provider: parent.provider.clone(),

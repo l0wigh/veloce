@@ -245,3 +245,27 @@ async fn gemini_streams_calls_and_echoes_the_signature() {
         "read"
     );
 }
+
+/// Un 429 puis un 200 : la requête est rejouée, sans rien signaler.
+#[tokio::test]
+async fn transient_errors_are_retried() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let done =
+            sse(&[json!({"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]})]);
+        for reply in [
+            "HTTP/1.1 429 Too Many Requests\r\nretry-after: 0\r\nconnection: close\r\n\r\n"
+                .to_owned(),
+            format!("HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n{done}"),
+        ] {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0; 8192];
+            let _ = socket.read(&mut buf).await.unwrap();
+            socket.write_all(reply.as_bytes()).await.unwrap();
+            socket.shutdown().await.unwrap();
+        }
+    });
+    let chunks = collect(&OpenAiCompat::new(&url, None).unwrap()).await;
+    assert!(matches!(&chunks[0], Ok(Chunk::Text(t)) if t == "ok"));
+}

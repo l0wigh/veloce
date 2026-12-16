@@ -306,3 +306,47 @@ async fn a_written_pass_does_not_wake_the_others() {
     let passed = events.iter().filter(|e| matches!(e, Event::Passed { .. }));
     assert_eq!(passed.count(), 2);
 }
+
+/// Un parent modifie son enfant sans pouvoir lui donner plus que ses droits,
+/// et ne touche pas aux autres bots.
+#[tokio::test]
+async fn bot_configure_is_limited_to_children_and_own_rights() {
+    let (team, script, home) = team(
+        "configure",
+        &[
+            ("boss", "tools=['read']\ncan_create_bots=true\n"),
+            ("kid", "parent='boss'\npersona='shared'\n"),
+            ("other", "persona='shared'\n"),
+        ],
+    );
+    std::fs::create_dir_all(home.join("personas")).unwrap();
+    std::fs::write(home.join("personas/shared.md"), "commune").unwrap();
+    let configure = |args: Value| Step::Call("bot_configure", args);
+    script.plan(
+        "boss",
+        [
+            configure(json!({"name": "other", "model": "x"})),
+            configure(json!({"name": "kid", "tools": ["shell"]})),
+            configure(json!({"name": "kid", "persona": "nouvelle", "tools": ["read"]})),
+            Step::Say("ok"),
+        ],
+    );
+    let mut session = Session::from_team(team.clone(), "boss").unwrap().spawn();
+    send(&session, "go").await;
+    while !session.events.recv().await.unwrap().ends_turn() {}
+
+    let requests = script.requests("boss");
+    let errors: Vec<bool> = tool_results(requests.last().unwrap())
+        .iter()
+        .map(|r| r.1)
+        .collect();
+    assert_eq!(errors, [true, true, false]);
+    let config = team.config().unwrap();
+    let kid = config.bot("kid").unwrap();
+    assert_eq!(kid.tools, ["read"]);
+    assert_eq!(config.persona(kid).unwrap(), "nouvelle");
+
+    // La persona partagée survit à la suppression d'un de ses utilisateurs.
+    config.remove_bot("other").unwrap();
+    assert!(home.join("personas/shared.md").exists());
+}

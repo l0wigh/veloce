@@ -371,3 +371,20 @@ async fn sandbox_isolates_commands() {
     assert!(!text.contains("config.toml"));
     assert!(!ws.join("made").exists());
 }
+
+/// Le repli landlock empêche d'écrire hors du dossier.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn landlock_limits_writes_to_the_workspace() {
+    let root = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("landlock");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("ws")).unwrap();
+    let mut command = tokio::process::Command::new("sh");
+    command
+        .args(["-c", "echo a > inside; echo b > ../outside; true"])
+        .current_dir(root.join("ws"));
+    veloce_policy::sandbox::confine(&mut command, &root.join("ws"), Mode::Write);
+    command.output().await.unwrap();
+    assert!(root.join("ws/inside").exists());
+    assert!(!root.join("outside").exists());
+}

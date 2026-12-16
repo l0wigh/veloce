@@ -4,6 +4,7 @@ mod anthropic;
 mod gemini;
 mod mock;
 mod openai;
+mod retry;
 
 pub use anthropic::Anthropic;
 pub use gemini::Gemini;
