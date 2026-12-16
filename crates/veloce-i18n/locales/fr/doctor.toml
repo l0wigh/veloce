@@ -47,8 +47,8 @@ unreadable = "impossible de vérifier {path} : {error}"
 
 [doctor.sandbox]
 bubblewrap = "bac à sable : bubblewrap"
-landlock = "bac à sable : landlock seulement, chaque commande demande une approbation : installez bubblewrap"
-none = "aucun bac à sable, chaque commande demande une approbation : installez bubblewrap"
+landlock = "bac à sable : landlock seulement. Une commande shell approuvée peut lire {path} (clés API) : installez bubblewrap (`apt install bubblewrap`)"
+none = "aucun bac à sable. Une commande shell approuvée peut lire {path} (clés API) et écrire partout : installez bubblewrap (`apt install bubblewrap`)"
 
 [doctor.service]
 running = "service actif"

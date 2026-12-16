@@ -107,7 +107,7 @@ pub fn run(json: bool) -> Result<()> {
         check_update(&mut report, &update)?;
     }
     check_permissions(&mut report, &global);
-    check_sandbox(&mut report);
+    check_sandbox(&mut report, &global);
     check_service(&mut report);
 
     if json {
@@ -358,11 +358,18 @@ fn check_permissions(report: &mut Report, global: &Path) {
     }
 }
 
-fn check_sandbox(report: &mut Report) {
+fn check_sandbox(report: &mut Report, global: &Path) {
+    let env = global.join("env");
     let (status, message) = match sandbox::detect() {
         Isolation::Bubblewrap => (Status::Ok, t!("doctor.sandbox.bubblewrap")),
-        Isolation::Landlock => (Status::Warning, t!("doctor.sandbox.landlock")),
-        Isolation::None => (Status::Warning, t!("doctor.sandbox.none")),
+        Isolation::Landlock => (
+            Status::Warning,
+            t!("doctor.sandbox.landlock", path = env.display()),
+        ),
+        Isolation::None => (
+            Status::Warning,
+            t!("doctor.sandbox.none", path = env.display()),
+        ),
     };
     report.add("sandbox", None, status, message);
 }

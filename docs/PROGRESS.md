@@ -298,3 +298,9 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Fixes to step B:** `clean` erases `prices/`; leaving the program or `serve` waits at most 100 ms for background work (runtime `shutdown_timeout`); parsed price files are kept in memory until their date or size changes (130 models, release build: 0.92 ms per call before, 8 µs after).
 - **Verified:** 127 tests, clippy and fmt clean; chat line and `message_end` with the binary against a fake local server; `usage.summary` against `veloce usage --json` over `serve --stdio`. The exit delay is tested with a sleeping blocking task, not a real slow DNS.
 - **Limits:** a cancelled or failed turn shows no cost (its calls are still in `veloce usage`). `usage.summary` reads the whole table.
+
+## 2026-12-16 — Warning about the missing bubblewrap sandbox
+- **Done:** `doctor` names what leaks without bubblewrap (landlock only, or no sandbox): an approved shell command can read `~/.veloce/env` (API keys), with the install line `apt install bubblewrap`. The path is the real `env` of the global directory (`VELOCE_HOME` included). `docs/LLM.md` says the same in "Where things live".
+- **Verified:** 14 + 7 + 2 tests in `veloce` and `veloce-i18n` pass; clippy `-D warnings` and `cargo fmt --check` clean.
+- **Not verified:** the rendered `doctor` text on a machine without bubblewrap (no such machine checked here; bwrap is installed on this one).
+- **Limits:** the wording is a warning only: no change to the policy. Under landlock or no sandbox, a shell command still asks for approval, except under `yolo`, which allows it. Nothing forces `Ask` yet. `doctor` cannot tell "bubblewrap installed but unable to run" (user namespaces disabled) from "absent": the detection in `sandbox::detect` does not distinguish them.

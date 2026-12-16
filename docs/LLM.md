@@ -10,6 +10,7 @@ human and to each other. User-facing messages are translated: `VELOCE_LANG`, els
   `config.toml`, `policy.toml`, `bots/*.toml`, `personas/*.md`, `rooms/*.toml`,
   `skills/<name>/SKILL.md`, `veloce.db` (conversations, memory), `serve.token`, `checkpoints/`, `env` (mode 600: `KEY=value`
   lines such as API keys, read by the CLI and the service; the shell's variables win), `locales/`.
+  Without bubblewrap, an approved shell command can read `~/.veloce/env`: install it (`apt install bubblewrap`).
 - Shared documents: `docs/` in the global directory. Every bot reads them with `doc_read`,
   even without a working folder; none can write there. `veloce.md` (this reference) is
   rewritten by Veloce; put other files beside it. `clean` keeps them, `export` leaves them out.
