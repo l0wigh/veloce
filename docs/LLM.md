@@ -2,7 +2,8 @@
 
 Reference for an agent that operates Veloce or builds on it. Veloce is a multi-bot AI harness
 (single Rust binary, `veloce`): bots with their own model, persona and tools, that talk to the
-human and to each other. User-facing messages are in French.
+human and to each other. User-facing messages are translated: `VELOCE_LANG`, else `lang` in
+`config.toml`, else the system locale, with English as the default and fallback.
 
 ## Where things live
 - Global directory: `~/.veloce/`, or `$VELOCE_HOME`.

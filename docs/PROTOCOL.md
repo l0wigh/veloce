@@ -1,50 +1,50 @@
-# Protocole de `veloce serve`
+# `veloce serve` protocol
 
-JSON-RPC 2.0, un objet par message.
+JSON-RPC 2.0, one object per message.
 
-- **WebSocket** : `veloce serve` (`127.0.0.1:7878`, `--listen` pour changer). Le premier message doit être `{"jsonrpc":"2.0","id":0,"method":"auth","params":{"token":"…"}}`, avec le contenu de `~/.veloce/serve.token`. Pas de chiffrement : à distance, passer par un tunnel SSH ou un proxy TLS.
-- **stdio** : `veloce serve --stdio`, une ligne par message, sans jeton.
+- **WebSocket**: `veloce serve` (`127.0.0.1:7878`, `--listen` to change it). The first message must be `{"jsonrpc":"2.0","id":0,"method":"auth","params":{"token":"…"}}`, with the content of `~/.veloce/serve.token`. No encryption: from a remote machine, go through an SSH tunnel or a TLS proxy.
+- **stdio**: `veloce serve --stdio`, one line per message, no token.
 
-## Méthodes
+## Methods
 
-| Méthode | Paramètres | Résultat |
+| Method | Parameters | Result |
 |---|---|---|
-| `bot.list` | | noms des bots |
+| `bot.list` | | bot names |
 | `conversation.list` | | `[{id, bot, folder, title}]` |
-| `conversation.create` | `bot`, `folder?` | la conversation |
-| `conversation.open` | `conversation` | `{conversation, summary, history}`, puis les événements arrivent |
-| `conversation.set_folder` | `conversation`, `folder` (ou `null` : dossier par défaut) | la conversation ; les clients reçoivent `closed` et le tour en cours est abandonné |
+| `conversation.create` | `bot`, `folder?` | the conversation |
+| `conversation.open` | `conversation` | `{conversation, summary, history}`, then the events arrive |
+| `conversation.set_folder` | `conversation`, `folder` (or `null`: default folder) | the conversation; clients receive `closed` and the current turn is abandoned |
 | `message.send` | `conversation`, `text` | `null` |
 | `turn.cancel` | `conversation` | `null` |
-| `permission.answer` | `conversation`, `call_id`, `allow` | `false` si la demande n'attend plus |
-| `conversation.delete` | `conversation` | `null` ; efface définitivement |
-| `bot.delete` | `bot`, `data` (bool) | changements dans les salons ; `data` efface aussi conversations et souvenirs |
+| `permission.answer` | `conversation`, `call_id`, `allow` | `false` if the request is no longer waiting |
+| `conversation.delete` | `conversation` | `null`; erases permanently |
+| `bot.delete` | `bot`, `data` (bool) | changes to the rooms; `data` also erases conversations and memories |
 
-Ces deux méthodes ne demandent pas de confirmation : c'est à l'interface de le faire.
+These two methods ask for no confirmation: that is up to the interface.
 
-Sans `folder`, le bot travaille dans le dossier par défaut (`default_folder` de la config globale, sinon `~/veloce-work`).
+Without `folder`, the bot works in the default folder (`default_folder` of the global config, else `~/veloce-work`).
 
 ## Notifications
 
-`{"method":"event","params":{"conversation":1,"type":…}}`, avec les types de `Event` dans `crates/veloce-proto/src/lib.rs` : `user_message`, `message_start`, `delta`, `tool_call_requested`, `judged` (avis du juge en profil `smart` : `call_id`, `allowed`, `reason`), `permission_asked`, `tool_result`, `delegated` (ce que fait un bot sollicité, dans `event`), `learned`, `compacted`, `warning`, puis `message_end`, `cancelled` ou `error` en fin de tour.
+`{"method":"event","params":{"conversation":1,"type":…}}`, with the `Event` types of `crates/veloce-proto/src/lib.rs`: `user_message`, `message_start`, `delta`, `tool_call_requested`, `judged` (the judge's verdict under the `smart` profile: `call_id`, `allowed`, `reason`), `permission_asked`, `tool_result`, `delegated` (what a consulted bot is doing, in `event`), `learned`, `compacted`, `warning`, then `message_end`, `cancelled` or `error` at the end of a turn.
 
-`{"method":"closed","params":{"conversation":1}}` : la conversation a été fermée (supprimée, ou un de ses bots l'a été) ; la rouvrir si elle existe encore.
+`{"method":"closed","params":{"conversation":1}}`: the conversation was closed (deleted, or one of its bots was); reopen it if it still exists.
 
-`{"method":"lagged"}` : l'interface a pris du retard ; rouvrir la conversation.
+`{"method":"lagged"}`: the interface has fallen behind; reopen the conversation.
 
-Une demande de permission sans réponse est refusée après 10 minutes.
+A permission request with no answer is refused after 10 minutes.
 
-# Publier une mise à jour
+# Publishing an update
 
-Une fois : `minisign -G`, puis dans la config globale de chaque machine :
+Once: `minisign -G`, then in the global config of each machine:
 
 ```toml
 [update]
-url = "https://exemple.org/releases/latest"
+url = "https://example.org/releases/latest"
 public_key = "RWQ…"
 ```
 
-Pour chaque version, publier à cette adresse le binaire et sa signature :
+For each version, publish the binary and its signature at this address:
 
 ```bash
 minisign -Sm veloce-linux-x86_64 -t "veloce 0.2.0 linux-x86_64"
