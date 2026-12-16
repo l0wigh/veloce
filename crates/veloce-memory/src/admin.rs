@@ -246,6 +246,7 @@ impl Store {
              DELETE FROM conversations; DELETE FROM messages; DELETE FROM messages_fts;
              DELETE FROM summaries; DELETE FROM memories; DELETE FROM memories_fts;
              DELETE FROM skill_versions; DELETE FROM usage;
+             DELETE FROM devices; DELETE FROM pairings; DELETE FROM pairing_guard;
              COMMIT;",
         )
         .map_err(text)?;
