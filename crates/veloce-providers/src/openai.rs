@@ -1,17 +1,25 @@
 //! `/chat/completions` : OpenAI, OpenRouter, Groq, Mistral, Ollama, vLLM, llama.cpp…
 
+use std::collections::BTreeMap;
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use async_stream::try_stream;
 use eventsource_stream::Eventsource;
 use futures::StreamExt;
 use serde_json::{Value, json};
-use veloce_proto::{Role, Usage};
+use veloce_proto::{ContentPart, Message, Reasoning, Role, ToolCall, Usage};
 
-use crate::{Chunk, ChunkStream, Provider, ProviderError, Request, check_status, http_client};
+use crate::{
+    Chunk, ChunkStream, Provider, ProviderError, Request, check_status, http_client,
+    parse_arguments,
+};
 
 pub struct OpenAiCompat {
     client: reqwest::Client,
     url: String,
     api_key: Option<String>,
+    /// En-tête et identifiant de conversation, exigés par certaines passerelles.
+    session: Option<(String, String)>,
 }
 
 impl OpenAiCompat {
@@ -21,7 +29,18 @@ impl OpenAiCompat {
             client: http_client()?,
             url,
             api_key,
+            session: None,
         })
+    }
+
+    /// Envoie `header` avec un identifiant stable pour la durée de ce provider.
+    pub fn with_session_header(mut self, header: String) -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let id = format!("veloce-{:x}-{nanos:x}", std::process::id());
+        self.session = Some((header, id));
+        self
     }
 }
 
@@ -30,13 +49,8 @@ fn body(request: &Request) -> Value {
     if !request.system.is_empty() {
         messages.push(json!({"role": "system", "content": request.system}));
     }
-    // M0 : texte seul. Les tool calls arrivent avec la boucle agentique (M1).
     for m in &request.messages {
-        let role = match m.role {
-            Role::Assistant => "assistant",
-            Role::User | Role::Tool => "user",
-        };
-        messages.push(json!({"role": role, "content": m.plain_text()}));
+        push_message(&mut messages, m);
     }
     let mut body = json!({
         "model": request.model,
@@ -47,7 +61,51 @@ fn body(request: &Request) -> Value {
     if let Some(max) = request.max_tokens {
         body["max_tokens"] = json!(max);
     }
+    if !request.tools.is_empty() {
+        body["tools"] = request
+            .tools
+            .iter()
+            .map(|t| {
+                json!({"type": "function", "function": {
+                    "name": t.name, "description": t.description, "parameters": t.schema,
+                }})
+            })
+            .collect();
+    }
     body
+}
+
+fn push_message(out: &mut Vec<Value>, message: &Message) {
+    let mut calls = Vec::new();
+    let mut reasoning = String::new();
+    for part in &message.content {
+        match part {
+            ContentPart::ToolCall(c) => calls.push(json!({
+                "id": c.id,
+                "type": "function",
+                "function": {"name": c.name, "arguments": c.arguments.to_string()},
+            })),
+            ContentPart::Reasoning(r) => reasoning.push_str(&r.text),
+            ContentPart::ToolResult {
+                call_id, content, ..
+            } => out.push(json!({"role": "tool", "tool_call_id": call_id, "content": content})),
+            ContentPart::Text { .. } => {}
+        }
+    }
+    let role = match message.role {
+        Role::Assistant => "assistant",
+        Role::User => "user",
+        Role::Tool => return,
+    };
+    let mut value = json!({"role": role, "content": message.plain_text()});
+    if !calls.is_empty() {
+        value["tool_calls"] = Value::Array(calls);
+        // Exigé par les modèles à raisonnement entre un appel et son résultat.
+        if !reasoning.is_empty() {
+            value["reasoning_content"] = json!(reasoning);
+        }
+    }
+    out.push(value);
 }
 
 fn usage(u: &Value) -> Usage {
@@ -67,12 +125,18 @@ impl Provider for OpenAiCompat {
         if let Some(key) = &self.api_key {
             http = http.bearer_auth(key);
         }
+        if let Some((header, id)) = &self.session {
+            http = http.header(header, id);
+        }
         Box::pin(try_stream! {
             let response = check_status(http.send().await?).await?;
             let mut events = response.bytes_stream().eventsource();
             let mut total = Usage::default();
             let mut stop_reason = None;
             let mut complete = false;
+            let mut reasoning = String::new();
+            // (id, nom, arguments) dans l'ordre des `index` du flux.
+            let mut calls: BTreeMap<u64, (String, String, String)> = BTreeMap::new();
 
             while let Some(event) = events.next().await {
                 let event = event.map_err(|e| ProviderError::Stream(e.to_string()))?;
@@ -92,6 +156,21 @@ impl Provider for OpenAiCompat {
                 if let Some(text) = choice["delta"]["content"].as_str().filter(|t| !t.is_empty()) {
                     yield Chunk::Text(text.to_owned());
                 }
+                if let Some(text) = choice["delta"]["reasoning_content"].as_str() {
+                    reasoning.push_str(text);
+                }
+                for fragment in choice["delta"]["tool_calls"].as_array().into_iter().flatten() {
+                    let call = calls.entry(fragment["index"].as_u64().unwrap_or(0)).or_default();
+                    if let Some(id) = fragment["id"].as_str().filter(|s| !s.is_empty()) {
+                        call.0 = id.to_owned();
+                    }
+                    if let Some(name) = fragment["function"]["name"].as_str().filter(|s| !s.is_empty()) {
+                        call.1 = name.to_owned();
+                    }
+                    if let Some(part) = fragment["function"]["arguments"].as_str() {
+                        call.2.push_str(part);
+                    }
+                }
                 if let Some(reason) = choice["finish_reason"].as_str() {
                     stop_reason = Some(reason.to_owned());
                 }
@@ -100,6 +179,13 @@ impl Provider for OpenAiCompat {
             // Certains serveurs compatibles omettent `[DONE]` après `finish_reason`.
             if !complete && stop_reason.is_none() {
                 Err(ProviderError::Stream("connexion coupée avant la fin de la réponse".into()))?;
+            }
+            if !reasoning.is_empty() {
+                yield Chunk::Reasoning(Reasoning { text: reasoning, ..Reasoning::default() });
+            }
+            for (index, (id, name, arguments)) in calls {
+                let id = if id.is_empty() { format!("call_{index}") } else { id };
+                yield Chunk::ToolCall(ToolCall { id, name, arguments: parse_arguments(arguments) });
             }
             yield Chunk::Done { usage: total, stop_reason };
         })

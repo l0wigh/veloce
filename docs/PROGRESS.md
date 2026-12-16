@@ -55,3 +55,43 @@ Une entrée par étape terminée. Plan de référence : [PLAN.md](PLAN.md).
 ## 2026-12-16 — Premier commit
 - **Fait :** commit initial avec le plan, ce journal et le code de M0.
 - **Suite :** inchangée (essai avec un vrai provider, puis M1).
+
+## 2026-12-16 — Préparation de l'essai avec OpenCode Go
+- **Constat :** OpenCode Go demande un User-Agent propre au client et un identifiant de conversation dans `x-opencode-session`.
+- **Fait :** User-Agent `veloce/<version>` sur les requêtes ; option `session_header` pour les providers de type `openai`.
+- **Vérifié :** `cargo test` et `cargo clippy` sans erreur ; en-têtes reçus par un faux serveur local, identifiant identique sur deux tours.
+- **Non vérifié :** appel réel à OpenCode Go (clé à fournir).
+- **Suite :** essai réel pour clore M0, puis M1.
+
+## 2026-12-16 — M0 validé avec un vrai modèle
+- **Vérifié :** `veloce chat go` (OpenCode Go, `deepseek-v4.1-flash`), essai lancé par l'utilisateur : réponse reçue, 56 tokens en entrée (0 en cache), 5 en sortie.
+- **Suite :** M1 (tools + policy).
+
+> Les entrées M1.1 à M1.4 ont été rédigées ensemble, en fin de jalon.
+
+## 2026-12-16 — M1.1 Appels d'outils dans le protocole et les providers
+- **Fait :** `ToolDef`, raisonnement du modèle (renvoyé pendant un tour avec outils), événements `ToolCallRequested`, `PermissionAsked`, `ToolResult`, commande `Permission`. OpenAI-compatible et Anthropic assemblent les appels reçus en fragments.
+- **Vérifié :** 6 tests providers.
+
+## 2026-12-16 — M1.2 Policy, checkpoints, sandbox (`veloce-policy`)
+- **Fait :** décisions allow / ask / deny, profils `strict`, `auto`, `yolo`, règles `policy.toml`, `veloce undo`, sandbox bubblewrap (dossier personnel caché, secrets masqués, variables d'environnement retirées, réseau coupé sauf validation).
+- **Sécurité :** un projet ne peut qu'ajouter des restrictions (règles `allow` ignorées, `yolo` ramené à `auto`).
+- **Écarts au plan :** pas de landlock (bubblewrap seul) ; pas de classifieur LLM (optionnel dans le plan). En `auto`, seule une courte liste de commandes de lecture passe sans demander, car `undo` ne couvre pas les écritures du shell.
+
+## 2026-12-16 — M1.3 Outils (`veloce-tools`)
+- **Fait :** `read`, `write`, `edit`, `glob`, `grep`, `shell`, `http_fetch`. Aucun outil par défaut : chaque bot les liste dans `tools`.
+
+## 2026-12-16 — M1.4 Boucle agentique et CLI
+- **Fait :** boucle modèle → outils → modèle (50 étapes au plus), historique cohérent après interruption, demande `[o/N]` (refus automatique sans terminal), `--profile`, `veloce undo`.
+- **Vérifié :** `cargo test` : 16 réussis, 0 échec ; clippy propre ; scénario CLI complet contre un faux serveur (écriture, lecture en sandbox, `rm` refusé, `undo`).
+- **Mesures (release) :** binaire 7,3 Mo (< 15 Mo), `--version` sous l'objectif de 15 ms.
+- **Non vérifié :** appels d'outils avec un vrai modèle ; saisie `o/N` au clavier ; `cargo` lancé dans le sandbox ; RAM au repos non remesurée.
+- **Limites :** `undo` ne couvre pas le shell ; une commande validée a le réseau et peut écrire dans le projet ; les secrets sont reconnus par leur nom ; les checkpoints ne sont pas purgés ; pas de retries.
+- **Suite :** essai réel des outils, puis M2 (multi-bot).
+
+## 2026-12-16 — Premier essai réel des outils
+- **Vérifié (essai de l'utilisateur, `deepseek-v4.1-flash`) :** `write`, puis deux commandes validées au clavier ; 2693 tokens en entrée (1536 en cache), 360 en sortie.
+- **Problèmes :** le modèle s'est présenté comme Claude ; `ls` sur le dossier du projet en chemin absolu demandait une validation.
+- **Fait :** le prompt système nomme le modèle ; les chemins absolus situés dans le projet sont admis pour les commandes de lecture.
+- **Vérifié :** `cargo test` et clippy sans erreur ; correction non réessayée avec le vrai modèle.
+- **Suite :** M2 (multi-bot).

@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::Deserialize;
-use veloce_proto::BotSpec;
+use veloce_policy::Policy;
+use veloce_proto::{BotSpec, Profile};
 use veloce_providers::{Anthropic, MockProvider, OpenAiCompat, Provider, ProviderError};
 
 #[derive(Debug, thiserror::Error)]
@@ -37,6 +38,8 @@ pub enum ConfigError {
     MissingUrl(String),
     #[error("provider {0} : `api_key_env` manquant")]
     MissingKeyName(String),
+    #[error("policy : {0}")]
+    Policy(String),
     #[error(transparent)]
     Provider(#[from] ProviderError),
 }
@@ -58,6 +61,9 @@ pub struct ProviderConfig {
     pub base_url: Option<String>,
     #[serde(default)]
     pub api_key_env: Option<String>,
+    /// Nom d'un en-tête portant l'identifiant de conversation (type `openai`).
+    #[serde(default)]
+    pub session_header: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -152,7 +158,11 @@ impl Config {
                     continue;
                 }
                 let Some(text) = read(&path)? else { continue };
-                let bot: BotSpec = parse(&path, &text)?;
+                let mut bot: BotSpec = parse(&path, &text)?;
+                // Un dépôt cloné ne peut pas lever les garde-fous.
+                if root != global && bot.policy == Profile::Yolo {
+                    bot.policy = Profile::Auto;
+                }
                 valid_name(&bot.name)?;
                 config.bots.insert(bot.name.clone(), bot);
             }
@@ -179,6 +189,21 @@ impl Config {
         Err(ConfigError::UnknownPersona(name.clone()))
     }
 
+    /// Policy d'un bot : `policy.toml` global, puis celui du projet, qui ne
+    /// peut que restreindre.
+    pub fn policy(&self, profile: Profile, workspace: PathBuf) -> Result<Policy, ConfigError> {
+        let global = self.roots.first().cloned().unwrap_or_default();
+        let mut policy = Policy::new(profile, workspace, global);
+        for (i, root) in self.roots.iter().enumerate() {
+            if let Some(text) = read(&root.join("policy.toml"))? {
+                policy
+                    .add_rules(&text, i == 0)
+                    .map_err(ConfigError::Policy)?;
+            }
+        }
+        Ok(policy)
+    }
+
     pub fn provider(&self, name: &str) -> Result<Arc<dyn Provider>, ConfigError> {
         let config = self
             .providers
@@ -200,7 +225,13 @@ impl Config {
                 .ok_or_else(|| ConfigError::MissingUrl(name.into()))
         };
         Ok(match config.kind {
-            ProviderKind::OpenAi => Arc::new(OpenAiCompat::new(url()?, key)?),
+            ProviderKind::OpenAi => {
+                let mut provider = OpenAiCompat::new(url()?, key)?;
+                if let Some(header) = &config.session_header {
+                    provider = provider.with_session_header(header.clone());
+                }
+                Arc::new(provider)
+            }
             ProviderKind::Anthropic => Arc::new(Anthropic::new(
                 config
                     .base_url

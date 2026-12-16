@@ -5,6 +5,8 @@ edition.workspace = true
 
 [dependencies]
 veloce-proto.workspace = true
+veloce-policy.workspace = true
+veloce-tools.workspace = true
 veloce-core.workspace = true
 veloce-providers.workspace = true
 anyhow.workspace = true

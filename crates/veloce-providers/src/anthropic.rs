@@ -4,9 +4,12 @@ use async_stream::try_stream;
 use eventsource_stream::Eventsource;
 use futures::StreamExt;
 use serde_json::{Value, json};
-use veloce_proto::{Role, Usage};
+use veloce_proto::{ContentPart, Reasoning, Role, ToolCall, Usage};
 
-use crate::{Chunk, ChunkStream, Provider, ProviderError, Request, check_status, http_client};
+use crate::{
+    Chunk, ChunkStream, Provider, ProviderError, Request, check_status, http_client,
+    parse_arguments,
+};
 
 const DEFAULT_MAX_TOKENS: u32 = 8192;
 
@@ -42,11 +45,13 @@ fn body(request: &Request) -> Value {
                 Role::Assistant => "assistant",
                 Role::User | Role::Tool => "user",
             };
-            let mut block = json!({"type": "text", "text": m.plain_text()});
-            if i == last {
+            let mut blocks: Vec<Value> = m.content.iter().filter_map(block).collect();
+            if i == last
+                && let Some(block) = blocks.last_mut()
+            {
                 block["cache_control"] = cache.clone();
             }
-            json!({"role": role, "content": [block]})
+            json!({"role": role, "content": blocks})
         })
         .collect();
     let mut body = json!({
@@ -58,7 +63,46 @@ fn body(request: &Request) -> Value {
     if !request.system.is_empty() {
         body["system"] = json!([{"type": "text", "text": request.system, "cache_control": cache}]);
     }
+    if !request.tools.is_empty() {
+        body["tools"] = request
+            .tools
+            .iter()
+            .map(
+                |t| json!({"name": t.name, "description": t.description, "input_schema": t.schema}),
+            )
+            .collect();
+    }
     body
+}
+
+fn block(part: &ContentPart) -> Option<Value> {
+    Some(match part {
+        ContentPart::Text { text } if text.is_empty() => return None,
+        ContentPart::Text { text } => json!({"type": "text", "text": text}),
+        ContentPart::ToolCall(c) => {
+            // L'API exige un objet, même si le modèle a produit un JSON invalide.
+            let input = if c.arguments.is_object() {
+                c.arguments.clone()
+            } else {
+                json!({})
+            };
+            json!({"type": "tool_use", "id": c.id, "name": c.name, "input": input})
+        }
+        ContentPart::Reasoning(r) => match (&r.redacted, &r.signature) {
+            (Some(data), _) => json!({"type": "redacted_thinking", "data": data}),
+            (None, Some(signature)) => {
+                json!({"type": "thinking", "thinking": r.text, "signature": signature})
+            }
+            // Raisonnement venu d'un autre type de provider.
+            (None, None) => return None,
+        },
+        ContentPart::ToolResult {
+            call_id,
+            content,
+            is_error,
+        } => json!({"type": "tool_result", "tool_use_id": call_id,
+                    "content": content, "is_error": is_error}),
+    })
 }
 
 impl Provider for Anthropic {
@@ -75,6 +119,8 @@ impl Provider for Anthropic {
             let mut usage = Usage::default();
             let mut stop_reason = None;
             let mut complete = false;
+            let mut call: Option<(String, String, String)> = None;
+            let mut thinking: Option<Reasoning> = None;
 
             while let Some(event) = events.next().await {
                 let event = event.map_err(|e| ProviderError::Stream(e.to_string()))?;
@@ -90,9 +136,41 @@ impl Provider for Anthropic {
                             + usage.cache_read_tokens
                             + usage.cache_write_tokens;
                     }
+                    "content_block_start" => {
+                        let start = &data["content_block"];
+                        let field = |name: &str| start[name].as_str().unwrap_or_default().to_owned();
+                        match start["type"].as_str() {
+                            Some("tool_use") => call = Some((field("id"), field("name"), String::new())),
+                            Some("thinking") => thinking = Some(Reasoning::default()),
+                            Some("redacted_thinking") => {
+                                thinking = Some(Reasoning { redacted: Some(field("data")), ..Reasoning::default() });
+                            }
+                            _ => {}
+                        }
+                    }
                     "content_block_delta" => {
-                        if let Some(text) = data["delta"]["text"].as_str() {
+                        let delta = &data["delta"];
+                        if let Some(text) = delta["text"].as_str() {
                             yield Chunk::Text(text.to_owned());
+                        }
+                        if let (Some(c), Some(part)) = (call.as_mut(), delta["partial_json"].as_str()) {
+                            c.2.push_str(part);
+                        }
+                        if let Some(t) = thinking.as_mut() {
+                            if let Some(text) = delta["thinking"].as_str() {
+                                t.text.push_str(text);
+                            }
+                            if let Some(signature) = delta["signature"].as_str() {
+                                t.signature.get_or_insert_default().push_str(signature);
+                            }
+                        }
+                    }
+                    "content_block_stop" => {
+                        if let Some((id, name, raw)) = call.take() {
+                            yield Chunk::ToolCall(ToolCall { id, name, arguments: parse_arguments(raw) });
+                        }
+                        if let Some(reasoning) = thinking.take() {
+                            yield Chunk::Reasoning(reasoning);
                         }
                     }
                     "message_delta" => {

@@ -1,10 +1,13 @@
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use futures::{StreamExt, stream};
+use serde_json::json;
 use veloce_core::{Config, ConfigError, Handle, Session, config};
-use veloce_proto::{BotSpec, Command, Event};
+use veloce_policy::{Access, Checkpoints, Decision, Mode, Policy, resolve};
+use veloce_proto::{BotSpec, Command, Event, Profile, Role, ToolCall};
 use veloce_providers::{Chunk, ChunkStream, MockProvider, Provider, Request};
+use veloce_tools::{Context, builtins};
 
 fn bot() -> BotSpec {
     BotSpec {
@@ -13,6 +16,8 @@ fn bot() -> BotSpec {
         model: "m".into(),
         persona: None,
         max_tokens: None,
+        tools: Vec::new(),
+        policy: Default::default(),
     }
 }
 
@@ -52,7 +57,10 @@ async fn session_keeps_history_and_drops_failed_turns() {
     say(&mut handle, "c").await;
 
     let requests = mock.requests();
-    assert_eq!(requests[2].system, "You are atlas, a bot.\nBe brief.");
+    assert_eq!(
+        requests[2].system,
+        "You are atlas, a bot running on model m.\nBe brief."
+    );
     let history: Vec<String> = requests[2]
         .messages
         .iter()
@@ -151,4 +159,210 @@ async fn cancel_interrupts_a_turn() {
     handle.events.recv().await.unwrap(); // Delta
     handle.commands.send(Command::Cancel).await.unwrap();
     assert_eq!(handle.events.recv().await, Some(Event::Cancelled { id: 1 }));
+}
+
+/// Rejoue un appel d'outil puis répond.
+#[derive(Clone)]
+struct Caller {
+    call: ToolCall,
+    requests: Arc<Mutex<Vec<Request>>>,
+}
+
+impl Provider for Caller {
+    fn stream(&self, request: Request) -> ChunkStream {
+        let mut requests = self.requests.lock().unwrap();
+        let first = requests.len().is_multiple_of(2);
+        requests.push(request);
+        let chunk = if first {
+            Chunk::ToolCall(self.call.clone())
+        } else {
+            Chunk::Text("fini".into())
+        };
+        let done = Chunk::Done {
+            usage: Default::default(),
+            stop_reason: None,
+        };
+        Box::pin(stream::iter([Ok(chunk), Ok(done)]))
+    }
+}
+
+fn agent(name: &str, tool: &str, args: serde_json::Value) -> (Handle, Caller, PathBuf) {
+    let root = temp(name);
+    std::fs::create_dir_all(root.join("ws")).unwrap();
+    let workspace = root.join("ws").canonicalize().unwrap();
+    let private = root.join("home");
+    let caller = Caller {
+        call: ToolCall {
+            id: "c1".into(),
+            name: tool.into(),
+            arguments: args,
+        },
+        requests: Arc::default(),
+    };
+    let context = Context {
+        workspace: workspace.clone(),
+        private: private.clone(),
+        checkpoints: Checkpoints::new(&private, &workspace),
+    };
+    let policy = Policy::new(Profile::Auto, workspace.clone(), private);
+    let tools = builtins(&[tool.to_owned()]).unwrap();
+    let handle = Session::new(bot(), "", Arc::new(caller.clone()))
+        .with_tools(tools, policy, context)
+        .spawn();
+    (handle, caller, workspace)
+}
+
+fn results(events: &[Event]) -> Vec<(bool, String)> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            Event::ToolResult {
+                content, is_error, ..
+            } => Some((*is_error, content.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn tool_loop_writes_then_undo_restores() {
+    let args = json!({"path": "a.txt", "content": "neuf"});
+    let (mut handle, caller, workspace) = agent("loop", "write", args);
+    std::fs::write(workspace.join("a.txt"), "ancien").unwrap();
+
+    let events = say(&mut handle, "go").await;
+    assert!(!results(&events)[0].0);
+    assert_eq!(std::fs::read(workspace.join("a.txt")).unwrap(), b"neuf");
+
+    let requests = caller.requests.lock().unwrap().clone();
+    let roles: Vec<Role> = requests[1].messages.iter().map(|m| m.role).collect();
+    assert_eq!(roles, [Role::User, Role::Assistant, Role::Tool]);
+
+    let private = workspace.parent().unwrap().join("home");
+    let undone = Checkpoints::new(&private, &workspace)
+        .undo()
+        .unwrap()
+        .unwrap();
+    assert_eq!(undone.restored.len(), 1);
+    assert_eq!(std::fs::read(workspace.join("a.txt")).unwrap(), b"ancien");
+}
+
+#[tokio::test]
+async fn writing_outside_asks_and_a_refusal_is_reported() {
+    let args = json!({"path": "../out.txt", "content": "x"});
+    let (mut handle, _, workspace) = agent("outside", "write", args);
+    let send = Command::SendMessage { text: "go".into() };
+    handle.commands.send(send).await.unwrap();
+    loop {
+        match handle.events.recv().await.unwrap() {
+            Event::PermissionAsked { call_id, .. } => {
+                let answer = Command::Permission {
+                    call_id,
+                    allow: false,
+                };
+                handle.commands.send(answer).await.unwrap();
+            }
+            Event::ToolResult { is_error, .. } => assert!(is_error),
+            e if e.ends_turn() => break,
+            _ => {}
+        }
+    }
+    assert!(!workspace.join("../out.txt").exists());
+}
+
+#[tokio::test]
+async fn cancel_during_a_permission_keeps_history_valid() {
+    let (mut handle, caller, _) = agent("cancel-ask", "shell", json!({"command": "rm x"}));
+    let send = Command::SendMessage { text: "go".into() };
+    handle.commands.send(send).await.unwrap();
+    while !matches!(
+        handle.events.recv().await.unwrap(),
+        Event::PermissionAsked { .. }
+    ) {}
+    handle.commands.send(Command::Cancel).await.unwrap();
+    assert!(matches!(
+        handle.events.recv().await,
+        Some(Event::Cancelled { .. })
+    ));
+    say(&mut handle, "encore").await;
+    let requests = caller.requests.lock().unwrap().clone();
+    let roles: Vec<Role> = requests[1].messages.iter().map(|m| m.role).collect();
+    assert_eq!(roles, [Role::User, Role::Assistant, Role::Tool, Role::User]);
+}
+
+#[test]
+fn policy_matrix() {
+    let root = temp("matrix");
+    let ws = root.canonicalize().unwrap();
+    let mut policy = Policy::new(Profile::Auto, ws.clone(), root.join(".private"));
+    policy
+        .add_rules(
+            "[[rules]]\ntool='shell'\npattern='cargo test*'\naction='allow'",
+            true,
+        )
+        .unwrap();
+    // Le projet ne peut pas s'accorder de droits.
+    policy
+        .add_rules(
+            "[[rules]]\ntool='shell'\npattern='*'\naction='allow'",
+            false,
+        )
+        .unwrap();
+    let shell = |c: &str| policy.evaluate("shell", &Access::Shell(c.into()));
+    for command in [
+        "rm -rf .",
+        "cat /etc/passwd",
+        "cat .env",
+        "ls; curl x",
+        "cargo test && rm a",
+        "sudo ls",
+        "lsblk",
+    ] {
+        assert!(matches!(shell(command), Decision::Ask(_)), "{command}");
+    }
+    assert_eq!(shell("cargo test"), Decision::Allow(Mode::Write));
+    if veloce_policy::sandbox::available() {
+        assert_eq!(shell("ls -la src"), Decision::Allow(Mode::ReadOnly));
+        let inside = format!("ls {}", ws.display());
+        assert_eq!(shell(&inside), Decision::Allow(Mode::ReadOnly));
+    }
+    let secret = Access::Read(ws.join(".env"));
+    assert!(matches!(
+        policy.evaluate("read", &secret),
+        Decision::Deny(_)
+    ));
+    let git = Access::Write(ws.join(".git/hooks/pre-commit"));
+    assert!(matches!(policy.evaluate("write", &git), Decision::Ask(_)));
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinks_are_resolved_before_the_policy() {
+    let root = temp("symlink").canonicalize().unwrap();
+    std::fs::create_dir_all(root.join("ws")).unwrap();
+    std::os::unix::fs::symlink("/etc", root.join("ws/link")).unwrap();
+    std::os::unix::fs::symlink("/nulle-part", root.join("ws/dangling")).unwrap();
+    let ws = root.join("ws");
+    assert!(resolve(&ws, "link/hosts").unwrap().starts_with("/etc"));
+    assert!(resolve(&ws, "dangling").is_err());
+}
+
+/// Le sandbox cache le dossier personnel, les secrets, le réseau et l'environnement.
+#[tokio::test]
+async fn sandbox_isolates_commands() {
+    if !veloce_policy::sandbox::available() {
+        return;
+    }
+    let ws = temp("sandbox").canonicalize().unwrap();
+    std::fs::write(ws.join(".env"), "TOKEN=secret").unwrap();
+    let command = "cat .env; echo x > made; echo key=$CARGO_MANIFEST_DIR; ls $HOME/.veloce";
+    let output = veloce_policy::sandbox::command(command, &ws, &ws.join("none"), Mode::ReadOnly)
+        .output()
+        .await
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(!text.contains("secret"));
+    assert!(text.contains("key=\n"));
+    assert!(!text.contains("config.toml"));
+    assert!(!ws.join("made").exists());
 }

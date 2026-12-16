@@ -1,0 +1,13 @@
+[package]
+name = "veloce-policy"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+veloce-proto.workspace = true
+globset.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+toml.workspace = true
+walkdir.workspace = true

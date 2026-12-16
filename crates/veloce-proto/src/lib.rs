@@ -17,6 +17,34 @@ pub struct ToolCall {
     pub arguments: serde_json::Value,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Reasoning {
+    pub text: String,
+    /// Signature Anthropic du bloc.
+    pub signature: Option<String>,
+    /// Bloc chiffré (`redacted_thinking`).
+    pub redacted: Option<String>,
+}
+
+/// Description d'un outil proposée au modèle.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ToolDef {
+    pub name: String,
+    pub description: String,
+    /// Schéma JSON des arguments.
+    pub schema: serde_json::Value,
+}
+
+/// Niveau d'autonomie du mode auto.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Profile {
+    Strict,
+    #[default]
+    Auto,
+    Yolo,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ContentPart {
@@ -24,6 +52,8 @@ pub enum ContentPart {
         text: String,
     },
     ToolCall(ToolCall),
+    /// Raisonnement du modèle, à renvoyer tel quel au provider pendant un tour avec outils.
+    Reasoning(Reasoning),
     ToolResult {
         call_id: String,
         content: String,
@@ -69,6 +99,11 @@ pub struct BotSpec {
     pub persona: Option<String>,
     #[serde(default)]
     pub max_tokens: Option<u32>,
+    /// Outils autorisés. Aucun par défaut.
+    #[serde(default)]
+    pub tools: Vec<String>,
+    #[serde(default)]
+    pub policy: Profile,
 }
 
 /// Tokens consommés. `input_tokens` inclut les tokens lus et écrits en cache.
@@ -87,6 +122,11 @@ pub enum Command {
     SendMessage {
         text: String,
     },
+    /// Réponse à `PermissionAsked`.
+    Permission {
+        call_id: String,
+        allow: bool,
+    },
     /// Interrompt le tour en cours.
     Cancel,
 }
@@ -102,6 +142,22 @@ pub enum Event {
     Delta {
         id: u64,
         text: String,
+    },
+    ToolCallRequested {
+        id: u64,
+        call: ToolCall,
+    },
+    PermissionAsked {
+        id: u64,
+        call_id: String,
+        summary: String,
+        reason: String,
+    },
+    ToolResult {
+        id: u64,
+        call_id: String,
+        content: String,
+        is_error: bool,
     },
     MessageEnd {
         id: u64,

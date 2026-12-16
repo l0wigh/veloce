@@ -35,6 +35,21 @@ fn render(event: &Event, json: bool) -> Result<()> {
         match event {
             Event::MessageStart { bot, .. } => write!(out, "{bot}> ")?,
             Event::Delta { text, .. } => write!(out, "{}", sanitize(text))?,
+            Event::ToolCallRequested { call, .. } => {
+                let args: String = call.arguments.to_string().chars().take(120).collect();
+                writeln!(out, "\n  · {} {}", sanitize(&call.name), sanitize(&args))?;
+            }
+            Event::ToolResult {
+                content, is_error, ..
+            } => {
+                if *is_error {
+                    let first = content.lines().next().unwrap_or_default();
+                    writeln!(out, "  ✗ {}", sanitize(first))?;
+                }
+            }
+            Event::PermissionAsked {
+                summary, reason, ..
+            } => writeln!(out, "  ? {} [{reason}]", sanitize(summary))?,
             Event::MessageEnd { usage, .. } => {
                 writeln!(out)?;
                 if usage.output_tokens > 0 {
@@ -87,6 +102,22 @@ pub async fn run(session: Session, json: bool) -> Result<()> {
                 event = events.recv() => {
                     let Some(event) = event else { bail!("la session s'est arrêtée") };
                     render(&event, json)?;
+                    if let Event::PermissionAsked { call_id, .. } = &event {
+                        // Sans humain devant le terminal, la réponse est toujours non.
+                        let mut allow = false;
+                        if interactive {
+                            print!("    autoriser ? [o/N] ");
+                            std::io::stdout().flush()?;
+                            tokio::select! {
+                                line = lines.recv() => if let Some(line) = line {
+                                    allow = matches!(line?.trim(), "o" | "oui" | "y" | "yes");
+                                },
+                                _ = tokio::signal::ctrl_c() => commands.send(Command::Cancel).await?,
+                            }
+                        }
+                        let call_id = call_id.clone();
+                        commands.send(Command::Permission { call_id, allow }).await?;
+                    }
                     failed |= matches!(event, Event::Error { .. });
                     if event.ends_turn() {
                         break;

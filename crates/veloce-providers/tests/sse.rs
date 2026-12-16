@@ -42,6 +42,7 @@ fn request() -> Request {
         system: "sys".into(),
         messages: vec![Message::text(Role::User, "salut")],
         max_tokens: None,
+        tools: Vec::new(),
     }
 }
 
@@ -153,4 +154,38 @@ async fn http_error_is_reported() {
         &chunks[..],
         [Err(ProviderError::Status { status: 401, .. })]
     ));
+}
+
+#[tokio::test]
+async fn openai_assembles_tool_calls() {
+    let body = sse(&[
+        json!({"choices": [{"delta": {"reasoning_content": "hm"}}]}),
+        json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "c1",
+               "function": {"name": "read", "arguments": "{\"pa"}}]}}]}),
+        json!({"choices": [{"delta": {"tool_calls": [{"index": 0,
+               "function": {"arguments": "th\":\"a\"}"}}]}, "finish_reason": "tool_calls"}]}),
+    ]);
+    let (url, _server) = serve("200 OK", body).await;
+    let chunks: Vec<Chunk> = collect(&OpenAiCompat::new(&url, None).unwrap())
+        .await
+        .into_iter()
+        .map(Result::unwrap)
+        .collect();
+    assert!(matches!(&chunks[0], Chunk::Reasoning(r) if r.text == "hm"));
+    assert!(matches!(&chunks[1], Chunk::ToolCall(c)
+        if c.id == "c1" && c.name == "read" && c.arguments == json!({"path": "a"})));
+}
+
+#[tokio::test]
+async fn anthropic_assembles_tool_calls() {
+    let body = sse(&[
+        json!({"type": "content_block_start", "content_block": {"type": "tool_use", "id": "t1", "name": "read"}}),
+        json!({"type": "content_block_delta", "delta": {"type": "input_json_delta", "partial_json": "{\"path\":\"a\"}"}}),
+        json!({"type": "content_block_stop"}),
+        json!({"type": "message_stop"}),
+    ]);
+    let (url, _server) = serve("200 OK", body).await;
+    let chunks = collect(&Anthropic::new(&url, "x".into()).unwrap()).await;
+    assert!(matches!(&chunks[0], Ok(Chunk::ToolCall(c))
+        if c.id == "t1" && c.arguments == json!({"path": "a"})));
 }

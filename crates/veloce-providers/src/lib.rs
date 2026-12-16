@@ -9,7 +9,8 @@ pub use mock::MockProvider;
 pub use openai::OpenAiCompat;
 
 use futures::stream::BoxStream;
-use veloce_proto::{Message, Usage};
+pub use veloce_proto::ToolDef;
+use veloce_proto::{Message, Reasoning, ToolCall, Usage};
 
 #[derive(Debug, Clone)]
 pub struct Request {
@@ -17,11 +18,14 @@ pub struct Request {
     pub system: String,
     pub messages: Vec<Message>,
     pub max_tokens: Option<u32>,
+    pub tools: Vec<ToolDef>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Chunk {
     Text(String),
+    Reasoning(Reasoning),
+    ToolCall(ToolCall),
     /// Toujours le dernier élément d'un flux réussi.
     Done {
         usage: Usage,
@@ -47,9 +51,19 @@ pub trait Provider: Send + Sync {
 
 pub(crate) fn http_client() -> Result<reqwest::Client, ProviderError> {
     Ok(reqwest::Client::builder()
+        .user_agent(concat!("veloce/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(std::time::Duration::from_secs(10))
         .read_timeout(std::time::Duration::from_secs(300))
         .build()?)
+}
+
+/// Arguments d'un appel d'outil reçus en fragments. Un JSON invalide est
+/// transmis comme chaîne : l'outil le refusera et le modèle pourra corriger.
+pub(crate) fn parse_arguments(raw: String) -> serde_json::Value {
+    if raw.trim().is_empty() {
+        return serde_json::json!({});
+    }
+    serde_json::from_str(&raw).unwrap_or(serde_json::Value::String(raw))
 }
 
 pub(crate) async fn check_status(
