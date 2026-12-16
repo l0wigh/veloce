@@ -59,7 +59,7 @@ shared: do not edit it from a screen.
 - `session`: `auth`, `device`, `status`, `info` (`default_folder`, `version`),
   `can()`, `pair(secret, name?)` (throws `HttpError` 403/429).
 - `conversations`: `list`, `loaded`, `state(id)`, `get(id)`, `create`, `rename`,
-  `setFolder`, `setReasoning`, `remove`, `refresh`.
+  `setFolder`, `setReasoning`, `setModel`, `remove`, `refresh`.
 - `chats`: `open(id)`, `views[id]` (`conversation`, `summary`, `items`,
   `running`, `loading`, `error`), `send`, `cancel`, `undo`, `answer`, `pending`
   (every waiting permission request, all conversations).
@@ -106,3 +106,11 @@ frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types
 svelte-trusted-html dompurify veloce`.
 `sw.js` and `index.html` must not be cached long; `assets/*` can be for good.
 `.webmanifest` is `application/manifest+json`.
+
+## Service worker
+
+`src/pwa/sw.js` (built with the list of built files) caches the interface's own
+files; navigations go to the network first. `lib/pwa.ts` registers it, checks
+for a new one when the connection comes back or the page is visible again, and
+reloads an open page once when a new worker takes over (`controllerchange`,
+not on the very first install).

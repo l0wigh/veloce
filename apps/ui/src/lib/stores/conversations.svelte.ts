@@ -4,6 +4,7 @@ import type { ConversationState } from "../proto/ConversationState";
 import type { Effort } from "../proto/Effort";
 import type { RpcClient } from "../rpc/client";
 import type { Notification } from "../rpc/methods";
+import type { ModelChoice } from "../ui/models";
 import type { ChatStore } from "./chats.svelte";
 
 export class ConversationStore {
@@ -34,8 +35,8 @@ export class ConversationStore {
     this.loaded = true;
   }
 
-  async create(bot: string, folder?: string) {
-    const created = await this.client.call("conversation.create", { bot, folder });
+  async create(bot: string, folder?: string, model?: ModelChoice) {
+    const created = await this.client.call("conversation.create", { bot, folder, ...model });
     await this.refresh();
     return created;
   }
@@ -52,6 +53,13 @@ export class ConversationStore {
   async setReasoning(id: number, reasoning: Effort | null) {
     this.replace(
       await this.client.call("conversation.set_reasoning", { conversation: id, reasoning }),
+    );
+  }
+
+  /** `undefined` for the bot's. The server closes the conversation, as for a folder. */
+  async setModel(id: number, model: ModelChoice | undefined) {
+    this.replace(
+      await this.client.call("conversation.set_model", { conversation: id, ...model }),
     );
   }
 

@@ -8,6 +8,8 @@ export { default as Icon } from "./Icon.svelte";
 export { default as Input } from "./Input.svelte";
 export { default as Markdown } from "./Markdown.svelte";
 export { default as Modal } from "./Modal.svelte";
+export { default as ModelSelect } from "./ModelSelect.svelte";
+export type { ModelChoice } from "./models";
 export { default as Page } from "./Page.svelte";
 export { default as PageHeader } from "./PageHeader.svelte";
 export { default as QrImage } from "./QrImage.svelte";

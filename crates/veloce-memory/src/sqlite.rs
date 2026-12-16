@@ -14,7 +14,9 @@ CREATE TABLE IF NOT EXISTS conversations(
     folder TEXT,
     title TEXT NOT NULL DEFAULT '',
     updated INTEGER NOT NULL DEFAULT 0,
-    reasoning TEXT);
+    reasoning TEXT,
+    provider TEXT,
+    model TEXT);
 CREATE TABLE IF NOT EXISTS messages(
     id INTEGER PRIMARY KEY,
     conv TEXT NOT NULL,
@@ -116,6 +118,7 @@ const PREVIEW: usize = 100;
 
 /// What [`conversation`] reads; `preview` is the last message that has text.
 const SELECT: &str = "SELECT c.id, c.bot, c.folder, c.title, c.updated, c.reasoning,
+    c.provider, c.model,
     (SELECT substr(json_extract(p.value, '$.text'), 1, 400)
      FROM messages m, json_each(m.body, '$.content') p
      WHERE m.conv = 'chat#' || c.id AND m.active = 1
@@ -145,28 +148,34 @@ fn conversation(row: &Row) -> rusqlite::Result<Conversation> {
         reasoning: row
             .get::<_, Option<String>>(5)?
             .and_then(|r| r.parse().ok()),
-        preview: row.get::<_, Option<String>>(6)?.and_then(|t| preview(&t)),
+        provider: row.get(6)?,
+        model: row.get(7)?,
+        preview: row.get::<_, Option<String>>(8)?.and_then(|t| preview(&t)),
         state: None,
     })
 }
 
 /// Columns added since the table was first created.
 fn upgrade(db: &Connection) -> rusqlite::Result<()> {
-    let present = || {
-        db.query_row(
-            "SELECT COUNT(*) > 0 FROM pragma_table_info('conversations') WHERE name = 'reasoning'",
-            [],
-            |r| r.get::<_, bool>(0),
-        )
-    };
-    if present()? {
-        return Ok(());
+    for column in ["reasoning", "provider", "model"] {
+        let present = || {
+            db.query_row(
+                "SELECT COUNT(*) > 0 FROM pragma_table_info('conversations') WHERE name = ?1",
+                [column],
+                |r| r.get::<_, bool>(0),
+            )
+        };
+        if present()? {
+            continue;
+        }
+        let add = format!("ALTER TABLE conversations ADD COLUMN {column} TEXT");
+        match db.execute(&add, []) {
+            // Another process may have added it meanwhile.
+            Err(e) if !present()? => return Err(e),
+            _ => {}
+        }
     }
-    match db.execute("ALTER TABLE conversations ADD COLUMN reasoning TEXT", []) {
-        // Another process may have added it meanwhile.
-        Err(e) if !present()? => Err(e),
-        _ => Ok(()),
-    }
+    Ok(())
 }
 
 /// The first versions stored messages under `chat:<folder>:<bot>`.

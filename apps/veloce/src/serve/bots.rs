@@ -224,7 +224,7 @@ fn update(team: &Team, spec: BotSpec, persona_text: Option<&str>) -> Result<BotD
     details(&team.config()?, team, &name)
 }
 
-async fn models(config: &Config, provider: &str) -> Result<Vec<String>> {
+pub(super) async fn models(config: &Config, provider: &str) -> Result<Vec<String>> {
     setup::known(config, provider)?;
     let var = config.providers[provider].api_key_env.as_deref();
     let key = var.and_then(config::secret);

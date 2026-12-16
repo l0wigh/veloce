@@ -2,13 +2,23 @@
   import Avatar from "../../lib/avatar/Avatar.svelte";
   import { router } from "../../lib/router/router.svelte";
   import { bots, conversations, session } from "../../lib/stores";
-  import { Button, EmptyState, Page, showError, Spinner } from "../../lib/ui";
+  import {
+    Button,
+    EmptyState,
+    ModelSelect,
+    Page,
+    showError,
+    Spinner,
+    type ModelChoice,
+  } from "../../lib/ui";
   import FolderPicker from "./FolderPicker.svelte";
   import { t } from "./messages";
 
   let picked = $state<string | null>(null);
   let path = $state("");
   let busy = $state(false);
+  let model = $state.raw<ModelChoice | undefined>();
+  let botModel = $state<string | undefined>();
 
   // Preselected: the bot talked to last, else the first. Settled once, so that
   // it does not change under the user when the list moves.
@@ -25,6 +35,21 @@
     if (session.status === "open") void bots.refresh().catch(showError);
   });
 
+  // The model the conversation would get without a choice of its own.
+  $effect(() => {
+    const name = bot;
+    botModel = undefined;
+    if (!name || session.status !== "open" || !session.can("bot.get")) return;
+    let current = true;
+    bots
+      .get(name)
+      .then((d) => current && (botModel = d.spec.model))
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  });
+
   async function start(event: SubmitEvent) {
     event.preventDefault();
     if (!bot || busy) return;
@@ -34,6 +59,7 @@
       const created = await conversations.create(
         bot,
         folder && folder !== session.info?.default_folder ? folder : undefined,
+        model,
       );
       router.navigate(`/c/${created.id}`, { replace: true });
     } catch (e) {
@@ -75,6 +101,9 @@
           {/each}
         </div>
       </fieldset>
+      {#if session.can("conversation.set_model")}
+        <ModelSelect value={model} inherited={botModel} onchange={(v) => (model = v)} />
+      {/if}
       <FolderPicker bind:path />
     </form>
   {/if}

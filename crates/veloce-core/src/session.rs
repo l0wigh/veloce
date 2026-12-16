@@ -18,6 +18,8 @@ pub struct Session {
     agent: Agent,
     /// Source for hot reloading.
     team: Option<(Team, String)>,
+    /// `(provider, model)` of the conversation, over the bot's.
+    model: Option<(String, String)>,
     next_id: u64,
     /// Keys the provider of the agent was built with.
     keys: u64,
@@ -72,6 +74,7 @@ impl Session {
         Self {
             agent,
             team: None,
+            model: None,
             next_id: 1,
             keys: config::secrets_revision(),
         }
@@ -92,7 +95,11 @@ impl Session {
     /// Resumes a specific conversation. `team.folder` must be its own.
     pub fn resume(team: Team, conversation: &Conversation) -> Result<Self, ConfigError> {
         let name = conversation.bot.clone();
-        let mut agent = team.agent(&name)?;
+        let model = conversation
+            .provider
+            .clone()
+            .zip(conversation.model.clone());
+        let mut agent = team.agent_on(&name, model.as_ref())?;
         if let Some(store) = &team.store {
             agent
                 .attach(store.clone(), chat_key(conversation.id))
@@ -102,6 +109,7 @@ impl Session {
         }
         let mut session = Self::from_agent(agent);
         session.team = Some((team, name));
+        session.model = model;
         Ok(session)
     }
 
@@ -114,7 +122,11 @@ impl Session {
         // A momentarily invalid definition leaves the bot as is.
         // A new key needs a new provider.
         let keys = config::secrets_revision();
-        if let Some(Ok(fresh)) = self.team.as_ref().map(|(team, name)| team.agent(name)) {
+        let fresh = self
+            .team
+            .as_ref()
+            .map(|(team, name)| team.agent_on(name, self.model.as_ref()));
+        if let Some(Ok(fresh)) = fresh {
             if self.keys == keys && self.agent.same_setup(&fresh) {
                 self.agent.guard = fresh.guard;
                 self.agent.pricing = fresh.pricing;

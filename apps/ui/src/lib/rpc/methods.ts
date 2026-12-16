@@ -60,11 +60,18 @@ export interface Methods {
   "provider.add": M<{ name: string; kind: string; base_url: string; key_env?: string }, ProviderInfo>;
   "provider.remove": M<{ provider: string }, null>;
   "conversation.list": M<None, Conversation[]>;
-  "conversation.create": M<{ bot: string; folder?: string }, Conversation>;
+  "conversation.create": M<
+    { bot: string; folder?: string; provider?: string; model?: string },
+    Conversation
+  >;
   "conversation.open": M<{ conversation: number }, Opened>;
   "conversation.rename": M<{ conversation: number; title: string }, Conversation>;
   "conversation.set_folder": M<{ conversation: number; folder: string | null }, Conversation>;
   "conversation.set_reasoning": M<{ conversation: number; reasoning: Effort | null }, Conversation>;
+  "conversation.set_model": M<
+    { conversation: number; provider?: string; model?: string },
+    Conversation
+  >;
   "conversation.delete": M<{ conversation: number }, null>;
   "activity.subscribe": M<None, Activity[]>;
   "message.send": M<{ conversation: number; text: string; reasoning?: Effort }, null>;

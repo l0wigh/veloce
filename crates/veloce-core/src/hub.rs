@@ -256,6 +256,21 @@ impl Hub {
         self.conversation(id)
     }
 
+    /// Closes the conversation then changes its `(provider, model)`; `None` for
+    /// the bot's. The caller checks that the provider offers the model.
+    pub async fn set_model(
+        &self,
+        id: i64,
+        model: Option<(&str, &str)>,
+    ) -> Result<Conversation, ConfigError> {
+        self.open.lock().unwrap().remove(&id);
+        let store = self.team.store()?;
+        released(|| store.set_model(id, model))
+            .await
+            .map_err(Self::memory)?;
+        self.conversation(id)
+    }
+
     /// The conversation as the interfaces see it.
     pub fn conversation(&self, id: i64) -> Result<Conversation, ConfigError> {
         let conversation = self.team.store()?.conversation(id);

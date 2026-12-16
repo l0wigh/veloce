@@ -371,3 +371,9 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 ## 2026-12-16 — Version 0.3.0 tried and merged
 - **Verified (user's trial):** the release candidate works.
 - **Done:** `web-ui` merged into `master` and pushed.
+
+## 2026-12-16 — Provider and model per conversation
+- **Done:** `conversation.set_model`, `provider`/`model` on `conversation.create` and `Conversation` (two nullable columns, added to existing databases, kept by export/import); a model selector in the chat and on the new conversation screen, which also shows the bot's thinking level when the conversation has none; a conversation whose provider became unusable offers to go back to the bot's model.
+- **Verified:** `cargo test --offline`, `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check`, UI `bun run check` and `bun run test`.
+- **Not verified:** no real model call; the interface was not tried in a browser (no Playwright browser here, `bun run e2e` not run).
+- **Limits:** `/model` in `veloce chat` changes the bot, not a conversation that chose its own model. Switching between two Anthropic-compatible providers sends the earlier signed thinking blocks to the new one, which may refuse them. `claude-code` is offered even when the program is not installed.

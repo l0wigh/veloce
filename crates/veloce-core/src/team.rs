@@ -170,6 +170,16 @@ impl Team {
         self.build(name, &Link::default(), None, 0)
     }
 
+    /// The bot of a conversation that chose its own `(provider, model)`. The
+    /// bots it calls on or creates keep their configuration.
+    pub(crate) fn agent_on(
+        &self,
+        name: &str,
+        model: Option<&(String, String)>,
+    ) -> Result<Agent, ConfigError> {
+        self.build_on(name, model, &Link::default(), None, 0)
+    }
+
     pub(crate) fn build(
         &self,
         name: &str,
@@ -177,8 +187,28 @@ impl Team {
         ceiling: Option<&Ceiling>,
         depth: u8,
     ) -> Result<Agent, ConfigError> {
+        self.build_on(name, None, link, ceiling, depth)
+    }
+
+    fn build_on(
+        &self,
+        name: &str,
+        model: Option<&(String, String)>,
+        link: &Link,
+        ceiling: Option<&Ceiling>,
+        depth: u8,
+    ) -> Result<Agent, ConfigError> {
         let config = self.config()?;
         let mut bot = config.bot(name)?.clone();
+        // What a created bot inherits from: the configuration, not the override.
+        let configured = bot.clone();
+        if let Some((provider, model)) = model {
+            if *provider != bot.provider {
+                // Settings of the bot's provider mean nothing to another one.
+                (bot.light_model, bot.judge_model, bot.context_window) = (None, None, None);
+            }
+            (bot.provider, bot.model) = (provider.clone(), model.clone());
+        }
         bot.policy = self.profile.unwrap_or(bot.policy);
         let mut names = bot.tools.clone();
         if let Some(ceiling) = ceiling {
@@ -280,7 +310,10 @@ impl Team {
             ] {
                 tools.push(Arc::new(BotTool {
                     team: self.clone(),
-                    parent: bot.clone(),
+                    parent: BotSpec {
+                        policy: bot.policy,
+                        ..configured.clone()
+                    },
                     kind,
                 }));
             }
@@ -867,4 +900,36 @@ fn create(team: &Team, config: &Config, parent: &BotSpec, args: &Value) -> Resul
         .create_bot(root, &bot, &arg(args, "persona")?)
         .map_err(|e| e.to_string())?;
     Ok(format!("{name} created"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn another_provider_leaves_the_settings_of_the_bot_s_behind() {
+        let home = std::env::temp_dir().join(format!("veloce-team-model-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("bots")).unwrap();
+        std::fs::write(
+            home.join("config.toml"),
+            "[providers.s]\nkind='mock'\n[providers.t]\nkind='mock'\n",
+        )
+        .unwrap();
+        std::fs::write(
+            home.join("bots/a.toml"),
+            "name='a'\nprovider='s'\nmodel='m'\nlight_model='l'\njudge_model='j'\n\
+             context_window=1000\n",
+        )
+        .unwrap();
+        let team = Team::new(home, None, None);
+        let on = |provider: &str| {
+            let choice = (provider.to_owned(), "n".to_owned());
+            let bot = team.agent_on("a", Some(&choice)).unwrap().bot;
+            assert_eq!((&*bot.provider, &*bot.model), (provider, "n"));
+            (bot.light_model, bot.judge_model, bot.context_window)
+        };
+        assert_eq!(on("s"), (Some("l".into()), Some("j".into()), Some(1000)));
+        assert_eq!(on("t"), (None, None, None));
+    }
 }

@@ -11,15 +11,17 @@ use veloce_proto::{Activity, ContentPart, ConversationState, Effort, Event, Role
 use veloce_providers::{Chunk, ChunkStream, Provider, Request};
 
 /// Writes `new.txt` when asked to `write`, else just answers. Keeps the
-/// reasoning level of every request.
+/// reasoning level and the model of every request.
 #[derive(Default)]
 struct Writer {
     levels: Mutex<Vec<Option<Effort>>>,
+    models: Mutex<Vec<String>>,
 }
 
 impl Provider for Writer {
     fn stream(&self, request: Request) -> ChunkStream {
         self.levels.lock().unwrap().push(request.reasoning);
+        self.models.lock().unwrap().push(request.model.clone());
         let last = request.messages.last().unwrap();
         let first = if last.role == Role::User && last.plain_text() == "write" {
             Chunk::ToolCall(ToolCall {
@@ -206,4 +208,25 @@ fn a_renamed_conversation_keeps_its_title() {
         .append(&veloce_memory::chat_key(id), &message)
         .unwrap();
     assert_eq!(hub.conversation(id).unwrap().title, "Myplan");
+}
+
+#[tokio::test]
+async fn a_conversation_runs_on_its_own_model() {
+    let (hub, writer, folder) = hub("model");
+    let id = hub.create("a", Some(folder.to_str().unwrap())).unwrap().id;
+    let mut window = hub.open(id).unwrap();
+    let chosen = hub.set_model(id, Some(("s", "other"))).await.unwrap();
+    assert_eq!(chosen.model.as_deref(), Some("other"));
+    // Closed, as after a change of folder.
+    assert!(window.events.recv().await.is_err());
+
+    for model in [Some("other"), None] {
+        if model.is_none() {
+            hub.set_model(id, None).await.unwrap();
+        }
+        let mut window = hub.open(id).unwrap();
+        hub.send(id, "hi".into(), None).await.unwrap();
+        while !window.events.recv().await.unwrap().ends_turn() {}
+    }
+    assert_eq!(*writer.models.lock().unwrap(), ["other", "m"]);
 }

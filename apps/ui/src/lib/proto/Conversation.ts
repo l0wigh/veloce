@@ -27,6 +27,10 @@ preview?: string,
  */
 reasoning?: Effort, 
 /**
+ * With `model`, overrides the bot's provider and model for this conversation.
+ */
+provider?: string, model?: string, 
+/**
  * Absent when the conversation is not open on the server.
  */
 state?: ConversationState, };

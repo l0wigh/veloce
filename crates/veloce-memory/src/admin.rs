@@ -28,6 +28,9 @@ pub struct Dump {
     /// (conversation, level), for those that have their own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reasoning: Vec<(i64, String)>,
+    /// (conversation, provider, model), for those that have their own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<(i64, String, String)>,
 }
 
 /// Replaces each `#<old>` cited in a summary with the new number.
@@ -90,6 +93,15 @@ fn set_level(db: &Connection, id: i64, level: &str) -> Result<()> {
     db.execute(
         "UPDATE conversations SET reasoning = ?1 WHERE id = ?2",
         params![level, id],
+    )
+    .map(drop)
+    .map_err(text)
+}
+
+fn put_model(db: &Connection, id: i64, provider: &str, model: &str) -> Result<()> {
+    db.execute(
+        "UPDATE conversations SET provider = ?1, model = ?2 WHERE id = ?3",
+        params![provider, model, id],
     )
     .map(drop)
     .map_err(text)
@@ -179,6 +191,22 @@ impl Store {
             .execute(
                 "UPDATE conversations SET folder = ?1 WHERE id = ?2",
                 rusqlite::params![folder, id],
+            )
+            .map_err(text)?;
+        if changed == 0 {
+            return Err(veloce_i18n::t!("memory.conversation_not_found", id = id));
+        }
+        Ok(())
+    }
+
+    /// Changes the provider and model of a closed conversation; `None` for the bot's.
+    pub fn set_model(&self, id: i64, model: Option<(&str, &str)>) -> Result<()> {
+        let _lock = self.claim(&chat_key(id))?;
+        let changed = self
+            .lock()
+            .execute(
+                "UPDATE conversations SET provider = ?1, model = ?2 WHERE id = ?3",
+                rusqlite::params![model.map(|m| m.0), model.map(|m| m.1), id],
             )
             .map_err(text)?;
         if changed == 0 {
@@ -299,6 +327,12 @@ impl Store {
                 "SELECT id, reasoning FROM conversations WHERE reasoning IS NOT NULL ORDER BY id",
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?,
+            models: all(
+                &tx,
+                "SELECT id, provider, model FROM conversations
+                 WHERE provider IS NOT NULL AND model IS NOT NULL ORDER BY id",
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?,
         })
     }
 
@@ -330,6 +364,9 @@ impl Store {
             keys.insert(chat_key(*old), chat_key(new));
             if let Some((_, level)) = dump.reasoning.iter().find(|r| r.0 == *old) {
                 set_level(&tx, new, level)?;
+            }
+            if let Some((_, provider, model)) = dump.models.iter().find(|m| m.0 == *old) {
+                put_model(&tx, new, provider, model)?;
             }
         }
         let moved = |key: &str| {
@@ -403,6 +440,9 @@ impl Store {
         }
         for (id, level) in &dump.reasoning {
             set_level(&tx, *id, level)?;
+        }
+        for (id, provider, model) in &dump.models {
+            put_model(&tx, *id, provider, model)?;
         }
         for m in &dump.messages {
             let message: Message = serde_json::from_str(&m.2).map_err(|e| e.to_string())?;

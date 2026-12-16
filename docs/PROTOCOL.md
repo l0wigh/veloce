@@ -45,12 +45,13 @@ Errors: `-32601` unknown method (also a method of this document that this versio
 | `provider.set_key` | `provider`, `key` | `null`; written to the `env` file, usable at once |
 | `provider.add` | `name`, `kind` (`openai`, `anthropic`, `gemini`), `base_url` (may be absent except for `openai`), `key_env?` (default `<NAME>_API_KEY`; `""` for an endpoint without key; must end in `_API_KEY` and belong to no other provider) | `ProviderInfo` |
 | `provider.remove` | `provider` | `null`; custom providers only |
-| `conversation.list` | | `[Conversation]` `{id, bot, folder, title, updated_at?, preview?, reasoning?, state?}`, most recent first |
-| `conversation.create` | `bot`, `folder?` | `Conversation` |
+| `conversation.list` | | `[Conversation]` `{id, bot, folder, title, updated_at?, preview?, reasoning?, provider?, model?, state?}`, most recent first |
+| `conversation.create` | `bot`, `folder?`, `provider?` + `model?` (as for `set_model`) | `Conversation` |
 | `conversation.open` | `conversation` | `{conversation, summary, history}`, then the events arrive; a waiting permission request is replayed, preceded by its `tool_call_requested` |
 | `conversation.rename` | `conversation`, `title` | `Conversation` |
 | `conversation.set_folder` | `conversation`, `folder` (or `null`: default folder) | `Conversation`; clients receive `closed` and the current turn is abandoned |
 | `conversation.set_reasoning` | `conversation`, `reasoning` (`Effort` or `null`: the bot's) | `Conversation` |
+| `conversation.set_model` | `conversation`, `provider?`, `model?` (both, or neither: the bot's) | `Conversation`; as `set_folder`, clients receive `closed` and the current turn is abandoned |
 | `conversation.delete` | `conversation` | `null`; erases permanently |
 | `activity.subscribe` | | `[Activity]` `{conversation, state}` of the conversations open on the server, then `activity` notifications |
 | `message.send` | `conversation`, `text`, `reasoning?` (this turn only) | `null` |
@@ -65,6 +66,8 @@ Errors: `-32601` unknown method (also a method of this document that this versio
 `bot.create` and `bot.update` refuse a `parent` that differs from the stored one (absent keeps it), and `can_create_bots` for a bot that has one. With `persona_text`, the file is `personas/<name>.md`, whatever `spec.persona` says; the text of the current persona sent back unchanged writes nothing.
 
 Deletions ask for no confirmation: that is up to the interface.
+
+A conversation's `provider` and `model` override the bot's. The provider must be configured, have its key and list the model (`provider.models`). With another provider than the bot's, its `light_model`, `judge_model` and `context_window` are ignored: the defaults apply. Bots it consults or creates keep their own configuration.
 
 `Effort` is `off`, `low`, `medium`, `high` or `max`. The level of a turn is the message's, else the conversation's, else the bot's (`reasoning` in its file), else the model's own default. A provider that cannot apply it says so once with a `warning`.
 
