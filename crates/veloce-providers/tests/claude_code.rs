@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use serde_json::{Value, json};
-use veloce_proto::{ContentPart, Message, Reasoning, Role, ToolCall, Usage};
+use veloce_proto::{ContentPart, Effort, Message, Reasoning, Role, ToolCall, Usage};
 use veloce_providers::{Chunk, ClaudeCode, ClaudeError, Provider, ProviderError, Request};
 
 struct Fake(PathBuf);
@@ -117,6 +117,7 @@ async fn streams_text_reasoning_and_usage() {
     assert_eq!(
         chunks,
         [
+            Chunk::ReasoningDelta("hmm".into()),
             Chunk::Reasoning(reasoning),
             Chunk::Text("Hel".into()),
             Chunk::Text("lo ✓".into()),
@@ -133,6 +134,8 @@ async fn streams_text_reasoning_and_usage() {
     }
     assert!(args.contains("--tools\n\n"));
     assert!(!args.contains("--bare"));
+    // No level: nothing about reasoning is asked.
+    assert!(!args.contains("--effort") && !args.contains("--thinking"));
     let env = fake.read("env");
     assert!(!env.contains("ANTHROPIC_API_KEY") && !env.contains("ANTHROPIC_AUTH_TOKEN"));
     assert!(env.contains("CLAUDE_CODE_MAX_OUTPUT_TOKENS=100"));
@@ -248,4 +251,96 @@ async fn dropping_the_stream_kills_the_program() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     panic!("still running");
+}
+
+/// Arguments, environment and warnings of a run of `model` at `level`.
+async fn reasoning(
+    name: &str,
+    model: &str,
+    level: Effort,
+    max_tokens: Option<u32>,
+) -> (String, String, usize) {
+    let fake = Fake::new(name, &[success()]);
+    let request = Request {
+        model: model.into(),
+        reasoning: Some(level),
+        max_tokens,
+        ..hello()
+    };
+    let chunks: Vec<_> = fake.provider().stream(request).collect().await;
+    let warnings = chunks
+        .iter()
+        .filter(|c| matches!(c, Ok(Chunk::Warning(_))))
+        .count();
+    (fake.read("args"), fake.read("env"), warnings)
+}
+
+#[tokio::test]
+async fn the_reasoning_level_becomes_options_of_the_program() {
+    // Model, level, what the arguments end with, warned.
+    let summary = "--thinking-display\nsummarized\n";
+    #[rustfmt::skip]
+    let cases = [
+        ("sonnet", Effort::High, format!("--effort\nhigh\n{summary}"), 0),
+        ("claude-sonnet-4-6", Effort::Max, format!("--effort\nmax\n{summary}"), 0),
+        ("claude-opus-4-5", Effort::Max, format!("--effort\nhigh\n{summary}"), 1),
+        ("claude-sonnet-5", Effort::Off, "--thinking\ndisabled\n".into(), 0),
+        ("claude-haiku-4-5", Effort::Off, "--thinking\ndisabled\n".into(), 0),
+        ("opus", Effort::Off, "--effort\nlow\n".into(), 1),
+        ("haiku", Effort::Off, "--effort\nlow\n".into(), 1),
+        ("sonnet[1m]", Effort::Off, "--effort\nlow\n".into(), 1),
+    ];
+    for (i, (model, level, expected, warned)) in cases.into_iter().enumerate() {
+        let (args, _, warnings) = reasoning(&format!("level{i}"), model, level, None).await;
+        // Before `--safe-mode`, the last option without tools.
+        assert!(
+            args.contains(&format!("{expected}--safe-mode")),
+            "{model}: {args}"
+        );
+        assert_eq!(warnings, warned, "{model}");
+    }
+
+    let (args, env, warnings) = reasoning("budget", "claude-haiku-4-5", Effort::Medium, None).await;
+    assert!(env.contains("MAX_THINKING_TOKENS=8192") && args.contains(summary));
+    assert!(!args.contains("--effort") && warnings == 0, "{args}");
+
+    let (args, env, warnings) =
+        reasoning("small", "claude-haiku-4-5", Effort::High, Some(100)).await;
+    assert!(!env.contains("MAX_THINKING_TOKENS") && !args.contains("--thinking"));
+    assert_eq!(warnings, 1);
+
+    let (args, _, warnings) = reasoning("other", "some-model", Effort::High, None).await;
+    assert!(!args.contains("--effort") && !args.contains("--thinking"));
+    assert_eq!(warnings, 1);
+}
+
+#[tokio::test]
+async fn an_older_program_runs_without_the_reasoning_options() {
+    let fake = Fake::new("older", &[]);
+    // Refuses the options, as an older version would.
+    let script = fake.0.join("claude");
+    std::fs::remove_file(&script).unwrap();
+    let body = format!(
+        "#!/bin/sh\ncase \"$*\" in *--effort*) echo \"error: unknown option '--effort'\" >&2; exit 1;; esac\n\
+         cat >/dev/null\necho '{}'\n",
+        success()
+    );
+    std::fs::write(&script, body).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let provider = fake.provider();
+    let request = Request {
+        reasoning: Some(Effort::High),
+        ..hello()
+    };
+    for warned in [1, 0] {
+        // Running a file just written can fail while another test spawns.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let chunks: Vec<Chunk> = provider
+            .stream(request.clone())
+            .map(Result::unwrap)
+            .collect()
+            .await;
+        assert!(matches!(chunks.last(), Some(Chunk::Done { .. })));
+        assert_eq!(chunks.len(), 1 + warned);
+    }
 }

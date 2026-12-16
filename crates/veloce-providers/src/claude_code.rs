@@ -14,7 +14,7 @@ use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
@@ -25,8 +25,9 @@ use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::{Instant, timeout, timeout_at};
-use veloce_proto::{ContentPart, Message, Reasoning, Role, ToolCall, Usage};
+use veloce_proto::{ContentPart, Effort, Message, Reasoning, Role, ToolCall, Usage};
 
+use crate::anthropic::{self, Thinking};
 use crate::claude_mcp::{self, McpCall, PREFIX, SERVER, Socket};
 use crate::{Chunk, ChunkStream, Provider, Request, parse_arguments};
 
@@ -81,6 +82,10 @@ pub struct ClaudeCode {
     /// Runs waiting for the results of their tool calls. Dropping the provider
     /// drops them, which kills them.
     parked: Arc<Mutex<Vec<Parked>>>,
+    /// Whether a reasoning level that could not be applied was already told.
+    warned: Arc<AtomicBool>,
+    /// The program refused the reasoning options: too old to have them.
+    no_reasoning: Arc<AtomicBool>,
 }
 
 impl ClaudeCode {
@@ -92,6 +97,8 @@ impl ClaudeCode {
             bridge: this_program(),
             park_for: PARKED,
             parked: Arc::default(),
+            warned: Arc::default(),
+            no_reasoning: Arc::default(),
         }
     }
 
@@ -237,6 +244,79 @@ fn die_with_us(command: &mut Command) {
 #[cfg(not(target_os = "linux"))]
 fn die_with_us(_: &mut Command) {}
 
+/// How a reasoning level is given to the program.
+#[derive(Debug, Default, Clone)]
+struct Plan {
+    args: Vec<&'static str>,
+    /// Thinking budget, for the models without effort.
+    budget: Option<u32>,
+    warning: Option<String>,
+}
+
+impl Plan {
+    fn new(model: &str, level: Effort, max_tokens: Option<u32>) -> Self {
+        // What the aliases of the program stand for today.
+        let id = match model.split('[').next().unwrap_or(model) {
+            "opus" | "opusplan" | "best" | "default" => "claude-opus-5-5",
+            "sonnet" => "claude-sonnet-5-5",
+            "haiku" => "claude-haiku-5-5",
+            "fable" => "claude-fable-5-2",
+            _ => model,
+        };
+        let mut plan = Self::default();
+        let Some(thinking) = anthropic::thinking_of(id) else {
+            plan.warning = Some(anthropic::unsupported(model, level));
+            return plan;
+        };
+        if level == Effort::Off {
+            if matches!(
+                thinking,
+                Thinking::Always | Thinking::AdaptiveApiOff | Thinking::BetweenTools
+            ) {
+                plan.args = vec!["--effort", "low"];
+                plan.warning = Some(anthropic::lowest(model));
+            } else {
+                plan.args = vec!["--thinking", "disabled"];
+            }
+            return plan;
+        }
+        if thinking == Thinking::Budget {
+            // The program's own limit is 32 000 for these models; some of it
+            // is left to the answer.
+            let limit = max_tokens.map_or(23_808, |max| max / 2);
+            plan.budget = anthropic::budget(level, limit);
+            if plan.budget.is_none() {
+                plan.warning = Some(anthropic::unsupported(model, level));
+                return plan;
+            }
+        } else {
+            let effort = if thinking == Thinking::BudgetAndEffort {
+                level.min(Effort::High)
+            } else {
+                level
+            };
+            if effort != level {
+                plan.warning = Some(anthropic::capped(model, level, effort.as_str()));
+            }
+            plan.args = vec!["--effort", effort.as_str()];
+        }
+        // Without it the program asks for no reasoning text.
+        plan.args.extend(["--thinking-display", "summarized"]);
+        plan
+    }
+
+    fn apply(&self, command: &mut Command) {
+        // Both would override what is asked here.
+        command
+            .env_remove("CLAUDE_CODE_EFFORT_LEVEL")
+            .env_remove("MAX_THINKING_TOKENS")
+            .args(&self.args);
+        if let Some(budget) = self.budget {
+            command.env("MAX_THINKING_TOKENS", budget.to_string());
+        }
+    }
+}
+
 /// `bridge` is the program and socket of the MCP server, if there are tools.
 fn command(
     program: &str,
@@ -245,6 +325,7 @@ fn command(
     request: &Request,
     bridge: Option<(&Path, &Path)>,
     park_for: Duration,
+    plan: Option<&Plan>,
 ) -> Command {
     let mut command = Command::new(program);
     command
@@ -273,6 +354,10 @@ fn command(
     }
     if let Some(max) = request.max_tokens {
         command.env("CLAUDE_CODE_MAX_OUTPUT_TOKENS", max.to_string());
+    }
+    // Absent a level, the program is left exactly as it is.
+    if let Some(plan) = plan {
+        plan.apply(&mut command);
     }
     let Some((bridge, socket)) = bridge else {
         // Also turns off CLAUDE.md, memory and plugins, but MCP servers too.
@@ -375,6 +460,7 @@ impl Run {
         bridge: &Path,
         park_for: Duration,
         request: &Request,
+        plan: Option<&Plan>,
     ) -> Result<Self, ClaudeError> {
         let mut prompt = request.system.clone();
         if !request.tools.is_empty() {
@@ -395,7 +481,7 @@ impl Run {
             ));
         }
         let bridge = socket.as_deref().map(|socket| (bridge, socket));
-        let mut child = command(program, workdir, &system.0, request, bridge, park_for)
+        let mut child = command(program, workdir, &system.0, request, bridge, park_for, plan)
             .spawn()
             .map_err(|e| match e.kind() {
                 std::io::ErrorKind::NotFound => ClaudeError::Missing(program.to_owned()),
@@ -530,6 +616,7 @@ fn results(parked: &Parked, request: &Request) -> Option<Vec<(ToolCall, String, 
     if old.model != request.model
         || old.system != request.system
         || old.max_tokens != request.max_tokens
+        || old.reasoning != request.reasoning
         || old.tools != request.tools
         || old.messages != head
         || assistant.role != Role::Assistant
@@ -642,12 +729,27 @@ impl Provider for ClaudeCode {
         let (program, workdir) = (self.command.clone(), self.workdir.clone());
         let (bridge, park_for) = (self.bridge.clone(), self.park_for);
         let parked = self.parked.clone();
+        let (no_reasoning, warned) = (self.no_reasoning.clone(), self.warned.clone());
+        let mut plan = request
+            .reasoning
+            .map(|level| Plan::new(&request.model, level, request.max_tokens));
+        let mut warning = plan.as_ref().and_then(|p| p.warning.clone());
+        if plan.is_some() && no_reasoning.load(Ordering::Relaxed) {
+            plan = None;
+            warning = Some(veloce_i18n::t!("providers.reasoning_old_claude"));
+        }
+        let warning = warning.filter(|_| !warned.swap(true, Ordering::Relaxed));
         Box::pin(try_stream! {
-            let start = || Run::start(&program, &workdir, &bridge, park_for, &request);
+            if let Some(warning) = warning {
+                yield Chunk::Warning(warning);
+            }
+            let start = |plan: Option<&Plan>| {
+                Run::start(&program, &workdir, &bridge, park_for, &request, plan)
+            };
             // Dropping the stream drops the run, which kills the program.
             let (mut run, mut resumed) = match resume(&parked, &request) {
                 Some(run) => (run, true),
-                None => (start()?, false),
+                None => (start(plan.as_ref())?, false),
             };
             let mut thinking = String::new();
             let mut kind = String::new();
@@ -675,13 +777,24 @@ impl Provider for ClaudeCode {
                     Next::Line(Some(line)) => line,
                     // Lost while it was waiting: the history replaces it.
                     Next::Line(None) if resumed => {
-                        run = start()?;
+                        run = start(plan.as_ref())?;
                         resumed = false;
                         continue;
                     }
                     Next::Line(None) => {
-                        Err(run.exited().await)?;
-                        return;
+                        let error = run.exited().await;
+                        if plan.is_none() || !refused_option(&error) {
+                            Err(error)?;
+                            return;
+                        }
+                        // Better an answer at the default level than none.
+                        plan = None;
+                        no_reasoning.store(true, Ordering::Relaxed);
+                        if !warned.swap(true, Ordering::Relaxed) {
+                            yield Chunk::Warning(veloce_i18n::t!("providers.reasoning_old_claude"));
+                        }
+                        run = start(None)?;
+                        continue;
                     }
                 };
                 let Ok(data) = serde_json::from_str::<Value>(&line) else {
@@ -708,8 +821,9 @@ impl Provider for ClaudeCode {
                         if let Some(text) = delta["text"].as_str() {
                             yield Chunk::Text(text.to_owned());
                         }
-                        if let Some(text) = delta["thinking"].as_str() {
+                        if let Some(text) = delta["thinking"].as_str().filter(|t| !t.is_empty()) {
                             thinking.push_str(text);
+                            yield Chunk::ReasoningDelta(text.to_owned());
                         }
                         match event["type"].as_str().unwrap_or_default() {
                             "message_start" => {
@@ -814,6 +928,13 @@ impl Provider for ClaudeCode {
     fn end_turn(&self, call_ids: &[String]) {
         lock(&self.parked).retain(|p| !p.calls.iter().any(|c| call_ids.contains(&c.id)));
     }
+}
+
+/// Whether the program stopped on one of the reasoning options.
+fn refused_option(error: &ClaudeError) -> bool {
+    matches!(error, ClaudeError::Exited { detail, .. }
+        if detail.contains("unknown option '--effort")
+            || detail.contains("unknown option '--thinking"))
 }
 
 /// Last `max` characters of a text.
