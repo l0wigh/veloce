@@ -100,6 +100,8 @@ struct GlobalFile {
     update: Option<UpdateConfig>,
     #[serde(default)]
     default_folder: Option<PathBuf>,
+    #[serde(default)]
+    lang: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -107,6 +109,8 @@ pub struct Config {
     pub providers: BTreeMap<String, ProviderConfig>,
     pub bots: BTreeMap<String, BotSpec>,
     pub update: Option<UpdateConfig>,
+    /// Language of the text shown to people; global config only.
+    pub lang: Option<String>,
     default_folder: Option<PathBuf>,
     /// Par ordre de priorité croissante.
     roots: Vec<PathBuf>,
@@ -214,6 +218,7 @@ impl Config {
         if let Some(text) = read(&file)? {
             let parsed: GlobalFile = parse(&file, &text)?;
             config.providers = parsed.providers;
+                config.lang = parsed.lang;
             config.update = parsed.update;
             config.default_folder = parsed.default_folder;
         }
