@@ -68,7 +68,13 @@ async fn relay(id: i64, mut events: broadcast::Receiver<Event>, out: mpsc::Sende
             Err(broadcast::error::RecvError::Lagged(_)) => {
                 notification("lagged", json!({"conversation": id}))
             }
-            Err(broadcast::error::RecvError::Closed) => return,
+            // Conversation fermée, par exemple supprimée depuis une autre fenêtre.
+            Err(broadcast::error::RecvError::Closed) => {
+                let _ = out
+                    .send(notification("closed", json!({"conversation": id})))
+                    .await;
+                return;
+            }
         };
         if out.send(line).await.is_err() {
             return;
@@ -109,6 +115,14 @@ impl Client {
                 after = opened.pending.map(|e| event(id, e));
                 json!({"conversation": opened.conversation, "summary": opened.summary,
                        "history": opened.history})
+            }
+            "conversation.delete" => {
+                self.hub.delete_conversation(id()?).await?;
+                Value::Null
+            }
+            "bot.delete" => {
+                let data = p["data"].as_bool().context("`data` requis")?;
+                json!(self.hub.delete_bot(text("bot")?, data).await?)
             }
             "message.send" => {
                 self.hub.send(id()?, text("text")?.to_owned()).await?;

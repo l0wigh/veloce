@@ -200,3 +200,15 @@ Une entrée par étape terminée. Plan de référence : [PLAN.md](PLAN.md).
 - **Vérifié :** `cargo test` : 45 réussis, 0 échec ; clippy propre ; binaire 10,4 Mo ; commandes `bot` essayées.
 - **Non vérifié :** `requests_per_minute` (pas de test) ; `scripts/release.sh` (minisign et clé à fournir).
 - **Reste :** publier une première version (adresse et clé à choisir) ; essais réels d'Anthropic, Gemini, `serve` avec une interface et `update`.
+
+## 2026-12-16 — M6 : suppression, clean, export
+- **Fait :** `veloce conv rm` ; `veloce bot rm` avec ou sans les données (et retrait des salons) ; `veloce clean` ; `veloce export` / `import` (sauvegarde complète ou pack de bots avec `--bots`) ; `conversation.delete` et `bot.delete` dans `serve`, notification `closed`.
+- **Choix :** effacement réel (`secure_delete`, `VACUUM`, journal tronqué) ; restauration seulement sur une installation sans conversation ni souvenir ; un pack n'apporte ni config ni policy, et ses bots perdent `yolo` et la création de bots.
+- **Vérifié :** `cargo test` (dont absence du texte effacé dans les fichiers de la base, aller-retour export → clean → import, pack piégé) ; clippy propre ; commandes essayées dans un `VELOCE_HOME` temporaire.
+- **Limites :** la sauvegarde n'est pas chiffrée ; les `.veloce/` de projet ne sont ni exportés ni effacés ; un import de fichiers interrompu en cours de route (disque plein) reste partiel.
+- **Non vérifié :** suppression depuis un vrai client WebSocket ; restauration sur une autre machine.
+
+## 2026-12-16 — M6 : niveaux de pack
+- **Fait :** `export --bots … --level bot|memoire|complet` ; import d'un pack dans une installation en service, conversations et messages renumérotés ; `import --folder`.
+- **Choix :** le dossier d'origine des conversations d'un pack n'est jamais repris ; les souvenirs sont affichés avant confirmation ; un bot déjà présent est ignoré avec ses données.
+- **Limites :** `complet` n'emporte pas ce qu'un bot a retenu en étant sollicité dans les conversations d'autres bots, ni dans les salons.

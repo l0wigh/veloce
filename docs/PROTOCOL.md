@@ -16,12 +16,18 @@ JSON-RPC 2.0, un objet par message.
 | `message.send` | `conversation`, `text` | `null` |
 | `turn.cancel` | `conversation` | `null` |
 | `permission.answer` | `conversation`, `call_id`, `allow` | `false` si la demande n'attend plus |
+| `conversation.delete` | `conversation` | `null` ; efface définitivement |
+| `bot.delete` | `bot`, `data` (bool) | changements dans les salons ; `data` efface aussi conversations et souvenirs |
+
+Ces deux méthodes ne demandent pas de confirmation : c'est à l'interface de le faire.
 
 Sans `folder`, le bot n'accède à aucun fichier.
 
 ## Notifications
 
 `{"method":"event","params":{"conversation":1,"type":…}}`, avec les types de `Event` dans `crates/veloce-proto/src/lib.rs` : `user_message`, `message_start`, `delta`, `tool_call_requested`, `permission_asked`, `tool_result`, `delegated` (ce que fait un bot sollicité, dans `event`), `learned`, `compacted`, `warning`, puis `message_end`, `cancelled` ou `error` en fin de tour.
+
+`{"method":"closed","params":{"conversation":1}}` : la conversation a été fermée (supprimée, ou un de ses bots l'a été) ; la rouvrir si elle existe encore.
 
 `{"method":"lagged"}` : l'interface a pris du retard ; rouvrir la conversation.
 

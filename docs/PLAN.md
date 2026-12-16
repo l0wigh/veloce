@@ -162,6 +162,8 @@ Le dossier `/home/debian/veloce` est vide : on part de zéro.
 - `veloce undo`
 - `veloce serve`
 - `veloce update`
+- `veloce conv [rm <id>]`, `veloce clean`
+- `veloce export <fichier> [--bots a,b [--level bot|memoire|complet]]`, `veloce import <fichier> [--folder <dossier>]`
 - Sortie streaming colorée, avec le nom de chaque bot. `--json` produit le flux d'événements brut, ce qui permet de tester et de scripter.
 
 ## Jalons d'implémentation
@@ -171,7 +173,8 @@ Le dossier `/home/debian/veloce` est vide : on part de zéro.
 4. **M3 — Mémoire + compaction** : store SQLite/FTS5, scopes, archive, compaction incrémentale, `recall`.
 5. **M4 — Skills + réflexion** : index, `skill_load`/`skill_write`, versions, boucle de réflexion, hot-reload.
 6. **M5 — Serve + update** : transport WebSocket et stdio, `veloce serve`, auto-update signé, Gemini.
-7. **Après la v0.1** : TUI ratatui, UI web commune Tauri 2 (desktop + mobile), client MCP, adaptateurs mémoire (Otcho, Mnemosyne), embeddings, déclencheurs planifiés (cron, webhooks).
+7. **M6 — Données** : suppression réelle de conversations et de bots, remise à zéro, sauvegarde/restauration, packs de bots.
+8. **Après la v0.1** : TUI ratatui, UI web commune Tauri 2 (desktop + mobile), client MCP, adaptateurs mémoire (Otcho, Mnemosyne), embeddings, déclencheurs planifiés (cron, webhooks).
 
 Principales dépendances :
 - runtime et réseau : `tokio`, `reqwest` (rustls), `eventsource-stream` ;

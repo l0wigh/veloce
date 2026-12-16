@@ -5,6 +5,7 @@ mod update;
 
 use anyhow::{Context as _, Result};
 use clap::{Parser, Subcommand};
+use veloce_core::data::{self, Export, Import, Level};
 use veloce_core::hub::Hub;
 use veloce_core::{Config, MemoryStore, Room, RoomMode, RoomSpec, Session, Team, config};
 use veloce_policy::Checkpoints;
@@ -47,8 +48,36 @@ enum Cmd {
         #[arg(long, conflicts_with_all = ["conv", "no_folder"])]
         folder: Option<std::path::PathBuf>,
     },
-    /// Liste les conversations.
-    Conv,
+    /// Liste les conversations, ou en supprime une.
+    Conv {
+        #[command(subcommand)]
+        command: Option<ConvCmd>,
+    },
+    /// Efface tout sauf la config, la policy et le jeton.
+    Clean,
+    /// Sauvegarde tout, ou fait un pack de bots avec `--bots`.
+    Export {
+        file: std::path::PathBuf,
+        #[arg(long, value_delimiter = ',')]
+        bots: Vec<String>,
+        /// Skills globaux à joindre au pack.
+        #[arg(long, value_delimiter = ',', requires = "bots")]
+        skills: Vec<String>,
+        /// Contenu du pack : bot, memoire (ses souvenirs) ou complet (et ses
+        /// conversations).
+        #[arg(long, default_value = "bot", requires = "bots")]
+        level: Level,
+    },
+    /// Restaure une sauvegarde ou installe un pack.
+    Import {
+        file: std::path::PathBuf,
+        /// Sans demander confirmation.
+        #[arg(long)]
+        yes: bool,
+        /// Dossier de travail des conversations d'un pack.
+        #[arg(long)]
+        folder: Option<std::path::PathBuf>,
+    },
     /// Sert les conversations aux interfaces (JSON-RPC).
     Serve {
         /// Adresse d'écoute WebSocket.
@@ -93,6 +122,17 @@ enum SkillCmd {
         name: String,
         #[arg(long)]
         version: Option<usize>,
+    },
+}
+
+#[derive(Subcommand)]
+enum ConvCmd {
+    /// Efface définitivement une conversation.
+    Rm {
+        id: i64,
+        /// Sans demander confirmation.
+        #[arg(long)]
+        yes: bool,
     },
 }
 
@@ -172,9 +212,15 @@ enum BotCmd {
     },
     /// Ouvre la définition d'un bot dans `$EDITOR`.
     Edit { name: String },
-    /// Supprime un bot. Ses conversations sont conservées.
+    /// Supprime un bot.
     Rm {
         name: String,
+        /// Efface aussi ses conversations et souvenirs.
+        #[arg(long, conflicts_with = "keep_data")]
+        data: bool,
+        /// Les conserve sans le demander.
+        #[arg(long)]
+        keep_data: bool,
         /// Sans demander confirmation.
         #[arg(long)]
         yes: bool,
@@ -478,21 +524,165 @@ fn bot(command: BotCmd) -> Result<()> {
             team.config()
                 .context("le fichier est invalide : relancer `veloce bot edit`")?;
         }
-        BotCmd::Rm { name, yes } => {
+        BotCmd::Rm {
+            name,
+            yes,
+            data,
+            keep_data,
+        } => {
             let file = config.bot_file(&name)?;
-            if !yes {
-                print!("Supprimer {} ? [o/N] ", file.display());
-                std::io::Write::flush(&mut std::io::stdout())?;
-                let mut answer = String::new();
-                std::io::stdin().read_line(&mut answer)?;
-                if !matches!(answer.trim(), "o" | "oui" | "y" | "yes") {
-                    return Ok(());
-                }
+            if !yes && !confirm(&format!("Supprimer {} ?", file.display()))? {
+                return Ok(());
             }
-            config.remove_bot(&name)?;
-            println!("Bot {name} supprimé.");
+            // Sans réponse explicite, les données sont conservées.
+            let data = data
+                || (!keep_data
+                    && !yes
+                    && confirm("Effacer aussi ses conversations et souvenirs ?")?);
+            let store = Team::new(team.global.clone(), None, None).open_store()?;
+            let changes =
+                data::delete_bot(&team.global, team.project.as_deref(), &store, &name, data)
+                    .map_err(anyhow::Error::msg)?;
+            changes.iter().for_each(|c| println!("{c}"));
+            let kept = if data {
+                "et ses données"
+            } else {
+                "(données conservées)"
+            };
+            println!("Bot {name} supprimé {kept}.");
         }
     }
+    Ok(())
+}
+
+fn ask_line(question: &str) -> Result<String> {
+    print!("{question} ");
+    std::io::Write::flush(&mut std::io::stdout())?;
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    Ok(answer.trim().to_owned())
+}
+
+fn confirm(question: &str) -> Result<bool> {
+    let answer = ask_line(&format!("{question} [o/N]"))?;
+    Ok(matches!(answer.as_str(), "o" | "oui" | "y" | "yes"))
+}
+
+fn remove_conversation(id: i64, yes: bool) -> Result<()> {
+    let store = team(None)?.open_store()?;
+    let found = store.conversation(id).map_err(anyhow::Error::msg)?;
+    let found = found.with_context(|| format!("conversation {id} introuvable"))?;
+    let question = format!(
+        "Effacer définitivement la conversation {id} ({}, « {} ») ?",
+        found.bot,
+        clean(&found.title)
+    );
+    if !yes && !confirm(&question)? {
+        return Ok(());
+    }
+    store.delete_conversation(id).map_err(anyhow::Error::msg)?;
+    println!("Conversation {id} effacée.");
+    Ok(())
+}
+
+fn wipe() -> Result<()> {
+    let mut team = team(None)?;
+    let store = team.open_store()?;
+    println!(
+        "Tout sera effacé dans {} : bots, personas, salons, skills, souvenirs, \
+         conversations et points d'undo. La config et la policy restent.",
+        team.global.display()
+    );
+    let backup = ask_line("Sauvegarder d'abord ? Chemin du fichier, ou Entrée pour aucun :")?;
+    if !backup.is_empty() {
+        let path = backup_path(&backup, &team.global)?;
+        Export::backup(&team.global, &store)
+            .and_then(|e| e.write(&path))
+            .map_err(anyhow::Error::msg)?;
+        println!("Sauvegarde écrite : {}", path.display());
+    }
+    if ask_line("Taper « effacer » pour confirmer :")? != "effacer" {
+        println!("Rien n'a été effacé.");
+        return Ok(());
+    }
+    data::clean(&team.global, &store).map_err(anyhow::Error::msg)?;
+    println!("Effacé. `veloce init` recrée les bots d'exemple.");
+    Ok(())
+}
+
+/// Chemin tapé à une invite : `~` est développé, et il ne doit pas se trouver
+/// dans ce que `clean` va effacer.
+fn backup_path(typed: &str, global: &std::path::Path) -> Result<std::path::PathBuf> {
+    let path = match (typed.strip_prefix("~/"), std::env::var_os("HOME")) {
+        (Some(rest), Some(home)) => std::path::PathBuf::from(home).join(rest),
+        _ => std::path::PathBuf::from(typed),
+    };
+    let parent = std::path::absolute(&path)?;
+    let parent = parent.parent().context("chemin invalide")?;
+    let parent = parent
+        .canonicalize()
+        .with_context(|| format!("dossier {} introuvable", parent.display()))?;
+    let global = global.canonicalize()?;
+    anyhow::ensure!(
+        !parent.starts_with(&global),
+        "choisir un dossier hors de {}",
+        global.display()
+    );
+    Ok(path)
+}
+
+fn export(
+    file: std::path::PathBuf,
+    bots: Vec<String>,
+    skills: Vec<String>,
+    level: Level,
+) -> Result<()> {
+    let mut team = team(None)?;
+    let store = team.open_store()?;
+    let export = if bots.is_empty() {
+        Export::backup(&team.global, &store)
+    } else {
+        Export::pack(&team.global, &store, &bots, &skills, level)
+    };
+    export
+        .and_then(|e| e.write(&file))
+        .map_err(anyhow::Error::msg)?;
+    println!("Écrit : {}", file.display());
+    if bots.is_empty() || level == Level::Full {
+        println!("Ce fichier contient des conversations, non chiffrées.");
+    } else if level == Level::Memory {
+        println!(
+            "Ce fichier contient des souvenirs, non chiffrés : à relire avant de le partager."
+        );
+    }
+    Ok(())
+}
+
+fn import(file: std::path::PathBuf, yes: bool, folder: Option<std::path::PathBuf>) -> Result<()> {
+    let mut team = team(None)?;
+    let store = team.open_store()?;
+    let prepared = Export::read(&file)
+        .and_then(|e| Import::prepare(&team.global, &store, e, folder.as_deref()))
+        .map_err(anyhow::Error::msg)?;
+    // Le fichier peut venir d'un tiers : pas de caractères de contrôle à l'écran.
+    let printable = |text: &str| {
+        text.chars()
+            .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+            .collect::<String>()
+    };
+    for path in prepared.files.keys() {
+        println!("  + {path}");
+    }
+    for note in &prepared.notes {
+        println!("{}", printable(note));
+    }
+    if !yes && !confirm("Importer ?")? {
+        return Ok(());
+    }
+    prepared
+        .apply(&team.global, &store)
+        .map_err(anyhow::Error::msg)?;
+    println!("Importé.");
     Ok(())
 }
 
@@ -519,7 +709,18 @@ fn main() -> Result<()> {
         Cmd::Room(command) => room(command),
         Cmd::Memory(command) => memory(command),
         Cmd::Skill(command) => skill(command),
-        Cmd::Conv => conversations(),
+        Cmd::Conv { command: None } => conversations(),
+        Cmd::Conv {
+            command: Some(ConvCmd::Rm { id, yes }),
+        } => remove_conversation(id, yes),
+        Cmd::Clean => wipe(),
+        Cmd::Export {
+            file,
+            bots,
+            skills,
+            level,
+        } => export(file, bots, skills, level),
+        Cmd::Import { file, yes, folder } => import(file, yes, folder),
         Cmd::Serve { listen, stdio } => server(listen, stdio),
         Cmd::Update { check } => {
             let config = load()?.update;

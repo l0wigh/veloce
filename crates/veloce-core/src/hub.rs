@@ -2,7 +2,7 @@
 //! permet à deux fenêtres de voir la même chose.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use tokio::sync::{broadcast, mpsc};
@@ -45,15 +45,34 @@ fn asked(event: &Event) -> Option<&str> {
     }
 }
 
-async fn forward(live: Arc<Live>, mut events: mpsc::Receiver<Event>) {
+/// Réessaie le temps qu'une session fermée relâche son verrou.
+async fn released<T>(mut action: impl FnMut() -> Result<T, String>) -> Result<T, String> {
+    for _ in 0..50 {
+        match action() {
+            Err(e) if e.contains("déjà ouverte") => {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            done => return done,
+        }
+    }
+    action()
+}
+
+/// Ne tient qu'une référence faible : retirer la conversation du hub la ferme.
+async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
     while let Some(event) = events.recv().await {
+        let Some(live) = live.upgrade() else {
+            return;
+        };
         if let Some(call_id) = asked(&event) {
             let call_id = call_id.to_owned();
             *live.pending.lock().unwrap() = Some((call_id.clone(), event.clone()));
-            let live = live.clone();
+            let live = Arc::downgrade(&live);
             tokio::spawn(async move {
                 tokio::time::sleep(ANSWER_TIMEOUT).await;
-                live.answer(call_id, false).await;
+                if let Some(live) = live.upgrade() {
+                    live.answer(call_id, false).await;
+                }
             });
         }
         if event.ends_turn() {
@@ -94,6 +113,31 @@ impl Hub {
         ConfigError::Memory(e)
     }
 
+    /// Ferme puis efface une conversation.
+    pub async fn delete_conversation(&self, id: i64) -> Result<(), ConfigError> {
+        self.open.lock().unwrap().remove(&id);
+        let store = self.team.store()?;
+        released(|| store.delete_conversation(id))
+            .await
+            .map_err(Self::memory)
+    }
+
+    pub async fn delete_bot(&self, name: &str, data: bool) -> Result<Vec<String>, ConfigError> {
+        let store = self.team.store()?;
+        let involved = if data {
+            store.conversations_involving(name)
+        } else {
+            let all = store.conversations();
+            all.map(|all| all.iter().filter(|c| c.bot == name).map(|c| c.id).collect())
+        };
+        for id in involved.map_err(Self::memory)? {
+            self.open.lock().unwrap().remove(&id);
+        }
+        released(|| crate::data::delete_bot(&self.team.global, None, store, name, data))
+            .await
+            .map_err(Self::memory)
+    }
+
     pub fn bots(&self) -> Result<Vec<String>, ConfigError> {
         Ok(self.team.config()?.bots.into_keys().collect())
     }
@@ -128,7 +172,7 @@ impl Hub {
             events: broadcast::channel(1024).0,
             pending: Mutex::default(),
         });
-        tokio::spawn(forward(live.clone(), events));
+        tokio::spawn(forward(Arc::downgrade(&live), events));
         open.insert(id, live.clone());
         Ok((live, conversation))
     }

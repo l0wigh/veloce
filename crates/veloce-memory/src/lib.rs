@@ -3,7 +3,10 @@
 //! `MemoryStore` est la partie branchable (Otcho, Mnemosyne, MCP…). L'archive
 //! reste locale : rien n'en est supprimé, d'où une compaction sans perte.
 
+mod admin;
 mod sqlite;
+
+pub use admin::Dump;
 
 pub use sqlite::{Lock, Saved, SkillVersion, Store, chat_key};
 

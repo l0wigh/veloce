@@ -3,6 +3,7 @@
 pub mod agent;
 pub mod config;
 mod context;
+pub mod data;
 pub mod hub;
 pub mod room;
 pub mod session;

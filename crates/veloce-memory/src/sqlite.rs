@@ -41,12 +41,12 @@ CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(text);
 
 pub struct Store {
     db: Mutex<Connection>,
-    locks: PathBuf,
+    pub(crate) locks: PathBuf,
 }
 
 /// Garde une conversation ouverte ; la relâche quand il est détruit.
 #[derive(Debug)]
-pub struct Lock(#[allow(dead_code)] File);
+pub struct Lock(#[allow(dead_code)] pub(crate) File);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SkillVersion {
@@ -57,7 +57,7 @@ pub struct SkillVersion {
 /// Résumé, puis les messages avec leur id.
 pub type Saved = (Option<String>, Vec<(i64, Message)>);
 
-fn text(e: rusqlite::Error) -> String {
+pub(crate) fn text(e: rusqlite::Error) -> String {
     format!("base de mémoire : {e}")
 }
 
@@ -131,7 +131,7 @@ fn migrate(db: &Connection) -> rusqlite::Result<()> {
 }
 
 /// Texte indexé d'un message : réponses et résultats d'outils.
-fn searchable(message: &Message) -> String {
+pub(crate) fn searchable(message: &Message) -> String {
     serde_json::to_value(&message.content)
         .map(|parts| {
             parts
@@ -179,6 +179,9 @@ impl Store {
         connection
             .pragma_update(None, "journal_mode", "WAL")
             .map_err(text)?;
+        connection
+            .pragma_update(None, "secure_delete", true)
+            .map_err(text)?;
         connection.execute_batch(SCHEMA).map_err(text)?;
         migrate(&connection).map_err(text)?;
         Ok(Self {
@@ -187,7 +190,7 @@ impl Store {
         })
     }
 
-    fn lock(&self) -> MutexGuard<'_, Connection> {
+    pub(crate) fn lock(&self) -> MutexGuard<'_, Connection> {
         self.db.lock().unwrap_or_else(|e| e.into_inner())
     }
 
