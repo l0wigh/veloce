@@ -116,8 +116,8 @@
         <Avatar bot={current.bot} state="permission" size={34} />
         <div class="names">
           <strong>{t("wants", { bot: current.bot })}</strong>
-          <span class="action">{title(describe(current.name, current.args))}</span>
-          <span class="muted small">{t("in_conversation", { title: conversationTitle })}</span>
+          <span class="action">{visible(title(describe(current.name, current.args)), true)}</span>
+          <span class="muted small">{t("in_conversation", { title: visible(conversationTitle) })}</span>
         </div>
         {#if current.expiresAt}
           <Chip tone="accent">
@@ -135,7 +135,7 @@
           </div>
           <div>
             <div class="label">{t("target")}</div>
-            <pre>{visible(target)}</pre>
+            <pre>{visible(target, true)}</pre>
           </div>
           <ToolInput name={current.name} args={current.args} />
           {#if details !== "complete"}

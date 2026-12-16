@@ -1,6 +1,7 @@
 //! A bot and its history: the model → tools → model loop.
 
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::StreamExt;
 use futures::future::{BoxFuture, FutureExt};
@@ -89,6 +90,11 @@ pub struct Agent {
     spent: Spent,
     state: Turn,
     passed: bool,
+    /// Ids of the tool calls so far, shared with the bots called on: an answer
+    /// to a permission request names a call, and must never fit a later one.
+    issued: Arc<Mutex<HashSet<String>>>,
+    /// The call of a reflection was shown, for its permission request.
+    shown: bool,
 }
 
 /// Where the calls of a bot come from, for the consumption figures.
@@ -188,6 +194,8 @@ impl Agent {
             spent: Spent::default(),
             state: Turn::default(),
             passed: false,
+            issued: Arc::default(),
+            shown: false,
         }
     }
 
@@ -346,7 +354,8 @@ impl Agent {
                     Some(Ok(Chunk::Reasoning(r))) => {
                         self.state.parts.push(ContentPart::Reasoning(r))
                     }
-                    Some(Ok(Chunk::ToolCall(call))) => {
+                    Some(Ok(Chunk::ToolCall(mut call))) => {
+                        call.id = self.unique(call.id);
                         self.state.parts.push(ContentPart::ToolCall(call.clone()));
                         calls.push(call);
                     }
@@ -587,7 +596,17 @@ impl Agent {
         self.provider.end_turn(&ids);
         for (i, mut call) in calls.into_iter().take(3).enumerate() {
             call.id = format!("reflect-{id}-{i}");
-            match self.call(id, &call, checkpoint, events, permissions).await {
+            let outcome = self.call(id, &call, checkpoint, events, permissions).await;
+            if std::mem::take(&mut self.shown) {
+                let result = Event::ToolResult {
+                    id,
+                    call_id: call.id.clone(),
+                    content: truncate(outcome.clone().unwrap_or_else(|e| e)),
+                    is_error: outcome.is_err(),
+                };
+                let _ = events.send(result).await;
+            }
+            match outcome {
                 Ok(result) => {
                     let subject = call.arguments["name"]
                         .as_str()
@@ -607,6 +626,25 @@ impl Agent {
                 }
             }
         }
+    }
+
+    /// `id` if no call had it yet, else a variant: some providers number their
+    /// calls from 1 again at each message.
+    fn unique(&self, id: String) -> String {
+        let mut issued = self.issued.lock().unwrap_or_else(PoisonError::into_inner);
+        let past = || {
+            let messages = self.history.iter().chain(&self.state.done);
+            messages.flat_map(|m| &m.content).chain(&self.state.parts)
+        };
+        let used = |id: &str| past().any(|p| matches!(p, ContentPart::ToolCall(c) if c.id == id));
+        let mut new = id.clone();
+        let mut n = 1;
+        while issued.contains(&new) || used(&new) {
+            n += 1;
+            new = format!("{id}-{n}");
+        }
+        issued.insert(new.clone());
+        new
     }
 
     /// A tool call, subject to the policy.
@@ -653,6 +691,13 @@ impl Agent {
                     | Access::Remember(s)
                     | Access::Learn(s) => s.clone(),
                 };
+                // A reflection does not announce its calls: without this, what
+                // would be written could not be read before allowing it.
+                if call.id.starts_with("reflect-") {
+                    self.shown = true;
+                    let call = call.clone();
+                    let _ = events.send(Event::ToolCallRequested { id, call }).await;
+                }
                 let asked = Event::PermissionAsked {
                     id,
                     call_id: call.id.clone(),
@@ -748,6 +793,7 @@ impl Agent {
             let (name, question) = delegate.parse(args)?;
             let mut other = delegate.agent(&name)?;
             other.checkpoint = Some(checkpoint.to_owned());
+            other.issued = self.issued.clone();
             // Set even if the conversation could not be attached.
             other.origin = Origin {
                 caller: Some(self.bot.name.clone()),

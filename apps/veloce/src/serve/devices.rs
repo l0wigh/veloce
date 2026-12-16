@@ -40,7 +40,7 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
                 server.public_url.as_deref(),
                 server.address.map(|a| a.port()),
             )?;
-            reply(pairing(&store, &base, TTL)?)
+            reply(pairing_by(&store, current, &base, TTL)?)
         }
         "device.list" => {
             let devices = store.devices().map_err(anyhow::Error::msg)?;
@@ -77,7 +77,13 @@ fn base_url(public_url: Option<&str>, port: Option<u16>) -> Result<String> {
 /// A new single-use pairing for a server reachable at `base_url`, with its
 /// link and QR code. Used by `pairing.create` and by the command line.
 pub fn pairing(store: &Store, base_url: &str, ttl: Duration) -> Result<Pairing> {
-    let new = store.create_pairing(ttl).map_err(anyhow::Error::msg)?;
+    pairing_by(store, None, base_url, ttl)
+}
+
+fn pairing_by(store: &Store, by: Option<i64>, base_url: &str, ttl: Duration) -> Result<Pairing> {
+    let new = store
+        .create_pairing_by(by, ttl)
+        .map_err(anyhow::Error::msg)?;
     // In the fragment, the secret reaches no log.
     let url = format!("{}/pair#c={}", base_url.trim_end_matches('/'), new.secret);
     let qr_svg = QrCode::new(&url)

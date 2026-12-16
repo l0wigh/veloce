@@ -157,6 +157,12 @@ fn write(db: &Connection) -> rusqlite::Result<Transaction<'_>> {
 impl Store {
     /// A single-use secret and code, valid for `ttl`.
     pub fn create_pairing(&self, ttl: Duration) -> Result<NewPairing> {
+        self.create_pairing_by(None, ttl)
+    }
+
+    /// The same, asked by a paired device: refused if it has been revoked, in
+    /// the same transaction, so that it cannot leave itself a way back.
+    pub fn create_pairing_by(&self, device: Option<i64>, ttl: Duration) -> Result<NewPairing> {
         let secret = secret()?;
         let code: String = random::<CODE_LENGTH>()?
             .iter()
@@ -168,6 +174,15 @@ impl Store {
         let db = self.lock();
         let tx = write(&db).map_err(text)?;
         purge_pairings(&tx, now).map_err(text)?;
+        if let Some(id) = device {
+            let known = tx
+                .query_row("SELECT 1 FROM devices WHERE id = ?1", [id], |_| Ok(()))
+                .optional()
+                .map_err(text)?;
+            if known.is_none() {
+                return Err(veloce_i18n::t!("devices.not_found", id = id));
+            }
+        }
         tx.execute(
             "INSERT INTO pairings(secret_hash, code_hash, expires) VALUES (?1, ?2, ?3)",
             params![hash(&secret), hash(&code), expires_at],
@@ -505,6 +520,17 @@ mod tests {
         assert!(seen(EXPIRY_SECONDS - 60).is_some());
         assert!(seen(EXPIRY_SECONDS + 1).is_none());
         assert!(store.devices().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_revoked_device_cannot_create_a_pairing() {
+        let store = store("by-revoked");
+        let pairing = store.create_pairing(TTL).unwrap();
+        let (_, added) = store.redeem_pairing(&pairing.secret, "a").unwrap();
+        assert!(store.create_pairing_by(Some(added.id), TTL).is_ok());
+        store.revoke_device(added.id).unwrap();
+        assert!(store.create_pairing_by(Some(added.id), TTL).is_err());
+        assert_eq!(count(&store, "pairings"), 0);
     }
 
     #[test]

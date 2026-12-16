@@ -7,7 +7,7 @@ use futures::stream;
 use tokio::sync::broadcast;
 use veloce_core::Team;
 use veloce_core::hub::Hub;
-use veloce_proto::{Activity, ContentPart, ConversationState, Effort, Role, ToolCall};
+use veloce_proto::{Activity, ContentPart, ConversationState, Effort, Event, Role, ToolCall};
 use veloce_providers::{Chunk, ChunkStream, Provider, Request};
 
 /// Writes `new.txt` when asked to `write`, else just answers. Keeps the
@@ -106,6 +106,55 @@ async fn states_follow_a_turn_which_can_then_be_undone() {
     assert_eq!(undone.restored.len(), 1);
     assert!(!folder.join("new.txt").exists());
     assert!(hub.undo(id).unwrap().restored.is_empty());
+}
+
+/// Sends `write` and allows it; returns the id of the request.
+async fn write(hub: &Hub, id: i64) -> String {
+    let mut window = hub.open(id).unwrap();
+    hub.send(id, "write".into(), None).await.unwrap();
+    let mut asked = String::new();
+    loop {
+        match window.events.recv().await.unwrap() {
+            Event::PermissionAsked { call_id, .. } => {
+                asked = call_id.clone();
+                assert!(hub.answer(id, call_id, true).await.unwrap());
+            }
+            event if event.ends_turn() => return asked,
+            _ => {}
+        }
+    }
+}
+
+/// The provider numbers its calls alike each time.
+#[tokio::test]
+async fn a_late_answer_never_fits_a_later_request() {
+    let (hub, _, folder) = hub("ids");
+    let id = hub.create("a", Some(folder.to_str().unwrap())).unwrap().id;
+    let first = write(&hub, id).await;
+    std::fs::remove_file(folder.join("new.txt")).unwrap();
+    let mut window = hub.open(id).unwrap();
+    hub.send(id, "write".into(), None).await.unwrap();
+    let second = loop {
+        if let Event::PermissionAsked { call_id, .. } = window.events.recv().await.unwrap() {
+            break call_id;
+        }
+    };
+    assert_ne!(first, second);
+    // A window that still shows the first request allows nothing.
+    assert!(!hub.answer(id, first, true).await.unwrap());
+    assert!(!folder.join("new.txt").exists());
+}
+
+#[tokio::test]
+async fn undo_leaves_the_work_of_the_other_conversations() {
+    let (hub, _, folder) = hub("scoped");
+    let mine = hub.create("a", Some(folder.to_str().unwrap())).unwrap().id;
+    let other = hub.create("a", Some(folder.to_str().unwrap())).unwrap().id;
+    write(&hub, other).await;
+    assert!(hub.undo(mine).unwrap().restored.is_empty());
+    assert!(folder.join("new.txt").exists());
+    assert_eq!(hub.undo(other).unwrap().restored.len(), 1);
+    assert!(!folder.join("new.txt").exists());
 }
 
 #[tokio::test]

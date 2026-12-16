@@ -13,6 +13,10 @@ describe("visible", () => {
     expect(visible("rm \u202Egnp.exe\u200B")).toBe("rm ⟨U+202E⟩gnp.exe⟨U+200B⟩");
     expect(visible("a\rb\r\nc\u001b[2K\u{E0041}")).toBe("a⟨U+000D⟩b\nc⟨U+001B⟩[2K⟨U+E0041⟩");
     expect(visible("é\t\n😀")).toBe("é\t\n😀");
+    // In a command, what looks like a space and is not one is written out.
+    expect(visible("echo a\u00A0# ; rm b", true)).toBe("echo a⟨U+00A0⟩# ; rm b");
+    expect(visible("a\u3000b\u2800c", true)).toBe("a⟨U+3000⟩b⟨U+2800⟩c");
+    expect(visible("Bonjour\u00A0!")).toBe("Bonjour\u00A0!");
   });
 });
 

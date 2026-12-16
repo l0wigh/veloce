@@ -129,12 +129,19 @@ impl Checkpoints {
 
     /// Undoes the writes of the last turn. `None` if there is nothing to undo.
     pub fn undo(&self) -> io::Result<Option<Undone>> {
+        self.undo_where(|_| true)
+    }
+
+    /// The same for the last of the turns that `mine` accepts, by identifier.
+    pub fn undo_where(&self, mine: impl Fn(&str) -> bool) -> io::Result<Option<Undone>> {
         let turns = match fs::read_dir(&self.dir) {
             Ok(turns) => turns,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e),
         };
-        let Some(last) = turns.filter_map(Result::ok).map(|e| e.path()).max() else {
+        let mine = |e: &fs::DirEntry| e.file_name().to_str().is_some_and(&mine);
+        let turns = turns.filter_map(Result::ok).filter(mine);
+        let Some(last) = turns.map(|e| e.path()).max() else {
             return Ok(None);
         };
         let mut entries: Vec<PathBuf> = fs::read_dir(&last)?
