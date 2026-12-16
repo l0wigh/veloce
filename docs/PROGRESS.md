@@ -254,3 +254,8 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Changed:** a bot created on the command line gets the usual tools by default (`--tools none` for none).
 - **Verified:** 97 tests, clippy clean; interactive flows in a pseudo-terminal against a fake OpenAI-compatible server.
 - **Not verified:** model listing against the real Anthropic, Gemini, OpenAI and OpenRouter APIs. The `claude-code` list is fixed in the code.
+
+## 2026-12-16 — First release, v0.1.0
+- **Done:** repository `l0wigh/veloce` public; releases built statically with musl; v0.1.0 published (x86_64 only), signed with minisign.
+- **Verified:** signature and checksum of the uploaded files; the real `curl … | sh` in a temporary HOME, then `update --check`, `provider list` and `uninstall --purge`.
+- **Not verified:** `--service` against a real systemd; another distribution; a real `veloce update` to a newer version.
