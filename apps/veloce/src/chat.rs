@@ -106,18 +106,25 @@ fn render(event: &Event, conversation: Option<i64>, json: bool) -> Result<()> {
                 t!("app.chat.judge", verdict = verdict(*allowed)),
                 sanitize(reason)
             )?,
-            Event::MessageEnd { usage, .. } => {
+            Event::MessageEnd {
+                usage,
+                cost_usd,
+                cost_partial,
+                ..
+            } => {
                 writeln!(out)?;
                 if usage.output_tokens > 0 {
-                    eprintln!(
-                        "{}",
-                        t!(
-                            "app.chat.usage",
-                            input = usage.input_tokens,
-                            cached = usage.cache_read_tokens,
-                            output = usage.output_tokens
-                        )
+                    let mut line = t!(
+                        "app.chat.usage",
+                        input = usage.input_tokens,
+                        cached = usage.cache_read_tokens,
+                        output = usage.output_tokens
                     );
+                    if let Some(cost) = cost_usd {
+                        line.push(' ');
+                        line.push_str(&spent(*cost, *cost_partial));
+                    }
+                    eprintln!("{line}");
                 }
             }
             Event::Cancelled { .. } => writeln!(out, " {}", t!("app.chat.cancelled"))?,
@@ -181,6 +188,16 @@ fn render(event: &Event, conversation: Option<i64>, json: bool) -> Result<()> {
     }
     out.flush()?;
     Ok(())
+}
+
+/// Written as in `veloce usage`.
+fn spent(cost: f64, partial: bool) -> String {
+    let cost = format!("{cost:.4}");
+    if partial {
+        t!("app.chat.cost_partial", cost = cost)
+    } else {
+        format!("${cost}")
+    }
 }
 
 fn verdict(allowed: bool) -> String {

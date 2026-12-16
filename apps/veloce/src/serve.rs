@@ -18,7 +18,10 @@ use tokio::sync::{broadcast, mpsc};
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::{Message as Frame, protocol::WebSocketConfig};
 use veloce_core::hub::Hub;
+use veloce_memory::UsageFilter;
 use veloce_proto::{Envelope, Event};
+
+use crate::usage;
 
 const MAX_REQUEST: usize = 1_000_000;
 
@@ -82,6 +85,32 @@ async fn relay(id: i64, mut events: broadcast::Receiver<Event>, out: mpsc::Sende
     }
 }
 
+/// `usage.summary`: the filters of `veloce usage`, all optional. A filter of
+/// the wrong type is refused rather than ignored.
+fn summary(hub: &Hub, p: &Value) -> Result<Value> {
+    let text = |k: &str| match &p[k] {
+        Value::Null => Ok(None),
+        value => value
+            .as_str()
+            .map(Some)
+            .with_context(|| format!("`{k}`: string expected")),
+    };
+    let conversation = match &p["conversation"] {
+        Value::Null => None,
+        value => Some(value.as_i64().context("`conversation`: integer expected")?),
+    };
+    let since = usage::parse_period(text("since")?.unwrap_or("30d")).map_err(anyhow::Error::msg)?;
+    let by = text("by")?.map(usage::parse_key).transpose();
+    let filter = UsageFilter {
+        since,
+        bot: text("bot")?.map(str::to_owned),
+        room: text("room")?.map(str::to_owned),
+        conversation,
+    };
+    let report = usage::report(&hub.usage()?, filter, by.map_err(anyhow::Error::msg)?)?;
+    Ok(report.json())
+}
+
 struct Client {
     hub: Arc<Hub>,
     out: mpsc::Sender<String>,
@@ -105,6 +134,7 @@ impl Client {
         let mut after = None;
         let result = match method {
             "bot.list" => json!(self.hub.bots()?),
+            "usage.summary" => summary(&self.hub, p)?,
             "conversation.list" => json!(self.hub.conversations()?),
             "conversation.create" => {
                 json!(self.hub.create(text("bot")?, p["folder"].as_str())?)

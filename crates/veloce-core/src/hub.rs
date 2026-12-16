@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use tokio::sync::{broadcast, mpsc};
-use veloce_memory::chat_key;
+use veloce_memory::{UsageRow, chat_key};
 use veloce_proto::{Command, Conversation, Event, Message};
 
 use crate::config::ConfigError;
@@ -167,6 +167,11 @@ impl Hub {
 
     pub fn conversations(&self) -> Result<Vec<Conversation>, ConfigError> {
         self.team.store()?.conversations().map_err(Self::memory)
+    }
+
+    /// Every recorded model call.
+    pub fn usage(&self) -> Result<Vec<UsageRow>, ConfigError> {
+        self.team.store()?.usage().map_err(Self::memory)
     }
 
     pub fn create(&self, bot: &str, folder: Option<&str>) -> Result<Conversation, ConfigError> {

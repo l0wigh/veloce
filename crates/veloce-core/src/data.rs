@@ -480,7 +480,14 @@ impl Import {
 pub fn clean(global: &Path, store: &Store) -> Result<()> {
     let _locks = store.claim_all()?;
     store.wipe()?;
-    for dir in ["bots", "personas", "rooms", "skills", "checkpoints"] {
+    for dir in [
+        "bots",
+        "personas",
+        "rooms",
+        "skills",
+        "checkpoints",
+        "prices",
+    ] {
         match std::fs::remove_dir_all(global.join(dir)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
                 return Err(path_error(Path::new(dir), &e));

@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -56,6 +56,27 @@ fn write(path: &Path, url: &str, models: &BTreeMap<String, Value>) {
     }
 }
 
+/// Price files already parsed, with the date and size they had then. Shared by
+/// the whole process: a consulted bot is built anew for each request.
+type Parsed = BTreeMap<PathBuf, ((SystemTime, u64), Arc<Cache>)>;
+static PARSED: LazyLock<Mutex<Parsed>> = LazyLock::new(Mutex::default);
+
+/// Reads a price file again only if it has changed.
+fn read(path: &Path) -> Option<Arc<Cache>> {
+    let data = std::fs::metadata(path).ok()?;
+    let version = (data.modified().ok()?, data.len());
+    let mut parsed = PARSED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((seen, cache)) = parsed.get(path)
+        && *seen == version
+    {
+        return Some(cache.clone());
+    }
+    let text = std::fs::read_to_string(path).ok()?;
+    let cache: Arc<Cache> = Arc::new(serde_json::from_str(&text).ok()?);
+    parsed.insert(path.to_owned(), (version, cache.clone()));
+    Some(cache)
+}
+
 pub(crate) fn save(global: &Path, provider: &str, url: &str, models: &BTreeMap<String, Value>) {
     // The name of a provider is free text: it must stay a file name.
     if !provider.contains(['/', '\\']) {
@@ -90,10 +111,8 @@ impl Published {
         }
     }
 
-    fn cache(&self) -> Option<Cache> {
-        let text = std::fs::read_to_string(&self.file).ok()?;
-        let cache: Cache = serde_json::from_str(&text).ok()?;
-        (cache.url == self.url).then_some(cache)
+    fn cache(&self) -> Option<Arc<Cache>> {
+        read(&self.file).filter(|cache| cache.url == self.url)
     }
 }
 
@@ -222,6 +241,18 @@ mod tests {
         let pricing = config.pricing("p", &home).unwrap();
         // 600 × 3 + 100 × 15 + 400 × 0.3
         assert_eq!(pricing.cost("m", &row(1000, 100, 400, 0)), Some(3420));
+    }
+
+    #[test]
+    fn a_rewritten_price_file_is_read_again() {
+        let (home, config) = setup("reload", "");
+        let pricing = config.pricing("p", &home).unwrap();
+        assert_eq!(pricing.cost("m", &row(1000, 0, 0, 0)), Some(3000));
+        let cost = serde_json::json!({"text": {
+            "input": {"price": 12.5}, "output": {"price": 15.0}
+        }});
+        save(&home, "p", "http://x", &[("m".to_owned(), cost)].into());
+        assert_eq!(pricing.cost("m", &row(1000, 0, 0, 0)), Some(12_500));
     }
 
     #[test]

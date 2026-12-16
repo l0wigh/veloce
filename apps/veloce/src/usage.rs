@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::Result;
 use serde_json::{Map, Value, json};
 use veloce_i18n::t;
-use veloce_memory::{UsageFilter, UsageKey, UsageTotal, summarize};
+use veloce_memory::{UsageFilter, UsageGroup, UsageKey, UsageRow, UsageTotal, summarize};
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -30,7 +30,7 @@ pub struct Args {
 }
 
 /// Seconds.
-fn parse_period(text: &str) -> Result<i64, String> {
+pub(crate) fn parse_period(text: &str) -> Result<i64, String> {
     let unit = match text.chars().last() {
         Some('h') => 3600,
         Some('d') => 86_400,
@@ -43,7 +43,7 @@ fn parse_period(text: &str) -> Result<i64, String> {
         .map_err(|_| t!("app.usage.bad_period"))
 }
 
-fn parse_key(name: &str) -> Result<UsageKey, String> {
+pub(crate) fn parse_key(name: &str) -> Result<UsageKey, String> {
     match name {
         "bot" => Ok(UsageKey::Bot),
         "model" => Ok(UsageKey::Model),
@@ -112,37 +112,74 @@ fn cells(total: &UsageTotal) -> [String; 6] {
     ]
 }
 
-pub fn run(args: Args) -> Result<()> {
-    let store = crate::team(None)?.open_store()?;
+/// Totals of a selection of calls.
+pub(crate) struct Report {
+    since: i64,
+    keys: Vec<UsageKey>,
+    groups: Vec<UsageGroup>,
+    total: UsageTotal,
+}
+
+/// `filter.since` is here a period in seconds, counted back from now.
+pub(crate) fn report(
+    rows: &[UsageRow],
+    mut filter: UsageFilter,
+    by: Option<UsageKey>,
+) -> Result<Report> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() as i64;
-    let filter = UsageFilter {
-        since: now.saturating_sub(args.since),
-        bot: args.bot,
-        room: args.room,
-        conversation: args.conv,
-    };
-    let keys = match args.by {
+    filter.since = now.saturating_sub(filter.since);
+    let keys = match by {
         Some(key) => vec![key],
         None => vec![UsageKey::Bot, UsageKey::Model],
     };
-    let rows = store.usage().map_err(anyhow::Error::msg)?;
-    let (groups, total) = summarize(&rows, &filter, &keys);
+    let (groups, total) = summarize(rows, &filter, &keys);
+    Ok(Report {
+        since: filter.since,
+        keys,
+        groups,
+        total,
+    })
+}
 
-    if args.json {
-        let groups: Vec<Value> = groups
+impl Report {
+    /// Output of `--json` and of `usage.summary`.
+    pub(crate) fn json(&self) -> Value {
+        let groups: Vec<Value> = self
+            .groups
             .iter()
             .map(|(values, total)| {
                 let mut entry = entry(total);
-                for (key, value) in keys.iter().zip(values) {
+                for (key, value) in self.keys.iter().zip(values) {
                     entry.insert(names(*key).0.into(), json!(value));
                 }
                 Value::Object(entry)
             })
             .collect();
-        let out = json!({"since": filter.since, "groups": groups, "total": entry(&total)});
-        println!("{out}");
+        json!({"since": self.since, "groups": groups, "total": entry(&self.total)})
+    }
+}
+
+pub fn run(args: Args) -> Result<()> {
+    let store = crate::team(None)?.open_store()?;
+    let filter = UsageFilter {
+        since: args.since,
+        bot: args.bot,
+        room: args.room,
+        conversation: args.conv,
+    };
+    let rows = store.usage().map_err(anyhow::Error::msg)?;
+    let report = report(&rows, filter, args.by)?;
+
+    if args.json {
+        println!("{}", report.json());
         return Ok(());
     }
+    let Report {
+        keys,
+        groups,
+        total,
+        ..
+    } = report;
     if groups.is_empty() {
         println!("{}", t!("app.usage.none"));
         return Ok(());

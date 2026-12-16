@@ -1,8 +1,8 @@
 //! `veloce usage` on a test database, and the prices kept by `provider models`.
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
 use veloce_memory::{Store, UsageRow};
@@ -89,6 +89,48 @@ fn usage_is_filtered_grouped_and_marked_partial() {
     assert!(table.contains("≥ $2.7500"), "{table}");
     assert!(table.contains("Partial cost"), "{table}");
     assert!(veloce(&home, &["usage", "--bot", "none"]).contains("No usage"));
+
+    // `serve` gives the same figures, with the same filters.
+    let mut serve = Command::new(env!("CARGO_BIN_EXE_veloce"))
+        .args(["serve", "--stdio"])
+        .env("VELOCE_HOME", &home)
+        .current_dir(&home)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = serve.stdin.take().unwrap();
+    let mut output = BufReader::new(serve.stdout.take().unwrap()).lines();
+    let mut call = |params: Value| -> Value {
+        let request = json!({"jsonrpc": "2.0", "id": 1, "method": "usage.summary",
+                             "params": params});
+        writeln!(input, "{request}").unwrap();
+        serde_json::from_str(&output.next().unwrap().unwrap()).unwrap()
+    };
+    for (params, args) in [
+        (Value::Null, &[] as &[&str]),
+        (
+            json!({"since": "7d", "by": "room"}),
+            &["--since", "7d", "--by", "room"],
+        ),
+        (json!({"bot": "b"}), &["--bot", "b"]),
+        (json!({"room": "r"}), &["--room", "r"]),
+        (json!({"conversation": 2}), &["--conv", "2"]),
+    ] {
+        let result = call(params)["result"].clone();
+        let expected = report(args);
+        assert_eq!(result["groups"], expected["groups"], "{args:?}");
+        assert_eq!(result["total"], expected["total"], "{args:?}");
+    }
+    for bad in [
+        json!({"since": "x"}),
+        json!({"bot": 5}),
+        json!({"conversation": "2"}),
+    ] {
+        assert!(call(bad.clone())["error"].is_object(), "{bad}");
+    }
+    drop(input);
+    assert!(serve.wait().unwrap().success());
 }
 
 #[test]

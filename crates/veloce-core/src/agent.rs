@@ -83,6 +83,8 @@ pub struct Agent {
     checkpoint: Option<String>,
     /// Tokens consumed by the bots called on during the turn.
     delegated: Usage,
+    /// Cost of the turn, consulted bots included.
+    spent: Spent,
     state: Turn,
     passed: bool,
 }
@@ -94,6 +96,30 @@ pub(crate) struct Origin {
     pub room: Option<String>,
     /// Bot that asked, for a delegated turn.
     pub caller: Option<String>,
+}
+
+/// Cost of model calls, and how many of them have one.
+#[derive(Clone, Copy, Default)]
+struct Spent {
+    microusd: i64,
+    priced: u32,
+    unpriced: u32,
+}
+
+impl Spent {
+    fn add(&mut self, other: Spent) {
+        self.microusd = self.microusd.saturating_add(other.microusd);
+        self.priced += other.priced;
+        self.unpriced += other.unpriced;
+    }
+
+    fn dollars(self) -> Option<f64> {
+        (self.priced > 0).then(|| self.microusd as f64 / 1e6)
+    }
+
+    fn partial(self) -> bool {
+        self.priced > 0 && self.unpriced > 0
+    }
 }
 
 /// What a turn produced.
@@ -156,6 +182,7 @@ impl Agent {
             origin: Origin::default(),
             checkpoint: None,
             delegated: Usage::default(),
+            spent: Spent::default(),
             state: Turn::default(),
             passed: false,
         }
@@ -216,6 +243,7 @@ impl Agent {
         self.history.push(Message::text(Role::User, input));
         self.state = Turn::default();
         self.passed = false;
+        self.spent = Spent::default();
     }
 
     /// Stores the turn, finished or interrupted. Without an answer, the received
@@ -312,8 +340,10 @@ impl Agent {
                         calls.push(call);
                     }
                     Some(Ok(Chunk::Done { usage, stop_reason })) => {
-                        self.record(&checkpoint, "reply", &self.bot.model, usage, events)
+                        let spent = self
+                            .record(&checkpoint, "reply", &self.bot.model, usage, events)
                             .await;
+                        self.spent.add(spent);
                         add_usage(&mut total, usage);
                         break stop_reason;
                     }
@@ -356,6 +386,8 @@ impl Agent {
                     id,
                     usage: total,
                     stop_reason,
+                    cost_usd: self.spent.dollars(),
+                    cost_partial: self.spent.partial(),
                 };
             }
             for call in calls {
@@ -398,9 +430,10 @@ impl Agent {
         model: &str,
         usage: Usage,
         events: &mpsc::Sender<Event>,
-    ) {
+    ) -> Spent {
+        let mut spent = Spent::default();
         let Some(ledger) = &self.ledger else {
-            return;
+            return spent;
         };
         let mut row = UsageRow {
             turn: turn.to_owned(),
@@ -417,10 +450,15 @@ impl Agent {
         // The same date for the price, which may depend on the hour, and the row.
         row.created = pricing::now();
         row.cost_microusd = self.pricing.as_ref().and_then(|p| p.cost(model, &row));
+        match row.cost_microusd {
+            Some(cost) => (spent.microusd, spent.priced) = (cost, 1),
+            None => spent.unpriced = 1,
+        }
         if let Err(e) = ledger.record_usage(&row) {
             let message = veloce_i18n::t!("core.agent.usage_not_recorded", error = e);
             let _ = events.send(Event::Warning { message }).await;
         }
+        spent
     }
 
     /// Prunes then compacts the history before querying the model.
@@ -453,7 +491,8 @@ impl Agent {
             .await;
         match compacted {
             Ok(Some((messages, usage))) => {
-                self.record(turn, "compact", &model, usage, events).await;
+                let spent = self.record(turn, "compact", &model, usage, events).await;
+                self.spent.add(spent);
                 add_usage(total, usage);
                 let _ = events.send(Event::Compacted { id, messages }).await;
             }
@@ -516,8 +555,10 @@ impl Agent {
                     calls.push(call)
                 }
                 Ok(Chunk::Done { usage, .. }) => {
-                    self.record(checkpoint, "reflect", &model, usage, events)
+                    let spent = self
+                        .record(checkpoint, "reflect", &model, usage, events)
                         .await;
+                    self.spent.add(spent);
                     add_usage(total, usage);
                 }
                 Ok(_) => {}
@@ -668,7 +709,8 @@ impl Agent {
         let verdict = judge(self.provider.as_ref(), model.clone(), case, &mut spent).await;
         // Nothing spent: the judge was not asked, or did not answer.
         if spent != Usage::default() {
-            self.record(turn, "judge", &model, spent, events).await;
+            let cost = self.record(turn, "judge", &model, spent, events).await;
+            self.spent.add(cost);
             add_usage(&mut self.delegated, spent);
         }
         let judged = Event::Judged {
@@ -737,6 +779,8 @@ impl Agent {
             }
             let _ = events.send(wrap(end.clone())).await;
             let outcome = other.finish();
+            // Spent even if the consulted bot failed.
+            self.spent.add(other.spent);
             match end {
                 Event::MessageEnd { usage, .. } => {
                     add_usage(&mut self.delegated, usage);

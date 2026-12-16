@@ -117,9 +117,17 @@ async fn a_turn_and_a_delegated_one_are_each_counted_once() {
     assert!(rows.iter().all(|r| r.conversation == rows[0].conversation));
     assert_ne!(rows[0].turn, store.usage().unwrap()[0].turn);
     // The end of the turn already adds up what `b` spent.
-    let Some(Event::MessageEnd { usage, .. }) = events.last() else {
+    let Some(Event::MessageEnd {
+        usage,
+        cost_usd,
+        cost_partial,
+        ..
+    }) = events.last()
+    else {
         panic!("{events:?}");
     };
+    // No price is set here.
+    assert_eq!((*cost_usd, *cost_partial), (None, false));
     assert_eq!(usage.input_tokens, 300);
 
     data::clean(&team.global, &store).unwrap_err();
@@ -127,6 +135,56 @@ async fn a_turn_and_a_delegated_one_are_each_counted_once() {
     while handle.events.recv().await.is_some() {}
     data::clean(&team.global, &store).unwrap();
     assert!(store.usage().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_end_of_a_turn_costs_every_call_of_it() {
+    // `b` has a price for its model, `a` only in the second case.
+    for (test, a_priced) in [("cost", true), ("cost-partial", false)] {
+        let (team, script, store) = team(test, "tools=['ask']\n");
+        let price = |model: &str| {
+            format!(
+                "[prices.\"s/{model}\"]\ninput=1.0\noutput=1.0\ncache_read=1.0\ncache_write=1.0\n"
+            )
+        };
+        let config = team.global.join("config.toml");
+        let mut text = std::fs::read_to_string(&config).unwrap();
+        text.push_str(&price("other"));
+        if a_priced {
+            text.push_str(&price("m"));
+        }
+        std::fs::write(&config, text).unwrap();
+        let bot = team.global.join("bots/b.toml");
+        let text = std::fs::read_to_string(&bot).unwrap();
+        std::fs::write(&bot, text.replace("model='m'", "model='other'")).unwrap();
+        let mut handle = Session::from_team(team, "a").unwrap().spawn();
+        script
+            .calls
+            .lock()
+            .unwrap()
+            .push_back(("ask", json!({"bot": "b", "question": "?"})));
+        let events = say(&mut handle, "ask b").await;
+        let rows = store.usage().unwrap();
+        let known: i64 = rows.iter().filter_map(|r| r.cost_microusd).sum();
+        assert!(known > 0);
+        let Some(Event::MessageEnd {
+            cost_usd,
+            cost_partial,
+            ..
+        }) = events.last()
+        else {
+            panic!("{events:?}");
+        };
+        assert_eq!(*cost_usd, Some(known as f64 / 1e6), "{rows:?}");
+        assert_eq!(*cost_partial, !a_priced);
+        // The next turn starts from zero.
+        let events = say(&mut handle, "again").await;
+        let last = store.usage().unwrap().pop().unwrap().cost_microusd;
+        assert!(
+            matches!(events.last(), Some(Event::MessageEnd { cost_usd, .. })
+            if *cost_usd == last.map(|c| c as f64 / 1e6))
+        );
+    }
 }
 
 #[tokio::test]

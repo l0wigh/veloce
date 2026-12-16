@@ -211,6 +211,13 @@ pub enum Event {
         id: u64,
         usage: Usage,
         stop_reason: Option<String>,
+        /// Dollars spent by the turn, consulted bots included; absent if no
+        /// call has a known price.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cost_usd: Option<f64>,
+        /// Some calls have no known price and are left out of `cost_usd`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        cost_partial: bool,
     },
     Cancelled {
         id: u64,

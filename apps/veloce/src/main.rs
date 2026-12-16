@@ -11,6 +11,8 @@ mod uninstall;
 mod update;
 mod usage;
 
+use std::time::Duration;
+
 use anyhow::{Context as _, Result};
 use clap::{CommandFactory as _, FromArgMatches as _, Parser, Subcommand};
 use veloce_core::data::{self, Export, Import, Level};
@@ -439,10 +441,14 @@ fn enter(team: &mut Team, folder: &std::path::Path) -> Result<()> {
 }
 
 fn block_on<T>(future: impl Future<Output = Result<T>>) -> Result<T> {
-    tokio::runtime::Builder::new_current_thread()
+    let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
-        .build()?
-        .block_on(future)
+        .build()?;
+    let result = runtime.block_on(future);
+    // Dropping the runtime would wait for blocking threads, such as the name
+    // resolution of a price refresh still running in the background.
+    runtime.shutdown_timeout(Duration::from_millis(100));
+    result
 }
 
 fn run_room(name: &str, task: Option<String>, join: bool, options: RoomOptions) -> Result<()> {
@@ -565,18 +571,21 @@ fn server(listen: std::net::SocketAddr, stdio: bool) -> Result<()> {
     let token_file = team.global.join("serve.token");
     let hub = std::sync::Arc::new(Hub::new(team));
     // Several threads: a slow tool must not freeze the other windows.
-    tokio::runtime::Builder::new_multi_thread()
+    let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
-        .build()?
-        .block_on(async {
-            if stdio {
-                serve::stdio(hub).await
-            } else {
-                eprintln!("token in {}", token_file.display());
-                serve::listen(hub, listen, token).await
-            }
-        })
+        .build()?;
+    let result = runtime.block_on(async {
+        if stdio {
+            serve::stdio(hub).await
+        } else {
+            eprintln!("token in {}", token_file.display());
+            serve::listen(hub, listen, token).await
+        }
+    });
+    // As in `block_on`.
+    runtime.shutdown_timeout(Duration::from_millis(100));
+    result
 }
 
 fn conversations() -> Result<()> {
@@ -1166,5 +1175,21 @@ mod tests {
                 assert!(DOCS.contains(&name), "{name}");
             }
         }
+    }
+
+    #[test]
+    fn leaving_does_not_wait_for_a_blocked_background_task() {
+        let start = std::time::Instant::now();
+        block_on(async {
+            // Name resolution runs like this, under a task nobody waits for.
+            let (started, running) = tokio::sync::oneshot::channel();
+            tokio::task::spawn_blocking(move || {
+                let _ = started.send(());
+                std::thread::sleep(Duration::from_secs(10));
+            });
+            Ok(running.await?)
+        })
+        .unwrap();
+        assert!(start.elapsed() < Duration::from_secs(5));
     }
 }

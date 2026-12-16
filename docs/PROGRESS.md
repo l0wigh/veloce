@@ -292,3 +292,9 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Verified:** 124 tests, clippy and fmt clean; price parsing, config override, cache deduction, background fetch and `provider models` against a fake local server, `veloce usage` on a test database.
 - **Not verified:** no real call to OpenCode; that a factor applies to cache reads as to the rest.
 - **Limits:** OpenRouter's published prices are not read (the billed price depends on the route taken): use `[prices]`. Calls made before the first successful fetch keep no cost. `clean` leaves `prices/`. A `config.toml` with `[prices]` is refused by 0.1.0.
+
+## 2026-12-16 — Turn cost in chat and `serve` (cost tracking, step C)
+- **Done:** the line ending a turn in a chat or a room shows its cost when known, consulted bots included (`≥ … (partial)` if some calls have none). `serve`: optional `cost_usd` and `cost_partial` in `message_end`, new method `usage.summary` with the filters and output of `veloce usage --json`.
+- **Fixes to step B:** `clean` erases `prices/`; leaving the program or `serve` waits at most 100 ms for background work (runtime `shutdown_timeout`); parsed price files are kept in memory until their date or size changes (130 models, release build: 0.92 ms per call before, 8 µs after).
+- **Verified:** 127 tests, clippy and fmt clean; chat line and `message_end` with the binary against a fake local server; `usage.summary` against `veloce usage --json` over `serve --stdio`. The exit delay is tested with a sleeping blocking task, not a real slow DNS.
+- **Limits:** a cancelled or failed turn shows no cost (its calls are still in `veloce usage`). `usage.summary` reads the whole table.

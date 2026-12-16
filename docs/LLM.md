@@ -57,7 +57,8 @@ cache_write = 3.75   # optional; same for writes
 ```
 An entry replaces the published price entirely. A call without a known price (or reporting no
 tokens, or through `claude-code`) has no cost: `veloce usage` then marks the total as partial.
-Calls already recorded are never priced again.
+Calls already recorded are never priced again. In a chat or a room, the line ending a turn
+shows its cost when known, consulted bots included (`≥ … (partial)` if some calls have none).
 
 ### Claude with a subscription (`claude-code`)
 ```toml
@@ -187,9 +188,10 @@ markdown. Names starting with `veloce-` are reserved for the built-in skills.
 → {"jsonrpc":"2.0","id":2,"method":"conversation.open","params":{"conversation":3}}
 → {"jsonrpc":"2.0","id":3,"method":"message.send","params":{"conversation":3,"text":"hi"}}
 ← {"jsonrpc":"2.0","method":"event","params":{"conversation":3,"type":"delta","id":1,"text":"Hello"}}
-← {"jsonrpc":"2.0","method":"event","params":{"conversation":3,"type":"message_end",...}}
+← {"jsonrpc":"2.0","method":"event","params":{"conversation":3,"type":"message_end",...,"cost_usd":0.0042}}
 ```
 Other methods: `bot.list`, `conversation.list`, `conversation.set_folder`, `turn.cancel`, `permission.answer`,
+`usage.summary` (filters and figures of `veloce usage`),
 `conversation.delete`, `bot.delete` (deletions are not confirmed by the server).
 
 ## Rules for an agent operating Veloce

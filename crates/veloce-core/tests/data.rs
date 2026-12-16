@@ -124,8 +124,10 @@ fn backup_clean_and_restore_give_the_same_install() {
     let refused = Import::prepare(&home, &store, Export::read(&file).unwrap(), None);
     assert!(refused.is_err(), "restore onto a non-empty database");
 
+    put(&home, "prices/p.json", "{}");
     data::clean(&home, &store).unwrap();
     assert!(store.is_empty().unwrap() && !home.join("bots").exists());
+    assert!(!home.join("prices").exists());
     assert!(home.join("config.toml").exists() && home.join("serve.token").exists());
     assert!(!on_disk(&home, "ZX-4471"));
 
