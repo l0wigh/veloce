@@ -65,7 +65,7 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(60);
 const PING_EVERY: Duration = Duration::from_secs(30);
 /// How often a connected device is checked again: it may have been revoked by
 /// another process, or have expired.
-const RECHECK_EVERY: Duration = Duration::from_secs(60);
+const RECHECK_EVERY: Duration = Duration::from_secs(10);
 /// Bytes of a pairing request.
 const MAX_PAIR: usize = 4096;
 
@@ -210,6 +210,8 @@ fn cookies(headers: &HeaderMap) -> impl Iterator<Item = &str> {
         .filter_map(|pair| pair.trim().split_once('='))
         .filter(|(name, value)| *name == COOKIE && !value.is_empty())
         .map(|(_, value)| value)
+        // Each one costs a query, and a browser sends one.
+        .take(4)
 }
 
 fn cookie(token: &str, secure: bool) -> String {
@@ -587,6 +589,10 @@ where
             }
             frame = source.next() => match frame {
                 Some(Ok(Frame::Text(text))) => {
+                    // Revoked from the command line, it gets nothing more done.
+                    if !valid() {
+                        break true;
+                    }
                     if !client.handle(&text).await {
                         break false;
                     }

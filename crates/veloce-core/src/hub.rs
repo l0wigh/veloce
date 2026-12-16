@@ -1,7 +1,7 @@
 //! Open conversations, shared between several interfaces: this is what lets
 //! two windows see the same thing.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
@@ -335,8 +335,9 @@ impl Hub {
         }
     }
 
-    /// As `veloce undo` in the folder of the conversation: reverts `write` and
-    /// `edit` of the last turn. Refused while a turn of this server runs there.
+    /// Reverts `write` and `edit` of the last turn of this conversation that
+    /// wrote: conversations may share a folder. Files changed since are left.
+    /// Refused while a turn of this server runs there.
     pub fn undo(&self, id: i64) -> Result<Undone, ConfigError> {
         let conversation = self.conversation(id)?;
         let workspace = self.workspace(conversation.folder.as_deref())?;
@@ -353,8 +354,15 @@ impl Hub {
         if busy.iter().any(here) {
             return Err(Self::memory(veloce_i18n::t!("core.hub.undo_running")));
         }
+        // Every turn of a conversation has its model calls in the ledger.
+        let turns: HashSet<String> = self
+            .usage()?
+            .into_iter()
+            .filter(|row| row.conversation == Some(id))
+            .map(|row| row.turn)
+            .collect();
         let undone = Checkpoints::new(&self.team.global, &workspace)
-            .undo()
+            .undo_where(|turn| turns.contains(turn))
             .map_err(|e| Self::memory(e.to_string()))?
             .unwrap_or_default();
         let shown = |paths: Vec<PathBuf>| paths.iter().map(|p| p.display().to_string()).collect();

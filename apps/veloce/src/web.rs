@@ -263,6 +263,10 @@ fn domain_name(typed: &str) -> Result<String> {
 fn server_block(domain: &str, port: u16) -> String {
     format!(
         r#"# veloce: {domain}
+# Behind a proxy, veloce sees every visitor as this machine: the limit per
+# address is set here, so that a stranger cannot take all its connections.
+limit_req_zone $binary_remote_addr zone=veloce:1m rate=10r/s;
+
 server {{
     listen 80;
     listen [::]:80;
@@ -279,7 +283,11 @@ server {{
     ssl_certificate     /etc/letsencrypt/live/{domain}/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/{domain}/privkey.pem;
 
+    client_max_body_size 16k;
+
     location / {{
+        limit_req zone=veloce burst=60 nodelay;
+        limit_req_status 429;
         proxy_pass http://127.0.0.1:{port};
         proxy_http_version 1.1;
         # WebSocket.
@@ -440,6 +448,8 @@ mod tests {
             "proxy_set_header Host $http_host;",
             "proxy_set_header X-Forwarded-Proto $scheme;",
             "proxy_read_timeout 1d;",
+            "limit_req_zone $binary_remote_addr zone=veloce:1m rate=10r/s;",
+            "limit_req zone=veloce burst=60 nodelay;",
             "/etc/letsencrypt/live/me.duckdns.org/fullchain.pem;",
         ] {
             assert!(block.contains(line), "{line}");

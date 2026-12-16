@@ -10,7 +10,7 @@
   const labels = ["path", "command", "content", "change", "url", "bot", "question"] as const;
   const label = (key: string) => {
     const known = labels.find((l) => l === key);
-    return known ? t(`arg_${known}`) : key;
+    return known ? t(`arg_${known}`) : visible(key, true);
   };
 </script>
 
@@ -18,7 +18,7 @@
   <div class="part">
     {#if part.label}<div class="label">{label(part.label)}</div>{/if}
     {#if part.kind === "text"}
-      <pre class:exact={part.exact}>{visible(part.text)}</pre>
+      <pre class:exact={part.exact}>{visible(part.text, part.exact)}</pre>
     {:else}
       <pre class="diff">{#each part.lines as line, n (n)}<span
             class="line"

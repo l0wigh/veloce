@@ -55,7 +55,7 @@ Errors: `-32601` unknown method (also a method of this document that this versio
 | `activity.subscribe` | | `[Activity]` `{conversation, state}` of the conversations open on the server, then `activity` notifications |
 | `message.send` | `conversation`, `text`, `reasoning?` (this turn only) | `null` |
 | `turn.cancel` | `conversation` | `null` |
-| `turn.undo` | `conversation` | `Undone` `{restored, skipped}`: reverts `write`/`edit` of the last turn in the conversation's folder; refused while a turn runs |
+| `turn.undo` | `conversation` | `Undone` `{restored, skipped}`: reverts `write`/`edit` of the last turn of this conversation that wrote (files changed since are skipped); refused while a turn runs in its folder |
 | `permission.answer` | `conversation`, `call_id`, `allow` | `false` if the request is no longer waiting |
 | `pairing.create` | | `Pairing` `{url, code, qr_svg, expires_at}`; single use, 5 minutes |
 | `device.list` | | `[Device]` `{id, name, created_at, last_seen_at, current}` |

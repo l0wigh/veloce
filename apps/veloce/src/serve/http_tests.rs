@@ -191,6 +191,10 @@ fn names_and_cookies() {
     let value = "a=1; veloce_device=abc; xveloce_device=no; veloce_device=";
     headers.insert(header::COOKIE, value.parse().unwrap());
     assert_eq!(cookies(&headers).collect::<Vec<_>>(), ["abc"]);
+    // Each value costs a query: a flood of them is not all looked up.
+    let many = "veloce_device=x; ".repeat(100);
+    headers.insert(header::COOKIE, many.parse().unwrap());
+    assert_eq!(cookies(&headers).count(), 4);
     assert!(cookie("t", true).ends_with("; Secure"));
     assert!(!cookie("t", false).contains("Secure"));
     assert!(cookie("t", false).contains("HttpOnly; SameSite=Strict; Path=/"));
@@ -306,14 +310,19 @@ async fn revocation_closes_the_connection_of_the_device() {
     let mut far = WebSocketStream::from_raw_socket(far, Role::Client, None).await;
     let shared = server.server.clone();
     let notices = shared.notices.subscribe();
-    // As after a valid cookie: no `auth` message. No token is kept here, so
-    // that the store is not asked again.
-    let device = Some((7, String::new()));
+    // As after a valid cookie: no `auth` message.
+    let store = shared.hub.team().store.clone().unwrap();
+    let pairing = store.create_pairing(Duration::from_secs(60)).unwrap();
+    let (token, paired) = store.redeem_pairing(&pairing.secret, "a").unwrap();
+    let device = Some((paired.id, token));
     let task = tokio::spawn(websocket(near, shared.clone(), device, notices, ()));
     let hello = json!({"jsonrpc": "2.0", "id": 1, "method": "server.hello"});
     far.send(Frame::text(hello.to_string())).await.unwrap();
     assert_eq!(json_of(&mut far).await["id"], 1);
-    shared.notices.send(Notice::DeviceRevoked(7)).unwrap();
+    shared
+        .notices
+        .send(Notice::DeviceRevoked(paired.id))
+        .unwrap();
     match next(&mut far).await {
         Frame::Close(Some(close)) => assert_eq!(close.code, CloseCode::Policy),
         other => panic!("not closed: {other:?}"),
@@ -360,4 +369,28 @@ async fn pairing_then_cookie() {
     let mut socket = server.socket("/ws", &[("cookie", cookie)]).await.unwrap();
     socket.send(Frame::text(hello.to_string())).await.unwrap();
     assert!(matches!(next(&mut socket).await, Frame::Close(_)));
+}
+
+/// Revoked by another process: no notice arrives, yet nothing more is done.
+#[tokio::test]
+async fn a_device_revoked_elsewhere_gets_no_answer() {
+    let server = start("elsewhere").await;
+    let store = server.server.hub.team().store.clone().unwrap();
+    let pairing = store.create_pairing(Duration::from_secs(60)).unwrap();
+    let (token, device) = store.redeem_pairing(&pairing.secret, "phone").unwrap();
+    let origin = format!("http://{}", server.host());
+    let cookie = format!("{COOKIE}={token}");
+    let mut socket = server
+        .socket("/ws", &[("origin", origin), ("cookie", cookie)])
+        .await
+        .unwrap();
+    let hello = json!({"jsonrpc": "2.0", "id": 1, "method": "server.hello"});
+    socket.send(Frame::text(hello.to_string())).await.unwrap();
+    assert_eq!(json_of(&mut socket).await["id"], 1);
+    store.revoke_device(device.id).unwrap();
+    socket.send(Frame::text(hello.to_string())).await.unwrap();
+    match next(&mut socket).await {
+        Frame::Close(Some(close)) => assert_eq!(close.code, CloseCode::Policy),
+        other => panic!("answered: {other:?}"),
+    }
 }

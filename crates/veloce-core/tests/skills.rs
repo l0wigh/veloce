@@ -171,3 +171,24 @@ fn a_linked_skill_is_neither_read_nor_overwritten() {
     let store = team.store.clone().unwrap();
     assert!(skills.write(&store, "a", "leak", "d", "b", false).is_err());
 }
+
+/// A reflection does not announce its calls, but what one asks to write must
+/// be readable before it is allowed.
+#[tokio::test]
+async fn a_reflection_shows_what_it_asks_to_write() {
+    let (mut team, script) = team("shown", "reflect_every=1\n");
+    team.profile = Some(Profile::Strict);
+    script
+        .lessons
+        .lock()
+        .unwrap()
+        .push_back(("skill_write", skill("hidden step")));
+    let mut handle = Session::from_team(team.clone(), "a").unwrap().spawn();
+    let events = say(&mut handle, "go").await;
+    let at = |wanted: fn(&Event) -> bool| events.iter().position(wanted).unwrap();
+    let shown = at(|e| {
+        matches!(e, Event::ToolCallRequested { call, .. }
+            if call.arguments["content"] == "hidden step")
+    });
+    assert!(shown < at(|e| matches!(e, Event::PermissionAsked { .. })));
+}
