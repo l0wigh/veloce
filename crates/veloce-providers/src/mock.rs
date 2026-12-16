@@ -1,4 +1,4 @@
-//! Provider sans réseau pour les tests et pour essayer la CLI sans clé.
+//! Provider without network, for the tests and to try the CLI without a key.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -15,7 +15,7 @@ pub struct MockProvider {
 }
 
 impl MockProvider {
-    /// Réponses jouées dans l'ordre ; une fois épuisées, le mock répète le dernier message.
+    /// Replies played in order; once exhausted, the mock repeats the last message.
     pub fn scripted<I: IntoIterator<Item = Result<String, String>>>(replies: I) -> Self {
         Self {
             replies: Arc::new(Mutex::new(replies.into_iter().collect())),

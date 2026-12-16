@@ -1,0 +1,5 @@
+[providers]
+http = "HTTP request: {error}"
+status = "the provider answered {status}: {body}"
+stream = "invalid stream: {error}"
+truncated = "connection closed before the end of the response"

@@ -1,0 +1,5 @@
+[providers]
+http = "requête HTTP : {error}"
+status = "le provider a répondu {status} : {body}"
+stream = "flux invalide : {error}"
+truncated = "connexion coupée avant la fin de la réponse"

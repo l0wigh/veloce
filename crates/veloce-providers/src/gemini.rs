@@ -1,4 +1,4 @@
-//! API `generateContent` de Gemini, en flux SSE.
+//! Gemini `generateContent` API, as an SSE stream.
 
 use async_stream::try_stream;
 use eventsource_stream::Eventsource;
@@ -8,7 +8,7 @@ use veloce_proto::{ContentPart, Message, Reasoning, Role, ToolCall, Usage};
 
 use crate::{Chunk, ChunkStream, Provider, ProviderError, Request, http_client};
 
-/// Marque les signatures de Gemini, qu'un autre provider ne doit pas recevoir.
+/// Marks Gemini signatures, which another provider must not receive.
 pub(crate) const SIGNATURE: &str = "gemini:";
 
 pub struct Gemini {
@@ -19,7 +19,7 @@ pub struct Gemini {
 }
 
 impl Gemini {
-    /// Plafond de requêtes par minute, partagé entre les bots.
+    /// Cap on requests per minute, shared between the bots.
     pub fn with_rate_limit(mut self, per_minute: Option<u32>) -> Self {
         self.per_minute = per_minute;
         self
@@ -36,7 +36,7 @@ impl Gemini {
 }
 
 fn contents(messages: &[Message]) -> Vec<Value> {
-    // Un résultat se rattache à son appel par le nom de l'outil.
+    // A result is tied to its call by the tool name.
     let mut names = std::collections::HashMap::new();
     let mut contents = Vec::new();
     for message in messages {
@@ -76,7 +76,7 @@ fn contents(messages: &[Message]) -> Vec<Value> {
                     json!({"functionResponse": {"name": name, "response": {key: content}}})
                 }
             };
-            // La signature revient sur la partie qui la portait.
+            // The signature goes back on the part that carried it.
             if let Some(signature) = signature.take() {
                 value["thoughtSignature"] = json!(signature);
             }
@@ -101,7 +101,7 @@ fn body(request: &Request) -> Value {
             .iter()
             .map(|t| {
                 let mut d = json!({"name": t.name, "description": t.description});
-                // Un objet sans propriétés est omis.
+                // An object without properties is omitted.
                 if t.schema["properties"]
                     .as_object()
                     .is_some_and(|p| !p.is_empty())
@@ -174,7 +174,7 @@ impl Provider for Gemini {
             }
 
             if stop_reason.is_none() {
-                Err(ProviderError::Stream("connexion coupée avant la fin de la réponse".into()))?;
+                Err(ProviderError::Truncated)?;
             }
             yield Chunk::Done { usage, stop_reason };
         })

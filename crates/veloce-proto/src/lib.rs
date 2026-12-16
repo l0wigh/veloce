@@ -1,4 +1,4 @@
-//! Protocole Veloce : le contrat partagé entre le cœur et toutes les interfaces.
+//! Veloce protocol: the contract shared by the core and all interfaces.
 
 use serde::{Deserialize, Serialize};
 
@@ -20,28 +20,28 @@ pub struct ToolCall {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Reasoning {
     pub text: String,
-    /// Signature Anthropic du bloc.
+    /// Anthropic signature of the block.
     pub signature: Option<String>,
-    /// Bloc chiffré (`redacted_thinking`).
+    /// Encrypted block (`redacted_thinking`).
     pub redacted: Option<String>,
 }
 
-/// Description d'un outil proposée au modèle.
+/// Description of a tool offered to the model.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ToolDef {
     pub name: String,
     pub description: String,
-    /// Schéma JSON des arguments.
+    /// JSON schema of the arguments.
     pub schema: serde_json::Value,
 }
 
-/// Niveau d'autonomie du mode auto, du plus restreint au plus libre.
+/// Autonomy level of auto mode, from the most restricted to the freest.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Profile {
     Strict,
     Auto,
-    /// Comme `Auto`, mais un modèle juge les demandes avant l'humain.
+    /// Like `Auto`, but a model judges the requests before the human.
     #[default]
     Smart,
     Yolo,
@@ -54,7 +54,7 @@ pub enum ContentPart {
         text: String,
     },
     ToolCall(ToolCall),
-    /// Raisonnement du modèle, à renvoyer tel quel au provider pendant un tour avec outils.
+    /// Model reasoning, to send back as is to the provider during a turn with tools.
     Reasoning(Reasoning),
     ToolResult {
         call_id: String,
@@ -77,7 +77,7 @@ impl Message {
         }
     }
 
-    /// Concaténation des parties textuelles.
+    /// Concatenation of the text parts.
     pub fn plain_text(&self) -> String {
         self.content
             .iter()
@@ -93,41 +93,41 @@ impl Message {
 #[serde(deny_unknown_fields)]
 pub struct BotSpec {
     pub name: String,
-    /// Nom d'un provider déclaré dans `config.toml`.
+    /// Name of a provider declared in `config.toml`.
     pub provider: String,
     pub model: String,
-    /// Nom d'un fichier de `personas/`, sans l'extension `.md`.
+    /// Name of a file in `personas/`, without the `.md` extension.
     #[serde(default)]
     pub persona: Option<String>,
     #[serde(default)]
     pub max_tokens: Option<u32>,
-    /// Outils autorisés. Aucun par défaut.
+    /// Allowed tools. None by default.
     #[serde(default)]
     pub tools: Vec<String>,
     #[serde(default)]
     pub policy: Profile,
     #[serde(default)]
     pub can_create_bots: bool,
-    /// Bot créateur, seul autorisé à modifier ou retirer celui-ci.
+    /// Creator bot, the only one allowed to modify or remove this one.
     #[serde(default)]
     pub parent: Option<String>,
-    /// Fenêtre du modèle en tokens ; la compaction démarre à 70 %.
+    /// Model window in tokens; compaction starts at 70%.
     #[serde(default)]
     pub context_window: Option<u64>,
-    /// Modèle du même provider, moins cher, pour les résumés.
+    /// Cheaper model of the same provider, for summaries.
     #[serde(default)]
     pub light_model: Option<String>,
-    /// Réflexion tous les N messages (10 par défaut, 0 pour aucune). Sans effet
-    /// sans l'outil `skills` ou `memory`.
+    /// Reflection every N messages (10 by default, 0 for none). No effect
+    /// without the `skills` or `memory` tool.
     #[serde(default)]
     pub reflect_every: Option<u32>,
-    /// Modèle du même provider qui juge les appels en profil `smart` ; à défaut
-    /// `light_model`, puis `model`.
+    /// Model of the same provider that judges calls in the `smart` profile;
+    /// falls back to `light_model`, then `model`.
     #[serde(default)]
     pub judge_model: Option<String>,
 }
 
-/// Tokens consommés. `input_tokens` inclut les tokens lus et écrits en cache.
+/// Consumed tokens. `input_tokens` includes the tokens read from and written to cache.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Usage {
     pub input_tokens: u64,
@@ -136,19 +136,19 @@ pub struct Usage {
     pub cache_write_tokens: u64,
 }
 
-/// Fil de discussion avec un bot.
+/// Conversation thread with a bot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Conversation {
     pub id: i64,
     pub bot: String,
-    /// Dossier de travail ; sans lui, le bot n'accède à aucun fichier.
+    /// Working folder; without it, the bot has access to no file.
     pub folder: Option<String>,
-    /// Début du premier message.
+    /// Beginning of the first message.
     pub title: String,
 }
 
-/// Commande ou événement rattaché à sa conversation : c'est ce qui circule
-/// quand un même transport en porte plusieurs.
+/// Command or event tied to its conversation: this is what travels
+/// when a single transport carries several of them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Envelope<T> {
     pub conversation: i64,
@@ -156,23 +156,23 @@ pub struct Envelope<T> {
     pub payload: T,
 }
 
-/// Interface → cœur.
+/// Interface → core.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
     SendMessage {
         text: String,
     },
-    /// Réponse à `PermissionAsked`.
+    /// Answer to `PermissionAsked`.
     Permission {
         call_id: String,
         allow: bool,
     },
-    /// Interrompt le tour en cours ; met un salon en pause.
+    /// Interrupts the current turn; pauses a room.
     Cancel,
 }
 
-/// Cœur → interface. Un tour se termine par `MessageEnd`, `Cancelled` ou `Error`.
+/// Core → interface. A turn ends with `MessageEnd`, `Cancelled` or `Error`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
@@ -194,7 +194,7 @@ pub enum Event {
         summary: String,
         reason: String,
     },
-    /// Avis du juge (profil `smart`). Sans autorisation, `PermissionAsked` suit.
+    /// Verdict of the judge (`smart` profile). Without approval, `PermissionAsked` follows.
     Judged {
         id: u64,
         call_id: String,
@@ -215,33 +215,33 @@ pub enum Event {
     Cancelled {
         id: u64,
     },
-    /// Le bot n'avait rien à ajouter.
+    /// The bot had nothing to add.
     Passed {
         id: u64,
     },
-    /// Le salon attend un nouveau message.
+    /// The room is waiting for a new message.
     Idle,
-    /// Des messages anciens ont été résumés.
+    /// Old messages have been summarized.
     Compacted {
         id: u64,
         messages: usize,
     },
-    /// Ce que fait un bot sollicité pendant le tour `id`.
+    /// What a consulted bot does during turn `id`.
     Delegated {
         id: u64,
         bot: String,
         event: Box<Event>,
     },
-    /// Message envoyé par une autre fenêtre de la même conversation.
+    /// Message sent by another window of the same conversation.
     UserMessage {
         text: String,
     },
-    /// La réflexion a retenu quelque chose.
+    /// Reflection has retained something.
     Learned {
         id: u64,
         summary: String,
     },
-    /// Problème qui n'interrompt pas le tour.
+    /// Problem that does not interrupt the turn.
     Warning {
         message: String,
     },

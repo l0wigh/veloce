@@ -1,5 +1,5 @@
-//! Nouvelles tentatives et débit. Une requête n'est rejouée que tant qu'aucune
-//! réponse n'a commencé à arriver : jamais de texte en double.
+//! Retries and rate limiting. A request is only replayed as long as no
+//! response has started to arrive: never any duplicated text.
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
@@ -13,7 +13,7 @@ use crate::{ProviderError, check_status};
 const ATTEMPTS: u32 = 4;
 const MAX_WAIT: Duration = Duration::from_secs(60);
 
-/// Prochain créneau libre, partagé par tous les bots d'un même provider.
+/// Next free slot, shared by all the bots of a same provider.
 static SLOTS: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Mutex::default);
 
 async fn throttle(url: &str, per_minute: u32) {
@@ -32,7 +32,7 @@ fn transient(status: StatusCode) -> bool {
     matches!(status.as_u16(), 408 | 429 | 500 | 502 | 503 | 504 | 529)
 }
 
-/// Envoie la requête ; réessaie après 1, 2 puis 4 s, ou le `retry-after` reçu.
+/// Sends the request; retries after 1, 2 then 4 s, or the received `retry-after`.
 pub(crate) async fn send(
     request: RequestBuilder,
     url: &str,
@@ -43,7 +43,7 @@ pub(crate) async fn send(
         if let Some(limit) = per_minute {
             throttle(url, limit).await;
         }
-        // Un corps non rejouable n'arrive pas avec nos requêtes JSON.
+        // A non-replayable body does not happen with our JSON requests.
         let Some(copy) = request.try_clone() else {
             break;
         };

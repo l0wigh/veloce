@@ -1,4 +1,4 @@
-//! Adaptateurs d'inférence. Format interne unifié, streaming de bout en bout.
+//! Inference adapters. Unified internal format, streaming end to end.
 
 mod anthropic;
 mod gemini;
@@ -29,7 +29,7 @@ pub enum Chunk {
     Text(String),
     Reasoning(Reasoning),
     ToolCall(ToolCall),
-    /// Toujours le dernier élément d'un flux réussi.
+    /// Always the last item of a successful stream.
     Done {
         usage: Usage,
         stop_reason: Option<String>,
@@ -38,12 +38,15 @@ pub enum Chunk {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProviderError {
-    #[error("requête HTTP : {0}")]
+    #[error("{}", veloce_i18n::t!("providers.http", error = .0))]
     Http(#[from] reqwest::Error),
-    #[error("le provider a répondu {status} : {body}")]
+    #[error("{}", veloce_i18n::t!("providers.status", status = .status, body = .body))]
     Status { status: u16, body: String },
-    #[error("flux invalide : {0}")]
+    #[error("{}", veloce_i18n::t!("providers.stream", error = .0))]
     Stream(String),
+    /// The connection closed before the response was complete.
+    #[error("{}", veloce_i18n::t!("providers.stream", error = veloce_i18n::t!("providers.truncated")))]
+    Truncated,
 }
 
 pub type ChunkStream = BoxStream<'static, Result<Chunk, ProviderError>>;
@@ -60,8 +63,8 @@ pub(crate) fn http_client() -> Result<reqwest::Client, ProviderError> {
         .build()?)
 }
 
-/// Arguments d'un appel d'outil reçus en fragments. Un JSON invalide est
-/// transmis comme chaîne : l'outil le refusera et le modèle pourra corriger.
+/// Arguments of a tool call received in fragments. Invalid JSON is passed on
+/// as a string: the tool will reject it and the model can correct it.
 pub(crate) fn parse_arguments(raw: String) -> serde_json::Value {
     if raw.trim().is_empty() {
         return serde_json::json!({});

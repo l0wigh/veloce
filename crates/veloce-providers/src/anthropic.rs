@@ -1,4 +1,4 @@
-//! API Messages d'Anthropic, avec prompt caching.
+//! Anthropic Messages API, with prompt caching.
 
 use async_stream::try_stream;
 use eventsource_stream::Eventsource;
@@ -18,7 +18,7 @@ pub struct Anthropic {
 }
 
 impl Anthropic {
-    /// Plafond de requêtes par minute, partagé entre les bots.
+    /// Cap on requests per minute, shared between the bots.
     pub fn with_rate_limit(mut self, per_minute: Option<u32>) -> Self {
         self.per_minute = per_minute;
         self
@@ -36,9 +36,9 @@ impl Anthropic {
 }
 
 fn body(request: &Request) -> Value {
-    // Deux points de cache : le préfixe système et le dernier message. Le second
-    // met l'historique en cache, car un prompt système minimal est trop court
-    // pour être mis en cache seul.
+    // Two cache points: the system prefix and the last message. The second one
+    // caches the history, since a minimal system prompt is too short to be
+    // cached on its own.
     let cache = json!({"type": "ephemeral"});
     let last = request.messages.len().saturating_sub(1);
     let messages: Vec<Value> = request
@@ -85,7 +85,7 @@ fn block(part: &ContentPart) -> Option<Value> {
         ContentPart::Text { text } if text.is_empty() => return None,
         ContentPart::Text { text } => json!({"type": "text", "text": text}),
         ContentPart::ToolCall(c) => {
-            // L'API exige un objet, même si le modèle a produit un JSON invalide.
+            // The API requires an object, even if the model produced invalid JSON.
             let input = if c.arguments.is_object() {
                 c.arguments.clone()
             } else {
@@ -98,7 +98,7 @@ fn block(part: &ContentPart) -> Option<Value> {
             (None, Some(signature)) if !signature.starts_with(crate::gemini::SIGNATURE) => {
                 json!({"type": "thinking", "thinking": r.text, "signature": signature})
             }
-            // Raisonnement venu d'un autre type de provider.
+            // Reasoning coming from another kind of provider.
             _ => return None,
         },
         ContentPart::ToolResult {
@@ -194,7 +194,7 @@ impl Provider for Anthropic {
             }
 
             if !complete {
-                Err(ProviderError::Stream("connexion coupée avant la fin de la réponse".into()))?;
+                Err(ProviderError::Truncated)?;
             }
             yield Chunk::Done { usage, stop_reason };
         })

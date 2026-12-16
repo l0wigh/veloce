@@ -1,4 +1,4 @@
-//! `/chat/completions` : OpenAI, OpenRouter, Groq, Mistral, Ollama, vLLM, llama.cpp…
+//! `/chat/completions`: OpenAI, OpenRouter, Groq, Mistral, Ollama, vLLM, llama.cpp…
 
 use std::collections::BTreeMap;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -16,12 +16,12 @@ pub struct OpenAiCompat {
     per_minute: Option<u32>,
     url: String,
     api_key: Option<String>,
-    /// En-tête et identifiant de conversation, exigés par certaines passerelles.
+    /// Conversation header and identifier, required by some gateways.
     session: Option<(String, String)>,
 }
 
 impl OpenAiCompat {
-    /// Plafond de requêtes par minute, partagé entre les bots.
+    /// Cap on requests per minute, shared between the bots.
     pub fn with_rate_limit(mut self, per_minute: Option<u32>) -> Self {
         self.per_minute = per_minute;
         self
@@ -38,7 +38,7 @@ impl OpenAiCompat {
         })
     }
 
-    /// Envoie `header` avec un identifiant stable pour la durée de ce provider.
+    /// Sends `header` with an identifier that is stable for the lifetime of this provider.
     pub fn with_session_header(mut self, header: String) -> Self {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -105,7 +105,7 @@ fn push_message(out: &mut Vec<Value>, message: &Message) {
     let mut value = json!({"role": role, "content": message.plain_text()});
     if !calls.is_empty() {
         value["tool_calls"] = Value::Array(calls);
-        // Exigé par les modèles à raisonnement entre un appel et son résultat.
+        // Required by reasoning models between a call and its result.
         if !reasoning.is_empty() {
             value["reasoning_content"] = json!(reasoning);
         }
@@ -141,7 +141,7 @@ impl Provider for OpenAiCompat {
             let mut stop_reason = None;
             let mut complete = false;
             let mut reasoning = String::new();
-            // (id, nom, arguments) dans l'ordre des `index` du flux.
+            // (id, name, arguments) in the order of the stream's `index` values.
             let mut calls: BTreeMap<u64, (String, String, String)> = BTreeMap::new();
 
             while let Some(event) = events.next().await {
@@ -182,9 +182,9 @@ impl Provider for OpenAiCompat {
                 }
             }
 
-            // Certains serveurs compatibles omettent `[DONE]` après `finish_reason`.
+            // Some compatible servers omit `[DONE]` after `finish_reason`.
             if !complete && stop_reason.is_none() {
-                Err(ProviderError::Stream("connexion coupée avant la fin de la réponse".into()))?;
+                Err(ProviderError::Truncated)?;
             }
             if !reasoning.is_empty() {
                 yield Chunk::Reasoning(Reasoning { text: reasoning, ..Reasoning::default() });

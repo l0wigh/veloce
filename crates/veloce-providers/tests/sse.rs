@@ -1,4 +1,4 @@
-//! Les deux adaptateurs contre un faux serveur SSE local.
+//! Both adapters against a fake local SSE server.
 
 use futures::StreamExt;
 use serde_json::{Value, json};
@@ -7,7 +7,7 @@ use tokio::net::TcpListener;
 use veloce_proto::{ContentPart, Message, Role, Usage};
 use veloce_providers::{Anthropic, Chunk, Gemini, OpenAiCompat, Provider, ProviderError, Request};
 
-/// Sert une seule requête ; renvoie l'URL et la requête reçue (en-têtes, corps).
+/// Serves a single request; returns the URL and the received request (headers, body).
 async fn serve(status: &str, body: String) -> (String, tokio::task::JoinHandle<(String, Value)>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -27,7 +27,7 @@ async fn serve(status: &str, body: String) -> (String, tokio::task::JoinHandle<(
             {
                 break (headers.to_lowercase(), json);
             }
-            assert!(n > 0, "requête incomplète");
+            assert!(n > 0, "incomplete request");
         };
         socket.write_all((head + &body).as_bytes()).await.unwrap();
         socket.shutdown().await.unwrap();
@@ -40,7 +40,7 @@ fn request() -> Request {
     Request {
         model: "m".into(),
         system: "sys".into(),
-        messages: vec![Message::text(Role::User, "salut")],
+        messages: vec![Message::text(Role::User, "hi")],
         max_tokens: None,
         tools: Vec::new(),
     }
@@ -57,8 +57,8 @@ fn sse(events: &[Value]) -> String {
 #[tokio::test]
 async fn openai_streams_text_and_usage() {
     let body = sse(&[
-        json!({"choices": [{"delta": {"content": "Bon"}}]}),
-        json!({"choices": [{"delta": {"content": "jour é"}, "finish_reason": "stop"}]}),
+        json!({"choices": [{"delta": {"content": "Hel"}}]}),
+        json!({"choices": [{"delta": {"content": "lo ✓"}, "finish_reason": "stop"}]}),
         json!({"choices": [], "usage": {"prompt_tokens": 12, "completion_tokens": 3,
                "prompt_tokens_details": {"cached_tokens": 8}}}),
     ]) + "data: [DONE]\n\n";
@@ -78,8 +78,8 @@ async fn openai_streams_text_and_usage() {
         sent["messages"][0],
         json!({"role": "system", "content": "sys"})
     );
-    assert_eq!(chunks[0], Chunk::Text("Bon".into()));
-    assert_eq!(chunks[1], Chunk::Text("jour é".into()));
+    assert_eq!(chunks[0], Chunk::Text("Hel".into()));
+    assert_eq!(chunks[1], Chunk::Text("lo ✓".into()));
     let usage = Usage {
         input_tokens: 12,
         output_tokens: 3,
@@ -100,7 +100,7 @@ async fn anthropic_streams_text_usage_and_marks_cache() {
     let body = sse(&[
         json!({"type": "message_start", "message": {"usage": {"input_tokens": 4,
                "cache_read_input_tokens": 10, "cache_creation_input_tokens": 2}}}),
-        json!({"type": "content_block_delta", "delta": {"type": "text_delta", "text": "Salut"}}),
+        json!({"type": "content_block_delta", "delta": {"type": "text_delta", "text": "Hi"}}),
         json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"},
                "usage": {"output_tokens": 5}}),
         json!({"type": "message_stop"}),
@@ -122,7 +122,7 @@ async fn anthropic_streams_text_usage_and_marks_cache() {
         sent["messages"][0]["content"][0]["cache_control"]["type"],
         "ephemeral"
     );
-    assert_eq!(chunks[0], Chunk::Text("Salut".into()));
+    assert_eq!(chunks[0], Chunk::Text("Hi".into()));
     let usage = Usage {
         input_tokens: 16,
         output_tokens: 5,
@@ -140,10 +140,10 @@ async fn anthropic_streams_text_usage_and_marks_cache() {
 
 #[tokio::test]
 async fn truncated_stream_is_an_error() {
-    let body = sse(&[json!({"choices": [{"delta": {"content": "Bon"}}]})]);
+    let body = sse(&[json!({"choices": [{"delta": {"content": "Hel"}}]})]);
     let (url, _server) = serve("200 OK", body).await;
     let chunks = collect(&OpenAiCompat::new(&url, None).unwrap()).await;
-    assert!(matches!(chunks.last(), Some(Err(ProviderError::Stream(_)))));
+    assert!(matches!(chunks.last(), Some(Err(ProviderError::Truncated))));
 }
 
 #[tokio::test]
@@ -246,7 +246,7 @@ async fn gemini_streams_calls_and_echoes_the_signature() {
     );
 }
 
-/// Un 429 puis un 200 : la requête est rejouée, sans rien signaler.
+/// A 429 then a 200: the request is replayed, without reporting anything.
 #[tokio::test]
 async fn transient_errors_are_retried() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
