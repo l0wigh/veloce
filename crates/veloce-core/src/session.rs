@@ -93,7 +93,9 @@ impl Session {
         if let Some(store) = &team.store {
             agent
                 .attach(store.clone(), chat_key(conversation.id))
-                .map_err(ConfigError::Memory)?;
+                .map_err(|e| {
+                    crate::config::attach_error(e, ConfigError::ConversationBusy(conversation.id))
+                })?;
         }
         let mut session = Self::from_agent(agent);
         session.team = Some((team, name));

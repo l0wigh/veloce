@@ -321,3 +321,9 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Done:** M3 limit marked as fixed; one test with two sessions open at once.
 - **Verified:** with the binary and the mock provider: two `chat`, `chat` then `serve --stdio`, `chat --new`, six first starts at once (one passes, five are refused). The new test fails with the lock neutralised. `cargo test --offline`, clippy `-D warnings` and `cargo fmt --check` clean.
 - **Limits:** the second session is refused rather than given a conversation of its own, and the message does not mention `--new`; `serve` keeps a conversation locked once opened.
+
+## 2026-12-16 — Message for a conversation open elsewhere, two windows in one process
+- **Done:** a conversation already open elsewhere raises its own error, `ConfigError::ConversationBusy`, instead of the store's raw text. `chat` tells the user to use `--new` or `--conv <id>`, and says that a running `veloce serve` keeps its conversations open. A room in use raises `RoomBusy`, which asks to close it there. Behaviour unchanged: still refused. Detection compares the store's `ALREADY_OPEN` constant (`config::attach_error`), because the store returns plain strings everywhere.
+- **Verified:** `cargo test --offline` passes, 134 tests (133 before, 1 new): `tests/windows.rs` opens one conversation twice in the hub and sends from one window; neither is refused, both receive the user message and the reply's events, and the database holds one user and one assistant message. The refusal test in `memory.rs` now checks the variant. Clippy `-D warnings` and `cargo fmt --check` clean.
+- **Not verified:** the rendered message in the real CLI (no second `chat` run against a live lock here); the room message with a real `veloce room`.
+- **Limits:** the hub's retry loop still compares the constant as a string (same value, not a typed error). The room message only says to close the other process.

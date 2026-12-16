@@ -52,6 +52,10 @@ pub enum ConfigError {
     Exists(String),
     #[error("{0}")]
     Memory(String),
+    #[error("{}", veloce_i18n::t!("core.config.conversation_busy", id = .0))]
+    ConversationBusy(i64),
+    #[error("{}", veloce_i18n::t!("core.config.room_busy", name = .0))]
+    RoomBusy(String),
     #[error("{}", veloce_i18n::t!("core.config.unknown_room", name = .0))]
     UnknownRoom(String),
     #[error("{}", veloce_i18n::t!("core.config.invalid_room", reason = .0))]
@@ -62,6 +66,16 @@ pub enum ConfigError {
     Policy(String),
     #[error(transparent)]
     Provider(#[from] ProviderError),
+}
+
+/// Error of a store attach. The store reports a conversation held by another
+/// process with `ALREADY_OPEN`: that case gets its own error, the rest stays `Memory`.
+pub(crate) fn attach_error(error: String, busy: ConfigError) -> ConfigError {
+    if error == veloce_memory::ALREADY_OPEN {
+        busy
+    } else {
+        ConfigError::Memory(error)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

@@ -101,9 +101,9 @@ impl Room {
             for (bot, agent) in &mut self.agents {
                 let folder = self.team.folder_name().unwrap_or_default();
                 let key = format!("room:{name}:{folder}:{bot}");
-                agent
-                    .attach(store.clone(), key)
-                    .map_err(ConfigError::Memory)?;
+                agent.attach(store.clone(), key).map_err(|e| {
+                    crate::config::attach_error(e, ConfigError::RoomBusy(name.to_owned()))
+                })?;
             }
         }
         Ok(self)

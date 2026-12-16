@@ -235,11 +235,9 @@ async fn a_conversation_cannot_be_opened_twice() {
     let (team, _) = team("twice", "");
     let _first = session(&team);
     let second = Session::from_team(team.clone(), "a");
-    // The store's own "already open" error, whatever its wording.
-    let store = team.store.clone().unwrap();
-    let _held = store.claim("probe").unwrap();
-    let busy = store.claim("probe").err().unwrap();
-    assert!(second.is_err_and(|e| e.to_string().contains(&busy)));
+    assert!(
+        second.is_err_and(|e| matches!(e, veloce_core::config::ConfigError::ConversationBusy(_)))
+    );
     // Another conversation remains possible.
     let other = team.conversation("a", true).unwrap();
     assert!(Session::resume(team, &other).is_ok());
