@@ -228,3 +228,17 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Limits:** the quality of verdicts depends on the chosen model and has not been put to the test; a judge can be fooled by the arguments it reads; verdicts are not kept in the history.
 - **Not verified:** a real judge model.
 - **Afterwards:** `smart` became the default profile (bots without `policy`, `bot new`, `init`); project and pack bots stay in `auto`. Built-in skill `veloce-docs` (the full docs, without a shell); `veloce-basics` fixed for the default folder.
+
+## 2026-12-16 — English everywhere, with translations
+- **Done:** code, comments, messages and docs are in English. New crate `veloce-i18n`: embedded English and French, extra languages from `<veloce dir>/locales/<lang>.toml`, `veloce lang list|template`. Language from `VELOCE_LANG`, else `lang` in config.toml, else the system locale. The temporary TUI is in English too.
+- **Rule:** what a model reads (prompts, built-in skills, tool descriptions and results) is never translated. `serve` always speaks English.
+- **Changed:** `clean` asks for the word of the active language (`erase` in English); pack levels are `memory` and `full` (old French names still accepted).
+- **Limits:** clap's own headings stay in English; the TUI was not tried against a live `serve`.
+
+## 2026-12-16 — Installation
+- **Done:** `veloce init --provider --model --yes`; `<veloce dir>/env` (mode 600) loaded at startup; `veloce service install|uninstall|status`; `veloce doctor [--json]`; `veloce uninstall [--purge]`; `veloce login claude`; `scripts/release.sh` (draft GitHub release, `--publish`, `--no-upload`), `scripts/install.sh.in` and `scripts/test-install.sh`.
+- **Done:** provider `claude-code`, which drives the installed `claude` program with its own sign-in (veloce never reads a token); API key variables are hidden from it.
+- **Fixed:** a shell command in a workspace containing the veloce directory (e.g. the home folder) could read it inside bubblewrap.
+- **Limit:** without bubblewrap (landlock only), an approved shell command can read any file, `<veloce dir>/env` included.
+- **Verified:** 88 tests, clippy clean, install tests with `sh` and `dash`, init/service/doctor/uninstall in a temporary HOME with a fake `systemctl`; two real turns through `claude-code` on haiku.
+- **Not verified:** a real release (no GitHub repository, no minisign key yet), real minisign, a real systemd, aarch64, a signed-in `doctor` check.
