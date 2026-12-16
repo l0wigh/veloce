@@ -24,7 +24,7 @@ Every request and every upgrade is checked against the allowed hosts: `127.0.0.1
 
 The cookie is `veloce_device`: `HttpOnly; SameSite=Strict; Path=/`, plus `Secure` when `public_url` is `https`. A device unused for 90 days expires. The secret of a pairing link is in the fragment (`<base>/pair#c=<secret>`), so that it reaches no log.
 
-A code is 8 characters shown as `XXXX-XXXX`, case and dash ignored. Five wrong attempts block pairing for 15 minutes.
+A code is 8 characters shown as `XXXX-XXXX`, case and dash ignored. Five wrong codes block pairing by code for 15 minutes; the link and its QR code, too long to be guessed, keep working. Revoking a device cancels the pending pairings.
 
 ## Methods
 

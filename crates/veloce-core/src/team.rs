@@ -122,7 +122,7 @@ impl Team {
         Ok(team)
     }
 
-    pub(crate) fn store(&self) -> Result<&Arc<Store>, ConfigError> {
+    pub fn store(&self) -> Result<&Arc<Store>, ConfigError> {
         self.store
             .as_ref()
             .ok_or_else(|| ConfigError::Memory(veloce_i18n::t!("core.team.no_store")))

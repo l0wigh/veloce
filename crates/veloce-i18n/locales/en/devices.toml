@@ -1,0 +1,5 @@
+[devices]
+default_name = "Browser"
+empty_name = "the device name is empty"
+not_found = "device {id} not found"
+needs_public_url = "no web address to pair with: set `public_url` under `[web]` in the configuration"

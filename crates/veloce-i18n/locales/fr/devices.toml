@@ -1,0 +1,5 @@
+[devices]
+default_name = "Navigateur"
+empty_name = "le nom de l'appareil est vide"
+not_found = "appareil {id} introuvable"
+needs_public_url = "aucune adresse web pour l'appairage : renseigner `public_url` sous `[web]` dans la configuration"
