@@ -1,0 +1,134 @@
+// What the bot screens know about a bot, apart from how it looks.
+import type { BotSpec } from "../../lib/proto/BotSpec";
+import type { Effort } from "../../lib/proto/Effort";
+import type { Profile } from "../../lib/proto/Profile";
+import type { ProviderInfo } from "../../lib/proto/ProviderInfo";
+
+export const TOOLS = [
+  "read", "glob", "grep", "write", "edit", "shell",
+  "http_fetch", "ask", "memory", "skills",
+] as const;
+export type Tool = (typeof TOOLS)[number];
+
+export const PROFILES: readonly Profile[] = ["strict", "auto", "smart", "yolo"];
+
+/** The fields of the editor; numbers are kept as typed. */
+export interface Form {
+  name: string;
+  provider: string;
+  model: string;
+  persona: string;
+  reasoning: Effort | undefined;
+  tools: string[];
+  policy: Profile;
+  canCreateBots: boolean;
+  maxTokens: string;
+  contextWindow: string;
+  reflectEvery: string;
+  lightModel: string;
+  judgeModel: string;
+}
+
+/** A new bot, as `veloce bot new` makes it: every tool, the `smart` profile. */
+export function blankSpec(): BotSpec {
+  return {
+    name: "",
+    provider: "",
+    model: "",
+    persona: null,
+    max_tokens: null,
+    tools: [...TOOLS],
+    policy: "smart",
+    can_create_bots: false,
+    parent: null,
+    context_window: null,
+    light_model: null,
+    reflect_every: null,
+    judge_model: null,
+  };
+}
+
+const text = (n: number | null) => (n === null || n === undefined ? "" : String(n));
+
+export function toForm(spec: BotSpec, persona = ""): Form {
+  return {
+    name: spec.name,
+    provider: spec.provider,
+    model: spec.model,
+    persona,
+    reasoning: spec.reasoning,
+    tools: [...spec.tools],
+    policy: spec.policy,
+    canCreateBots: spec.can_create_bots,
+    maxTokens: text(spec.max_tokens),
+    contextWindow: text(spec.context_window),
+    reflectEvery: text(spec.reflect_every),
+    lightModel: spec.light_model ?? "",
+    judgeModel: spec.judge_model ?? "",
+  };
+}
+
+const number = (value: string) => (value.trim() === "" ? null : Number(value.trim()));
+
+/** The definition to send: what the form does not show comes from `base`. */
+export function toSpec(form: Form, base: BotSpec): BotSpec {
+  return {
+    ...base,
+    name: form.name.trim(),
+    provider: form.provider,
+    model: form.model.trim(),
+    reasoning: form.reasoning,
+    tools: [...form.tools],
+    policy: form.policy,
+    can_create_bots: form.canCreateBots,
+    max_tokens: number(form.maxTokens),
+    context_window: number(form.contextWindow),
+    reflect_every: number(form.reflectEvery),
+    light_model: form.lightModel.trim() || null,
+    judge_model: form.judgeModel.trim() || null,
+  };
+}
+
+/** Empty, or a whole number of at least `min` that the server can read. */
+export function isCount(value: string, min = 1): boolean {
+  const v = value.trim();
+  return v === "" || (/^\d+$/.test(v) && Number(v) >= min && Number(v) <= 0xffff_ffff);
+}
+
+export type NameProblem = "empty" | "characters" | "reserved" | "taken";
+
+export function nameProblem(name: string, taken: string[]): NameProblem | null {
+  const n = name.trim();
+  if (!n) return "empty";
+  if (!/^[A-Za-z0-9_-]+$/.test(n)) return "characters";
+  // `/bots/new` is the page of a new bot.
+  if (n === "new") return "reserved";
+  return taken.includes(n) ? "taken" : null;
+}
+
+export function needsKey(provider: ProviderInfo): boolean {
+  return provider.key_env !== null && !provider.has_key;
+}
+
+/** The provider offered to a new bot: one that already works if there is one. */
+export function defaultProvider(providers: ProviderInfo[]): string {
+  const found =
+    providers.find((p) => p.key_env !== null && p.has_key) ??
+    providers.find((p) => p.name === "anthropic") ??
+    providers[0];
+  return found?.name ?? "";
+}
+
+const PROVIDER_NAMES: Record<string, string> = {
+  anthropic: "Anthropic (Claude)",
+  gemini: "Google Gemini",
+  openai: "OpenAI",
+  openrouter: "OpenRouter",
+  opencode: "OpenCode Zen",
+  "opencode-go": "OpenCode Go",
+};
+
+/** A well known name; `null` to let the screen word it, or show it as is. */
+export function providerName(provider: string): string | null {
+  return PROVIDER_NAMES[provider] ?? null;
+}
