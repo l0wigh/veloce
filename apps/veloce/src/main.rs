@@ -41,6 +41,9 @@ enum Cmd {
         /// Model of the default bot.
         #[arg(long)]
         model: Option<String>,
+        /// Creates no example bot: the web interface helps to make the first.
+        #[arg(long, conflicts_with_all = ["provider", "model"])]
+        no_bots: bool,
         /// Never asks anything, for scripts.
         #[arg(long)]
         yes: bool,
@@ -1028,10 +1031,15 @@ fn localize(mut command: clap::Command, path: &str) -> clap::Command {
 }
 
 /// `init`, asking for the provider of a first bot when someone is there.
-fn initialise(mut provider: Option<String>, mut model: Option<String>, yes: bool) -> Result<()> {
+fn initialise(
+    mut provider: Option<String>,
+    mut model: Option<String>,
+    no_bots: bool,
+    yes: bool,
+) -> Result<()> {
     let global = config::global_dir().context(t!("app.no_home"))?;
     let first = !global.join("bots/atlas.toml").exists();
-    if first && !yes && provider.is_none() && model.is_none() && setup::interactive() {
+    if first && !no_bots && !yes && provider.is_none() && model.is_none() && setup::interactive() {
         let config = Config::load(&global, None)?;
         let name = setup::pick_provider(&config, Some("anthropic"))?;
         model = Some(setup::pick_model(&config, &name, None)?);
@@ -1042,6 +1050,7 @@ fn initialise(mut provider: Option<String>, mut model: Option<String>, yes: bool
         init::Options {
             provider,
             model,
+            no_bots,
             yes,
         },
     )
@@ -1062,8 +1071,9 @@ fn main() -> Result<()> {
         Cmd::Init {
             provider,
             model,
+            no_bots,
             yes,
-        } => initialise(provider, model, yes),
+        } => initialise(provider, model, no_bots, yes),
         Cmd::Service(ServiceCmd::Install) => service::install(),
         Cmd::Service(ServiceCmd::Uninstall) => service::uninstall(),
         Cmd::Service(ServiceCmd::Status) => service::status(),

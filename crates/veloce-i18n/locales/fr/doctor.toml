@@ -19,7 +19,7 @@ invalid = "config ou bots illisibles : {error}"
 
 [doctor.bots]
 ok = "bots : {names}"
-none = "aucun bot : lancez `veloce init` ou `veloce bot new`"
+none = "pas encore de bot : créez-en un dans l'interface web, ou lancez `veloce bot new`"
 invalid = "bot {name} : {error}"
 
 [doctor.provider]
