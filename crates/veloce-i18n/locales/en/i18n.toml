@@ -1,0 +1,2 @@
+[i18n]
+invalid_file = "invalid translation file {path}: {error}"

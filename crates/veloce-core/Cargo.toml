@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+veloce-i18n.workspace = true
 veloce-proto.workspace = true
 veloce-providers.workspace = true
 veloce-policy.workspace = true

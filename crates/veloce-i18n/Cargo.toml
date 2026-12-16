@@ -1,0 +1,10 @@
+[package]
+name = "veloce-i18n"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+toml.workspace = true
+
+[dev-dependencies]
+thiserror.workspace = true
