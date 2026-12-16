@@ -1,0 +1,364 @@
+//! Tests of the HTTP server, on a real socket. What needs a paired device goes
+//! through the store of the `devices` track: those tests are ignored until its
+//! methods are written.
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio_tungstenite::MaybeTlsStream;
+use tokio_tungstenite::tungstenite::Error as SocketError;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use veloce_core::hub::Hub;
+use veloce_core::team::Team;
+
+use super::*;
+
+const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+const PUBLIC: &str = "https://veloce.example.org";
+
+struct Running {
+    server: Arc<Server>,
+    port: u16,
+    folder: std::path::PathBuf,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+async fn start(name: &str) -> Running {
+    let folder = std::env::temp_dir().join(format!("veloce-http-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut team = Team::new(folder.clone(), None, None);
+    team.open_store().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = Arc::new(Server {
+        hub: Arc::new(Hub::new(team)),
+        token: TOKEN.to_owned(),
+        public_url: Some(PUBLIC.to_owned()),
+        address: Some(address),
+        notices: broadcast::channel(16).0,
+    });
+    tokio::spawn(accept(listener, server.clone()));
+    Running {
+        server,
+        port: address.port(),
+        folder,
+    }
+}
+
+impl Running {
+    fn host(&self) -> String {
+        format!("127.0.0.1:{}", self.port)
+    }
+
+    /// The whole response to a request sent as is.
+    async fn raw(&self, request: &str) -> String {
+        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).await.unwrap();
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut response = Vec::new();
+        timeout(Duration::from_secs(5), stream.read_to_end(&mut response))
+            .await
+            .unwrap()
+            .unwrap();
+        String::from_utf8_lossy(&response).into_owned()
+    }
+
+    async fn get(&self, path: &str, headers: &str) -> String {
+        let host = self.host();
+        self.raw(&format!(
+            "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n{headers}\r\n"
+        ))
+        .await
+    }
+
+    async fn post(&self, headers: &str, body: &str) -> String {
+        let host = self.host();
+        let length = body.len();
+        self.raw(&format!(
+            "POST /api/pair HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\
+             Content-Length: {length}\r\n{headers}\r\n{body}"
+        ))
+        .await
+    }
+
+    async fn socket(
+        &self,
+        path: &str,
+        headers: &[(&'static str, String)],
+    ) -> Result<WebSocketStream<MaybeTlsStream<TcpStream>>, SocketError> {
+        let mut request = format!("ws://{}{path}", self.host()).into_client_request()?;
+        for (name, value) in headers {
+            request.headers_mut().insert(*name, value.parse().unwrap());
+        }
+        Ok(tokio_tungstenite::connect_async(request).await?.0)
+    }
+}
+
+async fn next<S: AsyncRead + AsyncWrite + Unpin>(socket: &mut WebSocketStream<S>) -> Frame {
+    loop {
+        let frame = timeout(Duration::from_secs(5), socket.next()).await;
+        match frame.unwrap().expect("socket closed").unwrap() {
+            Frame::Ping(_) => {}
+            frame => return frame,
+        }
+    }
+}
+
+async fn json_of<S: AsyncRead + AsyncWrite + Unpin>(socket: &mut WebSocketStream<S>) -> Value {
+    serde_json::from_str(next(socket).await.to_text().unwrap()).unwrap()
+}
+
+fn status(response: &str) -> u16 {
+    response.split(' ').nth(1).unwrap().parse().unwrap()
+}
+
+#[test]
+fn allowed_hosts_and_origins() {
+    let allowed = Allowed::new(7878, Some("https://Veloce.Example.org/"));
+    for host in [
+        "127.0.0.1:7878",
+        "localhost:7878",
+        "LocalHost:7878",
+        "[::1]:7878",
+        "veloce.example.org",
+        "veloce.example.org:443",
+        "VELOCE.example.ORG",
+    ] {
+        assert!(allowed.host(host), "{host}");
+    }
+    for host in [
+        "127.0.0.1",
+        "127.0.0.1:80",
+        "127.0.0.1:7879",
+        "localhost",
+        "evil.example",
+        "evil.example:7878",
+        "veloce.example.org:80",
+        "veloce.example.org:",
+        "veloce.example.org:x",
+        "veloce.example.org.evil.example",
+        "user@veloce.example.org",
+        "veloce.example.org/x",
+        "",
+    ] {
+        assert!(!allowed.host(host), "{host}");
+    }
+    for origin in [
+        "http://127.0.0.1:7878",
+        "http://localhost:7878",
+        "http://[::1]:7878",
+        "https://veloce.example.org",
+        "HTTPS://veloce.example.org:443",
+    ] {
+        assert!(allowed.origin(origin), "{origin}");
+    }
+    for origin in [
+        "null",
+        "",
+        "127.0.0.1:7878",
+        "http://127.0.0.1",
+        "https://127.0.0.1:7878",
+        "http://veloce.example.org",
+        "https://veloce.example.org:8443",
+        "https://veloce.example.org/",
+        "https://evil.example",
+        "file://localhost:7878",
+    ] {
+        assert!(!allowed.origin(origin), "{origin}");
+    }
+    assert!(allowed.secure);
+
+    // A port of its own must be named; default ports of the loopback.
+    let other = Allowed::new(80, Some("http://nas:8080"));
+    assert!(other.host("localhost") && other.origin("http://127.0.0.1"));
+    assert!(other.host("nas:8080") && !other.host("nas") && !other.secure);
+    assert!(!Allowed::new(7878, Some("veloce.example.org")).host("veloce.example.org"));
+}
+
+#[test]
+fn names_and_cookies() {
+    let android = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) \
+                   Chrome/130.0 Mobile Safari/537.36";
+    assert_eq!(device_name(android), "Chrome (Android)");
+    let iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 \
+                  (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1";
+    assert_eq!(device_name(iphone), "Safari (iPhone)");
+    assert_eq!(device_name("curl/8"), "Browser");
+
+    let mut headers = HeaderMap::new();
+    let value = "a=1; veloce_device=abc; xveloce_device=no; veloce_device=";
+    headers.insert(header::COOKIE, value.parse().unwrap());
+    assert_eq!(cookies(&headers).collect::<Vec<_>>(), ["abc"]);
+    assert!(cookie("t", true).ends_with("; Secure"));
+    assert!(!cookie("t", false).contains("Secure"));
+    assert!(cookie("t", false).contains("HttpOnly; SameSite=Strict; Path=/"));
+}
+
+#[tokio::test]
+async fn pages_and_headers() {
+    let server = start("pages").await;
+    let health = server.get("/health", "").await;
+    assert_eq!(status(&health), 200);
+    assert!(health.ends_with(&format!("{{\"veloce\":\"{}\"}}", env!("CARGO_PKG_VERSION"))));
+
+    let page = server.get("/", "").await;
+    assert_eq!(status(&page), 200);
+    assert!(page.contains("content-type: text/html; charset=utf-8"));
+    assert!(page.contains("cache-control: no-cache"));
+    // Unknown paths are pages of the application, a missing asset is not.
+    assert!(
+        server
+            .get("/pair", "")
+            .await
+            .contains("content-type: text/html")
+    );
+    let missing = server.get("/assets/gone-123.js", "").await;
+    assert_eq!(status(&missing), 404);
+    assert!(!missing.contains("immutable"));
+
+    let denied = server.get("/", "Origin: https://evil.example\r\n").await;
+    assert_eq!(status(&denied), 403);
+    for response in [health, page, missing, denied] {
+        assert!(response.contains("script-src 'self';"));
+        assert!(response.contains("frame-ancestors 'none'"));
+        assert!(response.contains("require-trusted-types-for 'script'"));
+        assert!(response.contains("trusted-types svelte-trusted-html dompurify veloce"));
+        assert!(response.contains("x-content-type-options: nosniff"));
+        assert!(response.contains("referrer-policy: no-referrer"));
+    }
+
+    // DNS rebinding: the name of the attacker leads to this server.
+    let rebound = "GET /health HTTP/1.1\r\nHost: evil.example\r\nConnection: close\r\n\r\n";
+    assert_eq!(status(&server.raw(rebound).await), 403);
+    assert_eq!(
+        status(&server.raw("GET /health HTTP/1.0\r\n\r\n").await),
+        403
+    );
+    let proxied = "GET /health HTTP/1.1\r\nHost: veloce.example.org\r\nConnection: close\r\n\r\n";
+    assert_eq!(status(&server.raw(proxied).await), 200);
+
+    assert_eq!(status(&server.get("/api/session", "").await), 401);
+}
+
+#[tokio::test]
+async fn pairing_requests_are_filtered() {
+    let server = start("filtered").await;
+    let origin = format!("Origin: http://{}\r\n", server.host());
+    let json = format!("{origin}Content-Type: application/json\r\n");
+    let body = r#"{"secret":"ABCD-EFGH"}"#;
+    let without_origin = "Content-Type: application/json\r\n";
+    assert_eq!(status(&server.post(without_origin, body).await), 403);
+    let form = format!("{origin}Content-Type: text/plain\r\n");
+    assert_eq!(status(&server.post(&form, body).await), 415);
+    let large = format!(r#"{{"secret":"{}"}}"#, "a".repeat(MAX_PAIR));
+    assert_eq!(status(&server.post(&json, &large).await), 413);
+    assert_eq!(status(&server.post(&json, "{}").await), 400);
+    assert_eq!(status(&server.get("/api/pair", "").await), 405);
+}
+
+#[tokio::test]
+async fn websocket_with_the_token() {
+    let server = start("token").await;
+    for path in ["/", "/ws"] {
+        // No Origin, as the command line and scripts.
+        let mut socket = server.socket(path, &[]).await.unwrap();
+        let auth = json!({"jsonrpc": "2.0", "id": 0, "method": "auth", "params": {"token": TOKEN}});
+        socket.send(Frame::text(auth.to_string())).await.unwrap();
+        assert_eq!(json_of(&mut socket).await["result"], true);
+        let hello = json!({"jsonrpc": "2.0", "id": 1, "method": "server.hello"});
+        socket.send(Frame::text(hello.to_string())).await.unwrap();
+        assert_eq!(json_of(&mut socket).await["result"]["protocol"], 1);
+
+        server
+            .server
+            .notices
+            .send(Notice::DeviceRevoked(4))
+            .unwrap();
+        let heard = json_of(&mut socket).await;
+        assert_eq!(heard["method"], "device_revoked");
+        assert_eq!(heard["params"]["id"], 4);
+    }
+
+    // A wrong token, or a cookie that no device holds, gets nothing.
+    let cookie = [
+        ("origin", format!("http://{}", server.host())),
+        ("cookie", format!("{COOKIE}=unknown")),
+    ];
+    let mut socket = server.socket("/ws", &cookie).await.unwrap();
+    let auth = json!({"jsonrpc": "2.0", "id": 0, "method": "auth", "params": {"token": "no"}});
+    socket.send(Frame::text(auth.to_string())).await.unwrap();
+    assert!(matches!(next(&mut socket).await, Frame::Close(_)));
+
+    let hijack = [("origin", "https://evil.example".to_owned())];
+    match server.socket("/ws", &hijack).await {
+        Err(SocketError::Http(response)) => assert_eq!(response.status(), 403),
+        other => panic!("accepted: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn revocation_closes_the_connection_of_the_device() {
+    let server = start("revoked").await;
+    let (near, far) = tokio::io::duplex(4096);
+    let near = WebSocketStream::from_raw_socket(near, Role::Server, None).await;
+    let mut far = WebSocketStream::from_raw_socket(far, Role::Client, None).await;
+    let shared = server.server.clone();
+    let notices = shared.notices.subscribe();
+    // As after a valid cookie: no `auth` message. No token is kept here, so
+    // that the store is not asked again.
+    let device = Some((7, String::new()));
+    let task = tokio::spawn(websocket(near, shared.clone(), device, notices, ()));
+    let hello = json!({"jsonrpc": "2.0", "id": 1, "method": "server.hello"});
+    far.send(Frame::text(hello.to_string())).await.unwrap();
+    assert_eq!(json_of(&mut far).await["id"], 1);
+    shared.notices.send(Notice::DeviceRevoked(7)).unwrap();
+    match next(&mut far).await {
+        Frame::Close(Some(close)) => assert_eq!(close.code, CloseCode::Policy),
+        other => panic!("not closed: {other:?}"),
+    }
+    drop(far);
+    task.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+#[ignore = "needs the pairing methods of the store (devices track)"]
+async fn pairing_then_cookie() {
+    let server = start("paired").await;
+    let store = server.server.hub.team().store.clone().unwrap();
+    let pairing = store.create_pairing(Duration::from_secs(60)).unwrap();
+    let mut notices = server.server.notices.subscribe();
+    let origin = format!("http://{}", server.host());
+    let headers = format!("Origin: {origin}\r\nContent-Type: application/json\r\n");
+    let body = json!({"secret": pairing.secret, "name": "phone"}).to_string();
+    let paired = server.post(&headers, &body).await;
+    assert_eq!(status(&paired), 200, "{paired}");
+    let cookie = paired
+        .lines()
+        .find_map(|line| line.strip_prefix("set-cookie: "))
+        .and_then(|value| value.split(';').next())
+        .unwrap()
+        .to_owned();
+    assert!(matches!(notices.try_recv(), Ok(Notice::DevicePaired(d)) if d.name == "phone"));
+    assert_eq!(status(&server.post(&headers, &body).await), 403);
+
+    let session = server
+        .get("/api/session", &format!("Cookie: {cookie}\r\n"))
+        .await;
+    assert_eq!(status(&session), 200);
+    assert!(session.contains("\"current\":true"));
+
+    let mut socket = server
+        .socket("/ws", &[("origin", origin), ("cookie", cookie.clone())])
+        .await
+        .unwrap();
+    let hello = json!({"jsonrpc": "2.0", "id": 1, "method": "server.hello"});
+    socket.send(Frame::text(hello.to_string())).await.unwrap();
+    assert_eq!(json_of(&mut socket).await["id"], 1);
+
+    // Without an Origin, the cookie is not enough.
+    let mut socket = server.socket("/ws", &[("cookie", cookie)]).await.unwrap();
+    socket.send(Frame::text(hello.to_string())).await.unwrap();
+    assert!(matches!(next(&mut socket).await, Frame::Close(_)));
+}

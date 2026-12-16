@@ -1,87 +1,693 @@
-//! Network transport: WebSocket connections that present the token first.
+//! Network transport: one port for the web interface (files, `/health`,
+//! `/api/*`) and the WebSocket. See "HTTP" in `docs/PROTOCOL.md`.
+//!
+//! Every request is checked against the allowed hosts and origins (DNS
+//! rebinding, cross-site WebSocket hijacking). Being on the loopback interface
+//! grants nothing: behind a reverse proxy, everyone comes from it.
 
+use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Result, bail};
+use futures::stream::{SplitSink, SplitStream};
 use futures::{SinkExt, StreamExt};
+use http_body_util::{BodyExt, Full, Limited};
+use hyper::body::{Body, Bytes};
+use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
+use hyper::http::uri::{Authority, Uri};
+use hyper::service::service_fn;
+use hyper::{Method, Request, Response, StatusCode};
+use hyper_util::rt::{TokioIo, TokioTimer};
+use include_dir::{Dir, include_dir};
 use serde_json::{Value, json};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::mpsc;
-use tokio_tungstenite::tungstenite::{Message as Frame, protocol::WebSocketConfig};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast, mpsc, oneshot};
+use tokio::time::{interval, timeout};
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role, WebSocketConfig};
+use tokio_tungstenite::tungstenite::{Message as Frame, Utf8Bytes};
+use veloce_memory::{PairError, Store};
+use veloce_proto::Device;
 
-use super::rpc::Client;
-use super::{MAX_REQUEST, Server};
+use super::rpc::{Client, Heard};
+use super::{MAX_REQUEST, Notice, Server};
+
+/// The built interface, or the placeholder of `build.rs`.
+static UI: Dir<'_> = include_dir!("$VELOCE_UI_DIR");
+
+const COOKIE: &str = "veloce_device";
+/// The browser keeps the cookie as long as it may (400 days); the server is
+/// the one that expires an unused device.
+const COOKIE_AGE: u32 = 400 * 24 * 3600;
+
+/// The Trusted Types policies are those of Svelte, DOMPurify and the interface:
+/// without one of the three names, the page breaks.
+const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; \
+    img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; \
+    form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; \
+    trusted-types svelte-trusted-html dompurify veloce";
+
+/// Connections that have not proven anything yet; the next ones wait.
+const MAX_ANONYMOUS: usize = 128;
+const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
+/// Life of a plain HTTP connection, however busy its peer keeps it.
+const HTTP_LIFETIME: Duration = Duration::from_secs(120);
+const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
+const BODY_TIMEOUT: Duration = Duration::from_secs(10);
+/// A peer that reads nothing for this long is gone.
+const SEND_TIMEOUT: Duration = Duration::from_secs(60);
+/// Keeps idle WebSockets open through a proxy (nginx cuts them after 60 s).
+const PING_EVERY: Duration = Duration::from_secs(30);
+/// How often a connected device is checked again: it may have been revoked by
+/// another process, or have expired.
+const RECHECK_EVERY: Duration = Duration::from_secs(60);
+/// Bytes of a pairing request.
+const MAX_PAIR: usize = 4096;
 
 /// Constant-time comparison.
 fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |d, (x, y)| d | (x ^ y)) == 0
 }
 
-async fn connection(stream: TcpStream, server: Arc<Server>) -> Result<()> {
-    let config = WebSocketConfig::default()
-        .max_message_size(Some(MAX_REQUEST))
-        .max_frame_size(Some(MAX_REQUEST));
-    let handshake = tokio_tungstenite::accept_async_with_config(stream, Some(config));
-    let socket = tokio::time::timeout(Duration::from_secs(10), handshake).await??;
-    let (mut sink, mut source) = socket.split();
+#[derive(Debug, PartialEq, Eq)]
+struct Site {
+    https: bool,
+    host: String,
+    port: u16,
+}
 
-    // First message: {"method":"auth","params":{"token":…}}.
-    let first = tokio::time::timeout(Duration::from_secs(10), source.next()).await?;
+impl Site {
+    fn default_port(https: bool) -> u16 {
+        if https { 443 } else { 80 }
+    }
+
+    /// `host[:port]` as given in a header; the port is `None` if left out.
+    fn split(authority: &str) -> Option<(String, Option<u16>)> {
+        let parsed: Authority = authority.parse().ok()?;
+        let port = parsed.port_u16();
+        let complete = port.is_some() || parsed.host().len() == authority.len();
+        (complete && !authority.contains('@')).then(|| (parsed.host().to_ascii_lowercase(), port))
+    }
+
+    fn is(&self, host: &str, port: Option<u16>) -> bool {
+        self.host == host && self.port == port.unwrap_or(Self::default_port(self.https))
+    }
+}
+
+/// The addresses under which this server may be reached.
+#[derive(Debug)]
+struct Allowed {
+    sites: Vec<Site>,
+    /// `public_url` is `https`: the cookie is `Secure`.
+    secure: bool,
+}
+
+impl Allowed {
+    fn new(port: u16, public_url: Option<&str>) -> Self {
+        let mut sites: Vec<Site> = ["127.0.0.1", "localhost", "[::1]"]
+            .into_iter()
+            .map(|host| Site {
+                https: false,
+                host: host.to_owned(),
+                port,
+            })
+            .collect();
+        let public = public_url.and_then(|url| {
+            let uri: Uri = url.trim().parse().ok()?;
+            let https = match uri.scheme_str()? {
+                "https" => true,
+                "http" => false,
+                _ => return None,
+            };
+            let (host, port) = Site::split(uri.authority()?.as_str())?;
+            Some(Site {
+                https,
+                host,
+                port: port.unwrap_or(Site::default_port(https)),
+            })
+        });
+        if let (Some(url), None) = (public_url, &public) {
+            eprintln!("warning: [web] public_url is not an http(s) address, ignored: {url}");
+        }
+        let secure = public.as_ref().is_some_and(|site| site.https);
+        sites.extend(public);
+        Self { sites, secure }
+    }
+
+    fn host(&self, value: &str) -> bool {
+        Site::split(value).is_some_and(|(host, port)| self.sites.iter().any(|s| s.is(&host, port)))
+    }
+
+    fn origin(&self, value: &str) -> bool {
+        let Some((scheme, authority)) = value.split_once("://") else {
+            return false;
+        };
+        let https = scheme.eq_ignore_ascii_case("https");
+        (https || scheme.eq_ignore_ascii_case("http"))
+            && Site::split(authority).is_some_and(|(host, port)| {
+                self.sites
+                    .iter()
+                    .any(|s| s.https == https && s.is(&host, port))
+            })
+    }
+
+    /// `Ok(true)`: the request carries an allowed `Origin`. `Ok(false)`: it
+    /// carries none. `Err`: refused.
+    fn check(&self, headers: &HeaderMap) -> Result<bool, ()> {
+        let one = |name: HeaderName| {
+            let mut values = headers.get_all(name).iter();
+            match (values.next(), values.next()) {
+                (value, None) => value.map(|v| v.to_str().map_err(drop)).transpose(),
+                _ => Err(()),
+            }
+        };
+        if !one(header::HOST)?.is_some_and(|host| self.host(host)) {
+            return Err(());
+        }
+        match one(header::ORIGIN)? {
+            None => Ok(false),
+            Some(origin) if self.origin(origin) => Ok(true),
+            Some(_) => Err(()),
+        }
+    }
+}
+
+struct Context {
+    server: Arc<Server>,
+    allowed: Allowed,
+}
+
+impl Context {
+    fn store(&self) -> Option<&Store> {
+        self.server.hub.team().store.as_deref()
+    }
+
+    /// The device of the cookie, with its token.
+    fn device(&self, headers: &HeaderMap) -> Option<(Device, String)> {
+        let store = self.store()?;
+        cookies(headers).find_map(|token| match store.authenticate_device(token) {
+            Ok(device) => Some((device?, token.to_owned())),
+            Err(e) => {
+                eprintln!("device authentication: {e}");
+                None
+            }
+        })
+    }
+}
+
+/// Values of the device cookie.
+fn cookies(headers: &HeaderMap) -> impl Iterator<Item = &str> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .filter(|(name, value)| *name == COOKIE && !value.is_empty())
+        .map(|(_, value)| value)
+}
+
+fn cookie(token: &str, secure: bool) -> String {
+    let secure = if secure { "; Secure" } else { "" };
+    format!("{COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={COOKIE_AGE}{secure}")
+}
+
+/// Name of a device that gave none, such as `Chrome (Android)`.
+fn device_name(user_agent: &str) -> String {
+    let find = |names: &[(&str, &'static str)]| {
+        names
+            .iter()
+            .find(|(mark, _)| user_agent.contains(mark))
+            .map(|(_, name)| *name)
+    };
+    // Order matters: most browsers also claim to be Chrome or Safari.
+    let browser = find(&[
+        ("Edg", "Edge"),
+        ("OPR/", "Opera"),
+        ("SamsungBrowser", "Samsung Internet"),
+        ("Firefox", "Firefox"),
+        ("FxiOS", "Firefox"),
+        ("Chrome", "Chrome"),
+        ("CriOS", "Chrome"),
+        ("Safari", "Safari"),
+    ])
+    .unwrap_or("Browser");
+    let system = find(&[
+        ("Android", "Android"),
+        ("iPhone", "iPhone"),
+        ("iPad", "iPad"),
+        ("Windows", "Windows"),
+        ("Mac OS X", "macOS"),
+        ("CrOS", "ChromeOS"),
+        ("Linux", "Linux"),
+    ]);
+    match system {
+        Some(system) => format!("{browser} ({system})"),
+        None => browser.to_owned(),
+    }
+}
+
+type Answer = Response<Full<Bytes>>;
+
+fn answer(status: StatusCode, content_type: &str, body: impl Into<Bytes>) -> Answer {
+    let mut response = Response::new(Full::new(body.into()));
+    *response.status_mut() = status;
+    if let Ok(value) = HeaderValue::from_str(content_type) {
+        response.headers_mut().insert(header::CONTENT_TYPE, value);
+    }
+    response
+}
+
+/// An answer of the API, never cached.
+fn data(status: StatusCode, body: Value) -> Answer {
+    let mut response = answer(status, "application/json", body.to_string());
+    let no_store = HeaderValue::from_static("no-store");
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, no_store);
+    response
+}
+
+fn refusal(status: StatusCode, reason: &str) -> Answer {
+    data(status, json!({"error": reason}))
+}
+
+fn secured(mut response: Answer) -> Answer {
+    let headers = response.headers_mut();
+    for (name, value) in [
+        (header::CONTENT_SECURITY_POLICY, CSP),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        (header::REFERRER_POLICY, "no-referrer"),
+    ] {
+        headers.insert(name, HeaderValue::from_static(value));
+    }
+    response
+}
+
+fn content_type(path: &str) -> &'static str {
+    match path.rsplit_once('.').map_or("", |(_, extension)| extension) {
+        "html" => "text/html; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "json" | "map" => "application/json",
+        "webmanifest" => "application/manifest+json",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "ico" => "image/x-icon",
+        "woff2" => "font/woff2",
+        "txt" => "text/plain; charset=utf-8",
+        "wasm" => "application/wasm",
+        _ => "application/octet-stream",
+    }
+}
+
+/// A file of the interface; any other path is a page of the application.
+fn file(path: &str) -> Answer {
+    let path = path.trim_start_matches('/');
+    // Vite puts a hash of the content in the name of what it puts there.
+    let hashed = path.starts_with("assets/");
+    let (name, file) = match UI.get_file(path) {
+        Some(file) => (path, Some(file)),
+        // A missing script must not be answered with a page.
+        None if hashed || path.starts_with("api/") => ("", None),
+        None => ("index.html", UI.get_file("index.html")),
+    };
+    let Some(file) = file else {
+        return refusal(StatusCode::NOT_FOUND, "not found");
+    };
+    let mut response = answer(StatusCode::OK, content_type(name), file.contents());
+    let cache = if hashed {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    };
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+    response
+}
+
+fn session(context: &Context, headers: &HeaderMap) -> Answer {
+    let Some((mut device, token)) = context.device(headers) else {
+        return refusal(StatusCode::UNAUTHORIZED, "not paired");
+    };
+    device.current = true;
+    let mut response = data(StatusCode::OK, json!({"device": device}));
+    if let Ok(value) = HeaderValue::from_str(&cookie(&token, context.allowed.secure)) {
+        response.headers_mut().insert(header::SET_COOKIE, value);
+    }
+    response
+}
+
+/// `POST /api/pair`; the caller has checked the `Origin`.
+async fn pair<B>(context: &Context, request: Request<B>) -> Answer
+where
+    B: Body<Data = Bytes> + Send + Sync,
+    B::Error: std::error::Error + Send + Sync + 'static,
+{
+    let (parts, body) = request.into_parts();
+    let text = |name: HeaderName| parts.headers.get(name).and_then(|v| v.to_str().ok());
+    let json_type = text(header::CONTENT_TYPE)
+        .and_then(|v| v.split(';').next())
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("application/json"));
+    if !json_type {
+        return refusal(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "application/json expected",
+        );
+    }
+    let body = match timeout(BODY_TIMEOUT, Limited::new(body, MAX_PAIR).collect()).await {
+        Ok(Ok(body)) => body.to_bytes(),
+        Ok(Err(_)) => return refusal(StatusCode::PAYLOAD_TOO_LARGE, "body too large"),
+        Err(_) => return refusal(StatusCode::REQUEST_TIMEOUT, "body too slow"),
+    };
+    let body: Value = serde_json::from_slice(&body).unwrap_or_default();
+    let Some(secret) = body["secret"].as_str().filter(|s| !s.trim().is_empty()) else {
+        return refusal(StatusCode::BAD_REQUEST, "`secret` is required");
+    };
+    let given: String = body["name"]
+        .as_str()
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(64)
+        .collect();
+    let name = match given.trim() {
+        "" => device_name(text(header::USER_AGENT).unwrap_or_default()),
+        name => name.to_owned(),
+    };
+    let Some(store) = context.store() else {
+        return refusal(StatusCode::INTERNAL_SERVER_ERROR, "no database");
+    };
+    match store.redeem_pairing(secret.trim(), &name) {
+        Ok((token, mut device)) => {
+            device.current = false;
+            // Nobody listening is not a failure.
+            let _ = context
+                .server
+                .notices
+                .send(Notice::DevicePaired(device.clone()));
+            device.current = true;
+            let mut response = data(StatusCode::OK, json!({"device": device}));
+            match HeaderValue::from_str(&cookie(&token, context.allowed.secure)) {
+                Ok(value) => response.headers_mut().insert(header::SET_COOKIE, value),
+                Err(_) => return refusal(StatusCode::INTERNAL_SERVER_ERROR, "invalid token"),
+            };
+            response
+        }
+        Err(PairError::Invalid) => refusal(StatusCode::FORBIDDEN, "invalid, used or expired"),
+        Err(PairError::Locked) => refusal(StatusCode::TOO_MANY_REQUESTS, "too many wrong codes"),
+        Err(PairError::Store(e)) => {
+            eprintln!("pairing: {e}");
+            refusal(StatusCode::INTERNAL_SERVER_ERROR, "pairing failed")
+        }
+    }
+}
+
+fn wants_upgrade(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::UPGRADE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.eq_ignore_ascii_case("websocket"))
+}
+
+/// Accepts the WebSocket handshake; the connection goes on in its own task.
+fn upgrade<B: Send + 'static>(
+    context: &Context,
+    mut request: Request<B>,
+    origin: bool,
+    permit: Arc<OwnedSemaphorePermit>,
+) -> Answer {
+    let headers = request.headers();
+    let upgrading = headers
+        .get_all(header::CONNECTION)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .any(|v| v.trim().eq_ignore_ascii_case("upgrade"));
+    let version = headers.get(header::SEC_WEBSOCKET_VERSION);
+    let key = headers.get(header::SEC_WEBSOCKET_KEY);
+    let accept = match (request.method(), key) {
+        (&Method::GET, Some(key)) if upgrading && version.is_some_and(|v| v == "13") => {
+            derive_accept_key(key.as_bytes())
+        }
+        _ => return refusal(StatusCode::BAD_REQUEST, "invalid WebSocket handshake"),
+    };
+    // Subscribed before authenticating: no revocation can slip in between.
+    let notices = context.server.notices.subscribe();
+    // A cookie counts only with an allowed Origin: without one, the token.
+    let device = origin.then(|| context.device(headers)).flatten();
+    let device = device.map(|(device, token)| (device.id, token));
+    let server = context.server.clone();
+    let upgraded = hyper::upgrade::on(&mut request);
+    tokio::spawn(async move {
+        let Ok(Ok(upgraded)) = timeout(AUTH_TIMEOUT, upgraded).await else {
+            return;
+        };
+        let config = WebSocketConfig::default()
+            .max_message_size(Some(MAX_REQUEST))
+            .max_frame_size(Some(MAX_REQUEST));
+        let io = TokioIo::new(upgraded);
+        let socket = WebSocketStream::from_raw_socket(io, Role::Server, Some(config)).await;
+        if let Err(e) = websocket(socket, server, device, notices, permit).await {
+            eprintln!("websocket: {e}");
+        }
+    });
+    let mut response = answer(StatusCode::SWITCHING_PROTOCOLS, "", Bytes::new());
+    let headers = response.headers_mut();
+    headers.remove(header::CONTENT_TYPE);
+    headers.insert(header::CONNECTION, HeaderValue::from_static("upgrade"));
+    headers.insert(header::UPGRADE, HeaderValue::from_static("websocket"));
+    if let Ok(value) = HeaderValue::from_str(&accept) {
+        headers.insert(header::SEC_WEBSOCKET_ACCEPT, value);
+    }
+    response
+}
+
+type Sink<S> = SplitSink<WebSocketStream<S>, Frame>;
+
+/// First message of a connection without a device:
+/// `{"method":"auth","params":{"token":…}}`.
+async fn authenticate<S>(
+    sink: &mut Sink<S>,
+    source: &mut SplitStream<WebSocketStream<S>>,
+    token: &str,
+) -> Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let first = timeout(AUTH_TIMEOUT, source.next()).await?;
     let auth: Value = match first {
         Some(Ok(Frame::Text(text))) => serde_json::from_str(&text).unwrap_or_default(),
         _ => Value::Null,
     };
     let given = auth["params"]["token"].as_str().unwrap_or_default();
-    if auth["method"] != "auth" || !same(given, &server.token) {
+    if auth["method"] != "auth" || token.is_empty() || !same(given, token) {
         sink.close().await?;
         bail!("connection refused: missing or wrong token");
     }
     let ok = json!({"jsonrpc": "2.0", "id": auth["id"], "result": true});
-    sink.send(Frame::text(ok.to_string())).await?;
+    timeout(SEND_TIMEOUT, sink.send(Frame::text(ok.to_string()))).await??;
+    Ok(())
+}
 
-    let (out, mut lines) = mpsc::channel::<String>(256);
-    let writer = tokio::spawn(async move {
-        while let Some(line) = lines.recv().await {
-            if sink.send(Frame::text(line)).await.is_err() {
-                break;
+/// Sends the lines of a connection, until there are none left or `revoked`.
+async fn write<S>(
+    mut sink: Sink<S>,
+    mut lines: mpsc::Receiver<String>,
+    mut revoked: oneshot::Receiver<()>,
+) where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let mut ping = interval(PING_EVERY);
+    loop {
+        let frame = tokio::select! {
+            biased;
+            Ok(()) = &mut revoked => {
+                let close = CloseFrame {
+                    code: CloseCode::Policy,
+                    reason: Utf8Bytes::from_static("device revoked"),
+                };
+                let _ = timeout(AUTH_TIMEOUT, sink.send(Frame::Close(Some(close)))).await;
+                return;
             }
+            line = lines.recv() => match line {
+                Some(line) => Frame::text(line),
+                None => return,
+            },
+            _ = ping.tick() => Frame::Ping(Bytes::new()),
+        };
+        if !matches!(timeout(SEND_TIMEOUT, sink.send(frame)).await, Ok(Ok(()))) {
+            return;
         }
-    });
-    let mut client = Client::new(server, out, None);
-    while let Some(frame) = source.next().await {
-        match frame? {
-            Frame::Text(text) => {
-                if !client.handle(&text).await {
-                    break;
+    }
+}
+
+/// One connection, from the end of the handshake. `device` is the paired
+/// device of the cookie, with its token.
+async fn websocket<S>(
+    socket: WebSocketStream<S>,
+    server: Arc<Server>,
+    device: Option<(i64, String)>,
+    mut notices: broadcast::Receiver<Notice>,
+    anonymous: impl Send,
+) -> Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let (mut sink, mut source) = socket.split();
+    if device.is_none() {
+        authenticate(&mut sink, &mut source, &server.token).await?;
+    }
+    drop(anonymous);
+
+    let (out, lines) = mpsc::channel::<String>(256);
+    let (revoke, revoked) = oneshot::channel();
+    let writer = tokio::spawn(write(sink, lines, revoked));
+    let (id, token) = device.unzip();
+    let mut client = Client::new(server.clone(), out, id);
+    // Is the device of this connection still allowed?
+    let valid = || match (&token, server.hub.team().store.as_deref()) {
+        (Some(token), Some(store)) => !matches!(store.authenticate_device(token), Ok(None)),
+        _ => true,
+    };
+    let mut recheck = interval(RECHECK_EVERY);
+    recheck.tick().await;
+    let close = loop {
+        tokio::select! {
+            biased;
+            notice = notices.recv() => match notice {
+                Ok(notice) => match client.hear(notice) {
+                    Heard::Send(line) => {
+                        if client.out.send(line).await.is_err() {
+                            break false;
+                        }
+                    }
+                    Heard::Close => break true,
+                },
+                // A revocation may be among the missed notices.
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    if !valid() {
+                        break true;
+                    }
+                }
+                Err(broadcast::error::RecvError::Closed) => break false,
+            },
+            _ = recheck.tick() => {
+                if !valid() {
+                    break true;
                 }
             }
-            Frame::Close(_) => break,
-            _ => {}
+            frame = source.next() => match frame {
+                Some(Ok(Frame::Text(text))) => {
+                    if !client.handle(&text).await {
+                        break false;
+                    }
+                }
+                Some(Ok(Frame::Close(_)) | Err(_)) | None => break false,
+                Some(Ok(_)) => {}
+            },
         }
+    };
+    if close {
+        let _ = revoke.send(());
     }
     drop(client);
     writer.await?;
     Ok(())
 }
 
+/// Answers one request.
+async fn respond<B>(
+    context: &Context,
+    request: Request<B>,
+    permit: Arc<OwnedSemaphorePermit>,
+) -> Answer
+where
+    B: Body<Data = Bytes> + Send + Sync + 'static,
+    B::Error: std::error::Error + Send + Sync + 'static,
+{
+    let Ok(origin) = context.allowed.check(request.headers()) else {
+        return secured(refusal(StatusCode::FORBIDDEN, "host or origin not allowed"));
+    };
+    if wants_upgrade(request.headers()) {
+        return secured(upgrade(context, request, origin, permit));
+    }
+    let read = matches!(*request.method(), Method::GET | Method::HEAD);
+    let response = match request.uri().path() {
+        "/api/pair" if request.method() == Method::POST => {
+            if origin {
+                pair(context, request).await
+            } else {
+                refusal(StatusCode::FORBIDDEN, "an Origin is required")
+            }
+        }
+        "/api/pair" => refusal(StatusCode::METHOD_NOT_ALLOWED, "method not allowed"),
+        _ if !read => refusal(StatusCode::METHOD_NOT_ALLOWED, "method not allowed"),
+        "/health" => data(StatusCode::OK, json!({"veloce": env!("CARGO_PKG_VERSION")})),
+        "/api/session" => session(context, request.headers()),
+        path => file(path),
+    };
+    secured(response)
+}
+
+async fn connection(stream: TcpStream, context: Arc<Context>, permit: OwnedSemaphorePermit) {
+    let permit = Arc::new(permit);
+    let service = service_fn(move |request| {
+        let (context, permit) = (context.clone(), permit.clone());
+        async move { Ok::<_, Infallible>(respond(&context, request, permit).await) }
+    });
+    let http = hyper::server::conn::http1::Builder::new()
+        .timer(TokioTimer::new())
+        .header_read_timeout(HEADER_TIMEOUT)
+        .max_buf_size(32 * 1024)
+        .serve_connection(TokioIo::new(stream), service)
+        .with_upgrades();
+    // A peer that goes away or speaks nonsense is nothing to report.
+    let _ = timeout(HTTP_LIFETIME, http).await;
+}
+
+async fn accept(listener: TcpListener, server: Arc<Server>) -> Result<()> {
+    let port = listener.local_addr()?.port();
+    let allowed = Allowed::new(port, server.public_url.as_deref());
+    let context = Arc::new(Context { server, allowed });
+    let anonymous = Arc::new(Semaphore::new(MAX_ANONYMOUS));
+    loop {
+        let permit = anonymous.clone().acquire_owned().await?;
+        match listener.accept().await {
+            Ok((stream, _)) => {
+                tokio::spawn(connection(stream, context.clone(), permit));
+            }
+            // Out of file descriptors, for instance: it passes.
+            Err(e) => {
+                eprintln!("accept: {e}");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+    }
+}
+
 pub async fn listen(server: Arc<Server>, address: SocketAddr) -> Result<()> {
     let listener = TcpListener::bind(address).await?;
-    eprintln!("veloce serve: ws://{}", listener.local_addr()?);
+    let local = listener.local_addr()?;
+    eprintln!("veloce serve: ws://{local}");
+    eprintln!("web interface: http://{local}");
     if !address.ip().is_loopback() {
         eprintln!(
             "warning: listening beyond this machine, without encryption. The token and the \
              conversations travel in clear text; prefer an SSH tunnel or a TLS proxy."
         );
     }
-    loop {
-        let (stream, peer) = listener.accept().await?;
-        let server = server.clone();
-        tokio::spawn(async move {
-            if let Err(e) = connection(stream, server).await {
-                eprintln!("{peer}: {e}");
-            }
-        });
-    }
+    accept(listener, server).await
 }
+
+#[cfg(test)]
+#[path = "http_tests.rs"]
+mod tests;
