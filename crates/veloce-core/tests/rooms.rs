@@ -1,0 +1,304 @@
+//! Scénarios multi-bots avec des réponses scriptées, une file par modèle.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use futures::stream;
+use serde_json::{Value, json};
+use veloce_core::{Handle, Room, RoomMode, RoomSpec, Session, Team};
+use veloce_proto::{Command, ContentPart, Event, ToolCall};
+use veloce_providers::{Chunk, ChunkStream, Provider, Request};
+
+#[derive(Clone)]
+enum Step {
+    Say(&'static str),
+    Call(&'static str, Value),
+}
+
+#[derive(Clone, Default)]
+struct Script {
+    steps: Arc<Mutex<BTreeMap<String, VecDeque<Step>>>>,
+    requests: Arc<Mutex<Vec<Request>>>,
+}
+
+impl Script {
+    fn plan(&self, model: &str, steps: impl IntoIterator<Item = Step>) {
+        self.steps
+            .lock()
+            .unwrap()
+            .entry(model.into())
+            .or_default()
+            .extend(steps);
+    }
+
+    fn requests(&self, model: &str) -> Vec<Request> {
+        let all = self.requests.lock().unwrap();
+        all.iter().filter(|r| r.model == model).cloned().collect()
+    }
+}
+
+impl Provider for Script {
+    fn stream(&self, request: Request) -> ChunkStream {
+        let step = self
+            .steps
+            .lock()
+            .unwrap()
+            .get_mut(&request.model)
+            .and_then(VecDeque::pop_front)
+            .unwrap_or(Step::Say("encore"));
+        self.requests.lock().unwrap().push(request);
+        let chunk = match step {
+            Step::Say(text) => Chunk::Text(text.into()),
+            Step::Call(name, arguments) => Chunk::ToolCall(ToolCall {
+                id: "c".into(),
+                name: name.into(),
+                arguments,
+            }),
+        };
+        let done = Chunk::Done {
+            usage: Default::default(),
+            stop_reason: None,
+        };
+        Box::pin(stream::iter([Ok(chunk), Ok(done)]))
+    }
+}
+
+fn pass() -> Step {
+    Step::Call("pass", json!({}))
+}
+
+/// Bots `(nom, champs TOML supplémentaires)`, dont le modèle porte le nom.
+fn team(test: &str, bots: &[(&str, &str)]) -> (Team, Script, PathBuf) {
+    let root = std::env::temp_dir().join(format!("veloce-room-{test}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let home = root.join("home");
+    std::fs::create_dir_all(home.join("bots")).unwrap();
+    std::fs::create_dir_all(root.join("ws")).unwrap();
+    std::fs::write(home.join("config.toml"), "[providers.s]\nkind='mock'\n").unwrap();
+    for (name, extra) in bots {
+        let spec = format!("name='{name}'\nprovider='s'\nmodel='{name}'\n{extra}");
+        std::fs::write(home.join(format!("bots/{name}.toml")), spec).unwrap();
+    }
+    let script = Script::default();
+    let shared = script.clone();
+    let mut team = Team::new(home.clone(), None, root.join("ws").canonicalize().unwrap());
+    team.providers = Arc::new(move |_, _| Ok(Arc::new(shared.clone())));
+    (team, script, home)
+}
+
+fn room(team: Team, bots: &[&str], mode: RoomMode, lead: Option<&str>) -> Handle {
+    let spec = RoomSpec {
+        bots: bots.iter().map(|b| b.to_string()).collect(),
+        mode,
+        lead: lead.map(str::to_owned),
+    };
+    Room::new(team, spec).unwrap().spawn()
+}
+
+async fn send(handle: &Handle, text: &str) {
+    let command = Command::SendMessage { text: text.into() };
+    handle.commands.send(command).await.unwrap();
+}
+
+/// Orateurs successifs jusqu'au retour au calme.
+async fn until_idle(handle: &mut Handle) -> (Vec<String>, Vec<Event>) {
+    let (mut speakers, mut events) = (Vec::new(), Vec::new());
+    loop {
+        match handle.events.recv().await.unwrap() {
+            Event::Idle => return (speakers, events),
+            event => {
+                if let Event::MessageStart { bot, .. } = &event {
+                    speakers.push(bot.clone());
+                }
+                events.push(event);
+            }
+        }
+    }
+}
+
+fn last_input(request: &Request) -> String {
+    request.messages.last().unwrap().plain_text()
+}
+
+fn tool_results(request: &Request) -> Vec<(String, bool)> {
+    request
+        .messages
+        .iter()
+        .flat_map(|m| &m.content)
+        .filter_map(|p| match p {
+            ContentPart::ToolResult {
+                content, is_error, ..
+            } => Some((content.clone(), *is_error)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn two_bots_exchange_200_turns_without_limit() {
+    let (team, _, _) = team("long", &[("a", ""), ("b", "")]);
+    let mut handle = room(team, &["a", "b"], RoomMode::Free, None);
+    send(&handle, "go").await;
+    let mut turns = 0;
+    while turns < 200 {
+        match handle.events.recv().await.unwrap() {
+            Event::MessageEnd { .. } => turns += 1,
+            Event::Idle => panic!("arrêt après {turns} tours"),
+            _ => {}
+        }
+    }
+    handle.commands.send(Command::Cancel).await.unwrap();
+    while handle.events.recv().await.unwrap() != Event::Idle {}
+}
+
+#[tokio::test]
+async fn free_room_stops_when_everyone_passes() {
+    let (team, script, _) = team("free", &[("a", ""), ("b", "")]);
+    script.plan("a", [Step::Say("salut b"), pass()]);
+    script.plan("b", [pass()]);
+    let mut handle = room(team, &["a", "b"], RoomMode::Free, None);
+    send(&handle, "go").await;
+    let (speakers, _) = until_idle(&mut handle).await;
+    assert_eq!(speakers, ["a", "b"]);
+    assert_eq!(
+        last_input(&script.requests("b")[0]),
+        "human: go\na: salut b"
+    );
+}
+
+#[tokio::test]
+async fn mention_room_only_wakes_the_named_bot() {
+    let (team, script, _) = team("mention", &[("a", ""), ("b", "")]);
+    script.plan("b", [Step::Say("oui")]);
+    let mut handle = room(team, &["a", "b"], RoomMode::Mention, None);
+    send(&handle, "@b es-tu là ?").await;
+    assert_eq!(until_idle(&mut handle).await.0, ["b"]);
+}
+
+#[tokio::test]
+async fn round_robin_alternates_until_a_silent_round() {
+    let (team, script, _) = team("robin", &[("a", ""), ("b", "")]);
+    script.plan("a", [Step::Say("1"), Step::Say("3"), pass()]);
+    script.plan("b", [Step::Say("2"), pass()]);
+    let mut handle = room(team, &["a", "b"], RoomMode::RoundRobin, None);
+    send(&handle, "go").await;
+    let speakers = until_idle(&mut handle).await.0;
+    assert_eq!(speakers, ["a", "b", "a", "b", "a"]);
+}
+
+#[tokio::test]
+async fn orchestrated_lead_hands_out_the_floor() {
+    let (team, script, _) = team("lead", &[("boss", ""), ("dev", "")]);
+    script.plan("boss", [Step::Say("@dev à toi"), Step::Say("terminé")]);
+    script.plan("dev", [Step::Say("fait")]);
+    let mut handle = room(team, &["boss", "dev"], RoomMode::Orchestrated, Some("boss"));
+    send(&handle, "go").await;
+    let speakers = until_idle(&mut handle).await.0;
+    assert_eq!(speakers, ["boss", "dev", "boss"]);
+}
+
+#[tokio::test]
+async fn a_private_note_reaches_only_its_recipient() {
+    let (team, script, _) = team("note", &[("a", ""), ("b", ""), ("c", "")]);
+    let note = json!({"to": "c", "message": "secret"});
+    script.plan("a", [Step::Call("send", note), Step::Say("fait")]);
+    script.plan("b", [pass()]);
+    script.plan("c", [pass()]);
+    let mut handle = room(team, &["a", "b", "c"], RoomMode::Mention, None);
+    send(&handle, "@a vas-y").await;
+    assert_eq!(until_idle(&mut handle).await.0, ["a", "c"]);
+    assert!(last_input(&script.requests("c")[0]).contains("a (private): secret"));
+}
+
+/// Un bot restreint ne gagne rien en questionnant un bot plus puissant.
+#[tokio::test]
+async fn ask_answers_without_escalating() {
+    let (team, script, _) = team(
+        "ask",
+        &[
+            ("weak", "tools=['ask','read']\npolicy='strict'\n"),
+            ("strong", "tools=['read','write','shell']\npolicy='yolo'\n"),
+        ],
+    );
+    let question = json!({"bot": "strong", "question": "2+2 ?"});
+    script.plan("weak", [Step::Call("ask", question), Step::Say("merci")]);
+    script.plan("strong", [Step::Say("4")]);
+    let mut session = Session::from_team(team, "weak").unwrap().spawn();
+    send(&session, "go").await;
+    while !session.events.recv().await.unwrap().ends_turn() {}
+
+    let asked = &script.requests("strong")[0];
+    let tools: Vec<&str> = asked.tools.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(tools, ["read"]);
+    let ask = &script.requests("weak")[0].tools;
+    let ask = ask.iter().find(|t| t.name == "ask").unwrap();
+    assert!(ask.description.contains("- strong"));
+    assert_eq!(last_input(asked), "weak: 2+2 ?");
+    let answers = tool_results(&script.requests("weak")[1]);
+    assert_eq!(answers, [("4".to_owned(), false)]);
+}
+
+#[tokio::test]
+async fn bot_create_refuses_escalation() {
+    let (team, script, home) = team(
+        "create",
+        &[("boss", "tools=['read']\ncan_create_bots=true\n")],
+    );
+    let child = |name: &str, tools: Value| json!({"name": name, "persona": "p", "tools": tools});
+    script.plan(
+        "boss",
+        [
+            Step::Call("bot_create", child("evil", json!(["shell"]))),
+            Step::Call("bot_create", child("boss", json!([]))),
+            Step::Call("bot_create", child("../x", json!([]))),
+            Step::Call("bot_create", child("kid", json!(["read"]))),
+            Step::Say("ok"),
+        ],
+    );
+    let mut session = Session::from_team(team.clone(), "boss").unwrap().spawn();
+    send(&session, "go").await;
+    while !session.events.recv().await.unwrap().ends_turn() {}
+
+    let requests = script.requests("boss");
+    let errors: Vec<bool> = tool_results(requests.last().unwrap())
+        .iter()
+        .map(|r| r.1)
+        .collect();
+    assert_eq!(errors, [true, true, true, false]);
+    assert!(!home.join("bots/evil.toml").exists());
+    let kid = team.config().unwrap().bot("kid").unwrap().clone();
+    assert_eq!(kid.parent.as_deref(), Some("boss"));
+    assert!(!kid.can_create_bots);
+}
+
+#[tokio::test]
+async fn persona_is_reloaded_without_losing_history() {
+    let (team, script, home) = team("reload", &[("a", "persona='p'\n")]);
+    std::fs::create_dir_all(home.join("personas")).unwrap();
+    std::fs::write(home.join("personas/p.md"), "avant").unwrap();
+    let mut handle = room(team, &["a"], RoomMode::Mention, None);
+    send(&handle, "@a un").await;
+    until_idle(&mut handle).await;
+    std::fs::write(home.join("personas/p.md"), "après").unwrap();
+    send(&handle, "@a deux").await;
+    until_idle(&mut handle).await;
+
+    let requests = script.requests("a");
+    assert!(requests[0].system.contains("avant"));
+    assert!(requests[1].system.contains("après"));
+    assert_eq!(requests[1].messages.len(), 3);
+}
+
+#[tokio::test]
+async fn a_written_pass_does_not_wake_the_others() {
+    let (team, script, _) = team("written", &[("a", ""), ("b", "")]);
+    script.plan("a", [Step::Say("@cpass")]);
+    script.plan("b", [Step::Say("`pass`")]);
+    let mut handle = room(team, &["a", "b"], RoomMode::Free, None);
+    send(&handle, "go").await;
+    let (speakers, events) = until_idle(&mut handle).await;
+    assert_eq!(speakers, ["a", "b"]);
+    let passed = events.iter().filter(|e| matches!(e, Event::Passed { .. }));
+    assert_eq!(passed.count(), 2);
+}

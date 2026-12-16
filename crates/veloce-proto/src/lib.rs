@@ -35,8 +35,8 @@ pub struct ToolDef {
     pub schema: serde_json::Value,
 }
 
-/// Niveau d'autonomie du mode auto.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Niveau d'autonomie du mode auto, du plus restreint au plus libre.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Profile {
     Strict,
@@ -104,6 +104,11 @@ pub struct BotSpec {
     pub tools: Vec<String>,
     #[serde(default)]
     pub policy: Profile,
+    #[serde(default)]
+    pub can_create_bots: bool,
+    /// Bot créateur, seul autorisé à modifier ou retirer celui-ci.
+    #[serde(default)]
+    pub parent: Option<String>,
 }
 
 /// Tokens consommés. `input_tokens` inclut les tokens lus et écrits en cache.
@@ -127,7 +132,7 @@ pub enum Command {
         call_id: String,
         allow: bool,
     },
-    /// Interrompt le tour en cours.
+    /// Interrompt le tour en cours ; met un salon en pause.
     Cancel,
 }
 
@@ -167,6 +172,12 @@ pub enum Event {
     Cancelled {
         id: u64,
     },
+    /// Le bot n'avait rien à ajouter.
+    Passed {
+        id: u64,
+    },
+    /// Le salon attend un nouveau message.
+    Idle,
     Error {
         message: String,
     },

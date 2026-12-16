@@ -3,10 +3,9 @@ mod init;
 
 use anyhow::{Context as _, Result};
 use clap::{Parser, Subcommand};
-use veloce_core::{Config, config};
+use veloce_core::{Config, Room, RoomMode, RoomSpec, Session, Team, config};
 use veloce_policy::Checkpoints;
 use veloce_proto::Profile;
-use veloce_tools::{Context, builtins};
 
 #[derive(Parser)]
 #[command(name = "veloce", version, about = "Harnais IA multi-bots")]
@@ -32,8 +31,52 @@ enum Cmd {
         #[arg(long, value_parser = parse_profile)]
         profile: Option<Profile>,
     },
+    /// Gère et anime les salons.
+    #[command(subcommand)]
+    Room(RoomCmd),
     /// Annule les écritures de fichiers du dernier tour, dans ce dossier.
     Undo,
+}
+
+#[derive(Subcommand)]
+enum RoomCmd {
+    /// Crée un salon.
+    New {
+        name: String,
+        #[arg(long, value_delimiter = ',', required = true)]
+        bots: Vec<String>,
+        /// mention, round_robin, free ou orchestrated.
+        #[arg(long, default_value = "free", value_parser = parse_mode)]
+        mode: RoomMode,
+        /// Chef, pour `orchestrated`.
+        #[arg(long)]
+        lead: Option<String>,
+    },
+    /// Lance les bots sur une tâche, sans humain.
+    Run {
+        name: String,
+        #[arg(long)]
+        task: String,
+        #[command(flatten)]
+        options: RoomOptions,
+    },
+    /// Suit un salon et y intervient.
+    Join {
+        name: String,
+        #[command(flatten)]
+        options: RoomOptions,
+    },
+}
+
+#[derive(clap::Args)]
+struct RoomOptions {
+    /// Plafond de tours de bots par message. Sans limite par défaut.
+    #[arg(long)]
+    max_turns: Option<usize>,
+    #[arg(long)]
+    json: bool,
+    #[arg(long, value_parser = parse_profile)]
+    profile: Option<Profile>,
 }
 
 #[derive(Subcommand)]
@@ -54,6 +97,63 @@ fn parse_profile(name: &str) -> Result<Profile, String> {
         "auto" => Ok(Profile::Auto),
         "yolo" => Ok(Profile::Yolo),
         _ => Err("strict, auto ou yolo".into()),
+    }
+}
+
+fn parse_mode(name: &str) -> Result<RoomMode, String> {
+    match name {
+        "mention" => Ok(RoomMode::Mention),
+        "round_robin" => Ok(RoomMode::RoundRobin),
+        "free" => Ok(RoomMode::Free),
+        "orchestrated" => Ok(RoomMode::Orchestrated),
+        _ => Err("mention, round_robin, free ou orchestrated".into()),
+    }
+}
+
+fn team(profile: Option<Profile>) -> Result<Team> {
+    let global = config::global_dir().context("HOME introuvable ; définir VELOCE_HOME")?;
+    let cwd = std::env::current_dir()?;
+    let project = config::project_dir(&cwd, &global);
+    let mut team = Team::new(global, project, cwd.canonicalize()?);
+    team.profile = profile;
+    Ok(team)
+}
+
+fn block_on<T>(future: impl Future<Output = Result<T>>) -> Result<T> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(future)
+}
+
+fn run_room(name: &str, task: Option<String>, join: bool, options: RoomOptions) -> Result<()> {
+    let team = team(options.profile)?;
+    let spec = team.config()?.room(name)?;
+    let room = Room::new(team, spec)?.max_turns(options.max_turns);
+    block_on(async { chat::room(room.spawn(), task, join, options.json).await })
+}
+
+fn room(command: RoomCmd) -> Result<()> {
+    match command {
+        RoomCmd::New {
+            name,
+            bots,
+            mode,
+            lead,
+        } => {
+            let team = team(None)?;
+            let root = team.project.as_ref().unwrap_or(&team.global);
+            let spec = RoomSpec { bots, mode, lead };
+            team.config()?.create_room(root, &name, &spec)?;
+            println!("Salon {name} créé dans {}", root.display());
+            Ok(())
+        }
+        RoomCmd::Run {
+            name,
+            task,
+            options,
+        } => run_room(&name, Some(task), false, options),
+        RoomCmd::Join { name, options } => run_room(&name, None, true, options),
     }
 }
 
@@ -86,26 +186,10 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        Cmd::Room(command) => room(command),
         Cmd::Chat { bot, json, profile } => {
-            let config = load()?;
-            let bot = config.bot(&bot)?.clone();
-            let persona = config.persona(&bot)?;
-            let provider = config.provider(&bot.provider)?;
-            let tools = builtins(&bot.tools).map_err(anyhow::Error::msg)?;
-            let workspace = std::env::current_dir()?.canonicalize()?;
-            let private = config::global_dir().context("HOME introuvable")?;
-            let policy = config.policy(profile.unwrap_or(bot.policy), workspace.clone())?;
-            let context = Context {
-                checkpoints: Checkpoints::new(&private, &workspace),
-                workspace,
-                private,
-            };
-            let session = veloce_core::Session::new(bot, &persona, provider)
-                .with_tools(tools, policy, context);
-            tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()?
-                .block_on(chat::run(session, json))
+            let session = Session::from_team(team(profile)?, &bot)?;
+            block_on(chat::run(session, json))
         }
     }
 }

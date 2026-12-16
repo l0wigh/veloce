@@ -60,6 +60,8 @@ fn render(event: &Event, json: bool) -> Result<()> {
                 }
             }
             Event::Cancelled { .. } => writeln!(out, " [interrompu]")?,
+            Event::Passed { .. } => writeln!(out, " (passe)")?,
+            Event::Idle => {}
             Event::Error { message } => {
                 writeln!(out)?;
                 eprintln!("erreur : {}", sanitize(message));
@@ -67,6 +69,83 @@ fn render(event: &Event, json: bool) -> Result<()> {
         }
     }
     out.flush()?;
+    Ok(())
+}
+
+/// Demande l'accord de l'humain. Sans humain devant le terminal, c'est non.
+async fn answer(
+    commands: &mpsc::Sender<Command>,
+    lines: &mut mpsc::Receiver<std::io::Result<String>>,
+    call_id: &str,
+    interactive: bool,
+) -> Result<()> {
+    let mut allow = false;
+    if interactive {
+        print!("    autoriser ? [o/N] ");
+        std::io::stdout().flush()?;
+        tokio::select! {
+            line = lines.recv() => if let Some(line) = line {
+                allow = matches!(line?.trim(), "o" | "oui" | "y" | "yes");
+            },
+            _ = tokio::signal::ctrl_c() => commands.send(Command::Cancel).await?,
+        }
+    }
+    let call_id = call_id.to_owned();
+    commands
+        .send(Command::Permission { call_id, allow })
+        .await?;
+    Ok(())
+}
+
+/// Salon : la tâche, puis, en mode `join`, les interventions à tout moment.
+pub async fn room(handle: Handle, task: Option<String>, join: bool, json: bool) -> Result<()> {
+    let Handle {
+        commands,
+        mut events,
+    } = handle;
+    let interactive = join && std::io::stdin().is_terminal() && !json;
+    let mut lines = stdin_lines();
+    let (mut open, mut failed, mut busy) = (join, false, false);
+    if let Some(text) = task {
+        commands.send(Command::SendMessage { text }).await?;
+        busy = true;
+    } else if interactive {
+        println!("Écris un message. Ctrl-C met en pause, /quit sort.");
+    }
+
+    while open || busy {
+        tokio::select! {
+            event = events.recv() => {
+                let Some(event) = event else { bail!("le salon s'est arrêté") };
+                render(&event, json)?;
+                failed |= matches!(event, Event::Error { .. });
+                if event == Event::Idle {
+                    busy = false;
+                }
+                if let Event::PermissionAsked { call_id, .. } = &event {
+                    answer(&commands, &mut lines, call_id, interactive).await?;
+                }
+            }
+            line = lines.recv(), if open => match line.transpose()?.map(|l| l.trim().to_owned()) {
+                None => open = false,
+                Some(text) if text == "/quit" || text == "/exit" => break,
+                Some(text) if text.is_empty() => {}
+                Some(text) => {
+                    commands.send(Command::SendMessage { text }).await?;
+                    busy = true;
+                }
+            },
+            _ = tokio::signal::ctrl_c() => {
+                if !busy {
+                    break;
+                }
+                commands.send(Command::Cancel).await?;
+            }
+        }
+    }
+    if failed && !interactive {
+        bail!("au moins un tour a échoué");
+    }
     Ok(())
 }
 
@@ -103,20 +182,7 @@ pub async fn run(session: Session, json: bool) -> Result<()> {
                     let Some(event) = event else { bail!("la session s'est arrêtée") };
                     render(&event, json)?;
                     if let Event::PermissionAsked { call_id, .. } = &event {
-                        // Sans humain devant le terminal, la réponse est toujours non.
-                        let mut allow = false;
-                        if interactive {
-                            print!("    autoriser ? [o/N] ");
-                            std::io::stdout().flush()?;
-                            tokio::select! {
-                                line = lines.recv() => if let Some(line) = line {
-                                    allow = matches!(line?.trim(), "o" | "oui" | "y" | "yes");
-                                },
-                                _ = tokio::signal::ctrl_c() => commands.send(Command::Cancel).await?,
-                            }
-                        }
-                        let call_id = call_id.clone();
-                        commands.send(Command::Permission { call_id, allow }).await?;
+                        answer(&commands, &mut lines, call_id, interactive).await?;
                     }
                     failed |= matches!(event, Event::Error { .. });
                     if event.ends_turn() {

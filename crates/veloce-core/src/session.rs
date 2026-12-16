@@ -1,26 +1,22 @@
 //! Une conversation avec un bot, pilotée par le protocole.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 
-use futures::StreamExt;
 use tokio::sync::mpsc;
-use veloce_policy::{Access, Decision, Mode, Policy, turn_id};
-use veloce_proto::{BotSpec, Command, ContentPart, Event, Message, Role, ToolCall, Usage};
-use veloce_providers::{Chunk, Provider, Request};
-use veloce_tools::{Call, Context, Tool, truncate};
+use veloce_policy::Policy;
+use veloce_proto::{BotSpec, Command, Event};
+use veloce_providers::Provider;
+use veloce_tools::{Context, Tool};
 
-/// Garde-fou contre un modèle qui appelle des outils sans fin.
-const MAX_STEPS: usize = 50;
-
-type Permissions = mpsc::UnboundedReceiver<(String, bool)>;
+use crate::agent::Agent;
+use crate::config::ConfigError;
+use crate::team::Team;
 
 pub struct Session {
-    bot: BotSpec,
-    system: String,
-    provider: Arc<dyn Provider>,
-    tools: Vec<Arc<dyn Tool>>,
-    guard: Option<(Policy, Context)>,
-    history: Vec<Message>,
+    agent: Agent,
+    /// Source de rechargement à chaud.
+    team: Option<(Team, String)>,
     next_id: u64,
 }
 
@@ -30,65 +26,90 @@ pub struct Handle {
     pub events: mpsc::Receiver<Event>,
 }
 
-/// Prompt système minimal : une ligne d'identité, puis la persona.
-fn system_prompt(bot: &BotSpec, persona: &str) -> String {
-    // Sans cette précision, un modèle peut se prendre pour un autre.
-    let mut system = format!(
-        "You are {}, a bot running on model {}.",
-        bot.name, bot.model
-    );
-    if !persona.is_empty() {
-        system.push('\n');
-        system.push_str(persona);
+impl Handle {
+    pub(crate) fn pair() -> (Self, mpsc::Receiver<Command>, mpsc::Sender<Event>) {
+        let (commands, command_rx) = mpsc::channel(16);
+        let (event_tx, events) = mpsc::channel(256);
+        (Self { commands, events }, command_rx, event_tx)
     }
-    system
+}
+
+/// Exécute un tour en écoutant les commandes. `None` si l'interface est partie ;
+/// les messages reçus pendant le tour vont dans `queued`.
+pub(crate) async fn drive(
+    agent: &mut Agent,
+    id: u64,
+    commands: &mut mpsc::Receiver<Command>,
+    events: &mpsc::Sender<Event>,
+    queued: &mut VecDeque<Command>,
+) -> Option<Event> {
+    let (permission_tx, permission_rx) = mpsc::unbounded_channel();
+    let turn = agent.respond(id, events, permission_rx);
+    tokio::pin!(turn);
+    loop {
+        tokio::select! {
+            end = &mut turn => return Some(end),
+            command = commands.recv() => match command? {
+                Command::Cancel => return Some(Event::Cancelled { id }),
+                Command::Permission { call_id, allow } => {
+                    let _ = permission_tx.send((call_id, allow));
+                }
+                other => queued.push_back(other),
+            },
+        }
+    }
 }
 
 impl Session {
     pub fn new(bot: BotSpec, persona: &str, provider: Arc<dyn Provider>) -> Self {
-        let system = system_prompt(&bot, persona);
+        Self::from_agent(Agent::new(bot, persona, provider))
+    }
+
+    pub fn from_agent(agent: Agent) -> Self {
         Self {
-            bot,
-            system,
-            provider,
-            tools: Vec::new(),
-            guard: None,
-            history: Vec::new(),
+            agent,
+            team: None,
             next_id: 1,
         }
     }
 
-    /// Donne des outils au bot, sous le contrôle de `policy`.
+    /// Session dont le bot suit les changements de configuration.
+    pub fn from_team(team: Team, name: &str) -> Result<Self, ConfigError> {
+        let mut session = Self::from_agent(team.agent(name)?);
+        session.team = Some((team, name.to_owned()));
+        Ok(session)
+    }
+
+    fn refresh(&mut self) {
+        // Une définition momentanément invalide laisse le bot tel quel.
+        if let Some(Ok(fresh)) = self.team.as_ref().map(|(team, name)| team.agent(name)) {
+            if self.agent.same_setup(&fresh) {
+                self.agent.guard = fresh.guard;
+            } else {
+                self.agent.reload(fresh);
+            }
+        }
+    }
+
     pub fn with_tools(
         mut self,
         tools: Vec<Arc<dyn Tool>>,
         policy: Policy,
         context: Context,
     ) -> Self {
-        if !tools.is_empty() {
-            self.system.push_str(&format!(
-                "\nProject folder: {}",
-                context.workspace.display()
-            ));
-        }
-        self.tools = tools;
-        self.guard = Some((policy, context));
+        self.agent = self.agent.with_tools(tools, policy, context);
         self
     }
 
     /// Démarre la session sur le runtime tokio courant.
     pub fn spawn(self) -> Handle {
-        let (command_tx, command_rx) = mpsc::channel(16);
-        let (event_tx, event_rx) = mpsc::channel(256);
-        tokio::spawn(self.run(command_rx, event_tx));
-        Handle {
-            commands: command_tx,
-            events: event_rx,
-        }
+        let (handle, commands, events) = Handle::pair();
+        tokio::spawn(self.run(commands, events));
+        handle
     }
 
     async fn run(mut self, mut commands: mpsc::Receiver<Command>, events: mpsc::Sender<Event>) {
-        let mut queued = std::collections::VecDeque::new();
+        let mut queued = VecDeque::new();
         loop {
             let command = match queued.pop_front() {
                 Some(command) => command,
@@ -104,244 +125,17 @@ impl Session {
 
             let id = self.next_id;
             self.next_id += 1;
-            self.history.push(Message::text(Role::User, text));
-            let mut state = Turn::default();
-            let (permission_tx, permission_rx) = mpsc::unbounded_channel();
-
-            let cancelled = {
-                let turn = self.turn(id, &mut state, &events, permission_rx);
-                tokio::pin!(turn);
-                loop {
-                    tokio::select! {
-                        end = &mut turn => break Err(end),
-                        command = commands.recv() => match command {
-                            Some(Command::Cancel) => break Ok(()),
-                            Some(Command::Permission { call_id, allow }) => {
-                                let _ = permission_tx.send((call_id, allow));
-                            }
-                            Some(other) => queued.push_back(other),
-                            None => return,
-                        },
-                    }
-                }
+            self.refresh();
+            self.agent.begin(text);
+            let Some(end) = drive(&mut self.agent, id, &mut commands, &events, &mut queued).await
+            else {
+                return;
             };
-            let end = match cancelled {
-                Ok(()) => Event::Cancelled { id },
-                Err(end) => end,
-            };
-
             // Une réponse partielle reste dans l'historique ; un tour sans rien en sort.
-            state.close();
-            if state.done.is_empty() {
-                self.history.pop();
-            } else {
-                self.history.append(&mut state.done);
-            }
+            self.agent.finish();
             if events.send(end).await.is_err() {
                 return;
             }
-        }
-    }
-
-    /// Boucle agentique : modèle, outils, modèle… jusqu'à une réponse sans appel.
-    async fn turn(
-        &self,
-        id: u64,
-        state: &mut Turn,
-        events: &mpsc::Sender<Event>,
-        mut permissions: Permissions,
-    ) -> Event {
-        let start = Event::MessageStart {
-            id,
-            bot: self.bot.name.clone(),
-        };
-        let _ = events.send(start).await;
-        let checkpoint = turn_id();
-        let mut total = Usage::default();
-
-        for _ in 0..MAX_STEPS {
-            let mut messages = self.history.clone();
-            messages.extend_from_slice(&state.done);
-            let mut stream = self.provider.stream(Request {
-                model: self.bot.model.clone(),
-                system: self.system.clone(),
-                messages,
-                max_tokens: self.bot.max_tokens,
-                tools: self.tools.iter().map(|t| t.def()).collect(),
-            });
-            let mut calls = Vec::new();
-            let stop_reason = loop {
-                match stream.next().await {
-                    Some(Ok(Chunk::Text(text))) => {
-                        state.push_text(&text);
-                        let _ = events.send(Event::Delta { id, text }).await;
-                    }
-                    Some(Ok(Chunk::Reasoning(r))) => state.parts.push(ContentPart::Reasoning(r)),
-                    Some(Ok(Chunk::ToolCall(call))) => {
-                        state.parts.push(ContentPart::ToolCall(call.clone()));
-                        calls.push(call);
-                    }
-                    Some(Ok(Chunk::Done { usage, stop_reason })) => {
-                        total.input_tokens += usage.input_tokens;
-                        total.output_tokens += usage.output_tokens;
-                        total.cache_read_tokens += usage.cache_read_tokens;
-                        total.cache_write_tokens += usage.cache_write_tokens;
-                        break stop_reason;
-                    }
-                    Some(Err(e)) => {
-                        return Event::Error {
-                            message: e.to_string(),
-                        };
-                    }
-                    None => {
-                        return Event::Error {
-                            message: "flux terminé sans fin de message".into(),
-                        };
-                    }
-                }
-            };
-            if calls.is_empty() {
-                return Event::MessageEnd {
-                    id,
-                    usage: total,
-                    stop_reason,
-                };
-            }
-            for call in calls {
-                let requested = Event::ToolCallRequested {
-                    id,
-                    call: call.clone(),
-                };
-                let _ = events.send(requested).await;
-                let outcome = self
-                    .call(id, &call, &checkpoint, events, &mut permissions)
-                    .await;
-                let is_error = outcome.is_err();
-                let content = truncate(outcome.unwrap_or_else(|e| e));
-                let result = Event::ToolResult {
-                    id,
-                    call_id: call.id.clone(),
-                    content: content.clone(),
-                    is_error,
-                };
-                state.results.push(ContentPart::ToolResult {
-                    call_id: call.id,
-                    content,
-                    is_error,
-                });
-                let _ = events.send(result).await;
-            }
-            state.close();
-        }
-        Event::Error {
-            message: format!("arrêt après {MAX_STEPS} étapes d'outils"),
-        }
-    }
-
-    /// Un appel d'outil, soumis à la policy.
-    async fn call(
-        &self,
-        id: u64,
-        call: &ToolCall,
-        checkpoint: &str,
-        events: &mpsc::Sender<Event>,
-        permissions: &mut Permissions,
-    ) -> Result<String, String> {
-        let unknown = || format!("unknown tool: {}", call.name);
-        let (policy, context) = self.guard.as_ref().ok_or_else(unknown)?;
-        let tool = self
-            .tools
-            .iter()
-            .find(|t| t.def().name == call.name)
-            .ok_or_else(unknown)?;
-        let access = tool.access(&call.arguments, context)?;
-        let mode = match policy.evaluate(&call.name, &access) {
-            Decision::Allow(mode) => mode,
-            Decision::Deny(reason) => return Err(format!("refused by policy: {reason}")),
-            Decision::Ask(reason) => {
-                let summary = match &access {
-                    Access::Read(p) | Access::Write(p) => p.display().to_string(),
-                    Access::Shell(s) | Access::Network(s) => s.clone(),
-                };
-                let asked = Event::PermissionAsked {
-                    id,
-                    call_id: call.id.clone(),
-                    summary: format!("{} {summary}", call.name),
-                    reason,
-                };
-                let _ = events.send(asked).await;
-                loop {
-                    match permissions.recv().await {
-                        Some((answered, allow)) if answered == call.id => {
-                            if allow {
-                                break Mode::Full;
-                            }
-                            return Err("refused by the user".into());
-                        }
-                        Some(_) => {}
-                        None => return Err("no answer to the permission request".into()),
-                    }
-                }
-            }
-        };
-        let call = Call {
-            args: call.arguments.clone(),
-            mode,
-            turn: checkpoint.to_owned(),
-        };
-        tool.run(call, context.clone()).await
-    }
-}
-
-/// Ce qu'un tour a produit, conservé même s'il est interrompu.
-#[derive(Default)]
-struct Turn {
-    done: Vec<Message>,
-    parts: Vec<ContentPart>,
-    results: Vec<ContentPart>,
-}
-
-impl Turn {
-    fn push_text(&mut self, text: &str) {
-        match self.parts.last_mut() {
-            Some(ContentPart::Text { text: last }) => last.push_str(text),
-            _ => self.parts.push(ContentPart::Text { text: text.into() }),
-        }
-    }
-
-    /// Range l'étape en cours. Chaque appel reçoit un résultat : les API
-    /// refusent un historique où il en manque un.
-    fn close(&mut self) {
-        let mut parts = std::mem::take(&mut self.parts);
-        let mut results = std::mem::take(&mut self.results);
-        if parts.iter().all(|p| matches!(p, ContentPart::Reasoning(_))) {
-            parts.clear();
-        }
-        let missing: Vec<ContentPart> = parts
-            .iter()
-            .filter_map(|p| match p {
-                ContentPart::ToolCall(c) => Some(&c.id),
-                _ => None,
-            })
-            .skip(results.len())
-            .map(|id| ContentPart::ToolResult {
-                call_id: id.clone(),
-                content: "interrupted".into(),
-                is_error: true,
-            })
-            .collect();
-        results.extend(missing);
-        if !parts.is_empty() {
-            self.done.push(Message {
-                role: Role::Assistant,
-                content: parts,
-            });
-        }
-        if !results.is_empty() {
-            self.done.push(Message {
-                role: Role::Tool,
-                content: results,
-            });
         }
     }
 }

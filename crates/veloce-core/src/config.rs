@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use veloce_policy::Policy;
 use veloce_proto::{BotSpec, Profile};
 use veloce_providers::{Anthropic, MockProvider, OpenAiCompat, Provider, ProviderError};
@@ -38,6 +38,14 @@ pub enum ConfigError {
     MissingUrl(String),
     #[error("provider {0} : `api_key_env` manquant")]
     MissingKeyName(String),
+    #[error("{0}")]
+    Tool(String),
+    #[error("existe déjà : {0}")]
+    Exists(String),
+    #[error("salon inconnu : {0}")]
+    UnknownRoom(String),
+    #[error("salon invalide : {0}")]
+    InvalidRoom(String),
     #[error("policy : {0}")]
     Policy(String),
     #[error(transparent)]
@@ -79,6 +87,52 @@ pub struct Config {
     pub bots: BTreeMap<String, BotSpec>,
     /// Par ordre de priorité croissante.
     roots: Vec<PathBuf>,
+}
+
+/// Qui parle après un message dans un salon.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoomMode {
+    /// Seuls les bots @mentionnés.
+    Mention,
+    /// Chacun son tour, jusqu'à ce que tous passent.
+    RoundRobin,
+    /// Chacun réagit aux nouveaux messages, ou passe.
+    #[default]
+    Free,
+    /// Un bot chef distribue la parole.
+    Orchestrated,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoomSpec {
+    pub bots: Vec<String>,
+    #[serde(default)]
+    pub mode: RoomMode,
+    /// Chef d'un salon `orchestrated`.
+    #[serde(default)]
+    pub lead: Option<String>,
+}
+
+/// Écrit un fichier qui ne doit pas déjà exister.
+fn create(path: &Path, content: &str) -> Result<(), ConfigError> {
+    let io = |source: std::io::Error| match source.kind() {
+        std::io::ErrorKind::AlreadyExists => ConfigError::Exists(path.display().to_string()),
+        _ => ConfigError::Io {
+            path: path.to_owned(),
+            source,
+        },
+    };
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(io)?;
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(io)?;
+    std::io::Write::write_all(&mut file, content.as_bytes()).map_err(io)
 }
 
 /// Dossier global : `$VELOCE_HOME`, sinon `~/.veloce`.
@@ -168,6 +222,75 @@ impl Config {
             }
         }
         Ok(config)
+    }
+
+    /// Écrit un nouveau bot et sa persona dans `root`, sans rien écraser.
+    pub fn create_bot(&self, root: &Path, bot: &BotSpec, persona: &str) -> Result<(), ConfigError> {
+        valid_name(&bot.name)?;
+        if self.bots.contains_key(&bot.name) {
+            return Err(ConfigError::Exists(bot.name.clone()));
+        }
+        let text = toml::to_string(bot).map_err(|e| ConfigError::Tool(e.to_string()))?;
+        create(
+            &root.join("personas").join(format!("{}.md", bot.name)),
+            persona,
+        )?;
+        create(&root.join("bots").join(format!("{}.toml", bot.name)), &text)
+    }
+
+    /// Supprime la définition d'un bot et sa persona du même nom.
+    pub fn remove_bot(&self, name: &str) -> Result<(), ConfigError> {
+        valid_name(name)?;
+        for root in &self.roots {
+            for file in [format!("bots/{name}.toml"), format!("personas/{name}.md")] {
+                let path = root.join(file);
+                match std::fs::remove_file(&path) {
+                    Err(source) if source.kind() != std::io::ErrorKind::NotFound => {
+                        return Err(ConfigError::Io { path, source });
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn room(&self, name: &str) -> Result<RoomSpec, ConfigError> {
+        valid_name(name)?;
+        for root in self.roots.iter().rev() {
+            let path = root.join("rooms").join(format!("{name}.toml"));
+            if let Some(text) = read(&path)? {
+                let room: RoomSpec = parse(&path, &text)?;
+                self.check_room(&room)?;
+                return Ok(room);
+            }
+        }
+        Err(ConfigError::UnknownRoom(name.to_owned()))
+    }
+
+    pub fn create_room(&self, root: &Path, name: &str, room: &RoomSpec) -> Result<(), ConfigError> {
+        valid_name(name)?;
+        self.check_room(room)?;
+        let text = toml::to_string(room).map_err(|e| ConfigError::Tool(e.to_string()))?;
+        create(&root.join("rooms").join(format!("{name}.toml")), &text)
+    }
+
+    fn check_room(&self, room: &RoomSpec) -> Result<(), ConfigError> {
+        let invalid = |why: &str| Err(ConfigError::InvalidRoom(why.into()));
+        if room.bots.is_empty() {
+            return invalid("aucun bot");
+        }
+        for (i, bot) in room.bots.iter().enumerate() {
+            self.bot(bot)?;
+            if room.bots[..i].contains(bot) {
+                return invalid("bot en double");
+            }
+        }
+        match &room.lead {
+            Some(lead) if !room.bots.contains(lead) => invalid("le chef doit être membre"),
+            None if room.mode == RoomMode::Orchestrated => invalid("`orchestrated` exige un chef"),
+            _ => Ok(()),
+        }
     }
 
     pub fn bot(&self, name: &str) -> Result<&BotSpec, ConfigError> {

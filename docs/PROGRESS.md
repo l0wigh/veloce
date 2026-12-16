@@ -95,3 +95,31 @@ Une entrée par étape terminée. Plan de référence : [PLAN.md](PLAN.md).
 - **Fait :** le prompt système nomme le modèle ; les chemins absolus situés dans le projet sont admis pour les commandes de lecture.
 - **Vérifié :** `cargo test` et clippy sans erreur ; correction non réessayée avec le vrai modèle.
 - **Suite :** M2 (multi-bot).
+
+> Les entrées M2.1 à M2.3 ont été rédigées ensemble, en fin de jalon.
+
+## 2026-12-16 — M2.1 Agent réutilisable
+- **Fait :** la boucle d'un bot passe de `session.rs` à `agent.rs`, partagée par les sessions et les salons.
+
+## 2026-12-16 — M2.2 Outils entre bots (`team.rs`)
+- **Fait :** `ask`, `send`, `pass`, `bot_create`, `bot_list`, `bot_retire` ; rechargement à chaud.
+- **Sécurité :** un enfant n'a jamais plus d'outils ni de droits que son parent ; un bot sollicité par `ask` est limité à ceux du demandeur, et ses demandes de permission sont refusées ; 3 niveaux de `ask` au plus.
+
+## 2026-12-16 — M2.3 Salons
+- **Fait :** modes `mention`, `round_robin`, `free`, `orchestrated` ; `veloce room new|run|join` ; `--max-turns` (désactivé par défaut) ; Ctrl-C met en pause.
+- **Vérifié :** `cargo test` : 25 réussis (dont 200 tours sans limite, escalade refusée, persona rechargée) ; clippy propre ; CLI essayée avec le provider mock. Binaire : 7,4 Mo.
+- **Écarts au plan :** un seul orateur à la fois au lieu d'un acteur tokio par bot ; rechargement par relecture avant chaque tour au lieu d'un watcher `notify` ; `ask` ouvre une conversation neuve ; pas de `bot_configure`, de `veloce bot new|edit|rm`, de bot superviseur, de budget ni de détection de boucles.
+- **Limites :** l'historique d'un salon n'est pas conservé entre deux lancements (M3) ; un bot peut en influencer un autre plus puissant par ses messages dans un salon ; chaque bot reçoit les messages des autres en entier (résumés prévus en M3).
+- **Non vérifié :** salon avec un vrai modèle ; intervention au clavier pendant un tour.
+- **Suite :** essai réel, puis M3 (mémoire + compaction).
+
+## 2026-12-16 — Premier salon réel
+- **Vérifié (essai de l'utilisateur) :** deux bots `deepseek-v4.1-flash` échangent ; intervention au clavier prise en compte.
+- **Problème :** les bots écrivaient « pass » en texte au lieu d'appeler l'outil, ce qui les relançait jusqu'à `--max-turns`.
+- **Fait :** un « pass » écrit compte comme un passage ; consigne du salon précisée ; l'outil `ask` liste les bots disponibles.
+- **Vérifié :** `cargo test` et clippy sans erreur ; correction non réessayée avec le vrai modèle.
+- **Priorité précisée par l'utilisateur :** l'usage principal est `veloce chat` avec un bot qui en consulte d'autres au besoin ; les salons sont un plus.
+
+## 2026-12-16 — Consultation entre bots validée
+- **Vérifié (essai de l'utilisateur) :** dans `veloce chat go`, le bot lit le projet, consulte `critique` par `ask`, puis répond en tenant compte de la critique : 5079 tokens en entrée (2816 en cache), 1769 en sortie.
+- **Suite :** commit de M2, puis M3 (mémoire + compaction).

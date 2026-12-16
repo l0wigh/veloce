@@ -1,7 +1,13 @@
-//! Cœur de Veloce : configuration et sessions. Aucune interface ici.
+//! Cœur de Veloce : configuration, bots, sessions et salons. Aucune interface ici.
 
+pub mod agent;
 pub mod config;
+pub mod room;
 pub mod session;
+pub mod team;
 
-pub use config::{Config, ConfigError};
+pub use agent::Agent;
+pub use config::{Config, ConfigError, RoomMode, RoomSpec};
+pub use room::Room;
 pub use session::{Handle, Session};
+pub use team::{ProviderFactory, Team};

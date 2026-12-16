@@ -20,6 +20,10 @@ pub enum Access {
     Write(PathBuf),
     Shell(String),
     Network(String),
+    /// Parler à un autre bot.
+    Talk(String),
+    /// Créer, modifier ou retirer un bot.
+    Manage(String),
 }
 
 /// Droits d'une commande shell dans le sandbox.
@@ -164,7 +168,9 @@ impl Policy {
                 .unwrap_or(p)
                 .to_string_lossy()
                 .into_owned(),
-            Access::Shell(s) | Access::Network(s) => s.clone(),
+            Access::Shell(s) | Access::Network(s) | Access::Talk(s) | Access::Manage(s) => {
+                s.clone()
+            }
         };
         // Refus d'abord : aucun profil ni règle ne les lève.
         if let Access::Read(p) | Access::Write(p) = access {
@@ -219,6 +225,9 @@ impl Policy {
             Access::Shell(_) if self.sandboxed => Decision::Ask("commande shell".into()),
             Access::Shell(_) => Decision::Ask("commande shell SANS sandbox".into()),
             Access::Network(_) => Decision::Ask("accès réseau".into()),
+            Access::Talk(_) => Decision::Allow(Mode::ReadOnly),
+            Access::Manage(_) if self.profile == Profile::Auto => Decision::Allow(Mode::Write),
+            Access::Manage(_) => Decision::Ask("profil strict".into()),
         }
     }
 }

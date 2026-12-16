@@ -18,6 +18,8 @@ fn bot() -> BotSpec {
         max_tokens: None,
         tools: Vec::new(),
         policy: Default::default(),
+        can_create_bots: false,
+        parent: None,
     }
 }
 
