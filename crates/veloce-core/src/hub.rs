@@ -50,10 +50,7 @@ fn not_found(id: i64) -> String {
 }
 
 /// Retries while a closed session releases its lock.
-async fn released<T>(
-    store: &Store,
-    mut action: impl FnMut() -> Result<T, String>,
-) -> Result<T, String> {
+async fn released<T>(mut action: impl FnMut() -> Result<T, String>) -> Result<T, String> {
     for _ in 0..50 {
         match action() {
             Err(e) if e == veloce_memory::ALREADY_OPEN => {
@@ -124,7 +121,7 @@ impl Hub {
     pub async fn delete_conversation(&self, id: i64) -> Result<(), ConfigError> {
         self.open.lock().unwrap().remove(&id);
         let store = self.team.store()?;
-        released(store, || store.delete_conversation(id))
+        released(|| store.delete_conversation(id))
             .await
             .map_err(Self::memory)
     }
@@ -139,7 +136,7 @@ impl Hub {
         let folder = self.team.in_folder(folder)?.folder_name();
         self.open.lock().unwrap().remove(&id);
         let store = self.team.store()?;
-        released(store, || store.set_folder(id, folder.as_deref()))
+        released(|| store.set_folder(id, folder.as_deref()))
             .await
             .map_err(Self::memory)?;
         store
@@ -159,11 +156,9 @@ impl Hub {
         for id in involved.map_err(Self::memory)? {
             self.open.lock().unwrap().remove(&id);
         }
-        released(store, || {
-            crate::data::delete_bot(&self.team.global, None, store, name, data)
-        })
-        .await
-        .map_err(Self::memory)
+        released(|| crate::data::delete_bot(&self.team.global, None, store, name, data))
+            .await
+            .map_err(Self::memory)
     }
 
     pub fn bots(&self) -> Result<Vec<String>, ConfigError> {
