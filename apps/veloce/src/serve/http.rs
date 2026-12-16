@@ -8,6 +8,7 @@
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::{Result, bail};
@@ -31,6 +32,7 @@ use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role, WebSocketConfig};
 use tokio_tungstenite::tungstenite::{Message as Frame, Utf8Bytes};
+use veloce_core::attachments::{MAX_SIZE, UploadError};
 use veloce_memory::{PairError, Store};
 use veloce_proto::Device;
 
@@ -59,6 +61,10 @@ const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
 const HTTP_LIFETIME: Duration = Duration::from_secs(120);
 const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
 const BODY_TIMEOUT: Duration = Duration::from_secs(10);
+/// Life of a connection of a paired device that moves a file.
+const TRANSFER_LIFETIME: Duration = Duration::from_secs(900);
+/// Longest silence in the middle of an upload.
+const UPLOAD_IDLE: Duration = Duration::from_secs(30);
 /// A peer that reads nothing for this long is gone.
 const SEND_TIMEOUT: Duration = Duration::from_secs(60);
 /// Keeps idle WebSockets open through a proxy (nginx cuts them after 60 s).
@@ -610,11 +616,131 @@ where
     Ok(())
 }
 
+/// A query or a file name, percent-encoded.
+fn percent_decode(text: &str) -> String {
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+    while let [first, tail @ ..] = rest {
+        let escaped = match (first, tail) {
+            (b'%', [a, b, ..]) if a.is_ascii_hexdigit() && b.is_ascii_hexdigit() => {
+                let pair = [*a, *b];
+                std::str::from_utf8(&pair)
+                    .ok()
+                    .and_then(|p| u8::from_str_radix(p, 16).ok())
+            }
+            _ => None,
+        };
+        match escaped {
+            Some(byte) => (bytes.push(byte), rest = &tail[2..]),
+            None => (bytes.push(*first), rest = tail),
+        };
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+fn percent_encode(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'.' | b'-' | b'_' => char::from(b).to_string(),
+            b if b.is_ascii_alphanumeric() => char::from(b).to_string(),
+            b => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// `POST /api/attachments?name=…`, the body being the file; the caller has
+/// checked the `Origin`. Written to disk as it arrives.
+async fn upload<B>(context: &Context, request: Request<B>, long: &AtomicBool) -> Answer
+where
+    B: Body<Data = Bytes> + Send + Sync,
+    B::Error: std::error::Error + Send + Sync + 'static,
+{
+    if context.device(request.headers()).is_none() {
+        return refusal(StatusCode::UNAUTHORIZED, "not paired");
+    }
+    let too_large = || refusal(StatusCode::PAYLOAD_TOO_LARGE, "file too large");
+    // Said before anything is read, when the length is announced.
+    if request.body().size_hint().lower() > MAX_SIZE {
+        return too_large();
+    }
+    let name = request
+        .uri()
+        .query()
+        .into_iter()
+        .flat_map(|q| q.split('&'))
+        .find_map(|pair| pair.strip_prefix("name="))
+        .map(percent_decode)
+        .unwrap_or_default();
+    let failed = |e: UploadError| match e {
+        UploadError::TooLarge => too_large(),
+        UploadError::Io(e) => {
+            eprintln!("upload: {e}");
+            refusal(StatusCode::INTERNAL_SERVER_ERROR, "upload failed")
+        }
+    };
+    let mut file = match context.server.hub.team().attachments.upload(MAX_SIZE) {
+        Ok(file) => file,
+        Err(e) => return failed(e),
+    };
+    long.store(true, Ordering::Relaxed);
+    let mut body = std::pin::pin!(request.into_body());
+    loop {
+        match timeout(UPLOAD_IDLE, body.frame()).await {
+            Err(_) => return refusal(StatusCode::REQUEST_TIMEOUT, "body too slow"),
+            Ok(None) => break,
+            Ok(Some(Err(_))) => return refusal(StatusCode::BAD_REQUEST, "body interrupted"),
+            Ok(Some(Ok(frame))) => {
+                if let Ok(data) = frame.into_data()
+                    && let Err(e) = file.write(&data)
+                {
+                    return failed(e);
+                }
+            }
+        }
+    }
+    match file.finish(&name) {
+        Ok(attachment) => data(StatusCode::OK, json!(attachment)),
+        Err(e) => failed(e),
+    }
+}
+
+/// `GET /api/attachments/<id>`. Only images are shown by the browser.
+async fn download(context: &Context, headers: &HeaderMap, id: &str, long: &AtomicBool) -> Answer {
+    if context.device(headers).is_none() {
+        return refusal(StatusCode::UNAUTHORIZED, "not paired");
+    }
+    let Some((attachment, path)) = context.server.hub.team().attachments.get(id) else {
+        return refusal(StatusCode::NOT_FOUND, "not found");
+    };
+    long.store(true, Ordering::Relaxed);
+    let Ok(Ok(content)) = tokio::task::spawn_blocking(move || std::fs::read(path)).await else {
+        return refusal(StatusCode::NOT_FOUND, "not found");
+    };
+    let image = attachment.media_type.starts_with("image/");
+    let (content_type, shown) = match image {
+        true => (attachment.media_type.as_str(), "inline"),
+        false => ("application/octet-stream", "attachment"),
+    };
+    let mut response = answer(StatusCode::OK, content_type, content);
+    let disposition = format!(
+        "{shown}; filename*=UTF-8''{}",
+        percent_encode(&attachment.name)
+    );
+    let headers = response.headers_mut();
+    if let Ok(value) = HeaderValue::from_str(&disposition) {
+        headers.insert(header::CONTENT_DISPOSITION, value);
+    }
+    let cache = HeaderValue::from_static("private, max-age=3600");
+    headers.insert(header::CACHE_CONTROL, cache);
+    response
+}
+
 /// Answers one request.
 async fn respond<B>(
     context: &Context,
     request: Request<B>,
     permit: Arc<OwnedSemaphorePermit>,
+    long: &AtomicBool,
 ) -> Answer
 where
     B: Body<Data = Bytes> + Send + Sync + 'static,
@@ -636,9 +762,21 @@ where
             }
         }
         "/api/pair" => refusal(StatusCode::METHOD_NOT_ALLOWED, "method not allowed"),
+        "/api/attachments" if request.method() == Method::POST => {
+            if origin {
+                upload(context, request, long).await
+            } else {
+                refusal(StatusCode::FORBIDDEN, "an Origin is required")
+            }
+        }
+        "/api/attachments" => refusal(StatusCode::METHOD_NOT_ALLOWED, "method not allowed"),
         _ if !read => refusal(StatusCode::METHOD_NOT_ALLOWED, "method not allowed"),
         "/health" => data(StatusCode::OK, json!({"veloce": env!("CARGO_PKG_VERSION")})),
         "/api/session" => session(context, request.headers()),
+        path if path.starts_with("/api/attachments/") => {
+            let id = &path["/api/attachments/".len()..];
+            download(context, request.headers(), id, long).await
+        }
         path => file(path),
     };
     secured(response)
@@ -646,9 +784,11 @@ where
 
 async fn connection(stream: TcpStream, context: Arc<Context>, permit: OwnedSemaphorePermit) {
     let permit = Arc::new(permit);
+    let long = Arc::new(AtomicBool::new(false));
+    let transferring = long.clone();
     let service = service_fn(move |request| {
-        let (context, permit) = (context.clone(), permit.clone());
-        async move { Ok::<_, Infallible>(respond(&context, request, permit).await) }
+        let (context, permit, long) = (context.clone(), permit.clone(), transferring.clone());
+        async move { Ok::<_, Infallible>(respond(&context, request, permit, &long).await) }
     });
     let http = hyper::server::conn::http1::Builder::new()
         .timer(TokioTimer::new())
@@ -657,7 +797,10 @@ async fn connection(stream: TcpStream, context: Arc<Context>, permit: OwnedSemap
         .serve_connection(TokioIo::new(stream), service)
         .with_upgrades();
     // A peer that goes away or speaks nonsense is nothing to report.
-    let _ = timeout(HTTP_LIFETIME, http).await;
+    let mut http = std::pin::pin!(http);
+    if timeout(HTTP_LIFETIME, &mut http).await.is_err() && long.load(Ordering::Relaxed) {
+        let _ = timeout(TRANSFER_LIFETIME - HTTP_LIFETIME, http).await;
+    }
 }
 
 async fn accept(listener: TcpListener, server: Arc<Server>) -> Result<()> {

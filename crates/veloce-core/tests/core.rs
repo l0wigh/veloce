@@ -34,6 +34,7 @@ async fn say(handle: &mut Handle, text: &str) -> Vec<Event> {
     handle
         .commands
         .send(Command::SendMessage {
+            attachments: Vec::new(),
             text: text.into(),
             reasoning: None,
         })
@@ -165,6 +166,7 @@ async fn cancel_interrupts_a_turn() {
     handle
         .commands
         .send(Command::SendMessage {
+            attachments: Vec::new(),
             text: "a".into(),
             reasoning: None,
         })
@@ -179,7 +181,7 @@ async fn cancel_interrupts_a_turn() {
 /// Replays a tool call then answers.
 #[derive(Clone)]
 struct Caller {
-    call: ToolCall,
+    calls: Vec<ToolCall>,
     requests: Arc<Mutex<Vec<Request>>>,
 }
 
@@ -188,16 +190,22 @@ impl Provider for Caller {
         let mut requests = self.requests.lock().unwrap();
         let first = requests.len().is_multiple_of(2);
         requests.push(request);
-        let chunk = if first {
-            Chunk::ToolCall(self.call.clone())
+        let mut chunks: Vec<Result<Chunk, _>> = if first {
+            self.calls
+                .iter()
+                .cloned()
+                .map(Chunk::ToolCall)
+                .map(Ok)
+                .collect()
         } else {
-            Chunk::Text("done".into())
+            vec![Ok(Chunk::Text("done".into()))]
         };
         let done = Chunk::Done {
             usage: Default::default(),
             stop_reason: None,
         };
-        Box::pin(stream::iter([Ok(chunk), Ok(done)]))
+        chunks.push(Ok(done));
+        Box::pin(stream::iter(chunks))
     }
 }
 
@@ -207,11 +215,11 @@ fn agent(name: &str, tool: &str, args: serde_json::Value) -> (Handle, Caller, Pa
     let workspace = root.join("ws").canonicalize().unwrap();
     let private = root.join("home");
     let caller = Caller {
-        call: ToolCall {
+        calls: vec![ToolCall {
             id: "c1".into(),
             name: tool.into(),
             arguments: args,
-        },
+        }],
         requests: Arc::default(),
     };
     let context = Context {
@@ -267,6 +275,7 @@ async fn writing_outside_asks_and_a_refusal_is_reported() {
     let args = json!({"path": "../out.txt", "content": "x"});
     let (mut handle, _, workspace) = agent("outside", "write", args);
     let send = Command::SendMessage {
+        attachments: Vec::new(),
         text: "go".into(),
         reasoning: None,
     };
@@ -292,6 +301,7 @@ async fn writing_outside_asks_and_a_refusal_is_reported() {
 async fn cancel_during_a_permission_keeps_history_valid() {
     let (mut handle, caller, _) = agent("cancel-ask", "shell", json!({"command": "rm x"}));
     let send = Command::SendMessage {
+        attachments: Vec::new(),
         text: "go".into(),
         reasoning: None,
     };
@@ -499,6 +509,7 @@ impl Provider for Gate {
 async fn post(handle: &Handle, text: &str) {
     let text = text.to_owned();
     let command = Command::SendMessage {
+        attachments: Vec::new(),
         text,
         reasoning: None,
     };
@@ -583,4 +594,97 @@ async fn cancel_keeps_the_waiting_messages() {
     let requests = gate.requests.lock().unwrap().clone();
     let last = requests.last().unwrap().messages.last().unwrap();
     assert_eq!(last.plain_text(), "b");
+}
+
+fn attach(root: &Path, name: &str, content: &[u8]) -> (veloce_core::Team, String) {
+    let mut team = veloce_core::Team::new(root.join("home"), None, None);
+    team.attachments = veloce_core::Attachments::new(root.join("cache"));
+    let mut upload = team.attachments.upload(1000).unwrap();
+    upload.write(content).unwrap();
+    let id = upload.finish(name).unwrap().id;
+    (team, id)
+}
+
+#[tokio::test]
+async fn attached_files_are_read_without_asking_and_stay_with_injected_messages() {
+    let root = temp("attached").canonicalize().unwrap();
+    write(&root, "ws/x", "");
+    write(
+        &root,
+        "home/config.toml",
+        "[providers.mock]\nkind = \"mock\"\n",
+    );
+    write(
+        &root,
+        "home/bots/a.toml",
+        "name='a'\nprovider='mock'\nmodel='m'\ntools=['read','shell']\n",
+    );
+    let (mut team, file) = attach(&root, "my notes.txt", b"secret sauce");
+    let image = {
+        let mut upload = team.attachments.upload(1000).unwrap();
+        upload.write(b"\x89PNG\r\n\x1a\nxx").unwrap();
+        upload.finish("shot.png").unwrap().id
+    };
+    team.folder = Some(root.join("ws"));
+    team.open_store().unwrap();
+    // Left by a deleted conversation that had the same id.
+    write(&root, "cache/conv-1/old.txt", "old");
+    let conversation = team.conversation("a", true).unwrap();
+    assert!(!root.join("cache/conv-1").exists());
+    let copied = root.join(format!("cache/conv-{}/my_notes.txt", conversation.id));
+    let call = |id: &str, name: &str, arguments| ToolCall {
+        id: id.into(),
+        name: name.into(),
+        arguments,
+    };
+    let caller = Caller {
+        calls: vec![
+            call("c1", "read", json!({"path": copied.display().to_string()})),
+            call(
+                "c2",
+                "shell",
+                json!({"command": format!("cat {}", copied.display())}),
+            ),
+        ],
+        requests: Arc::default(),
+    };
+    let provider = Arc::new(caller.clone());
+    team.providers = Arc::new(move |_, _| Ok(provider.clone() as Arc<dyn Provider>));
+    let mut handle = Session::resume(team, &conversation).unwrap().spawn();
+    for (text, id) in [("read it", &file), ("", &image)] {
+        let send = Command::SendMessage {
+            text: text.into(),
+            reasoning: None,
+            attachments: vec![id.clone()],
+        };
+        handle.commands.send(send).await.unwrap();
+    }
+    let events = until_end(&mut handle).await;
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, Event::PermissionAsked { .. })),
+        "{events:?}"
+    );
+    let contents: Vec<&str> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::ToolResult { content, .. } => Some(content.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        contents.iter().all(|c| c.contains("secret sauce")),
+        "{contents:?}"
+    );
+
+    let requests = caller.requests.lock().unwrap().clone();
+    let asked = &requests[0].messages[0].content;
+    assert!(matches!(&asked[1], ContentPart::Text { text }
+        if *text == format!("Attached file: {} (12 bytes)", copied.display())));
+    // The second message joined the running turn, its image loaded.
+    let results = requests[1].messages.last().unwrap();
+    assert!(results.content.iter().any(
+        |p| matches!(p, ContentPart::Image { data: Some(_), name, .. } if name == "shot.png")
+    ));
 }

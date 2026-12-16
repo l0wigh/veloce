@@ -250,6 +250,15 @@ fn block(part: &ContentPart) -> Option<Value> {
     Some(match part {
         ContentPart::Text { text } if text.is_empty() => return None,
         ContentPart::Text { text } => json!({"type": "text", "text": text}),
+        ContentPart::Image {
+            media_type,
+            data: Some(data),
+            ..
+        } => json!({"type": "image", "source":
+            {"type": "base64", "media_type": media_type, "data": data}}),
+        ContentPart::Image { name, .. } => {
+            json!({"type": "text", "text": format!("[image: {name}]")})
+        }
         ContentPart::ToolCall(c) => {
             // The API requires an object, even if the model produced invalid JSON.
             let input = if c.arguments.is_object() {
@@ -375,5 +384,74 @@ impl Provider for Anthropic {
             }
             yield Chunk::Done { usage, stop_reason };
         })
+    }
+}
+
+#[cfg(test)]
+mod image_tests {
+    fn sample() -> Vec<veloce_proto::Message> {
+        use veloce_proto::{ContentPart, Message, Role, ToolCall};
+        let image = |data: Option<&str>| ContentPart::Image {
+            media_type: "image/png".into(),
+            id: "abc".into(),
+            name: "a.png".into(),
+            data: data.map(str::to_owned),
+        };
+        let text = |t: &str| ContentPart::Text { text: t.into() };
+        vec![
+            Message {
+                role: Role::User,
+                content: vec![text("look"), image(Some("QUJD"))],
+            },
+            Message {
+                role: Role::Assistant,
+                content: vec![ContentPart::ToolCall(ToolCall {
+                    id: "c1".into(),
+                    name: "read".into(),
+                    arguments: serde_json::json!({}),
+                })],
+            },
+            Message {
+                role: Role::Tool,
+                content: vec![
+                    ContentPart::ToolResult {
+                        call_id: "c1".into(),
+                        content: "done".into(),
+                        is_error: false,
+                    },
+                    text("and this"),
+                    image(Some("REVG")),
+                ],
+            },
+            // Without its content, an image is only named.
+            Message {
+                role: Role::User,
+                content: vec![image(None)],
+            },
+        ]
+    }
+    fn request() -> crate::Request {
+        crate::Request {
+            model: "m".into(),
+            system: String::new(),
+            messages: sample(),
+            max_tokens: None,
+            tools: Vec::new(),
+            session: None,
+            reasoning: None,
+        }
+    }
+
+    #[test]
+    fn images_as_sent() {
+        let messages = &super::body(&request())["messages"];
+        let png = |data: &str| {
+            serde_json::json!({"type": "image", "source":
+                {"type": "base64", "media_type": "image/png", "data": data}})
+        };
+        assert_eq!(messages[0]["content"][1], png("QUJD"));
+        assert_eq!(messages[2]["content"][0]["type"], "tool_result");
+        assert_eq!(messages[2]["content"][2], png("REVG"));
+        assert_eq!(messages[3]["content"][0]["text"], "[image: a.png]");
     }
 }

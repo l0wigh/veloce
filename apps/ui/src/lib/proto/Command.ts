@@ -8,4 +8,8 @@ export type Command = { "type": "send_message", text: string,
 /**
  * For this turn only.
  */
-reasoning?: Effort, } | { "type": "permission", call_id: string, allow: boolean, } | { "type": "cancel" };
+reasoning?: Effort, 
+/**
+ * Ids of uploaded files.
+ */
+attachments?: Array<string>, } | { "type": "permission", call_id: string, allow: boolean, } | { "type": "cancel" };

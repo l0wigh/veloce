@@ -13,6 +13,7 @@ use veloce_providers::Provider;
 use veloce_tools::{Call, Context, Tool, builtins};
 
 use crate::agent::{Agent, PASS};
+use crate::attachments::Attachments;
 use crate::config::{self, Config, ConfigError};
 use crate::docs;
 use crate::skills::{self, Skills};
@@ -44,6 +45,8 @@ pub struct Team {
     pub providers: ProviderFactory,
     /// Memory and conversations; if absent, nothing is kept.
     pub store: Option<Arc<Store>>,
+    /// Files attached to messages.
+    pub attachments: Attachments,
 }
 
 /// Rights that a called bot cannot exceed.
@@ -80,6 +83,7 @@ impl Team {
             profile: None,
             providers: Arc::new(|config: &Config, name: &str| config.provider(name)),
             store: None,
+            attachments: Attachments::from_env(),
         }
     }
 
@@ -106,12 +110,15 @@ impl Team {
                 .latest(bot, folder.as_deref())
                 .map_err(ConfigError::Memory)?
         };
-        match latest {
-            Some(conversation) => Ok(conversation),
-            None => store
-                .create_conversation(bot, folder.as_deref())
-                .map_err(ConfigError::Memory),
+        if let Some(conversation) = latest {
+            return Ok(conversation);
         }
+        let created = store
+            .create_conversation(bot, folder.as_deref())
+            .map_err(ConfigError::Memory)?;
+        // The id of a deleted conversation comes back: its files must not.
+        self.attachments.forget(created.id);
+        Ok(created)
     }
 
     /// The same team in another folder, with the project config found

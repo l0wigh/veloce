@@ -68,6 +68,7 @@ fn session(team: &Team) -> Handle {
 /// Runs a turn refusing every request, and returns the events.
 async fn turn(handle: &mut Handle) -> Vec<Event> {
     let command = Command::SendMessage {
+        attachments: Vec::new(),
         text: "go".into(),
         reasoning: None,
     };

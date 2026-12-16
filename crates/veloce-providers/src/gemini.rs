@@ -53,6 +53,12 @@ fn contents(messages: &[Message]) -> Vec<Value> {
             let mut value = match part {
                 ContentPart::Text { text } if text.is_empty() => continue,
                 ContentPart::Text { text } => json!({"text": text}),
+                ContentPart::Image {
+                    media_type,
+                    data: Some(data),
+                    ..
+                } => json!({"inlineData": {"mimeType": media_type, "data": data}}),
+                ContentPart::Image { name, .. } => json!({"text": format!("[image: {name}]")}),
                 ContentPart::Reasoning(r) => {
                     signature = r
                         .signature
@@ -253,5 +259,63 @@ impl Provider for Gemini {
             }
             yield Chunk::Done { usage, stop_reason };
         })
+    }
+}
+
+#[cfg(test)]
+mod image_tests {
+    fn sample() -> Vec<veloce_proto::Message> {
+        use veloce_proto::{ContentPart, Message, Role, ToolCall};
+        let image = |data: Option<&str>| ContentPart::Image {
+            media_type: "image/png".into(),
+            id: "abc".into(),
+            name: "a.png".into(),
+            data: data.map(str::to_owned),
+        };
+        let text = |t: &str| ContentPart::Text { text: t.into() };
+        vec![
+            Message {
+                role: Role::User,
+                content: vec![text("look"), image(Some("QUJD"))],
+            },
+            Message {
+                role: Role::Assistant,
+                content: vec![ContentPart::ToolCall(ToolCall {
+                    id: "c1".into(),
+                    name: "read".into(),
+                    arguments: serde_json::json!({}),
+                })],
+            },
+            Message {
+                role: Role::Tool,
+                content: vec![
+                    ContentPart::ToolResult {
+                        call_id: "c1".into(),
+                        content: "done".into(),
+                        is_error: false,
+                    },
+                    text("and this"),
+                    image(Some("REVG")),
+                ],
+            },
+            // Without its content, an image is only named.
+            Message {
+                role: Role::User,
+                content: vec![image(None)],
+            },
+        ]
+    }
+
+    #[test]
+    fn images_as_sent() {
+        let png =
+            |data: &str| serde_json::json!({"inlineData": {"mimeType": "image/png", "data": data}});
+        let contents = super::contents(&sample());
+        assert_eq!(contents[0]["parts"][1], png("QUJD"));
+        assert_eq!(contents[2]["parts"][2], png("REVG"));
+        assert_eq!(
+            contents[3]["parts"][0],
+            serde_json::json!({"text": "[image: a.png]"})
+        );
     }
 }

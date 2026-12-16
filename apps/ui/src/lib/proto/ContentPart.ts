@@ -2,4 +2,8 @@
 import type { Reasoning } from "./Reasoning";
 import type { ToolCall } from "./ToolCall";
 
-export type ContentPart = { "type": "text", text: string, } | { "type": "tool_call" } & ToolCall | { "type": "reasoning" } & Reasoning | { "type": "tool_result", call_id: string, content: string, is_error: boolean, };
+export type ContentPart = { "type": "text", text: string, } | { "type": "tool_call" } & ToolCall | { "type": "reasoning" } & Reasoning | { "type": "tool_result", call_id: string, content: string, is_error: boolean, } | { "type": "image", media_type: string, 
+/**
+ * SHA-256 of the content.
+ */
+id: string, name: string, };

@@ -280,6 +280,7 @@ pub async fn room(handle: Handle, task: Option<String>, join: bool, json: bool) 
     if let Some(text) = task {
         commands
             .send(Command::SendMessage {
+                attachments: Vec::new(),
                 text,
                 reasoning: None,
             })
@@ -308,6 +309,7 @@ pub async fn room(handle: Handle, task: Option<String>, join: bool, json: bool) 
                 Some(text) if text.is_empty() => {}
                 Some(text) => {
                     commands.send(Command::SendMessage {
+                        attachments: Vec::new(),
                     text,
                     reasoning: None,
                 }).await?;
@@ -366,7 +368,11 @@ pub async fn run(session: Session, conversation: i64, json: bool) -> Result<Exit
         }
         let reasoning = *REASONING.lock().unwrap_or_else(|e| e.into_inner());
         commands
-            .send(Command::SendMessage { text, reasoning })
+            .send(Command::SendMessage {
+                attachments: Vec::new(),
+                text,
+                reasoning,
+            })
             .await?;
 
         loop {

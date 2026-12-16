@@ -65,6 +65,7 @@ fn team(test: &str, extra: &str) -> (Team, Script, Arc<Store>) {
 
 async fn say(handle: &mut Handle, text: &str) -> Vec<Event> {
     let command = Command::SendMessage {
+        attachments: Vec::new(),
         text: text.into(),
         reasoning: None,
     };
@@ -234,6 +235,7 @@ async fn a_room_names_its_rows() {
     handle
         .commands
         .send(Command::SendMessage {
+            attachments: Vec::new(),
             text: "@a hi".into(),
             reasoning: None,
         })
@@ -386,6 +388,7 @@ async fn an_open_room_takes_changed_prices_at_the_next_turn() {
         handle
             .commands
             .send(Command::SendMessage {
+                attachments: Vec::new(),
                 text,
                 reasoning: None,
             })

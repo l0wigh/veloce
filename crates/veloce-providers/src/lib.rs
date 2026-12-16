@@ -93,10 +93,37 @@ pub(crate) fn http_client() -> Result<reqwest::Client, ProviderError> {
 /// The text parts of a message, one per line.
 pub(crate) fn lines(message: &Message) -> String {
     let texts = message.content.iter().filter_map(|p| match p {
-        veloce_proto::ContentPart::Text { text } => Some(text.as_str()),
+        veloce_proto::ContentPart::Text { text } => Some(text.clone()),
+        veloce_proto::ContentPart::Image { name, .. } => Some(format!("[image: {name}]")),
         _ => None,
     });
     texts.collect::<Vec<_>>().join("\n")
+}
+
+/// What the user wrote and attached, as `content` of the OpenAI APIs: a string,
+/// or a list of parts if there is an image. `None` if there is nothing.
+pub(crate) fn user_content(
+    message: &Message,
+    text: impl Fn(&str) -> serde_json::Value,
+    image: impl Fn(String) -> serde_json::Value,
+) -> Option<serde_json::Value> {
+    use veloce_proto::ContentPart;
+    let loaded = |p: &ContentPart| matches!(p, ContentPart::Image { data: Some(_), .. });
+    if !message.content.iter().any(loaded) {
+        let all = lines(message);
+        return (!all.is_empty()).then_some(serde_json::Value::String(all));
+    }
+    let parts = message.content.iter().filter_map(|p| match p {
+        ContentPart::Text { text: t } if !t.is_empty() => Some(text(t)),
+        ContentPart::Image {
+            media_type,
+            data: Some(data),
+            ..
+        } => Some(image(format!("data:{media_type};base64,{data}"))),
+        ContentPart::Image { name, .. } => Some(text(&format!("[image: {name}]"))),
+        _ => None,
+    });
+    Some(parts.collect())
 }
 
 /// Arguments of a tool call received in fragments. Invalid JSON is passed on

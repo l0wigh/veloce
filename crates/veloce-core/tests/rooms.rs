@@ -102,6 +102,7 @@ fn room(team: Team, bots: &[&str], mode: RoomMode, lead: Option<&str>) -> Handle
 
 async fn send(handle: &Handle, text: &str) {
     let command = Command::SendMessage {
+        attachments: Vec::new(),
         text: text.into(),
         reasoning: None,
     };

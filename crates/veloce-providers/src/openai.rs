@@ -156,16 +156,23 @@ fn push_message(out: &mut Vec<Value>, message: &Message) {
             ContentPart::ToolResult {
                 call_id, content, ..
             } => out.push(json!({"role": "tool", "tool_call_id": call_id, "content": content})),
-            ContentPart::Text { .. } => {}
+            ContentPart::Text { .. } | ContentPart::Image { .. } => {}
         }
     }
+    let typed = || {
+        crate::user_content(
+            message,
+            |text| json!({"type": "text", "text": text}),
+            |url| json!({"type": "image_url", "image_url": {"url": url}}),
+        )
+    };
     let (role, content) = match message.role {
-        Role::Assistant => ("assistant", message.plain_text()),
-        Role::User => ("user", message.plain_text()),
+        Role::Assistant => ("assistant", json!(message.plain_text())),
+        Role::User => ("user", typed().unwrap_or_else(|| json!(""))),
         // Sent by the user while the tools ran: after their results.
-        Role::Tool => match crate::lines(message) {
-            text if text.is_empty() => return,
-            text => ("user", text),
+        Role::Tool => match typed() {
+            Some(content) => ("user", content),
+            None => return,
         },
     };
     let mut value = json!({"role": role, "content": content});
@@ -292,6 +299,84 @@ mod tests {
         assert_eq!(
             out[1],
             serde_json::json!({"role": "user", "content": "one\ntwo"})
+        );
+    }
+}
+
+#[cfg(test)]
+mod image_tests {
+    fn sample() -> Vec<veloce_proto::Message> {
+        use veloce_proto::{ContentPart, Message, Role, ToolCall};
+        let image = |data: Option<&str>| ContentPart::Image {
+            media_type: "image/png".into(),
+            id: "abc".into(),
+            name: "a.png".into(),
+            data: data.map(str::to_owned),
+        };
+        let text = |t: &str| ContentPart::Text { text: t.into() };
+        vec![
+            Message {
+                role: Role::User,
+                content: vec![text("look"), image(Some("QUJD"))],
+            },
+            Message {
+                role: Role::Assistant,
+                content: vec![ContentPart::ToolCall(ToolCall {
+                    id: "c1".into(),
+                    name: "read".into(),
+                    arguments: serde_json::json!({}),
+                })],
+            },
+            Message {
+                role: Role::Tool,
+                content: vec![
+                    ContentPart::ToolResult {
+                        call_id: "c1".into(),
+                        content: "done".into(),
+                        is_error: false,
+                    },
+                    text("and this"),
+                    image(Some("REVG")),
+                ],
+            },
+            // Without its content, an image is only named.
+            Message {
+                role: Role::User,
+                content: vec![image(None)],
+            },
+        ]
+    }
+    fn request() -> crate::Request {
+        crate::Request {
+            model: "m".into(),
+            system: String::new(),
+            messages: sample(),
+            max_tokens: None,
+            tools: Vec::new(),
+            session: None,
+            reasoning: None,
+        }
+    }
+
+    #[test]
+    fn images_as_sent() {
+        let image = |url: &str| serde_json::json!({"type": "image_url", "image_url": {"url": url}});
+        let text = |t: &str| serde_json::json!({"type": "text", "text": t});
+        let messages = &super::body(&request())["messages"];
+        assert_eq!(
+            messages[0],
+            serde_json::json!({"role": "user", "content":
+                [text("look"), image("data:image/png;base64,QUJD")]})
+        );
+        assert_eq!(messages[2]["role"], "tool");
+        assert_eq!(
+            messages[3],
+            serde_json::json!({"role": "user", "content":
+                [text("and this"), image("data:image/png;base64,REVG")]})
+        );
+        assert_eq!(
+            messages[4],
+            serde_json::json!({"role": "user", "content": "[image: a.png]"})
         );
     }
 }

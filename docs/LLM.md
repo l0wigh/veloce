@@ -20,6 +20,9 @@ human and to each other. User-facing messages are translated: `VELOCE_LANG`, els
   `config.toml` and the database. It overrides global bots and personas. Because a cloned
   repository is untrusted, it cannot declare providers, its `yolo` bots run as `auto`, and its
   `allow` rules are ignored; its `smart` bots run as `auto` too.
+- Attached files: `~/.cache/veloce/attachments/` (`$XDG_CACHE_HOME`), a disposable cache that
+  `export`, `clean` and `conv rm` leave alone; deleting it breaks nothing. A bot is given the
+  path of a file attached to its conversation and reads it without asking.
 - Working folder: each conversation has one, or uses the default folder (`default_folder`,
   `~/veloce-work`), created when needed.
 

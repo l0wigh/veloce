@@ -383,3 +383,9 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Verified:** `cargo test --offline` (229 passed), `cargo clippy --offline --all-targets -- -D warnings`, `cargo fmt --check`, UI `bun run check` and `bun run test` (80 passed), `bun run e2e` (20 passed).
 - **Not verified:** no real model call: whether each API accepts user text after tool results (Anthropic with thinking, OpenAI-compatible servers with strict role order, reasoning models expecting their earlier reasoning); no real phone.
 - **Limits:** `claude-code` cannot resume its waiting program with an added message: it restarts one with the history as text. A message sent during the last step of a turn (no tool left) waits for the next turn. `veloce chat` still reads one message per turn.
+
+## 2026-12-16 — Attachments, server side
+- **Done:** `POST`/`GET /api/attachments` (streamed to a temporary file, then renamed), `attachments` on `message.send`, `image` content part (reference only), images converted by each provider at request time (3 latest user turns), other files copied per conversation and readable without asking, "missing" text when the cache is gone. Injected and merged messages keep their files.
+- **Verified:** `cargo test --offline` (242 passed), `cargo clippy --offline --all-targets -- -D warnings`, `cargo fmt --check`, UI `bun run check` and `bun run test` (80 passed); release binary 13.2 MB.
+- **Not verified:** no real model call with an image; no upload through a real reverse proxy or a phone; no 100 MiB transfer; `bun run e2e` not run (disk full).
+- **Limits:** no interface yet: `user_message` sent to other windows carries the text only, and history shows no image. `read` takes UTF-8 up to 2 MB, a larger or binary file needs `shell`, which asks. A file with a secret-looking name (`.env`, `*.key`) stays refused. Consulted bots do not get the files. `GET` loads the file in memory. No quota and no cleanup of the cache. PDF and `veloce chat` left out.

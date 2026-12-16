@@ -19,6 +19,8 @@ The same port serves the web interface.
 | `GET /health` | `200 {"veloce": version}`, without authentication |
 | `GET /api/session` | `200 {"device": Device}` with a valid cookie, else `401` |
 | `POST /api/pair` | body `{"secret": "<secret or code>", "name"?: "…"}`, `Content-Type: application/json`. `200 {"device": Device}` and sets the cookie; `403` invalid, used or expired; `429` too many wrong codes |
+| `POST /api/attachments?name=<percent-encoded>` | body: the file itself, at most 100 MiB. Device cookie and allowed `Origin` required (no token). `200 Attachment` `{id, name, media_type, size}`; `401`, `403`, `408`, `413` |
+| `GET /api/attachments/<id>` | device cookie. Images (`inline`) with their type, anything else as `application/octet-stream` and `attachment`; `404` if gone |
 
 Every request and every upgrade is checked against the allowed hosts: `127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>` and the host of `public_url`. A `Host` or `Origin` outside this list gives `403`. A WebSocket upgrade or a `POST` without `Origin` is not trusted as a browser: an upgrade needs the token (the cookie is ignored), `POST /api/pair` is refused. A `GET` needs no `Origin` (browsers send none on same-origin reads). Being on the loopback interface grants nothing.
 
@@ -54,7 +56,7 @@ Errors: `-32601` unknown method (also a method of this document that this versio
 | `conversation.set_model` | `conversation`, `provider?`, `model?` (both, or neither: the bot's) | `Conversation`; as `set_folder`, clients receive `closed` and the current turn is abandoned |
 | `conversation.delete` | `conversation` | `null`; erases permanently |
 | `activity.subscribe` | | `[Activity]` `{conversation, state}` of the conversations open on the server, then `activity` notifications |
-| `message.send` | `conversation`, `text`, `reasoning?` (this turn only) | `null`; accepted during a turn, see below |
+| `message.send` | `conversation`, `text`, `reasoning?` (this turn only), `attachments?` (at most 20 ids) | `null`; accepted during a turn, see below |
 | `turn.cancel` | `conversation` | `null` |
 | `turn.undo` | `conversation` | `Undone` `{restored, skipped}`: reverts `write`/`edit` of the last turn of this conversation that wrote (files changed since are skipped); refused while a turn runs in its folder |
 | `permission.answer` | `conversation`, `call_id`, `allow` | `false` if the request is no longer waiting |
@@ -72,6 +74,14 @@ A conversation's `provider` and `model` override the bot's. The provider must be
 `Effort` is `off`, `low`, `medium`, `high` or `max`. The level of a turn is the message's, else the conversation's, else the bot's (`reasoning` in its file), else the model's own default. A provider that cannot apply it says so once with a `warning`.
 
 A message sent during a turn is read by that turn after its current tool step, stored as a `text` part of the `tool` message holding the results. Its `reasoning` then does not apply. Messages the turn did not read, cancelled turn included, make a single next turn: joined by a blank line, with the `reasoning` of the last one. In both cases an `absorbed` event (`id`, `count`) tells that `count` messages will not have a turn of their own; for merged messages it comes before the `message_start` of turn `id`. Rooms and consulted bots are not affected.
+
+## Attachments
+
+`id` is the SHA-256 of the content. `media_type` is told by the first bytes: `image/png`, `image/jpeg`, `image/gif`, `image/webp`, else `application/octet-stream`. The name is reduced to its last component, without control characters, 180 bytes at most; the same content sent again takes the latest name.
+
+Files live in `$XDG_CACHE_HOME/veloce/attachments/` (else `~/.cache/veloce/attachments/`), which may be deleted at any time: `[attachment missing: name]` then replaces them for the model and in `history` (the first characters of the id if the name is gone with it).
+
+In a message, an image is a part `{"type": "image", "media_type", "id", "name"}`, never its content. Only the images of the latest 3 user turns are sent to the model, older ones as `[image: name]`; summaries, reflection and the judge only see that text. Another file is copied to `conv-<conversation>/` there, under a name a shell takes unquoted, and becomes a `text` part `Attached file: <path> (<size> bytes)` after the typed text. The tools of that conversation read this folder without asking; `deny` and `ask` rules and the refusal of secret files still apply.
 
 Without `folder`, the bot works in the default folder (`default_folder` of the global config, else `~/veloce-work`).
 

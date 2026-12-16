@@ -101,17 +101,26 @@ fn attempts(request: &Request) -> Vec<Attempt> {
     attempts
 }
 
+/// What the user wrote and attached, as an input item.
+fn typed(message: &Message) -> Option<Value> {
+    let content = crate::user_content(
+        message,
+        |text| json!({"type": "input_text", "text": text}),
+        |url| json!({"type": "input_image", "image_url": url}),
+    )?;
+    Some(json!({"role": "user", "content": content}))
+}
+
 fn push_items(out: &mut Vec<Value>, message: &Message) {
-    let role = match message.role {
-        Role::Assistant => Some("assistant"),
-        Role::User => Some("user"),
-        Role::Tool => None,
-    };
-    let text = message.plain_text();
-    if let Some(role) = role
-        && !text.is_empty()
-    {
-        out.push(json!({"role": role, "content": text}));
+    match message.role {
+        Role::User => out.extend(typed(message)),
+        Role::Assistant => {
+            let text = message.plain_text();
+            if !text.is_empty() {
+                out.push(json!({"role": "assistant", "content": text}));
+            }
+        }
+        Role::Tool => {}
     }
     for part in &message.content {
         match part {
@@ -125,15 +134,12 @@ fn push_items(out: &mut Vec<Value>, message: &Message) {
                 call_id, content, ..
             } => out.push(json!({"type": "function_call_output", "call_id": call_id,
                                  "output": content})),
-            ContentPart::Text { .. } | ContentPart::Reasoning(_) => {}
+            ContentPart::Text { .. } | ContentPart::Image { .. } | ContentPart::Reasoning(_) => {}
         }
     }
     // Sent by the user while the tools ran: after their results.
     if message.role == Role::Tool {
-        let text = crate::lines(message);
-        if !text.is_empty() {
-            out.push(json!({"role": "user", "content": text}));
-        }
+        out.extend(typed(message));
     }
 }
 
@@ -253,6 +259,84 @@ mod tests {
         assert_eq!(
             out[1],
             serde_json::json!({"role": "user", "content": "one\ntwo"})
+        );
+    }
+}
+
+#[cfg(test)]
+mod image_tests {
+    fn sample() -> Vec<veloce_proto::Message> {
+        use veloce_proto::{ContentPart, Message, Role, ToolCall};
+        let image = |data: Option<&str>| ContentPart::Image {
+            media_type: "image/png".into(),
+            id: "abc".into(),
+            name: "a.png".into(),
+            data: data.map(str::to_owned),
+        };
+        let text = |t: &str| ContentPart::Text { text: t.into() };
+        vec![
+            Message {
+                role: Role::User,
+                content: vec![text("look"), image(Some("QUJD"))],
+            },
+            Message {
+                role: Role::Assistant,
+                content: vec![ContentPart::ToolCall(ToolCall {
+                    id: "c1".into(),
+                    name: "read".into(),
+                    arguments: serde_json::json!({}),
+                })],
+            },
+            Message {
+                role: Role::Tool,
+                content: vec![
+                    ContentPart::ToolResult {
+                        call_id: "c1".into(),
+                        content: "done".into(),
+                        is_error: false,
+                    },
+                    text("and this"),
+                    image(Some("REVG")),
+                ],
+            },
+            // Without its content, an image is only named.
+            Message {
+                role: Role::User,
+                content: vec![image(None)],
+            },
+        ]
+    }
+    fn request() -> crate::Request {
+        crate::Request {
+            model: "m".into(),
+            system: String::new(),
+            messages: sample(),
+            max_tokens: None,
+            tools: Vec::new(),
+            session: None,
+            reasoning: None,
+        }
+    }
+
+    #[test]
+    fn images_as_sent() {
+        let image = |url: &str| serde_json::json!({"type": "input_image", "image_url": url});
+        let text = |t: &str| serde_json::json!({"type": "input_text", "text": t});
+        let input = &super::body(&request())["input"];
+        assert_eq!(
+            input[0],
+            serde_json::json!({"role": "user", "content":
+                [text("look"), image("data:image/png;base64,QUJD")]})
+        );
+        assert_eq!(input[2]["type"], "function_call_output");
+        assert_eq!(
+            input[3],
+            serde_json::json!({"role": "user", "content":
+                [text("and this"), image("data:image/png;base64,REVG")]})
+        );
+        assert_eq!(
+            input[4],
+            serde_json::json!({"role": "user", "content": "[image: a.png]"})
         );
     }
 }

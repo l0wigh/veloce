@@ -30,6 +30,7 @@ async fn start(name: &str) -> Running {
     let folder = std::env::temp_dir().join(format!("veloce-http-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let mut team = Team::new(folder.clone(), None, None);
+    team.attachments = veloce_core::Attachments::new(folder.join("cache"));
     team.open_store().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -393,4 +394,64 @@ async fn a_device_revoked_elsewhere_gets_no_answer() {
         Frame::Close(Some(close)) => assert_eq!(close.code, CloseCode::Policy),
         other => panic!("answered: {other:?}"),
     }
+}
+
+#[tokio::test]
+async fn files_go_in_and_out_for_paired_devices_only() {
+    let server = start("files").await;
+    let store = server.server.hub.team().store.clone().unwrap();
+    let pairing = store.create_pairing(Duration::from_secs(60)).unwrap();
+    let (token, _) = store.redeem_pairing(&pairing.secret, "phone").unwrap();
+    let host = server.host();
+    let cookie = format!("Cookie: {COOKIE}={token}\r\n");
+    let origin = format!("Origin: http://{host}\r\n");
+    let post = async |headers: &str, name: &str, body: &str, length: u64| {
+        server
+            .raw(&format!(
+                "POST /api/attachments?name={name} HTTP/1.1\r\nHost: {host}\r\n\
+                 Connection: close\r\nContent-Length: {length}\r\n{headers}\r\n{body}"
+            ))
+            .await
+    };
+    let both = format!("{origin}{cookie}");
+
+    let bearer = format!("{origin}Authorization: Bearer {TOKEN}\r\n");
+    assert_eq!(status(&post(&origin, "a", "hi", 2).await), 401);
+    assert_eq!(status(&post(&bearer, "a", "hi", 2).await), 401);
+    assert_eq!(status(&post(&cookie, "a", "hi", 2).await), 403);
+    let foreign = format!("Origin: https://evil.example\r\n{cookie}");
+    assert_eq!(status(&post(&foreign, "a", "hi", 2).await), 403);
+    assert_eq!(status(&post(&both, "a", "", MAX_SIZE + 1).await), 413);
+
+    let sent = post(&both, "..%2F..%2F%0Aa%20b.html", "<script>", 8).await;
+    assert_eq!(status(&sent), 200, "{sent}");
+    let body: Value = serde_json::from_str(sent.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+    assert_eq!(body["name"], "a b.html");
+    assert_eq!(body["media_type"], "application/octet-stream");
+    assert_eq!(body["size"], 8);
+    let path = format!("/api/attachments/{}", body["id"].as_str().unwrap());
+
+    assert_eq!(status(&server.get(&path, "").await), 401);
+    let got = server.get(&path, &cookie).await.to_ascii_lowercase();
+    assert_eq!(status(&got), 200, "{got}");
+    for header in [
+        "content-type: application/octet-stream",
+        "content-disposition: attachment; filename*=utf-8''a%20b.html",
+        "x-content-type-options: nosniff",
+    ] {
+        assert!(got.contains(header), "{header}: {got}");
+    }
+
+    let png = post(&both, "p", "GIF89a", 6).await;
+    let body: Value = serde_json::from_str(png.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+    let path = format!("/api/attachments/{}", body["id"].as_str().unwrap());
+    let got = server.get(&path, &cookie).await;
+    assert!(got.contains("content-type: image/gif"), "{got}");
+    assert!(got.contains("content-disposition: inline"), "{got}");
+    let absent = format!("/api/attachments/{}", "0".repeat(64));
+    assert_eq!(status(&server.get(&absent, &cookie).await), 404);
+    assert_eq!(
+        status(&server.get("/api/attachments/..%2Fx", &cookie).await),
+        404
+    );
 }

@@ -5,11 +5,15 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc, oneshot};
+use veloce_core::attachments::is_id;
 use veloce_core::hub::Hub;
 use veloce_proto::{Activity, ConversationState, Effort};
 
 use super::bots;
 use super::rpc::{Client, Outcome, Params, Reply, event, notification, relay, reply, unknown};
+
+/// Files of one message.
+const MAX_ATTACHMENTS: usize = 20;
 
 /// Implemented methods of this module, announced by `server.hello`.
 pub const METHODS: &[&str] = &[
@@ -73,7 +77,12 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
         }
         "message.send" => {
             let reasoning: Option<Effort> = p.parsed("reasoning")?;
-            hub.send(p.conversation()?, p.text("text")?.to_owned(), reasoning)
+            let attachments: Vec<String> = p.parsed("attachments")?.unwrap_or_default();
+            if attachments.len() > MAX_ATTACHMENTS || !attachments.iter().all(|id| is_id(id)) {
+                return Err(anyhow::anyhow!("`attachments` is invalid").into());
+            }
+            let text = p.text("text")?.to_owned();
+            hub.send_with(p.conversation()?, text, reasoning, attachments)
                 .await?;
             reply(Value::Null)
         }

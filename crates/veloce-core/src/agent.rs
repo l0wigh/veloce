@@ -12,6 +12,7 @@ use veloce_proto::{BotSpec, ContentPart, Effort, Event, Message, Profile, Role, 
 use veloce_providers::{Chunk, Provider, Request};
 use veloce_tools::{Call, Context, Tool, truncate};
 
+use crate::attachments::Attachments;
 use crate::pricing::{self, Pricing};
 
 use crate::context::{Archive, RECALL, recall_def, session_of};
@@ -44,6 +45,7 @@ fn transcript(messages: &[Message], turns: u64) -> String {
         for part in &message.content {
             let line = match part {
                 ContentPart::Text { text } => text.chars().take(1_000).collect::<String>(),
+                ContentPart::Image { name, .. } => format!("[image: {name}]"),
                 ContentPart::ToolCall(c) => {
                     let args: String = c.arguments.to_string().chars().take(200).collect();
                     format!("call {} {args}", c.name)
@@ -84,6 +86,8 @@ pub struct Agent {
     /// Absent, the calls have no cost.
     pub(crate) pricing: Option<Pricing>,
     pub(crate) origin: Origin,
+    /// Files attached to the messages of this conversation.
+    pub(crate) attachments: Option<Attachments>,
     /// Turn of the requesting bot: `undo` then reverts all the work at once.
     checkpoint: Option<String>,
     /// Tokens consumed by the bots called on during the turn.
@@ -191,6 +195,7 @@ impl Agent {
             ledger: None,
             pricing: None,
             origin: Origin::default(),
+            attachments: None,
             checkpoint: None,
             delegated: Usage::default(),
             spent: Spent::default(),
@@ -241,7 +246,9 @@ impl Agent {
         let history = std::mem::take(&mut self.history);
         let archive = self.archive.take();
         let origin = std::mem::take(&mut self.origin);
+        let attachments = self.attachments.take();
         *self = fresh;
+        self.attachments = attachments;
         self.origin = origin;
         self.history = history;
         self.archive = archive;
@@ -252,11 +259,26 @@ impl Agent {
     }
 
     /// Adds the message that `respond` will answer.
-    pub(crate) fn begin(&mut self, input: String) {
-        self.history.push(Message::text(Role::User, input));
+    pub(crate) fn begin(&mut self, input: String, attachments: &[String]) {
+        let content = self.parts(input, attachments);
+        self.history.push(Message {
+            role: Role::User,
+            content,
+        });
         self.state = Turn::default();
         self.passed = false;
         self.spent = Spent::default();
+    }
+
+    /// The content of a user message.
+    fn parts(&self, text: String, attachments: &[String]) -> Vec<ContentPart> {
+        let files = self
+            .attachments
+            .as_ref()
+            .filter(|_| !attachments.is_empty());
+        let added = files.map_or_else(Vec::new, |f| f.parts(self.origin.conversation, attachments));
+        let text = (!text.is_empty() || added.is_empty()).then_some(ContentPart::Text { text });
+        text.into_iter().chain(added).collect()
     }
 
     /// Stores the turn, finished or interrupted. Without an answer, the received
@@ -324,6 +346,9 @@ impl Agent {
                 self.archive.iter().filter_map(Archive::preamble).collect();
             messages.extend_from_slice(&self.history);
             messages.extend_from_slice(&self.state.done);
+            if let Some(attachments) = &self.attachments {
+                attachments.load(&mut messages);
+            }
             let mut tools: Vec<_> = self.tools.iter().map(|t| t.def()).collect();
             if self
                 .archive
@@ -459,15 +484,18 @@ impl Agent {
         let Ok(permit) = events.reserve().await else {
             return;
         };
-        let Some(results) = self.state.done.last_mut() else {
+        if self.state.done.is_empty() {
             return;
-        };
+        }
         let messages = inbox.take();
         let count = messages.len();
-        let texts = messages.into_iter();
-        results
-            .content
-            .extend(texts.map(|(text, _)| ContentPart::Text { text }));
+        let parts: Vec<ContentPart> = messages
+            .into_iter()
+            .flat_map(|m| self.parts(m.text, &m.attachments))
+            .collect();
+        if let Some(results) = self.state.done.last_mut() {
+            results.content.extend(parts);
+        }
         permit.send(Event::Absorbed { id, count });
     }
 
@@ -694,6 +722,11 @@ impl Agent {
             return veloce_i18n::in_english(|| archive.recall(&call.arguments));
         }
         let (policy, context) = self.guard.as_ref().ok_or_else(unknown)?;
+        // What the user attached to this conversation is theirs to show.
+        let mut policy = policy.clone();
+        if let (Some(files), Some(conversation)) = (&self.attachments, self.origin.conversation) {
+            policy.allow_read(&files.conversation_dir(conversation));
+        }
         let tool = self
             .tools
             .iter()
@@ -771,7 +804,8 @@ impl Agent {
             .filter(|m| m.role != Role::Assistant)
             .flat_map(|m| &m.content)
             .filter_map(|p| match p {
-                ContentPart::Text { text } => Some(text.as_str()),
+                ContentPart::Text { text } => Some(text.clone()),
+                ContentPart::Image { name, .. } => Some(format!("[image: {name}]")),
                 _ => None,
             })
             .collect::<Vec<_>>()
@@ -845,7 +879,7 @@ impl Agent {
                 // Already open higher up in the chain: it starts from scratch.
                 let _ = other.attach(store.clone(), key);
             }
-            other.begin(format!("{}: {question}", self.bot.name));
+            other.begin(format!("{}: {question}", self.bot.name), &[]);
 
             let (sender, mut receiver) = mpsc::channel::<Event>(64);
             let (answers, other_permissions) = mpsc::unbounded_channel();

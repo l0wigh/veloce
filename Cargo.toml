@@ -38,6 +38,7 @@ thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt", "sync", "signal", "time", "net", "io-util", "process", "rt-multi-thread"] }
 toml = "1"
 sha2 = "0.11"
+base64 = "0.23"
 include_dir = "0.7"
 qrcode = { version = "0.15", default-features = false, features = ["svg"] }
 hyper = { version = "1", features = ["server", "http1"] }

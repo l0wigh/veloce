@@ -39,13 +39,53 @@ impl Handle {
     }
 }
 
-/// Messages sent during a turn, with their reasoning level: the turn reads them
-/// between two tool steps, and what it leaves makes the next one.
+/// A message received from the interface.
+pub(crate) struct Incoming {
+    pub text: String,
+    reasoning: Option<Effort>,
+    pub attachments: Vec<String>,
+}
+
+impl Incoming {
+    fn from(command: Command) -> Option<Self> {
+        match command {
+            Command::SendMessage {
+                text,
+                reasoning,
+                attachments,
+            } => Some(Self {
+                text,
+                reasoning,
+                attachments,
+            }),
+            _ => None,
+        }
+    }
+
+    /// Several messages as one: the texts apart, all the files, and the level
+    /// of the last one.
+    fn merged(messages: Vec<Self>) -> Option<Self> {
+        let reasoning = messages.last()?.reasoning;
+        let (texts, files): (Vec<_>, Vec<_>) = messages
+            .into_iter()
+            .map(|m| (m.text, m.attachments))
+            .unzip();
+        let texts: Vec<String> = texts.into_iter().filter(|t| !t.is_empty()).collect();
+        Some(Self {
+            text: texts.join("\n\n"),
+            reasoning,
+            attachments: files.concat(),
+        })
+    }
+}
+
+/// Messages sent during a turn: the turn reads them between two tool steps,
+/// and what it leaves makes the next one.
 #[derive(Default)]
-pub(crate) struct Inbox(Mutex<Vec<(String, Option<Effort>)>>);
+pub(crate) struct Inbox(Mutex<Vec<Incoming>>);
 
 impl Inbox {
-    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<(String, Option<Effort>)>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Incoming>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -53,14 +93,14 @@ impl Inbox {
         self.lock().is_empty()
     }
 
-    pub(crate) fn take(&self) -> Vec<(String, Option<Effort>)> {
+    pub(crate) fn take(&self) -> Vec<Incoming> {
         std::mem::take(&mut *self.lock())
     }
 
     /// Ignores anything but a message.
     fn push(&self, command: Command) {
-        if let Command::SendMessage { text, reasoning } = command {
-            self.lock().push((text, reasoning));
+        if let Some(message) = Incoming::from(command) {
+            self.lock().push(message);
         }
     }
 }
@@ -143,6 +183,7 @@ impl Session {
             .clone()
             .zip(conversation.model.clone());
         let mut agent = team.agent_on(&name, model.as_ref())?;
+        agent.attachments = Some(team.attachments.clone());
         if let Some(store) = &team.store {
             agent
                 .attach(store.clone(), chat_key(conversation.id))
@@ -200,14 +241,16 @@ impl Session {
     async fn run(mut self, mut commands: mpsc::Receiver<Command>, events: mpsc::Sender<Event>) {
         let inbox = Inbox::default();
         // What the last turn did not read, merged.
-        let mut next: Option<(String, Option<Effort>)> = None;
+        let mut next: Option<Incoming> = None;
         loop {
-            let (text, reasoning) = match next.take() {
+            let message = match next.take() {
                 Some(message) => message,
                 None => match commands.recv().await {
-                    Some(Command::SendMessage { text, reasoning }) => (text, reasoning),
                     // `Cancel` and `Permission` outside a turn are meaningless.
-                    Some(_) => continue,
+                    Some(command) => match Incoming::from(command) {
+                        Some(message) => message,
+                        None => continue,
+                    },
                     None => return,
                 },
             };
@@ -215,8 +258,8 @@ impl Session {
             let id = self.next_id;
             self.next_id += 1;
             self.refresh();
-            self.agent.turn_reasoning = reasoning;
-            self.agent.begin(text);
+            self.agent.turn_reasoning = message.reasoning;
+            self.agent.begin(message.text, &message.attachments);
             let pending = Pending::Inbox(&inbox);
             let Some(end) = drive(&mut self.agent, id, &mut commands, &events, pending).await
             else {
@@ -234,17 +277,14 @@ impl Session {
                 return;
             }
             let waiting = inbox.take();
-            if let Some(&(_, reasoning)) = waiting.last() {
-                if waiting.len() > 1 {
-                    let merged = Event::Absorbed {
-                        id: self.next_id,
-                        count: waiting.len() - 1,
-                    };
-                    let _ = events.send(merged).await;
-                }
-                let texts: Vec<String> = waiting.into_iter().map(|(text, _)| text).collect();
-                next = Some((texts.join("\n\n"), reasoning));
+            if waiting.len() > 1 {
+                let merged = Event::Absorbed {
+                    id: self.next_id,
+                    count: waiting.len() - 1,
+                };
+                let _ = events.send(merged).await;
             }
+            next = Incoming::merged(waiting);
         }
     }
 }

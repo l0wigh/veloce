@@ -1,6 +1,7 @@
 //! Veloce core: configuration, bots, sessions and rooms. No interface here.
 
 pub mod agent;
+pub mod attachments;
 pub mod config;
 mod context;
 pub mod data;
@@ -14,6 +15,7 @@ pub mod skills;
 pub mod team;
 
 pub use agent::Agent;
+pub use attachments::Attachments;
 pub use config::{Config, ConfigError, RoomMode, RoomSpec};
 pub use room::Room;
 pub use session::{Handle, Session};

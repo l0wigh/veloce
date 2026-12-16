@@ -75,6 +75,8 @@ pub struct Policy {
     /// Veloce directory: never accessible to tools.
     private: PathBuf,
     rules: Vec<Rule>,
+    /// A folder outside the workspace that is read without asking.
+    readable: Option<PathBuf>,
 }
 
 /// Characters that allow chaining, redirecting or substituting commands.
@@ -139,6 +141,7 @@ impl Policy {
             workspace,
             private,
             rules: Vec::new(),
+            readable: None,
         }
     }
 
@@ -166,6 +169,21 @@ impl Policy {
         self.rules
             .iter()
             .any(|r| r.action == action && r.tool == tool && r.matcher.is_match(subject))
+    }
+
+    /// Lets `folder` be read without asking; denials and `ask` rules still
+    /// apply. It may not exist yet.
+    pub fn allow_read(&mut self, folder: &Path) {
+        // Only what is above it is resolved: a link in its place grants nothing.
+        let parent = folder.ancestors().skip(1).find_map(|above| {
+            let real = above.canonicalize().ok()?;
+            Some(real.join(folder.strip_prefix(above).ok()?))
+        });
+        self.readable = parent;
+    }
+
+    fn is_readable(&self, path: &Path) -> bool {
+        self.readable.as_ref().is_some_and(|r| path.starts_with(r))
     }
 
     pub fn profile(&self) -> Profile {
@@ -196,7 +214,7 @@ impl Policy {
             }
             !a.starts_with('~')
                 && resolve(&self.workspace, a).is_ok_and(|p| {
-                    p.starts_with(&self.workspace)
+                    (p.starts_with(&self.workspace) || self.is_readable(&p))
                         && !p.starts_with(&self.private)
                         && !is_secret(&p)
                 })
@@ -252,6 +270,7 @@ impl Policy {
             .is_some_and(|home| Path::new(&home).starts_with(&self.workspace));
         match access {
             Access::Read(p) if inside(p) && !broad => Decision::Allow,
+            Access::Read(p) if self.is_readable(p) => Decision::Allow,
             Access::Read(_) => Decision::Ask("read outside the project".into()),
             Access::Write(p) if !inside(p) || broad => {
                 Decision::Ask("write outside the project".into())

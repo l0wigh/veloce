@@ -474,10 +474,12 @@ impl Hub {
                 .cloned()
                 .collect()
         };
+        let mut history: Vec<Message> = saved.into_iter().map(|(_, m)| m).collect();
+        self.team.attachments.mark_missing(&mut history);
         Ok(Opened {
             conversation: self.stated(conversation),
             summary,
-            history: saved.into_iter().map(|(_, m)| m).collect(),
+            history,
             events,
             pending,
         })
@@ -490,6 +492,17 @@ impl Hub {
         id: i64,
         text: String,
         reasoning: Option<Effort>,
+    ) -> Result<(), ConfigError> {
+        self.send_with(id, text, reasoning, Vec::new()).await
+    }
+
+    /// [`Self::send`] with uploaded files.
+    pub async fn send_with(
+        &self,
+        id: i64,
+        text: String,
+        reasoning: Option<Effort>,
+        attachments: Vec<String>,
     ) -> Result<(), ConfigError> {
         let (live, conversation) = self.live(id)?;
         let reasoning = reasoning.or(conversation.reasoning);
@@ -505,7 +518,11 @@ impl Hub {
         }
         // The other windows see what was written.
         let _ = live.events.send(Event::UserMessage { text: text.clone() });
-        room.send(Command::SendMessage { text, reasoning });
+        room.send(Command::SendMessage {
+            text,
+            reasoning,
+            attachments,
+        });
         Ok(())
     }
 

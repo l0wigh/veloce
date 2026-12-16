@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
-use veloce_proto::{Conversation, Effort, Message, Role};
+use veloce_proto::{ContentPart, Conversation, Effort, Message, Role};
 
 use crate::{Memory, MemoryStore, Result};
 
@@ -124,6 +124,7 @@ const SELECT: &str = "SELECT c.id, c.bot, c.folder, c.title, c.updated, c.reason
      WHERE m.conv = 'chat#' || c.id AND m.active = 1
        AND json_extract(p.value, '$.type') = 'text'
        AND trim(json_extract(p.value, '$.text')) <> ''
+       AND json_extract(p.value, '$.text') NOT LIKE 'Attached file: /%'
      ORDER BY m.id DESC LIMIT 1)
     FROM conversations c";
 
@@ -426,8 +427,17 @@ impl Store {
         if let Some(number) = conv.strip_prefix(CHAT) {
             let title: String = match message.role {
                 // One line: the words of two lines stay apart.
+                // The first part is what was typed, the next ones are files.
                 Role::User => message
-                    .plain_text()
+                    .content
+                    .first()
+                    .and_then(|p| match p {
+                        ContentPart::Text { text } if !text.starts_with("Attached file: /") => {
+                            Some(text.as_str())
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_default()
                     .split_whitespace()
                     .collect::<Vec<_>>()
                     .join(" ")

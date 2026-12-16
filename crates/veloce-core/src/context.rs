@@ -177,6 +177,7 @@ impl Archive {
             for part in &message.content {
                 let line = match part {
                     ContentPart::Text { text } => text.clone(),
+                    ContentPart::Image { name, .. } => format!("[image: {name}]"),
                     ContentPart::ToolCall(c) => {
                         format!("call {} {}", c.name, clip(&c.arguments.to_string()))
                     }
@@ -187,7 +188,7 @@ impl Archive {
                     Role::User => "user",
                     Role::Assistant => "you",
                     // Text beside tool results was written by the user.
-                    Role::Tool if matches!(part, ContentPart::Text { .. }) => "user",
+                    Role::Tool if !matches!(part, ContentPart::ToolResult { .. }) => "user",
                     Role::Tool => "tool",
                 };
                 text.push_str(&format!("#{id} {role}: {line}\n"));

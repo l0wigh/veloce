@@ -297,7 +297,7 @@ impl Room {
             };
             id += 1;
             self.turns += 1;
-            agent.begin(input);
+            agent.begin(input, &[]);
             let pending = Pending::Queue(&mut queued);
             let Some(end) = drive(agent, id, &mut commands, &events, pending).await else {
                 return;

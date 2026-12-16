@@ -37,6 +37,7 @@ fn team(test: &str, tools: &str) -> (Team, Arc<MockProvider>, PathBuf) {
 async fn first_request(team: Team, mock: &MockProvider) -> Request {
     let mut handle = Session::from_team(team, "a").unwrap().spawn();
     let command = Command::SendMessage {
+        attachments: Vec::new(),
         text: "hi".into(),
         reasoning: None,
     };
@@ -113,6 +114,7 @@ async fn every_tool_is_documented() {
     let room = Room::new(team, spec).unwrap().max_turns(Some(1));
     let mut handle = room.spawn();
     let command = Command::SendMessage {
+        attachments: Vec::new(),
         text: "go".into(),
         reasoning: None,
     };

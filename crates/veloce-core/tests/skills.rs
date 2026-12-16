@@ -63,6 +63,7 @@ fn team(test: &str, extra: &str) -> (Team, Script) {
 
 async fn say(handle: &mut Handle, text: &str) -> Vec<Event> {
     let command = Command::SendMessage {
+        attachments: Vec::new(),
         text: text.into(),
         reasoning: None,
     };

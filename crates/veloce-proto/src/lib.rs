@@ -111,6 +111,31 @@ pub enum ContentPart {
         content: String,
         is_error: bool,
     },
+    /// Reference to an uploaded image: its content is never kept.
+    Image {
+        media_type: String,
+        /// SHA-256 of the content.
+        id: String,
+        name: String,
+        /// Base64, filled for the time of a request to the model.
+        #[serde(skip)]
+        #[cfg_attr(test, ts(skip))]
+        data: Option<String>,
+    },
+}
+
+/// A file uploaded by an interface, to be given by its id to `message.send`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
+pub struct Attachment {
+    /// SHA-256 of the content.
+    pub id: String,
+    pub name: String,
+    /// Told by the content, not by the name.
+    pub media_type: String,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub size: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -262,6 +287,10 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(test, ts(optional))]
         reasoning: Option<Effort>,
+        /// Ids of uploaded files.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[cfg_attr(test, ts(optional, as = "Option<Vec<String>>"))]
+        attachments: Vec<String>,
     },
     /// Answer to `PermissionAsked`.
     Permission { call_id: String, allow: bool },

@@ -66,6 +66,7 @@ fn session(team: &Team) -> Handle {
 
 async fn say(handle: &mut Handle, text: &str) -> Vec<Event> {
     let command = Command::SendMessage {
+        attachments: Vec::new(),
         text: text.into(),
         reasoning: None,
     };
@@ -217,6 +218,7 @@ async fn writing_global_memory_asks_first() {
         .push_back(("memory_save", save));
     let mut handle = session(&team);
     let command = Command::SendMessage {
+        attachments: Vec::new(),
         text: "go".into(),
         reasoning: None,
     };
@@ -325,6 +327,7 @@ async fn a_delegated_bot_works_in_the_folder_and_reaches_the_user() {
 
     let mut handle = session(&team);
     let command = Command::SendMessage {
+        attachments: Vec::new(),
         text: "go".into(),
         reasoning: None,
     };

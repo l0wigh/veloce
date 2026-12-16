@@ -183,16 +183,33 @@ fn element(tag: &str, attributes: &str, content: &str) -> String {
 fn input(messages: &[Message]) -> Value {
     let block = |text: String| json!({"type": "text", "text": text});
     let content: Vec<Value> = match messages {
-        [only] if only.role == Role::User => vec![block(only.plain_text())],
-        _ => std::iter::once(HISTORY_PREAMBLE.to_owned())
+        [only] if only.role == Role::User => only
+            .content
+            .iter()
+            .filter_map(|part| match part {
+                ContentPart::Text { text } => Some(block(text.clone())),
+                ContentPart::Image {
+                    media_type,
+                    data: Some(data),
+                    ..
+                } => Some(image(media_type, data)),
+                ContentPart::Image { name, .. } => Some(block(format!("[image: {name}]"))),
+                _ => None,
+            })
+            .collect(),
+        _ => std::iter::once(block(HISTORY_PREAMBLE.to_owned()))
             .chain(messages.iter().flat_map(entries))
-            .map(block)
             .collect(),
     };
     json!({"type": "user", "message": {"role": "user", "content": content}})
 }
 
-fn entries(message: &Message) -> Vec<String> {
+fn image(media_type: &str, data: &str) -> Value {
+    json!({"type": "image", "source": {"type": "base64", "media_type": media_type, "data": data}})
+}
+
+fn entries(message: &Message) -> Vec<Value> {
+    let block = |text: String| json!({"type": "text", "text": text});
     let mut out = Vec::new();
     let mut assistant = Vec::new();
     for part in &message.content {
@@ -201,7 +218,18 @@ fn entries(message: &Message) -> Vec<String> {
             ContentPart::Text { text } if message.role == Role::Assistant => {
                 assistant.push(escape(text));
             }
-            ContentPart::Text { text } => out.push(element("user", "", &escape(text))),
+            ContentPart::Text { text } => out.push(block(element("user", "", &escape(text)))),
+            // Its name in the text, then the image itself.
+            ContentPart::Image {
+                media_type,
+                name,
+                data,
+                ..
+            } => {
+                let label = format!("[image: {name}]");
+                out.push(block(element("user", "", &escape(&label))));
+                out.extend(data.as_ref().map(|data| image(media_type, data)));
+            }
             ContentPart::ToolCall(call) => assistant.push(element(
                 "tool_call",
                 &format!(" id=\"{}\" name=\"{}\"", call.id, call.name),
@@ -211,17 +239,17 @@ fn entries(message: &Message) -> Vec<String> {
                 call_id,
                 content,
                 is_error,
-            } => out.push(element(
+            } => out.push(block(element(
                 "tool_result",
                 &format!(" call_id=\"{call_id}\" is_error=\"{is_error}\""),
                 &escape(content),
-            )),
+            ))),
             // Signed for the API call that produced it: it cannot be replayed.
             ContentPart::Reasoning(_) => {}
         }
     }
     if !assistant.is_empty() {
-        out.push(element("assistant", "", &assistant.join("\n")));
+        out.push(block(element("assistant", "", &assistant.join("\n"))));
     }
     out
 }
@@ -941,4 +969,73 @@ fn refused_option(error: &ClaudeError) -> bool {
 fn tail(text: &str, max: usize) -> String {
     let skip = text.chars().count().saturating_sub(max);
     text.chars().skip(skip).collect()
+}
+
+#[cfg(test)]
+mod image_tests {
+    fn sample() -> Vec<veloce_proto::Message> {
+        use veloce_proto::{ContentPart, Message, Role, ToolCall};
+        let image = |data: Option<&str>| ContentPart::Image {
+            media_type: "image/png".into(),
+            id: "abc".into(),
+            name: "a.png".into(),
+            data: data.map(str::to_owned),
+        };
+        let text = |t: &str| ContentPart::Text { text: t.into() };
+        vec![
+            Message {
+                role: Role::User,
+                content: vec![text("look"), image(Some("QUJD"))],
+            },
+            Message {
+                role: Role::Assistant,
+                content: vec![ContentPart::ToolCall(ToolCall {
+                    id: "c1".into(),
+                    name: "read".into(),
+                    arguments: serde_json::json!({}),
+                })],
+            },
+            Message {
+                role: Role::Tool,
+                content: vec![
+                    ContentPart::ToolResult {
+                        call_id: "c1".into(),
+                        content: "done".into(),
+                        is_error: false,
+                    },
+                    text("and this"),
+                    image(Some("REVG")),
+                ],
+            },
+            // Without its content, an image is only named.
+            Message {
+                role: Role::User,
+                content: vec![image(None)],
+            },
+        ]
+    }
+
+    #[test]
+    fn images_as_sent() {
+        let png = |data: &str| {
+            serde_json::json!({"type": "image", "source":
+                {"type": "base64", "media_type": "image/png", "data": data}})
+        };
+        let text = |t: &str| serde_json::json!({"type": "text", "text": t});
+        let alone = super::input(&sample()[..1]);
+        assert_eq!(
+            alone["message"]["content"],
+            serde_json::json!([text("look"), png("QUJD")])
+        );
+        let history = super::input(&sample());
+        let blocks = history["message"]["content"].as_array().unwrap();
+        let images: Vec<&serde_json::Value> =
+            blocks.iter().filter(|b| b["type"] == "image").collect();
+        assert_eq!(images, [&png("QUJD"), &png("REVG")]);
+        let at = blocks.iter().position(|b| *b == png("QUJD")).unwrap();
+        assert_eq!(
+            blocks[at - 1],
+            text("<veloce:user>\n[image: a.png]\n</veloce:user>")
+        );
+    }
 }
