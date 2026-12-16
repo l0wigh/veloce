@@ -37,3 +37,13 @@ export function parts(name: string, args: JsonValue): Part[] {
   Object.keys(rest).forEach(text);
   return out;
 }
+
+/**
+ * A request can arrive without its arguments. `complete`: the summary says the
+ * whole action anyway. `refuse`: a file would be changed without its content
+ * having been shown, so it cannot be allowed from here.
+ */
+export function missing(name: string, args: JsonValue): "complete" | "warn" | "refuse" {
+  if (args !== null || ["shell", "http_fetch", "read"].includes(name)) return "complete";
+  return name === "write" || name === "edit" ? "refuse" : "warn";
+}

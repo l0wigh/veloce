@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { apply, empty, pendingPermissions, type Turn } from "../../lib/stores/transcript";
 import { diffLines } from "./diff";
-import { parts } from "./input";
+import { missing, parts } from "./input";
 import { judgeOf, keyOf, pick, remaining } from "./queue";
 import { why } from "./reasons";
 import { visible } from "./visible";
@@ -43,6 +43,16 @@ describe("parts", () => {
     expect(parts("write", { path: "f", content: 1 })[1]).toMatchObject({ text: "1" });
     expect(parts("x", null)).toEqual([]);
     expect(parts("x", [1])).toHaveLength(1);
+  });
+});
+
+describe("missing arguments", () => {
+  it("never lets a file be changed unseen", () => {
+    expect(missing("write", null)).toBe("refuse");
+    expect(missing("edit", null)).toBe("refuse");
+    expect(missing("memory_save", null)).toBe("warn");
+    expect(missing("shell", null)).toBe("complete");
+    expect(missing("write", { path: "f", content: "" })).toBe("complete");
   });
 });
 

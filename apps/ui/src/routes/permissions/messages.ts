@@ -28,6 +28,10 @@ export const t = messages(
     arg_bot: "Bot",
     arg_question: "Question",
     empty_content: "(empty)",
+    content_missing:
+      "What would be written in the file could not be loaded here, so you cannot allow it from this screen. You can deny it.",
+    details_missing:
+      "The details of this request could not be loaded here. If you are not sure, deny it.",
     read_all: "Scroll to the end to be able to allow.",
     allow: "Allow",
     deny: "Deny",
@@ -62,6 +66,10 @@ export const t = messages(
     arg_bot: "Bot",
     arg_question: "Question",
     empty_content: "(vide)",
+    content_missing:
+      "Ce qui serait écrit dans le fichier n'a pas pu être chargé ici : vous ne pouvez pas l'autoriser depuis cet écran. Vous pouvez refuser.",
+    details_missing:
+      "Le détail de cette demande n'a pas pu être chargé ici. En cas de doute, refusez.",
     read_all: "Faites défiler jusqu'à la fin pour pouvoir autoriser.",
     allow: "Autoriser",
     deny: "Refuser",

@@ -8,6 +8,7 @@
   import type { Turn } from "../../lib/stores/transcript";
   import { Avatar, Button, Chip, Modal, showError, toasts } from "../../lib/ui";
   import { describe, title } from "../chat/tools";
+  import { missing } from "./input";
   import { t } from "./messages";
   import { judgeOf, keyOf, pick, remaining } from "./queue";
   import { why } from "./reasons";
@@ -44,6 +45,8 @@
       ? current.summary.slice(current.name.length + 1)
       : (current?.summary ?? ""),
   );
+
+  const details = $derived(current ? missing(current.name, current.args) : "complete");
 
   // A new request opens the window; once hidden, only another one reopens it.
   $effect(() => {
@@ -135,6 +138,11 @@
             <pre>{visible(target)}</pre>
           </div>
           <ToolInput name={current.name} args={current.args} />
+          {#if details !== "complete"}
+            <p class="warning" role="alert">
+              {t(details === "refuse" ? "content_missing" : "details_missing")}
+            </p>
+          {/if}
         </div>
       </div>
 
@@ -163,7 +171,7 @@
         </Button>
         <Button
           variant="primary"
-          disabled={!armed || !seen || sending || session.status !== "open"}
+          disabled={!armed || !seen || details === "refuse" || sending || session.status !== "open"}
           onclick={() => answer(true)}
         >
           {t("allow")}
@@ -231,6 +239,12 @@
   }
   p {
     margin-top: var(--v-space-3);
+  }
+  .warning {
+    padding: var(--v-space-3);
+    border-radius: var(--v-radius-sm);
+    background: var(--v-danger-soft);
+    color: var(--v-danger);
   }
   .more {
     color: var(--v-accent);
