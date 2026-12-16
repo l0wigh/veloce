@@ -8,7 +8,7 @@ mod openai;
 mod retry;
 
 pub use anthropic::Anthropic;
-pub use claude_code::ClaudeCode;
+pub use claude_code::{CLAUDE_HIDDEN_ENV, ClaudeCode, ClaudeError};
 pub use gemini::Gemini;
 pub use mock::MockProvider;
 pub use openai::OpenAiCompat;
@@ -49,6 +49,8 @@ pub enum ProviderError {
     /// The connection closed before the response was complete.
     #[error("{}", veloce_i18n::t!("providers.stream", error = veloce_i18n::t!("providers.truncated")))]
     Truncated,
+    #[error(transparent)]
+    Claude(#[from] ClaudeError),
 }
 
 pub type ChunkStream = BoxStream<'static, Result<Chunk, ProviderError>>;

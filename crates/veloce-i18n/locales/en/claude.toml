@@ -1,0 +1,11 @@
+[claude]
+missing = "`{command}` not found: install Claude Code (https://code.claude.com/docs/en/setup), then run `veloce login claude`"
+not_signed_in = "Claude Code is not signed in, run `veloce login claude` ({detail})"
+limit = "limit of the Claude subscription reached: {detail}"
+failed = "Claude Code: {detail}"
+exited = "Claude Code stopped before the end of the answer ({status}): {detail}"
+silent = "Claude Code sent nothing for {seconds} seconds"
+io = "could not run Claude Code: {error}"
+
+[login]
+failed = "`{command}` failed ({status})"
