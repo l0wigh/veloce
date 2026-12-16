@@ -1,0 +1,196 @@
+#!/bin/sh
+# veloce installer, rendered by scripts/release.sh for one release.
+#   curl -fsSL https://github.com/@REPO@/releases/latest/download/install.sh | sh -s -- [options]
+# Everything runs from the last line, so that a truncated download does nothing.
+
+release_version='@VERSION@'
+repo='@REPO@'
+public_key='@PUBKEY@'
+sha256_x86_64='@SHA256_X86_64@'
+sha256_aarch64='@SHA256_AARCH64@'
+
+usage() {
+    cat <<USAGE
+Installs veloce $release_version. Never asks anything when piped.
+
+  --version V     another release (needs minisign)       VELOCE_VERSION
+  --prefix DIR    where to put the binary                VELOCE_PREFIX (~/.local/bin)
+  --provider P    provider of the default bot            VELOCE_PROVIDER
+  --model M       model of the default bot               VELOCE_MODEL
+  --service       run \`veloce serve\` as a user service   VELOCE_SERVICE=1
+  --yes           no confirmation                        VELOCE_YES=1
+  --uninstall     remove veloce, keep its data           VELOCE_UNINSTALL=1
+  --purge         with --uninstall, erase the data too   VELOCE_PURGE=1
+
+VELOCE_BASE_URL replaces the download address.
+USAGE
+}
+
+say() { echo "install: $*"; }
+warn() { echo "install: $*" >&2; }
+die() { warn "$*"; exit 1; }
+
+# flag <variable name> <value>: prints 1 or nothing.
+flag() {
+    case $2 in
+        1 | true | yes) echo 1 ;;
+        '' | 0 | false | no) ;;
+        *) die "$1 must be 1 or 0, not '$2'" ;;
+    esac
+}
+
+download() {
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL -o "$2" "$1" || die "cannot download $1"
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q -O "$2" "$1" || die "cannot download $1"
+    else
+        die "curl or wget is needed"
+    fi
+}
+
+uninstall() {
+    if [ ! -x "$prefix/veloce" ]; then
+        say "no veloce in $prefix, nothing to uninstall"
+        [ -z "$purge" ] || warn "data, if any, is left in ${VELOCE_HOME:-$HOME/.veloce}: remove it by hand"
+        return 0
+    fi
+    if [ -n "$purge" ] && [ -z "$yes" ]; then
+        [ -t 0 ] || die "--purge without a terminal needs --yes"
+        "$prefix/veloce" uninstall --purge
+    else
+        "$prefix/veloce" uninstall ${purge:+--purge} ${yes:+--yes} </dev/null
+    fi
+}
+
+# Checks $tmp/veloce, downloaded from $base, before anything is installed.
+verify() {
+    if command -v minisign >/dev/null 2>&1; then
+        download "$base/$asset.minisig" "$tmp/veloce.minisig"
+        comment=$(minisign -V -Q -P "$public_key" -m "$tmp/veloce" -x "$tmp/veloce.minisig") ||
+            die "bad signature: nothing installed"
+        # The comment is signed: it rules out another version or machine.
+        [ "$comment" = "veloce $version linux-$arch" ] ||
+            die "the signature is for '$comment', not veloce $version linux-$arch: nothing installed"
+        say "signature verified"
+        return 0
+    fi
+    if command -v sha256sum >/dev/null 2>&1; then
+        actual=$(sha256sum "$tmp/veloce")
+    elif command -v shasum >/dev/null 2>&1; then
+        actual=$(shasum -a 256 "$tmp/veloce")
+    else
+        die "minisign or sha256sum is needed to verify the download"
+    fi
+    [ "${actual%% *}" = "$expected" ] || die "checksum mismatch: nothing installed"
+    say "checksum verified (install minisign to check the signature)"
+}
+
+install_binary() {
+    [ "$(uname -s)" = Linux ] || die "only Linux is supported, not $(uname -s)"
+    case $(uname -m) in
+        x86_64 | amd64) arch=x86_64 expected=$sha256_x86_64 ;;
+        aarch64 | arm64) arch=aarch64 expected=$sha256_aarch64 ;;
+        *) die "unsupported architecture: $(uname -m)" ;;
+    esac
+    asset=veloce-linux-$arch
+    if [ "$version" = "$release_version" ]; then
+        [ -n "$expected" ] || die "release $version has no build for linux-$arch"
+    elif ! command -v minisign >/dev/null 2>&1; then
+        die "this installer only embeds the checksum of $release_version: installing $version needs minisign"
+    fi
+    base=${VELOCE_BASE_URL:-https://github.com/$repo/releases/download/v$version}
+    base=${base%/}
+
+    tmp=$(mktemp -d)
+    mkdir -p "$prefix"
+    # Same directory as the target, so that the final rename is atomic.
+    staged=$prefix/.veloce.new.$$
+    trap 'rm -rf "$tmp" "$staged"' EXIT
+    trap 'exit 1' HUP INT TERM
+
+    say "downloading veloce $version for linux-$arch"
+    download "$base/$asset" "$tmp/veloce"
+    verify
+    cp "$tmp/veloce" "$staged"
+    chmod 755 "$staged"
+    "$staged" --version </dev/null >/dev/null ||
+        die "the binary does not run on this system (too old a C library?): nothing installed"
+    changed=1
+    if cmp -s "$staged" "$prefix/veloce"; then changed=; fi
+    mv -f "$staged" "$prefix/veloce"
+    say "installed $prefix/veloce"
+}
+
+main() {
+    set -eu
+    version=${VELOCE_VERSION:-$release_version}
+    prefix=${VELOCE_PREFIX:-}
+    provider=${VELOCE_PROVIDER:-}
+    model=${VELOCE_MODEL:-}
+    service=$(flag VELOCE_SERVICE "${VELOCE_SERVICE:-}")
+    yes=$(flag VELOCE_YES "${VELOCE_YES:-}")
+    remove=$(flag VELOCE_UNINSTALL "${VELOCE_UNINSTALL:-}")
+    purge=$(flag VELOCE_PURGE "${VELOCE_PURGE:-}")
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --version | --prefix | --provider | --model)
+                [ $# -ge 2 ] || die "$1 needs a value"
+                case $1 in
+                    --version) version=$2 ;;
+                    --prefix) prefix=$2 ;;
+                    --provider) provider=$2 ;;
+                    --model) model=$2 ;;
+                esac
+                shift
+                ;;
+            --service) service=1 ;;
+            --yes) yes=1 ;;
+            --uninstall) remove=1 ;;
+            --purge) purge=1 ;;
+            -h | --help) usage; return 0 ;;
+            *) die "unknown option $1 (see --help)" ;;
+        esac
+        shift
+    done
+    version=${version#v}
+    [ -n "$prefix" ] || prefix=${HOME:?HOME is not set}/.local/bin
+    case $prefix in
+        /*) ;;
+        *) prefix=$PWD/$prefix ;;
+    esac
+
+    if [ -n "$remove" ]; then
+        uninstall
+        return
+    fi
+    [ -z "$purge" ] || die "--purge only goes with --uninstall"
+
+    install_binary
+    case ":$PATH:" in
+        *":$prefix:"*) ;;
+        *) warn "warning: $prefix is not in your PATH" ;;
+    esac
+    if [ "$provider" = claude-code ]; then
+        if command -v claude >/dev/null 2>&1; then
+            say "sign in with: veloce login claude (if not done already)"
+        else
+            warn "warning: 'claude' (Claude Code) is not installed, and veloce does not install it."
+            warn "Install it (https://code.claude.com/docs/en/setup), then run: veloce login claude"
+        fi
+    fi
+
+    # stdin is this script when piped: no command may read it or prompt.
+    "$prefix/veloce" init ${provider:+--provider "$provider"} ${model:+--model "$model"} --yes </dev/null
+    if [ -n "$service" ]; then
+        "$prefix/veloce" service install </dev/null
+    fi
+    # A running service still holds the previous binary.
+    if [ -n "$changed" ] && command -v systemctl >/dev/null 2>&1; then
+        systemctl --user try-restart veloce.service </dev/null >/dev/null 2>&1 || true
+    fi
+    "$prefix/veloce" doctor </dev/null || die "veloce is installed, but doctor reports errors (see above)"
+}
+
+# The braces make a cut anywhere in this line a syntax error.
+{ main "$@"; }
