@@ -124,26 +124,20 @@
     }}></textarea>
   <div class="bar">
     {#if session.can("conversation.set_model")}
-      <div class="pill model">
-        <Icon name="bot" size={14} />
-        <ModelSelect
-          value={model}
-          inherited={botModel}
-          disabled={!connected || running}
-          onchange={(v) => conversations.setModel(id, v).catch(showError)}
-        />
-      </div>
+      <ModelSelect
+        value={model}
+        inherited={botModel}
+        disabled={!connected || running}
+        onchange={(v) => conversations.setModel(id, v).catch(showError)}
+      />
     {/if}
     {#if session.can("conversation.set_reasoning")}
-      <div class="pill effort">
-        <Icon name="sparkles" size={14} />
-        <EffortSelect
-          value={reasoning}
-          inherited={botReasoning}
-          disabled={!connected}
-          onchange={(v) => conversations.setReasoning(id, v ?? null).catch(showError)}
-        />
-      </div>
+      <EffortSelect
+        value={reasoning}
+        inherited={botReasoning}
+        disabled={!connected}
+        onchange={(v) => conversations.setReasoning(id, v ?? null).catch(showError)}
+      />
     {/if}
     <button
       class="action"
@@ -198,41 +192,21 @@
     align-items: center;
     gap: var(--v-space-2);
   }
-  /* The pills give way, so that Send stays on its line. */
-  .pill {
-    display: flex;
-    align-items: center;
-    gap: var(--v-space-1);
-    min-width: 0;
-    height: 32px;
-    padding-left: var(--v-space-3);
-    padding-right: var(--v-space-1);
-    border: 1px solid var(--v-border);
-    border-radius: var(--v-radius-pill);
-    color: var(--v-muted);
+  /* The model's name gives way, so that the level stays whole and Send on its line. */
+  .bar :global(.picker) {
+    flex: 0 0 auto;
   }
-  .pill :global(label) {
-    min-width: 0;
+  .bar :global(.picker:first-child) {
+    flex-shrink: 1;
   }
   /* The word stays for screen readers: the icon stands for it. */
-  .pill :global(span) {
+  .bar :global(.caption) {
     position: absolute;
     width: 1px;
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
-  }
-  .pill :global(select) {
-    width: 100%;
-    min-width: 0;
-    min-height: 30px;
-    padding: 0 var(--v-space-1);
-    border: 0;
-    border-radius: var(--v-radius-pill);
-    background: var(--v-surface);
-    font-size: var(--v-text-xs);
-    text-overflow: ellipsis;
   }
   .action {
     display: grid;
@@ -276,20 +250,6 @@
     form {
       gap: var(--v-space-2);
       padding: var(--v-space-3);
-    }
-    .pill {
-      gap: var(--v-space-1);
-      height: 28px;
-      padding-left: var(--v-space-2);
-    }
-    .pill :global(svg) {
-      width: 12px;
-      height: 12px;
-    }
-    /* Below 16px, iOS zooms into a focused select: accepted here. */
-    .pill :global(select) {
-      min-height: 26px;
-      font-size: var(--v-text-xs);
     }
     .action {
       width: 32px;

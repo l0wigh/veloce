@@ -11,6 +11,8 @@
     bell: "M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 21h4",
     send: "M5 12l15-7-5 15-3-6z",
     stop: "M7 7h10v10H7z",
+    "chevrons-up-down": "M7 15l5 5 5-5M7 9l5-5 5 5",
+    search: "M11 4a7 7 0 1 1 0 14 7 7 0 0 1 0-14zM16 16l4 4",
     "arrow-up": "M12 19V5M6 11l6-6 6 6",
     sparkles:
       "M11 4l1.8 5.2L18 11l-5.2 1.8L11 18l-1.8-5.2L4 11l5.2-1.8zM18.5 3v4M16.5 5h4M18 17v4M16 19h4",

@@ -21,7 +21,8 @@ for (const [name, device] of [["phone", PHONE], ["desktop", DESKTOP]] as const) 
     // Named after its first message.
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("hello world");
 
-    await page.getByLabel("Thinking").selectOption("high");
+    await page.getByRole("button", { name: /^Thinking:/ }).click();
+    await page.getByRole("option", { name: "Deep" }).click();
     await say(page, "atlas", "!think weighing both options");
     await expect(page.getByText("(mock) done")).toBeVisible();
     await page.locator("summary", { hasText: "Thinking" }).click();
@@ -32,7 +33,7 @@ for (const [name, device] of [["phone", PHONE], ["desktop", DESKTOP]] as const) 
 
     await page.reload();
     await expect(page.getByText("(mock) hello world")).toBeVisible();
-    await expect(page.getByLabel("Thinking")).toHaveValue("high");
+    await expect(page.getByRole("button", { name: "Thinking: Deep" })).toBeVisible();
 
     await page.goto("/");
     await page.getByRole("button", { name: /^Rename/ }).click();

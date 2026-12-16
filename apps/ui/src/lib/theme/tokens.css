@@ -46,6 +46,7 @@
   --v-radius-control: 12px;
   --v-radius-bubble: 16px;
   --v-radius-tail: 4px;
+  --v-radius-panel: 16px;
 
   --v-space-1: 4px;
   --v-space-2: 8px;
@@ -54,6 +55,7 @@
   --v-space-5: 22px;
   --v-space-6: 28px;
 
+  --v-text-2xs: 0.6875rem;
   --v-text-xs: 0.75rem;
   --v-text-sm: 0.8125rem;
   --v-text: 0.875rem;

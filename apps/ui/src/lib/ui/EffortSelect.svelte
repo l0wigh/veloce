@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Effort } from "../proto/Effort";
   import { t } from "./messages";
-  import Select from "./Select.svelte";
+  import Picker from "./Picker.svelte";
 
   let {
     value = $bindable(),
@@ -31,10 +31,14 @@
   ]);
 </script>
 
-<Select
+<Picker
   {label}
+  icon="sparkles"
   {disabled}
-  {options}
-  bind:value={() => value ?? "", (v) => (value = (v || undefined) as Effort | undefined)}
-  onchange={(v) => onchange?.((v || undefined) as Effort | undefined)}
+  groups={[{ options }]}
+  value={value ?? ""}
+  onchange={(v) => {
+    value = (v || undefined) as Effort | undefined;
+    onchange?.(value);
+  }}
 />

@@ -21,7 +21,8 @@ for (const [name, device] of [["phone", PHONE], ["desktop", DESKTOP]] as const) 
     await page.getByLabel(/^API key/).fill("sk-test");
     await page.getByRole("button", { name: "Save the key" }).click();
     await page.getByRole("combobox", { name: "Model", exact: true }).selectOption("tiny-model");
-    await page.getByRole("combobox", { name: "Thinking" }).selectOption("low");
+    await page.getByRole("button", { name: /^Thinking:/ }).click();
+    await page.getByRole("option", { name: "Light" }).click();
     await page.getByLabel(/^Personality/).fill("A patient cook.");
     await page.getByRole("button", { name: "Create the bot" }).click();
     await expect(page).toHaveURL(/\/bots$/);
@@ -31,7 +32,7 @@ for (const [name, device] of [["phone", PHONE], ["desktop", DESKTOP]] as const) 
 
     await page.getByRole("link", { name: /chef/ }).click();
     await expect(page.getByLabel(/^Personality/)).toHaveValue(/A patient cook\./);
-    await expect(page.getByRole("combobox", { name: "Thinking" })).toHaveValue("low");
+    await expect(page.getByRole("button", { name: "Thinking: Light" })).toBeVisible();
     await page.getByLabel(/^Personality/).fill("A hurried cook.");
     await page.getByRole("radio", { name: /Almost always/ }).check();
     await page.getByRole("button", { name: "Save", exact: true }).click();
