@@ -1,17 +1,246 @@
 <script lang="ts">
-  // Stub: the "permissions" track replaces this folder. Mounted by the shell
-  // once, above every screen.
-  import { chats, ui } from "../../lib/stores";
-  import Modal from "../../lib/ui/Modal.svelte";
+  // Mounted by the shell once, above every screen. Nothing here may approve by
+  // accident: no autofocus on Allow, Escape only hides, a new request is inert
+  // for a moment, and Allow waits until the whole request has been on screen.
+  import { untrack } from "svelte";
+  import { isOne } from "../../lib/i18n";
+  import { chats, conversations, session, ui } from "../../lib/stores";
+  import type { Turn } from "../../lib/stores/transcript";
+  import { Avatar, Button, Chip, Modal, showError, toasts } from "../../lib/ui";
+  import { describe, title } from "../chat/tools";
   import { t } from "./messages";
+  import { judgeOf, keyOf, pick, remaining } from "./queue";
+  import { why } from "./reasons";
+  import ToolInput from "./ToolInput.svelte";
+  import { visible } from "./visible";
 
+  const ARM_DELAY = 600;
+
+  let currentKey = $state<string>();
+  let armed = $state(false);
+  let seen = $state(false);
+  let sending = $state(false);
+  let now = $state(Date.now());
+  const known = new Set<string>();
+
+  const pending = $derived(chats.pending);
+  const current = $derived(pending.find((p) => keyOf(p) === currentKey));
+  const turns = $derived(
+    current
+      ? (chats.views[current.conversation]?.items.filter((i) => i.kind === "turn") as Turn[])
+      : [],
+  );
+  const checker = $derived(current ? judgeOf(turns, current.callId) : undefined);
+  const conversationTitle = $derived(
+    current
+      ? conversations.get(current.conversation)?.title ||
+          chats.views[current.conversation]?.conversation?.title ||
+          t("untitled")
+      : "",
+  );
+  // The summary is "<tool> <what it touches>".
+  const target = $derived(
+    current?.summary.startsWith(`${current.name} `)
+      ? current.summary.slice(current.name.length + 1)
+      : (current?.summary ?? ""),
+  );
+
+  // A new request opens the window; once hidden, only another one reopens it.
   $effect(() => {
-    if (chats.pending.length === 0) ui.permissionsOpen = false;
+    const keys = pending.map(keyOf);
+    untrack(() => {
+      const next = pick(pending, currentKey);
+      currentKey = next && keyOf(next);
+      for (const key of keys) {
+        if (!known.has(key)) ui.permissionsOpen = true;
+        known.add(key);
+      }
+      if (keys.length === 0) ui.permissionsOpen = false;
+    });
   });
+
+  // Each request, each time it shows, starts inert and unread.
+  $effect(() => {
+    void currentKey;
+    armed = false;
+    seen = false;
+    if (!ui.permissionsOpen) return;
+    const arm = setTimeout(() => (armed = true), ARM_DELAY);
+    now = Date.now();
+    const tick = setInterval(() => (now = Date.now()), 1000);
+    return () => {
+      clearTimeout(arm);
+      clearInterval(tick);
+    };
+  });
+
+  /** Sets `seen` once the end of the request has been visible. */
+  const watchEnd = (box: HTMLElement) => {
+    const check = () => {
+      // Not laid out yet: nothing has been seen.
+      if (box.clientHeight && box.scrollTop + box.clientHeight >= box.scrollHeight - 4) seen = true;
+    };
+    const observer = new ResizeObserver(check);
+    observer.observe(box);
+    for (const child of box.children) observer.observe(child);
+    box.addEventListener("scroll", check, { passive: true });
+    return () => {
+      observer.disconnect();
+      box.removeEventListener("scroll", check);
+    };
+  };
+
+  async function answer(allow: boolean) {
+    if (!current || !armed || sending) return;
+    sending = true;
+    try {
+      if (!(await chats.answer(current.conversation, current.callId, allow))) {
+        toasts.show(t("gone"));
+      }
+    } catch (e) {
+      showError(e);
+    } finally {
+      sending = false;
+    }
+  }
 </script>
 
-{#if ui.permissionsOpen}
+{#if ui.permissionsOpen && current}
+  <div class="window">
   <Modal title={t("title")} onclose={() => (ui.permissionsOpen = false)}>
-    <p class="muted">{t("soon")}</p>
+    {#key currentKey}
+      <div class="who">
+        <Avatar bot={current.bot} state="permission" size={34} />
+        <div class="names">
+          <strong>{t("wants", { bot: current.bot })}</strong>
+          <span class="action">{title(describe(current.name, current.args))}</span>
+          <span class="muted small">{t("in_conversation", { title: conversationTitle })}</span>
+        </div>
+        {#if current.expiresAt}
+          <Chip tone="accent">
+            {t("time_left", { time: remaining(current.expiresAt, now) })}
+          </Chip>
+        {/if}
+      </div>
+
+      <div class="request" {@attach watchEnd}>
+        <div class="stack">
+          <div>
+            <div class="label">{t("why")}</div>
+            <div>{why(current.reason)}</div>
+            {#if checker}<div class="muted">{t("checker", { reason: visible(checker) })}</div>{/if}
+          </div>
+          <div>
+            <div class="label">{t("target")}</div>
+            <pre>{visible(target)}</pre>
+          </div>
+          <ToolInput name={current.name} args={current.args} />
+        </div>
+      </div>
+
+      <p class="muted small" role="status">
+        {#if current.expiresAt && now >= current.expiresAt * 1000}
+          {t("time_up")}
+        {:else if !seen}
+          {t("read_all")}
+        {:else}
+          {t("no_answer")}
+        {/if}
+      </p>
+      {#if pending.length > 1}
+        <p class="more">
+          {t(isOne(pending.length - 1) ? "more_one" : "more_other", { n: pending.length - 1 })}
+        </p>
+      {/if}
+
+      <div class="buttons">
+        <Button
+          variant="danger"
+          disabled={!armed || sending || session.status !== "open"}
+          onclick={() => answer(false)}
+        >
+          {t("deny")}
+        </Button>
+        <Button
+          variant="primary"
+          disabled={!armed || !seen || sending || session.status !== "open"}
+          onclick={() => answer(true)}
+        >
+          {t("allow")}
+        </Button>
+      </div>
+    {/key}
   </Modal>
+  </div>
 {/if}
+
+<style>
+  .who {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--v-space-3);
+    margin-bottom: var(--v-space-3);
+  }
+  .names {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    flex-direction: column;
+    overflow-wrap: anywhere;
+  }
+  .action {
+    font-size: var(--v-text-lg);
+    font-weight: 700;
+  }
+  .small {
+    font-size: var(--v-text-xs);
+  }
+  /* The request is the only part that scrolls: the buttons stay in sight. */
+  .window :global(.content) {
+    max-height: calc(100dvh - 2 * var(--v-space-4) - 2px);
+  }
+  .window :global(.body) {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .window :global(.body > *) {
+    flex-shrink: 0;
+  }
+  .window :global(.body > .request) {
+    flex-shrink: 1;
+  }
+  .request {
+    min-height: 100px;
+    overflow-y: auto;
+  }
+  .label {
+    margin-bottom: var(--v-space-1);
+    color: var(--v-muted);
+    font-size: var(--v-text-xs);
+    font-weight: 600;
+  }
+  pre {
+    margin: 0;
+    font-family: var(--v-font-mono);
+    font-size: var(--v-text-sm);
+    white-space: break-spaces;
+    overflow-wrap: anywhere;
+    direction: ltr;
+    unicode-bidi: bidi-override;
+  }
+  p {
+    margin-top: var(--v-space-3);
+  }
+  .more {
+    color: var(--v-accent);
+    font-size: var(--v-text-sm);
+    font-weight: 600;
+  }
+  .buttons {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--v-space-3);
+    margin-top: var(--v-space-3);
+  }
+</style>
