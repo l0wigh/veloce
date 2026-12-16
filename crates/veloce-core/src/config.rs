@@ -218,7 +218,7 @@ impl Config {
         if let Some(text) = read(&file)? {
             let parsed: GlobalFile = parse(&file, &text)?;
             config.providers = parsed.providers;
-                config.lang = parsed.lang;
+            config.lang = parsed.lang;
             config.update = parsed.update;
             config.default_folder = parsed.default_folder;
         }

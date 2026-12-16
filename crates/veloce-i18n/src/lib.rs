@@ -63,9 +63,7 @@ fn flatten(prefix: &str, table: toml::Table, out: &mut Catalog) -> Result<(), St
 
 /// Reads a translation file into a flat catalog.
 pub fn parse(source: &str) -> Result<Catalog, String> {
-    let table = source
-        .parse::<toml::Table>()
-        .map_err(|e| e.to_string())?;
+    let table = source.parse::<toml::Table>().map_err(|e| e.to_string())?;
     let mut out = Catalog::new();
     flatten("", table, &mut out)?;
     Ok(out)
@@ -94,9 +92,11 @@ fn english() -> &'static Catalog {
 
 /// `fr_FR.UTF-8` -> `fr`. `C`, `POSIX` and malformed values give nothing.
 fn normalize(value: &str) -> Option<String> {
-    let lang = value.split(['_', '-', '.', '@']).next()?.to_ascii_lowercase();
-    ((2..=3).contains(&lang.len()) && lang.chars().all(|c| c.is_ascii_alphabetic()))
-        .then_some(lang)
+    let lang = value
+        .split(['_', '-', '.', '@'])
+        .next()?
+        .to_ascii_lowercase();
+    ((2..=3).contains(&lang.len()) && lang.chars().all(|c| c.is_ascii_alphabetic())).then_some(lang)
 }
 
 /// `VELOCE_LANG`, then the config, then the system locale, else English.
@@ -214,7 +214,9 @@ pub fn placeholders(text: &str) -> BTreeSet<&str> {
     text.split('{')
         .skip(1)
         .filter_map(|part| part.split_once('}').map(|(name, _)| name))
-        .filter(|name| !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|name| {
+            !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
         .collect()
 }
 
