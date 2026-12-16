@@ -197,7 +197,7 @@ fn render(event: &Event, conversation: Option<i64>, json: bool) -> Result<()> {
             Event::Compacted { messages, .. } => {
                 writeln!(out, "{}", t!("app.chat.compacted", messages = messages))?
             }
-            Event::UserMessage { text } => writeln!(out, "> {}", sanitize(text))?,
+            Event::UserMessage { text, .. } => writeln!(out, "> {}", sanitize(text))?,
             Event::Learned { summary, .. } => writeln!(
                 out,
                 "\n  ✎ {}",

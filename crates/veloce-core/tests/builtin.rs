@@ -29,6 +29,7 @@ fn team(test: &str, tools: &str) -> (Team, Arc<MockProvider>, PathBuf) {
     let shared = mock.clone();
     let folder = root.join("ws").canonicalize().unwrap();
     let mut team = Team::new(home.clone(), None, Some(folder));
+    team.attachments = veloce_core::Attachments::new(home.join("cache"));
     team.providers = Arc::new(move |_, _| Ok(shared.clone()));
     team.open_store().unwrap();
     (team, mock, home)

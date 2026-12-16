@@ -455,3 +455,51 @@ async fn files_go_in_and_out_for_paired_devices_only() {
         404
     );
 }
+
+#[tokio::test]
+async fn a_large_file_is_sent_in_pieces() {
+    let server = start("pieces").await;
+    let store = server.server.hub.team().store.clone().unwrap();
+    let pairing = store.create_pairing(Duration::from_secs(60)).unwrap();
+    let (token, _) = store.redeem_pairing(&pairing.secret, "phone").unwrap();
+    let cookie = format!("Cookie: {COOKIE}={token}\r\n");
+
+    let content: String = (0..40_000).map(|n| format!("{n:07}\n")).collect();
+    let mut upload = server
+        .server
+        .hub
+        .team()
+        .attachments
+        .upload(MAX_SIZE)
+        .unwrap();
+    upload.write(content.as_bytes()).unwrap();
+    let file = upload.finish("big.txt").unwrap();
+    let path = format!("/api/attachments/{}", file.id);
+
+    let got = server.get(&path, &cookie).await;
+    let (head, body) = got.split_once("\r\n\r\n").unwrap();
+    let length = format!("content-length: {}", content.len());
+    assert!(head.to_ascii_lowercase().contains(&length), "{head}");
+    assert!(body == content, "{} bytes", body.len());
+
+    let host = server.host();
+    let head = server
+        .raw(&format!(
+            "HEAD {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n{cookie}\r\n"
+        ))
+        .await;
+    assert!(head.to_ascii_lowercase().contains(&length), "{head}");
+    assert!(head.ends_with("\r\n\r\n"));
+
+    let (_, blob) = server.server.hub.team().attachments.get(&file.id).unwrap();
+    let open = || std::fs::File::open(&blob).unwrap();
+    let mut pieces = stream(open(), file.size);
+    let mut sizes = Vec::new();
+    while let Some(frame) = pieces.frame().await {
+        sizes.push(frame.unwrap().into_data().unwrap().len() as u64);
+    }
+    assert!(sizes.len() > 1 && sizes.iter().all(|&n| n <= CHUNK));
+    assert_eq!(sizes.iter().sum::<u64>(), file.size);
+    // Shorter than announced, the body does not end as if it were whole.
+    assert!(stream(open(), file.size + 1).collect().await.is_err());
+}

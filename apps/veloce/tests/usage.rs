@@ -18,6 +18,7 @@ fn veloce(home: &Path, args: &[&str]) -> String {
     let out = Command::new(env!("CARGO_BIN_EXE_veloce"))
         .args(args)
         .env("VELOCE_HOME", home)
+        .env("XDG_CACHE_HOME", home.join("cache"))
         .env("LANG", "C")
         .env("LC_ALL", "C")
         .current_dir(home)
@@ -94,6 +95,7 @@ fn usage_is_filtered_grouped_and_marked_partial() {
     let mut serve = Command::new(env!("CARGO_BIN_EXE_veloce"))
         .args(["serve", "--stdio"])
         .env("VELOCE_HOME", &home)
+        .env("XDG_CACHE_HOME", home.join("cache"))
         .current_dir(&home)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -157,4 +159,18 @@ fn listing_models_keeps_their_prices() {
     let text = std::fs::read_to_string(home.join("prices/p.json")).unwrap();
     let kept: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(kept["models"]["m"]["text"]["output"]["price"], json!(2));
+}
+
+#[test]
+fn removing_a_conversation_removes_its_copies() {
+    let home = home("conv-rm");
+    let store = Store::open(&home.join("veloce.db")).unwrap();
+    let id = store.create_conversation("a", None).unwrap().id;
+    drop(store);
+    let cache = home.join("cache/veloce/attachments");
+    let copies = cache.join(format!("conv-{id}"));
+    std::fs::create_dir_all(&copies).unwrap();
+    std::fs::write(cache.join("kept"), "").unwrap();
+    veloce(&home, &["conv", "rm", &id.to_string(), "--yes"]);
+    assert!(!copies.exists() && cache.join("kept").exists());
 }

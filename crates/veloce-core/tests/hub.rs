@@ -63,6 +63,7 @@ fn hub(test: &str) -> (Hub, Arc<Writer>, std::path::PathBuf) {
     let mut team = Team::new(home, None, Some(folder.clone()));
     let writer = Arc::new(Writer::default());
     let provider = writer.clone();
+    team.attachments = veloce_core::Attachments::new(root.join("cache"));
     team.providers = Arc::new(move |_, _| Ok(provider.clone()));
     team.open_store().unwrap();
     (Hub::new(team), writer, folder)

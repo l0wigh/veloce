@@ -58,6 +58,7 @@ fn team(test: &str, extra: &str) -> (Team, Script, Arc<Store>) {
     let shared = script.clone();
     let folder = root.join("ws").canonicalize().unwrap();
     let mut team = Team::new(home, None, Some(folder));
+    team.attachments = veloce_core::Attachments::new(root.join("cache"));
     team.providers = Arc::new(move |_, _| Ok(Arc::new(shared.clone())));
     let store = team.open_store().unwrap();
     (team, script, store)
@@ -134,10 +135,10 @@ async fn a_turn_and_a_delegated_one_are_each_counted_once() {
     assert_eq!((*cost_usd, *cost_partial), (None, false));
     assert_eq!(usage.input_tokens, 300);
 
-    data::clean(&team.global, &store).unwrap_err();
+    data::clean(&team.global, &store, &team.attachments).unwrap_err();
     drop(handle.commands);
     while handle.events.recv().await.is_some() {}
-    data::clean(&team.global, &store).unwrap();
+    data::clean(&team.global, &store, &team.attachments).unwrap();
     assert!(store.usage().unwrap().is_empty());
 }
 

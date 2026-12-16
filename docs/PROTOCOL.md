@@ -81,6 +81,10 @@ A message sent during a turn is read by that turn after its current tool step, s
 
 Files live in `$XDG_CACHE_HOME/veloce/attachments/` (else `~/.cache/veloce/attachments/`), which may be deleted at any time: `[attachment missing: name]` then replaces them for the model and in `history` (the first characters of the id if the name is gone with it).
 
+`user_message` carries the files of the message in `attachments` (`Attachment[]`, absent when there is none; a file already gone is left out).
+
+`conversation.delete`, `bot.delete` with its data and the same commands of the CLI remove `conv-<conversation>/`; the uploads themselves stay, as other conversations may share them, until `veloce clean` empties the cache (only the names above, never through a link).
+
 In a message, an image is a part `{"type": "image", "media_type", "id", "name"}`, never its content. Only the images of the latest 3 user turns are sent to the model, older ones as `[image: name]`; summaries, reflection and the judge only see that text. Another file is copied to `conv-<conversation>/` there, under a name a shell takes unquoted, and becomes a `text` part `Attached file: <path> (<size> bytes)` after the typed text. The tools of that conversation read this folder without asking; `deny` and `ask` rules and the refusal of secret files still apply.
 
 Without `folder`, the bot works in the default folder (`default_folder` of the global config, else `~/veloce-work`).

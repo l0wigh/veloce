@@ -58,7 +58,7 @@ deleted_with_data = "Bot {name} and its data deleted."
 deleted_data_kept = "Bot {name} deleted (data kept)."
 
 [app.clean]
-warning = "Everything will be erased in {path}: bots, personas, rooms, skills, memories, conversations and undo points. The config and the policy stay."
+warning = "Everything will be erased in {path}: bots, personas, rooms, skills, memories, conversations, attached files and undo points. The config and the policy stay."
 ask_backup = "Back up first? File path, or Enter for none:"
 backup_written = "Backup written: {path}"
 word = "erase"

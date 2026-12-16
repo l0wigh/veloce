@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use veloce_core::data::{self, Export, Import, Level};
 use veloce_core::hub::Hub;
-use veloce_core::{MemoryStore, Store, Team};
+use veloce_core::{Attachments, MemoryStore, Store, Team};
 use veloce_proto::{Message, Role};
 
 fn temp(test: &str) -> PathBuf {
@@ -19,6 +19,11 @@ fn put(home: &Path, file: &str, content: &str) {
     let path = home.join(file);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, content).unwrap();
+}
+
+/// The attached files of a test, in its own folder.
+fn files(home: &Path) -> Attachments {
+    Attachments::new(home.join("cache"))
 }
 
 /// Two bots, a room, a persona.
@@ -84,7 +89,13 @@ fn deleting_a_bot_can_take_its_data_with_it() {
     store.put("bot:b", "memory-b", false).unwrap();
     store.put("global", "shared", false).unwrap();
 
-    let changes = data::delete_bot(&home, None, &store, "b", true).unwrap();
+    let cache = files(&home);
+    let (gone, stays) = (cache.conversation_dir(own), cache.conversation_dir(other));
+    std::fs::create_dir_all(&gone).unwrap();
+    std::fs::create_dir_all(&stays).unwrap();
+
+    let changes = data::delete_bot(&home, None, &store, "b", true, &cache).unwrap();
+    assert!(!gone.exists() && stays.exists());
     assert_eq!(changes, ["removed from room r"]);
     assert!(!home.join("bots/b.toml").exists() && !home.join("personas/b.md").exists());
     let left: Vec<String> = store
@@ -125,9 +136,13 @@ fn backup_clean_and_restore_give_the_same_install() {
     assert!(refused.is_err(), "restore onto a non-empty database");
 
     put(&home, "prices/p.json", "{}");
-    data::clean(&home, &store).unwrap();
+    let attached = format!("cache/{}.txt", "a".repeat(64));
+    put(&home, &attached, "attached");
+    put(&home, &format!("cache/conv-{id}/a.txt"), "attached");
+    data::clean(&home, &store, &files(&home)).unwrap();
     assert!(store.is_empty().unwrap() && !home.join("bots").exists());
     assert!(!home.join("prices").exists());
+    assert_eq!(std::fs::read_dir(home.join("cache")).unwrap().count(), 0);
     assert!(home.join("config.toml").exists() && home.join("serve.token").exists());
     assert!(!on_disk(&home, "ZX-4471"));
 
@@ -193,12 +208,17 @@ fn a_hostile_pack_is_refused_or_disarmed() {
 async fn the_hub_closes_a_conversation_before_deleting_it() {
     let home = temp("hub");
     let store = install(&home);
+    let cache = files(&home);
     let mut team = Team::new(home, None, None);
+    team.attachments = cache;
     team.store = Some(store.clone());
     let hub = Hub::new(team);
     let id = hub.create("a", None).unwrap().id;
     let mut opened = hub.open(id).unwrap();
+    let copies = hub.team().attachments.conversation_dir(id);
+    std::fs::create_dir_all(&copies).unwrap();
     hub.delete_conversation(id).await.unwrap();
+    assert!(!copies.exists());
     assert!(store.conversation(id).unwrap().is_none());
     assert!(opened.events.recv().await.is_err());
 }
@@ -207,7 +227,9 @@ async fn the_hub_closes_a_conversation_before_deleting_it() {
 async fn deleting_a_bot_closes_conversations_that_consulted_it() {
     let home = temp("hub-bot");
     let store = install(&home);
+    let cache = files(&home);
     let mut team = Team::new(home, None, None);
+    team.attachments = cache;
     team.store = Some(store.clone());
     let hub = Hub::new(team);
     let id = hub.create("a", None).unwrap().id;

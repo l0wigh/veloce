@@ -348,7 +348,9 @@ mod tests {
             "[providers.mock]\nkind = \"mock\"\n",
         )
         .unwrap();
+        let cache = home.join("cache");
         let mut team = Team::new(home.clone(), None, None);
+        team.attachments = veloce_core::Attachments::new(cache);
         team.open_store().unwrap();
         let server = Server {
             hub: Arc::new(Hub::new(team)),

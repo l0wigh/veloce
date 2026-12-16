@@ -41,6 +41,7 @@ fn team(test: &str) -> Team {
     .unwrap();
     let folder = root.join("ws").canonicalize().unwrap();
     let mut team = Team::new(home, None, Some(folder));
+    team.attachments = veloce_core::Attachments::new(root.join("cache"));
     team.providers = Arc::new(|_, _| Ok(Arc::new(Answer)));
     team.open_store().unwrap();
     team
@@ -78,7 +79,7 @@ async fn two_windows_share_one_conversation_without_refusal() {
         let seen = until_turn_ends(window).await;
         assert!(
             seen.iter()
-                .any(|e| matches!(e, Event::UserMessage { text } if text == "hi"))
+                .any(|e| matches!(e, Event::UserMessage { text, .. } if text == "hi"))
         );
         assert!(
             seen.iter()
@@ -159,4 +160,24 @@ async fn absorbed_and_merged_messages_leave_the_conversation_idle() {
             [ConversationState::Running, ConversationState::Idle]
         );
     }
+}
+
+#[tokio::test]
+async fn the_other_windows_learn_of_the_attached_files() {
+    let team = team("files");
+    let mut upload = team.attachments.upload(100).unwrap();
+    upload.write(b"notes").unwrap();
+    let file = upload.finish("notes.txt").unwrap();
+    let id = team.conversation("a", true).unwrap().id;
+    let hub = Hub::new(team);
+    let mut window = hub.open(id).unwrap();
+    let ids = vec![file.id.clone(), "0".repeat(64)];
+    hub.send_with(id, "see".into(), None, ids).await.unwrap();
+    let seen = until_turn_ends(&mut window.events).await;
+    // The one that is gone is left out.
+    let event = Event::UserMessage {
+        text: "see".into(),
+        attachments: vec![file],
+    };
+    assert!(seen.contains(&event), "{seen:?}");
 }

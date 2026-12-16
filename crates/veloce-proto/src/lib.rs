@@ -391,6 +391,10 @@ pub enum Event {
     /// Message sent by another window of the same conversation.
     UserMessage {
         text: String,
+        /// The uploaded files that came with it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[cfg_attr(test, ts(optional, as = "Option<Vec<Attachment>>"))]
+        attachments: Vec<Attachment>,
     },
     /// `count` messages sent will not have a turn of their own: turn `id`
     /// reads them, between two tool steps or merged with its first message.

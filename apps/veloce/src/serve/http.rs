@@ -6,6 +6,7 @@
 //! grants nothing: behind a reverse proxy, everyone comes from it.
 
 use std::convert::Infallible;
+use std::io::{self, Read};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,8 +15,9 @@ use std::time::Duration;
 use anyhow::{Result, bail};
 use futures::stream::{SplitSink, SplitStream};
 use futures::{SinkExt, StreamExt};
-use http_body_util::{BodyExt, Full, Limited};
-use hyper::body::{Body, Bytes};
+use http_body_util::combinators::UnsyncBoxBody;
+use http_body_util::{BodyExt, Full, Limited, StreamBody};
+use hyper::body::{Body, Bytes, Frame as BodyFrame};
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::http::uri::{Authority, Uri};
 use hyper::service::service_fn;
@@ -74,6 +76,8 @@ const PING_EVERY: Duration = Duration::from_secs(30);
 const RECHECK_EVERY: Duration = Duration::from_secs(10);
 /// Bytes of a pairing request.
 const MAX_PAIR: usize = 4096;
+/// Bytes of a file read at once when it is sent.
+const CHUNK: u64 = 64 * 1024;
 
 /// Constant-time comparison.
 fn same(a: &str, b: &str) -> bool {
@@ -260,10 +264,16 @@ fn device_name(user_agent: &str) -> String {
     }
 }
 
-type Answer = Response<Full<Bytes>>;
+type Payload = UnsyncBoxBody<Bytes, io::Error>;
+type Answer = Response<Payload>;
 
 fn answer(status: StatusCode, content_type: &str, body: impl Into<Bytes>) -> Answer {
-    let mut response = Response::new(Full::new(body.into()));
+    let body = Full::new(body.into()).map_err(|never| match never {});
+    typed(status, content_type, body.boxed_unsync())
+}
+
+fn typed(status: StatusCode, content_type: &str, body: Payload) -> Answer {
+    let mut response = Response::new(body);
     *response.status_mut() = status;
     if let Ok(value) = HeaderValue::from_str(content_type) {
         response.headers_mut().insert(header::CONTENT_TYPE, value);
@@ -704,6 +714,28 @@ where
     }
 }
 
+/// The first `size` bytes of a file, read as they are sent.
+fn stream(file: std::fs::File, size: u64) -> Payload {
+    let chunks = futures::stream::try_unfold((file, size), |(mut file, left)| async move {
+        if left == 0 {
+            return Ok(None);
+        }
+        let read = tokio::task::spawn_blocking(move || {
+            let mut chunk = Vec::new();
+            (&mut file).take(left.min(CHUNK)).read_to_end(&mut chunk)?;
+            Ok::<_, io::Error>((file, chunk))
+        });
+        let (file, chunk) = read.await.map_err(io::Error::other)??;
+        // Cut short since its length was announced: the transfer fails.
+        if chunk.is_empty() {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        let left = left - chunk.len() as u64;
+        Ok(Some((BodyFrame::data(Bytes::from(chunk)), (file, left))))
+    });
+    StreamBody::new(Box::pin(chunks)).boxed_unsync()
+}
+
 /// `GET /api/attachments/<id>`. Only images are shown by the browser.
 async fn download(context: &Context, headers: &HeaderMap, id: &str, long: &AtomicBool) -> Answer {
     if context.device(headers).is_none() {
@@ -713,7 +745,12 @@ async fn download(context: &Context, headers: &HeaderMap, id: &str, long: &Atomi
         return refusal(StatusCode::NOT_FOUND, "not found");
     };
     long.store(true, Ordering::Relaxed);
-    let Ok(Ok(content)) = tokio::task::spawn_blocking(move || std::fs::read(path)).await else {
+    let opened = tokio::task::spawn_blocking(move || {
+        let file = std::fs::File::open(path)?;
+        let size = file.metadata()?.len();
+        Ok::<_, io::Error>((file, size))
+    });
+    let Ok(Ok((file, size))) = opened.await else {
         return refusal(StatusCode::NOT_FOUND, "not found");
     };
     let image = attachment.media_type.starts_with("image/");
@@ -721,12 +758,13 @@ async fn download(context: &Context, headers: &HeaderMap, id: &str, long: &Atomi
         true => (attachment.media_type.as_str(), "inline"),
         false => ("application/octet-stream", "attachment"),
     };
-    let mut response = answer(StatusCode::OK, content_type, content);
+    let mut response = typed(StatusCode::OK, content_type, stream(file, size));
     let disposition = format!(
         "{shown}; filename*=UTF-8''{}",
         percent_encode(&attachment.name)
     );
     let headers = response.headers_mut();
+    headers.insert(header::CONTENT_LENGTH, HeaderValue::from(size));
     if let Ok(value) = HeaderValue::from_str(&disposition) {
         headers.insert(header::CONTENT_DISPOSITION, value);
     }

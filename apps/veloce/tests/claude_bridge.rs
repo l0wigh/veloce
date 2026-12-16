@@ -303,6 +303,7 @@ fn veloce(home: &Path, folder: &Path) -> Command {
     command
         .env("HOME", home)
         .env_remove("VELOCE_HOME")
+        .env("XDG_CACHE_HOME", home.join("cache"))
         .current_dir(folder);
     command
 }

@@ -21,8 +21,9 @@ human and to each other. User-facing messages are translated: `VELOCE_LANG`, els
   repository is untrusted, it cannot declare providers, its `yolo` bots run as `auto`, and its
   `allow` rules are ignored; its `smart` bots run as `auto` too.
 - Attached files: `~/.cache/veloce/attachments/` (`$XDG_CACHE_HOME`), a disposable cache that
-  `export`, `clean` and `conv rm` leave alone; deleting it breaks nothing. A bot is given the
-  path of a file attached to its conversation and reads it without asking.
+  `export` leaves out; deleting it breaks nothing. `conv rm` (and `bot rm --data`) removes the
+  copies made for the conversation, `clean` empties it. A bot is given the path of a file
+  attached to its conversation and reads it without asking.
 - Working folder: each conversation has one, or uses the default folder (`default_folder`,
   `~/veloce-work`), created when needed.
 
@@ -188,7 +189,7 @@ markdown. Names starting with `veloce-` are reserved for the built-in skills.
 | `veloce undo` | reverts `write`/`edit` of the last turn in this folder, not shell commands |
 | `veloce export <file> [--bots a,b [--skills x] [--level bot\|memory\|full]]` | backup, or bot pack |
 | `veloce import <file> [--folder d] [--yes]` | restores a backup (empty install only) or adds a pack |
-| `veloce clean` | erases everything but config, policy, token and `docs/`; asks to type `erase` |
+| `veloce clean` | erases everything but config, policy, token and `docs/`, attached files included; asks to type `erase` |
 | `veloce serve [--stdio] [--listen addr]` | web interface and JSON-RPC |
 | `veloce open [--port n]` | pairs and opens the browser of this computer (prints the link without a display) |
 | `veloce pair [--port n]` | QR code, link and code for a phone or another computer; needs `[web] public_url` |

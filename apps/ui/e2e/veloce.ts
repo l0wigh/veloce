@@ -70,6 +70,7 @@ export class Veloce {
       PATH: process.env.PATH,
       HOME: this.home,
       VELOCE_HOME: this.data,
+      XDG_CACHE_HOME: join(this.root, "cache"),
       LANG: "C.UTF-8",
       NO_COLOR: "1",
     };

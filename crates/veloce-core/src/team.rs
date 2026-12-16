@@ -929,7 +929,9 @@ mod tests {
              context_window=1000\n",
         )
         .unwrap();
-        let team = Team::new(home, None, None);
+        let cache = home.join("cache");
+        let mut team = Team::new(home, None, None);
+        team.attachments = Attachments::new(cache);
         let on = |provider: &str| {
             let choice = (provider.to_owned(), "n".to_owned());
             let bot = team.agent_on("a", Some(&choice)).unwrap().bot;

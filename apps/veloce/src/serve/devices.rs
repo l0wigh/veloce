@@ -114,7 +114,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("veloce-rpc-{test}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        let cache = dir.join("cache");
         let mut team = Team::new(dir, None, None);
+        team.attachments = veloce_core::Attachments::new(cache);
         team.open_store().unwrap();
         let address = port.map(|port| ([127, 0, 0, 1], port).into());
         Server::new(Arc::new(Hub::new(team)), "t".into(), address).unwrap()

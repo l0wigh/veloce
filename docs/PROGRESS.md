@@ -389,3 +389,9 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Verified:** `cargo test --offline` (242 passed), `cargo clippy --offline --all-targets -- -D warnings`, `cargo fmt --check`, UI `bun run check` and `bun run test` (80 passed); release binary 13.2 MB.
 - **Not verified:** no real model call with an image; no upload through a real reverse proxy or a phone; no 100 MiB transfer; `bun run e2e` not run (disk full).
 - **Limits:** no interface yet: `user_message` sent to other windows carries the text only, and history shows no image. `read` takes UTF-8 up to 2 MB, a larger or binary file needs `shell`, which asks. A file with a secret-looking name (`.env`, `*.key`) stays refused. Consulted bots do not get the files. `GET` loads the file in memory. No quota and no cleanup of the cache. PDF and `veloce chat` left out.
+
+## 2026-12-16 — Attachments, fixes before the interface
+- **Done:** tests keep the cache in their own folder; `GET /api/attachments/<id>` is sent in 64 KiB pieces; deleting a conversation (or a bot with its data) removes its `conv-<id>`, `clean` empties the cache (our names only, no link followed; no age threshold: nothing is referenced after `clean`); an empty cache root no longer makes `forget` act in the current folder; `user_message` carries `attachments`.
+- **Verified:** `cargo test --offline` (246 passed, with a decoy `XDG_CACHE_HOME` left intact), `cargo clippy --offline --all-targets -- -D warnings`, `cargo fmt --check`, UI `bun run check`, `bun run test` (80 passed) and `bun run e2e` (20 passed), release build.
+- **Not verified:** no real model call; no 100 MiB transfer; no reverse proxy or phone.
+- **Limits:** uploads stay until `clean` (shared by digest between conversations), no quota. `export` leaves them out: after `clean` and a restore, history says they are missing.

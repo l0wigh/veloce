@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use veloce_memory::{Dump, Store, chat_key};
 use veloce_proto::{BotSpec, Profile};
 
+use crate::attachments::Attachments;
 use crate::config::{Config, RoomMode, RoomSpec};
 
 type Result<T> = std::result::Result<T, String>;
@@ -479,7 +480,7 @@ impl Import {
 }
 
 /// Erases everything except the config, the policy and the server token.
-pub fn clean(global: &Path, store: &Store) -> Result<()> {
+pub fn clean(global: &Path, store: &Store, attachments: &Attachments) -> Result<()> {
     let _locks = store.claim_all()?;
     store.wipe()?;
     for dir in [
@@ -497,7 +498,10 @@ pub fn clean(global: &Path, store: &Store) -> Result<()> {
             _ => {}
         }
     }
-    Ok(())
+    // No conversation is left to refer to an attached file.
+    attachments
+        .purge()
+        .map_err(|e| path_error(Path::new("attachments"), &e))
 }
 
 /// Removes `bot` from the rooms; returns what changed.
@@ -542,12 +546,20 @@ pub fn delete_bot(
     store: &Store,
     name: &str,
     data: bool,
+    attachments: &Attachments,
 ) -> Result<Vec<String>> {
     let config = Config::load(global, project).map_err(show)?;
     config.bot_file(name).map_err(show)?;
     // The data first: it is the only step that can be refused.
     if data {
+        let own: Vec<i64> = store
+            .conversations()?
+            .into_iter()
+            .filter(|c| c.bot == name)
+            .map(|c| c.id)
+            .collect();
         store.delete_bot_data(name)?;
+        own.into_iter().for_each(|id| attachments.forget(id));
     }
     config.remove_bot(name).map_err(show)?;
     let roots: Vec<PathBuf> = std::iter::once(global)

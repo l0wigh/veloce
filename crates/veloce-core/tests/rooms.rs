@@ -87,6 +87,7 @@ fn team(test: &str, bots: &[(&str, &str)]) -> (Team, Script, PathBuf) {
         None,
         Some(root.join("ws").canonicalize().unwrap()),
     );
+    team.attachments = veloce_core::Attachments::new(home.join("cache"));
     team.providers = Arc::new(move |_, _| Ok(Arc::new(shared.clone())));
     (team, script, home)
 }

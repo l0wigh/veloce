@@ -799,9 +799,15 @@ fn bot(command: BotCmd) -> Result<()> {
             // Without an explicit answer, the data is kept.
             let data = data || (!keep_data && !yes && confirm(&t!("app.bot.delete_data_confirm"))?);
             let store = Team::new(team.global.clone(), None, None).open_store()?;
-            let changes =
-                data::delete_bot(&team.global, team.project.as_deref(), &store, &name, data)
-                    .map_err(anyhow::Error::msg)?;
+            let changes = data::delete_bot(
+                &team.global,
+                team.project.as_deref(),
+                &store,
+                &name,
+                data,
+                &team.attachments,
+            )
+            .map_err(anyhow::Error::msg)?;
             changes.iter().for_each(|c| println!("{c}"));
             let message = if data {
                 t!("app.bot.deleted_with_data", name = name)
@@ -836,7 +842,8 @@ fn is_yes(answer: &str) -> bool {
 }
 
 fn remove_conversation(id: i64, yes: bool) -> Result<()> {
-    let store = team(None)?.open_store()?;
+    let mut team = team(None)?;
+    let store = team.open_store()?;
     let found = store.conversation(id).map_err(anyhow::Error::msg)?;
     let found = found.with_context(|| t!("app.conv.not_found", id = id))?;
     let question = t!(
@@ -849,6 +856,7 @@ fn remove_conversation(id: i64, yes: bool) -> Result<()> {
         return Ok(());
     }
     store.delete_conversation(id).map_err(anyhow::Error::msg)?;
+    team.attachments.forget(id);
     println!("{}", t!("app.conv.deleted", id = id));
     Ok(())
 }
@@ -870,7 +878,7 @@ fn wipe() -> Result<()> {
         println!("{}", t!("app.clean.nothing"));
         return Ok(());
     }
-    data::clean(&team.global, &store).map_err(anyhow::Error::msg)?;
+    data::clean(&team.global, &store, &team.attachments).map_err(anyhow::Error::msg)?;
     println!("{}", t!("app.clean.done"));
     Ok(())
 }

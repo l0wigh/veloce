@@ -56,6 +56,7 @@ fn team(test: &str) -> (Team, Script) {
     let shared = script.clone();
     let folder = root.join("ws").canonicalize().unwrap();
     let mut team = Team::new(home, None, Some(folder));
+    team.attachments = veloce_core::Attachments::new(root.join("cache"));
     team.providers = Arc::new(move |_, _| Ok(Arc::new(shared.clone())));
     team.open_store().unwrap();
     (team, script)

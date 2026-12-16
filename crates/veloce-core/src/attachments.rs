@@ -62,12 +62,57 @@ impl Attachments {
     }
 
     /// Removes the copies made for a conversation.
-    pub(crate) fn forget(&self, conversation: i64) {
+    pub fn forget(&self, conversation: i64) {
         let folder = self.conversation_dir(conversation);
-        if let Err(e) = fs::remove_dir_all(&folder)
-            && e.kind() != io::ErrorKind::NotFound
-        {
+        if let Err(e) = self.has_root().and_then(|there| match there {
+            true => remove_folder(&folder),
+            false => Ok(()),
+        }) {
             eprintln!("attachments of conversation {conversation}: {e}");
+        }
+    }
+
+    /// Removes everything kept here, once no conversation is left to refer to
+    /// it. What does not bear one of our names stays.
+    pub fn purge(&self) -> io::Result<()> {
+        if !self.has_root()? {
+            return Ok(());
+        }
+        for entry in fs::read_dir(&self.root)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            // The type of the entry itself: a link is neither.
+            let kind = entry.file_type()?;
+            let removed = if kind.is_file() && is_stored(name) {
+                fs::remove_file(entry.path())
+            } else if kind.is_dir() && is_conversation(name) {
+                fs::remove_dir_all(entry.path())
+            } else {
+                Ok(())
+            };
+            match removed {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether there is a folder to remove from. A link in its place is
+    /// refused: what it leads to is not ours.
+    fn has_root(&self) -> io::Result<bool> {
+        // Empty, it would name the current folder.
+        if !self.root.is_absolute() {
+            return Ok(false);
+        }
+        match self.root.symlink_metadata() {
+            Ok(m) if m.is_dir() => Ok(true),
+            Ok(_) => Err(io::ErrorKind::NotADirectory.into()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
         }
     }
 
@@ -310,6 +355,29 @@ fn private_dir(path: &Path) -> io::Result<()> {
         return Err(io::ErrorKind::NotADirectory.into());
     }
     Ok(())
+}
+
+/// Removes a folder and its content, never through a link in its place.
+fn remove_folder(path: &Path) -> io::Result<()> {
+    match path.symlink_metadata() {
+        Ok(m) if m.is_dir() => fs::remove_dir_all(path),
+        Ok(_) => Err(io::ErrorKind::NotADirectory.into()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// `<id>.<extension>`, or a file being received.
+fn is_stored(name: &str) -> bool {
+    if name.starts_with("upload-") {
+        return name.ends_with(".part") || name.ends_with(".meta-part");
+    }
+    name.split_once('.').is_some_and(|(id, _)| is_id(id))
+}
+
+fn is_conversation(name: &str) -> bool {
+    name.strip_prefix("conv-")
+        .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// A new file, readable by the user only.

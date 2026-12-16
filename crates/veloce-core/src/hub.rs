@@ -241,7 +241,9 @@ impl Hub {
         let store = self.team.store()?;
         released(|| store.delete_conversation(id))
             .await
-            .map_err(Self::memory)
+            .map_err(Self::memory)?;
+        self.team.attachments.forget(id);
+        Ok(())
     }
 
     /// Closes the conversation then changes its folder; `None` for the default.
@@ -402,7 +404,8 @@ impl Hub {
         for id in involved.map_err(Self::memory)? {
             self.open.lock().unwrap().remove(&id);
         }
-        released(|| crate::data::delete_bot(&self.team.global, None, store, name, data))
+        let files = &self.team.attachments;
+        released(|| crate::data::delete_bot(&self.team.global, None, store, name, data, files))
             .await
             .map_err(Self::memory)
     }
@@ -517,7 +520,14 @@ impl Hub {
             live.update(|s| s.turns += 1);
         }
         // The other windows see what was written.
-        let _ = live.events.send(Event::UserMessage { text: text.clone() });
+        let files = attachments
+            .iter()
+            .filter_map(|id| Some(self.team.attachments.get(id)?.0))
+            .collect();
+        let _ = live.events.send(Event::UserMessage {
+            text: text.clone(),
+            attachments: files,
+        });
         room.send(Command::SendMessage {
             text,
             reasoning,

@@ -137,3 +137,50 @@ fn only_the_images_of_the_last_three_messages_are_sent_and_the_gone_are_said() {
         [text(format!("[attachment missing: {}]", &image.id[..8]))]
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn removal_stays_in_the_cache_and_follows_no_link() {
+    use std::os::unix::fs::symlink;
+
+    let store = store("purge");
+    let outside = self::store("purge-outside");
+    fs::create_dir_all(&outside.1).unwrap();
+    // Names of ours, outside of the cache.
+    let victim = format!("{}.txt", "a".repeat(64));
+    fs::write(outside.1.join(&victim), "keep").unwrap();
+    put(&store.0, "a.txt", b"text");
+    for dir in ["conv-1", "conv-2", "conv-x", "other"] {
+        fs::create_dir_all(store.1.join(dir)).unwrap();
+        fs::write(store.1.join(dir).join("f"), "f").unwrap();
+    }
+    fs::write(store.1.join("note.txt"), "mine").unwrap();
+    fs::write(store.1.join("upload-1-0.part"), "half").unwrap();
+    symlink(&outside.1, store.1.join("conv-3")).unwrap();
+    symlink(outside.1.join(&victim), store.1.join(&victim)).unwrap();
+
+    store.0.forget(1);
+    store.0.forget(3);
+    assert!(!store.1.join("conv-1").exists() && store.1.join("conv-2").exists());
+    assert!(outside.1.join(&victim).exists());
+
+    store.0.purge().unwrap();
+    let mut kept = vec![victim.clone(), "conv-3".into(), "conv-x".into()];
+    kept.extend(["note.txt".into(), "other".into()]);
+    kept.sort();
+    assert_eq!(files(&store.1), kept);
+    assert_eq!(files(&outside.1), [victim.as_str()]);
+
+    // A link in place of the whole cache.
+    let linked = self::store("purge-linked");
+    symlink(&outside.1, &linked.1).unwrap();
+    fs::create_dir_all(outside.1.join("conv-1")).unwrap();
+    linked.0.forget(1);
+    assert!(linked.0.purge().is_err());
+    assert_eq!(files(&outside.1), [victim.as_str(), "conv-1"]);
+    fs::remove_file(&linked.1).unwrap();
+
+    // Without a root, nothing: not the current folder.
+    Attachments::new(PathBuf::new()).purge().unwrap();
+    self::store("purge-absent").0.purge().unwrap();
+}

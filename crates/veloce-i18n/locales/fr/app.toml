@@ -58,7 +58,7 @@ deleted_with_data = "Bot {name} supprimé et ses données."
 deleted_data_kept = "Bot {name} supprimé (données conservées)."
 
 [app.clean]
-warning = "Tout sera effacé dans {path} : bots, personas, salons, skills, souvenirs, conversations et points d'undo. La config et la policy restent."
+warning = "Tout sera effacé dans {path} : bots, personas, salons, skills, souvenirs, conversations, fichiers joints et points d'undo. La config et la policy restent."
 ask_backup = "Sauvegarder d'abord ? Chemin du fichier, ou Entrée pour aucun :"
 backup_written = "Sauvegarde écrite : {path}"
 word = "effacer"
