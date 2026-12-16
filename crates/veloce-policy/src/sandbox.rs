@@ -30,6 +30,43 @@ pub fn available() -> bool {
     })
 }
 
+/// What isolates commands on this machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Isolation {
+    Bubblewrap,
+    /// Fallback that only limits writes: see [`confine`].
+    Landlock,
+    None,
+}
+
+pub fn detect() -> Isolation {
+    if available() {
+        Isolation::Bubblewrap
+    } else if landlock_supported() {
+        Isolation::Landlock
+    } else {
+        Isolation::None
+    }
+}
+
+/// Creating a ruleset restricts nothing; `HardRequirement` makes it fail on a
+/// kernel without landlock.
+#[cfg(target_os = "linux")]
+fn landlock_supported() -> bool {
+    use landlock::{ABI, Access, AccessFs, CompatLevel, Compatible, Ruleset, RulesetAttr};
+
+    Ruleset::default()
+        .set_compatibility(CompatLevel::HardRequirement)
+        .handle_access(AccessFs::from_all(ABI::V1))
+        .and_then(|r| r.create())
+        .is_ok()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn landlock_supported() -> bool {
+    false
+}
+
 /// Secrets of the workspace, to be hidden in the sandbox.
 fn secrets(workspace: &Path) -> Vec<PathBuf> {
     walkdir::WalkDir::new(workspace)

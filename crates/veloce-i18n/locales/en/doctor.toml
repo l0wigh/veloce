@@ -1,0 +1,56 @@
+[doctor]
+version = "veloce {version}"
+failed = "{count} check(s) failed"
+
+[doctor.status]
+ok = "ok"
+warning = "warning"
+error = "error"
+
+[doctor.path]
+ok = "found on PATH: {path}"
+other = "PATH runs {found}, not this binary ({current})"
+missing = "not on PATH: {current}"
+
+[doctor.config]
+ok = "config: {path}"
+missing = "no config at {path}: run `veloce init`"
+invalid = "config or bots unreadable: {error}"
+
+[doctor.bots]
+ok = "bots: {names}"
+none = "no bots: run `veloce init` or `veloce bot new`"
+invalid = "bot {name}: {error}"
+
+[doctor.provider]
+line = "provider {name} (used by {bots}): {detail}"
+key = "{var} is set"
+no_key = "no API key needed"
+
+[doctor.claude]
+ok = "{command} is signed in"
+not_found = "program `{command}` not found: install Claude Code, or set `command` for this provider"
+failed = "could not run {command}: {error}"
+timeout = "`{command} auth status` did not answer in time"
+signed_out = "not signed in: run `veloce login claude`"
+
+[doctor.update]
+current = "no newer release"
+available = "version {version} is available: run `veloce update`"
+failed = "could not check for updates: {error}"
+timeout = "could not check for updates: no answer in time"
+
+[doctor.permissions]
+ok = "{path} is private"
+exposed = "{path} is accessible to others (mode {mode}): run `chmod 600` on it"
+unreadable = "cannot check {path}: {error}"
+
+[doctor.sandbox]
+bubblewrap = "sandbox: bubblewrap"
+landlock = "sandbox: landlock only, every command needs approval: install bubblewrap"
+none = "no sandbox, every command needs approval: install bubblewrap"
+
+[doctor.service]
+running = "service running"
+stopped = "service installed but stopped: see `veloce service status`"
+not_installed = "service not installed (optional: `veloce service install`)"

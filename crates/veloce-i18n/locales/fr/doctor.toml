@@ -1,0 +1,56 @@
+[doctor]
+version = "veloce {version}"
+failed = "{count} vérification(s) en échec"
+
+[doctor.status]
+ok = "ok"
+warning = "attention"
+error = "erreur"
+
+[doctor.path]
+ok = "trouvé dans le PATH : {path}"
+other = "le PATH lance {found}, pas ce binaire ({current})"
+missing = "absent du PATH : {current}"
+
+[doctor.config]
+ok = "config : {path}"
+missing = "pas de config dans {path} : lancez `veloce init`"
+invalid = "config ou bots illisibles : {error}"
+
+[doctor.bots]
+ok = "bots : {names}"
+none = "aucun bot : lancez `veloce init` ou `veloce bot new`"
+invalid = "bot {name} : {error}"
+
+[doctor.provider]
+line = "provider {name} (utilisé par {bots}) : {detail}"
+key = "{var} est définie"
+no_key = "aucune clé API requise"
+
+[doctor.claude]
+ok = "{command} est connecté"
+not_found = "programme `{command}` introuvable : installez Claude Code, ou définissez `command` pour ce provider"
+failed = "impossible de lancer {command} : {error}"
+timeout = "`{command} auth status` n'a pas répondu à temps"
+signed_out = "non connecté : lancez `veloce login claude`"
+
+[doctor.update]
+current = "aucune version plus récente"
+available = "la version {version} est disponible : lancez `veloce update`"
+failed = "impossible de vérifier les mises à jour : {error}"
+timeout = "impossible de vérifier les mises à jour : pas de réponse à temps"
+
+[doctor.permissions]
+ok = "{path} est privé"
+exposed = "{path} est accessible à d'autres (mode {mode}) : faites `chmod 600` dessus"
+unreadable = "impossible de vérifier {path} : {error}"
+
+[doctor.sandbox]
+bubblewrap = "bac à sable : bubblewrap"
+landlock = "bac à sable : landlock seulement, chaque commande demande une approbation : installez bubblewrap"
+none = "aucun bac à sable, chaque commande demande une approbation : installez bubblewrap"
+
+[doctor.service]
+running = "service actif"
+stopped = "service installé mais arrêté : voir `veloce service status`"
+not_installed = "service non installé (facultatif : `veloce service install`)"

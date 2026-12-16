@@ -1,7 +1,433 @@
 //! `veloce doctor`: checks the installation.
 
-use anyhow::{Result, bail};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
 
-pub fn run(_json: bool) -> Result<()> {
-    bail!("not implemented")
+use anyhow::{Context as _, Result, bail};
+use serde_json::{Value, json};
+use veloce_core::Config;
+use veloce_core::config::{self, ProviderKind, UpdateConfig};
+use veloce_i18n::t;
+use veloce_policy::sandbox::{self, Isolation};
+
+use crate::{service, update};
+
+const UPDATE_TIMEOUT: Duration = Duration::from_secs(10);
+const CLAUDE_TIMEOUT: Duration = Duration::from_secs(20);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Status {
+    Ok,
+    Warning,
+    Error,
+}
+
+impl Status {
+    /// Untranslated, for `--json`.
+    fn id(self) -> &'static str {
+        match self {
+            Status::Ok => "ok",
+            Status::Warning => "warning",
+            Status::Error => "error",
+        }
+    }
+
+    fn label(self) -> String {
+        match self {
+            Status::Ok => t!("doctor.status.ok"),
+            Status::Warning => t!("doctor.status.warning"),
+            Status::Error => t!("doctor.status.error"),
+        }
+    }
+}
+
+struct Check {
+    id: &'static str,
+    /// Provider, bot or file the check is about.
+    target: Option<String>,
+    status: Status,
+    message: String,
+}
+
+#[derive(Default)]
+struct Report(Vec<Check>);
+
+impl Report {
+    fn add(&mut self, id: &'static str, target: Option<&str>, status: Status, message: String) {
+        self.0.push(Check {
+            id,
+            target: target.map(str::to_owned),
+            status,
+            message,
+        });
+    }
+
+    fn worst(&self) -> Status {
+        self.0.iter().map(|c| c.status).max().unwrap_or(Status::Ok)
+    }
+
+    fn json(&self) -> Value {
+        let checks: Vec<Value> = self
+            .0
+            .iter()
+            .map(|c| {
+                json!({
+                    "id": c.id,
+                    "target": c.target,
+                    "status": c.status.id(),
+                    "message": c.message,
+                })
+            })
+            .collect();
+        json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "status": self.worst().id(),
+            "checks": checks,
+        })
+    }
+}
+
+pub fn run(json: bool) -> Result<()> {
+    let global = config::global_dir().context(t!("app.no_home"))?;
+    let project = config::project_dir(&std::env::current_dir()?, &global);
+    let mut report = Report::default();
+
+    report.add(
+        "version",
+        None,
+        Status::Ok,
+        t!("doctor.version", version = env!("CARGO_PKG_VERSION")),
+    );
+    check_path(&mut report)?;
+    let update = check_config(&mut report, &global, project.as_deref())?;
+    if let Some(update) = update {
+        check_update(&mut report, &update)?;
+    }
+    check_permissions(&mut report, &global);
+    check_sandbox(&mut report);
+    check_service(&mut report);
+
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report.json())?);
+    } else {
+        for check in &report.0 {
+            println!("{:<9} {}", check.status.label(), check.message);
+        }
+    }
+    let errors = report.0.iter().filter(|c| c.status == Status::Error);
+    let errors = errors.count();
+    if errors > 0 {
+        bail!(t!("doctor.failed", count = errors));
+    }
+    Ok(())
+}
+
+/// The program as the shell would find it: `name` itself if it is a path.
+fn find_program(name: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
+    let executable = |file: &Path| {
+        let Ok(meta) = file.metadata() else {
+            return false;
+        };
+        #[cfg(unix)]
+        let runs = std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o111 != 0;
+        #[cfg(not(unix))]
+        let runs = true;
+        meta.is_file() && runs
+    };
+    if name.contains(std::path::MAIN_SEPARATOR) {
+        return Some(PathBuf::from(name)).filter(|p| executable(p));
+    }
+    std::env::split_paths(path)
+        .map(|dir| dir.join(name))
+        .find(|p| executable(p))
+}
+
+fn check_path(report: &mut Report) -> Result<()> {
+    let exe = std::env::current_exe()?.canonicalize()?;
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let name = exe.file_name().unwrap_or_default().to_string_lossy();
+    let (status, message) = match find_program(&name, &path) {
+        Some(found) if found.canonicalize().is_ok_and(|f| f == exe) => {
+            (Status::Ok, t!("doctor.path.ok", path = found.display()))
+        }
+        Some(found) => (
+            Status::Warning,
+            t!(
+                "doctor.path.other",
+                found = found.display(),
+                current = exe.display()
+            ),
+        ),
+        None => (
+            Status::Warning,
+            t!("doctor.path.missing", current = exe.display()),
+        ),
+    };
+    report.add("path", None, status, message);
+    Ok(())
+}
+
+/// Checks the config, the bots and their providers; returns the update source.
+fn check_config(
+    report: &mut Report,
+    global: &Path,
+    project: Option<&Path>,
+) -> Result<Option<UpdateConfig>> {
+    let file = global.join("config.toml");
+    let present = file.is_file();
+    if !present {
+        report.add(
+            "config",
+            None,
+            Status::Error,
+            t!("doctor.config.missing", path = file.display()),
+        );
+    }
+    let config = match Config::load(global, project) {
+        Ok(config) => config,
+        Err(e) => {
+            let message = t!("doctor.config.invalid", error = e);
+            report.add("config", None, Status::Error, message);
+            return Ok(None);
+        }
+    };
+    // Without a config, every provider would be reported as unknown.
+    if !present {
+        return Ok(config.update);
+    }
+    report.add(
+        "config",
+        None,
+        Status::Ok,
+        t!("doctor.config.ok", path = file.display()),
+    );
+
+    let (status, message) = if config.bots.is_empty() {
+        (Status::Warning, t!("doctor.bots.none"))
+    } else {
+        let names = config.bots.keys().cloned().collect::<Vec<_>>().join(", ");
+        (Status::Ok, t!("doctor.bots.ok", names = names))
+    };
+    report.add("bots", None, status, message);
+
+    let mut providers: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for bot in config.bots.values() {
+        if let Err(e) = config.persona(bot) {
+            let message = t!("doctor.bots.invalid", name = bot.name, error = e);
+            report.add("persona", Some(&bot.name), Status::Error, message);
+        }
+        providers.entry(&bot.provider).or_default().push(&bot.name);
+    }
+    for (name, bots) in providers {
+        let (status, detail) = check_provider(&config, global, name)?;
+        let message = t!(
+            "doctor.provider.line",
+            name = name,
+            bots = bots.join(", "),
+            detail = detail
+        );
+        report.add("provider", Some(name), status, message);
+    }
+    Ok(config.update)
+}
+
+fn check_provider(config: &Config, global: &Path, name: &str) -> Result<(Status, String)> {
+    // Building it checks the declaration, the URL and the key variable.
+    if let Err(e) = config.provider(name) {
+        return Ok((Status::Error, e.to_string()));
+    }
+    let Some(provider) = config.providers.get(name) else {
+        return Ok((
+            Status::Error,
+            t!("core.config.unknown_provider", name = name),
+        ));
+    };
+    if provider.kind != ProviderKind::ClaudeCode {
+        let detail = match &provider.api_key_env {
+            Some(var) => t!("doctor.provider.key", var = var),
+            None => t!("doctor.provider.no_key"),
+        };
+        return Ok((Status::Ok, detail));
+    }
+    let command = provider.command.as_deref().unwrap_or("claude");
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let Some(program) = find_program(command, &path) else {
+        let detail = t!("doctor.claude.not_found", command = command);
+        return Ok((Status::Error, detail));
+    };
+    crate::block_on(async { Ok(claude_status(&program, global).await) })
+}
+
+/// `<command> auth status`. Its output names the account: it is never shown.
+async fn claude_status(program: &Path, dir: &Path) -> (Status, String) {
+    let command = program.display();
+    let run = tokio::process::Command::new(program)
+        .args(["auth", "status"])
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let output = match tokio::time::timeout(CLAUDE_TIMEOUT, run).await {
+        Ok(Ok(output)) => output,
+        Ok(Err(e)) => {
+            let detail = t!("doctor.claude.failed", command = command, error = e);
+            return (Status::Error, detail);
+        }
+        Err(_) => {
+            let detail = t!("doctor.claude.timeout", command = command);
+            return (Status::Error, detail);
+        }
+    };
+    let reported = serde_json::from_slice::<Value>(&output.stdout)
+        .ok()
+        .and_then(|v| v.get("loggedIn")?.as_bool());
+    // Without that field, the exit status is all there is.
+    if output.status.success() && reported != Some(false) {
+        (Status::Ok, t!("doctor.claude.ok", command = command))
+    } else {
+        (Status::Error, t!("doctor.claude.signed_out"))
+    }
+}
+
+fn check_update(report: &mut Report, config: &UpdateConfig) -> Result<()> {
+    let current = env!("CARGO_PKG_VERSION");
+    let found = crate::block_on(async {
+        Ok(tokio::time::timeout(UPDATE_TIMEOUT, update::fetch(config, current)).await)
+    })?;
+    let (status, message) = match found {
+        Ok(Ok(None)) => (Status::Ok, t!("doctor.update.current")),
+        Ok(Ok(Some((offered, _)))) => (
+            Status::Warning,
+            t!("doctor.update.available", version = offered),
+        ),
+        Ok(Err(e)) => (
+            Status::Warning,
+            t!("doctor.update.failed", error = format!("{e:#}")),
+        ),
+        Err(_) => (Status::Warning, t!("doctor.update.timeout")),
+    };
+    report.add("update", None, status, message);
+    Ok(())
+}
+
+/// The files holding secrets or conversations must be private to their owner.
+fn check_permissions(report: &mut Report, global: &Path) {
+    #[cfg(unix)]
+    for (name, exposed) in [
+        ("env", Status::Error),
+        ("serve.token", Status::Error),
+        ("veloce.db", Status::Warning),
+    ] {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let path = global.join(name);
+        let (status, message) = match path.metadata() {
+            Ok(meta) if meta.permissions().mode() & 0o077 != 0 => (
+                exposed,
+                t!(
+                    "doctor.permissions.exposed",
+                    path = path.display(),
+                    mode = format!("{:o}", meta.permissions().mode() & 0o777)
+                ),
+            ),
+            Ok(_) => (
+                Status::Ok,
+                t!("doctor.permissions.ok", path = path.display()),
+            ),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => (
+                exposed,
+                t!(
+                    "doctor.permissions.unreadable",
+                    path = path.display(),
+                    error = e
+                ),
+            ),
+        };
+        report.add("permissions", Some(name), status, message);
+    }
+}
+
+fn check_sandbox(report: &mut Report) {
+    let (status, message) = match sandbox::detect() {
+        Isolation::Bubblewrap => (Status::Ok, t!("doctor.sandbox.bubblewrap")),
+        Isolation::Landlock => (Status::Warning, t!("doctor.sandbox.landlock")),
+        Isolation::None => (Status::Warning, t!("doctor.sandbox.none")),
+    };
+    report.add("sandbox", None, status, message);
+}
+
+fn check_service(report: &mut Report) {
+    let (status, message) = match service::state() {
+        service::State::Running => (Status::Ok, t!("doctor.service.running")),
+        service::State::Stopped => (Status::Warning, t!("doctor.service.stopped")),
+        // The service is optional.
+        service::State::NotInstalled => (Status::Ok, t!("doctor.service.not_installed")),
+    };
+    report.add("service", None, status, message);
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use super::*;
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("veloce-doctor-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write(path: &Path, content: &str, mode: u32) {
+        std::fs::write(path, content).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[test]
+    fn a_missing_config_is_an_error_that_names_init() {
+        let dir = temp("missing");
+        let mut report = Report::default();
+        check_config(&mut report, &dir, None).unwrap();
+        assert_eq!(report.worst(), Status::Error);
+        assert!(report.0[0].message.contains("veloce init"));
+        assert_eq!(report.json()["checks"][0]["status"], "error");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_a_signed_in_claude_passes() {
+        let dir = temp("claude");
+        let program = dir.join("claude");
+        for (body, expected) in [
+            (
+                "echo '{\"loggedIn\": true, \"email\": \"a@b.c\"}'",
+                Status::Ok,
+            ),
+            ("echo '{\"loggedIn\": false}'; exit 1", Status::Error),
+            ("exit 1", Status::Error),
+        ] {
+            write(&program, &format!("#!/bin/sh\n{body}\n"), 0o755);
+            let (status, detail) =
+                crate::block_on(async { Ok(claude_status(&program, &dir).await) }).unwrap();
+            assert_eq!(status, expected, "{body}");
+            assert!(!detail.contains("a@b.c"));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_exposed_secret_is_reported() {
+        let dir = temp("permissions");
+        write(&dir.join("env"), "", 0o644);
+        write(&dir.join("serve.token"), "", 0o600);
+        let mut report = Report::default();
+        check_permissions(&mut report, &dir);
+        let found: Vec<_> = report.0.iter().map(|c| c.status).collect();
+        assert_eq!(found, [Status::Error, Status::Ok]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
