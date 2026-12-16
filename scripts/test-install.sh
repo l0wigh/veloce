@@ -201,7 +201,7 @@ loginctl enable-linger
 systemctl --user try-restart veloce.service
 veloce doctor" ] || fail "wrong calls: $(cat "$FAKE_LOG")"
 # No screen: a phone or another computer is the way in.
-grep -q 'web nginx --domain' "$work/out" && grep -q '2\. .*veloce pair$' "$work/out" ||
+grep -q 'web caddy --domain' "$work/out" && grep -q '2\. .*veloce pair$' "$work/out" ||
     fail "no next steps without a display"
 shortcut=$work/home/.local/share/applications/veloce.desktop
 [ ! -e "$shortcut" ] || fail "shortcut without a display"
