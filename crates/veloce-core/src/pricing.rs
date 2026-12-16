@@ -77,6 +77,10 @@ fn read(path: &Path) -> Option<Arc<Cache>> {
     Some(cache)
 }
 
+/// Last attempt to fetch each price file, by file and address. Shared by the
+/// whole process, like `PARSED`.
+static TRIED: LazyLock<Mutex<BTreeMap<(PathBuf, String), Instant>>> = LazyLock::new(Mutex::default);
+
 pub(crate) fn save(global: &Path, provider: &str, url: &str, models: &BTreeMap<String, Value>) {
     // The name of a provider is free text: it must stay a file name.
     if !provider.contains(['/', '\\']) {
@@ -91,7 +95,6 @@ pub(crate) struct Published {
     key_env: Option<String>,
     /// Ask for them in the background when they get old.
     refresh: bool,
-    tried: Mutex<Option<Instant>>,
 }
 
 impl Published {
@@ -107,12 +110,22 @@ impl Published {
             url,
             key_env,
             refresh: refresh && !provider.contains(['/', '\\']),
-            tried: Mutex::new(None),
         }
     }
 
     fn cache(&self) -> Option<Arc<Cache>> {
         read(&self.file).filter(|cache| cache.url == self.url)
+    }
+
+    /// Notes an attempt, unless one was made too recently.
+    fn claim(&self) -> bool {
+        let key = (self.file.clone(), self.url.clone());
+        let mut tried = TRIED.lock().unwrap_or_else(|e| e.into_inner());
+        if tried.get(&key).is_some_and(|t| t.elapsed() < RETRY) {
+            return false;
+        }
+        tried.insert(key, Instant::now());
+        true
     }
 }
 
@@ -139,12 +152,8 @@ impl Pricing {
         {
             return;
         }
-        {
-            let mut tried = published.tried.lock().unwrap_or_else(|e| e.into_inner());
-            if tried.is_some_and(|t| t.elapsed() < RETRY) {
-                return;
-            }
-            *tried = Some(Instant::now());
+        if !published.claim() {
+            return;
         }
         let key = match &published.key_env {
             Some(var) => match std::env::var(var) {

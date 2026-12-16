@@ -127,6 +127,7 @@ impl Room {
                 if let Some(agent) = self.agents.get_mut(name) {
                     if agent.same_setup(&fresh) {
                         agent.guard = fresh.guard;
+                        agent.pricing = fresh.pricing;
                     } else {
                         agent.reload(fresh);
                     }

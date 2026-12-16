@@ -110,6 +110,7 @@ impl Session {
         if let Some(Ok(fresh)) = self.team.as_ref().map(|(team, name)| team.agent(name)) {
             if self.agent.same_setup(&fresh) {
                 self.agent.guard = fresh.guard;
+                self.agent.pricing = fresh.pricing;
             } else {
                 self.agent.reload(fresh);
             }

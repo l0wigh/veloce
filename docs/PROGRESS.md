@@ -311,3 +311,7 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Not verified:** a real OpenCode server (only the fake one); that OpenCode's cache actually improves.
 - **Limits:** the hash does not include the data directory (the store exposes no path to `core`), so two installs with the same key and conversation number would share a session. A bot called by `ask` without a conversation of its own sends no session (fallback).
 
+## 2026-12-16 — Changed prices and price retries
+- **Done:** an open session or room takes a changed `[prices]` at the next turn (`Session::refresh` and `Room::refresh` also copy the pricing of the freshly built bot; no extra config read). The one-hour delay between two price fetches is now common to the process, by price file and address, so bots rebuilt for each `ask` no longer retry after a failure.
+- **Verified:** `cargo test --offline`, clippy `-D warnings` and `cargo fmt --check` clean; 3 new tests, each failing without its fix.
+- **Limits:** the delay is per process: a new `veloce` process tries again at once.

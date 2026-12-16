@@ -306,3 +306,91 @@ async fn published_prices_are_fetched_in_the_background_and_applied() {
     // 55 × 3 + 10 × 15 + 40 × 0.3 + 5 × 4
     assert_eq!(store.usage().unwrap()[2].cost_microusd, Some(347));
 }
+
+#[tokio::test]
+async fn a_failed_price_fetch_is_not_retried_by_bots_built_anew() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            count.fetch_add(1, Ordering::SeqCst);
+            let _ = socket.read(&mut [0; 4096]).await;
+            let gone = "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+            let _ = socket.write_all(gone.as_bytes()).await;
+        }
+    });
+    let (team, script, _store) = team("retry", "tools=['ask']\n");
+    let config = format!("[providers.s]\nkind='opencode-zen'\nbase_url='{url}'\n");
+    std::fs::write(team.global.join("config.toml"), config).unwrap();
+    let mut handle = Session::from_team(team, "a").unwrap().spawn();
+    for _ in 0..2 {
+        script
+            .calls
+            .lock()
+            .unwrap()
+            .push_back(("ask", json!({"bot": "b", "question": "?"})));
+        say(&mut handle, "ask b").await;
+        // Time for a fetch started during the turn to connect.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    }
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+}
+
+/// Sets the price of an input token of `s/m`, everything else being free.
+fn price(team: &Team, input: u32) {
+    let text = format!(
+        "[providers.s]\nkind='mock'\n[prices.\"s/m\"]\ninput={input}\noutput=0\n\
+         cache_read=0\ncache_write=0\n"
+    );
+    std::fs::write(team.global.join("config.toml"), text).unwrap();
+}
+
+#[tokio::test]
+async fn an_open_session_takes_changed_prices_at_the_next_turn() {
+    let (team, _, store) = team("reprice", "");
+    let mut handle = Session::from_team(team.clone(), "a").unwrap().spawn();
+    say(&mut handle, "unpriced").await;
+    for input in [1, 2] {
+        price(&team, input);
+        say(&mut handle, "priced").await;
+    }
+    let costs: Vec<_> = store
+        .usage()
+        .unwrap()
+        .iter()
+        .map(|r| r.cost_microusd)
+        .collect();
+    assert_eq!(costs, [None, Some(55), Some(110)]);
+}
+
+#[tokio::test]
+async fn an_open_room_takes_changed_prices_at_the_next_turn() {
+    let (team, _, store) = team("reprice-room", "");
+    let spec = RoomSpec {
+        bots: vec!["a".into(), "b".into()],
+        mode: RoomMode::Mention,
+        lead: None,
+    };
+    let mut handle = Room::new(team.clone(), spec).unwrap().spawn();
+    for input in [1, 2] {
+        price(&team, input);
+        let text = "@a hi".into();
+        handle
+            .commands
+            .send(Command::SendMessage { text })
+            .await
+            .unwrap();
+        while !matches!(handle.events.recv().await.unwrap(), Event::Idle) {}
+    }
+    let costs: Vec<_> = store
+        .usage()
+        .unwrap()
+        .iter()
+        .map(|r| r.cost_microusd)
+        .collect();
+    assert_eq!(costs, [Some(55), Some(110)]);
+}
