@@ -335,3 +335,8 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Verified:** `cargo test --offline`, 133 passed; clippy `-D warnings` and `cargo fmt --check` clean; `doctor` prints no `sandbox` line. Release binary: 12,111,720 bytes before, 12,094,440 after.
 - **Not verified:** no session with a real model.
 - **Limits:** the checks are heuristics, not a barrier. `git log -p` and `git diff` run without asking and show what git holds, committed or modified secret files included; they also run the programs named by the git configuration (`diff.external`, `core.fsmonitor`).
+
+## 2026-12-16 — Version 0.2.0 prepared
+- **Done:** version bumped to 0.2.0. Since v0.1.0: OpenCode providers (`opencode`, `opencode-go`), cost tracking and `veloce usage`, purge of old checkpoints, one conversation per open window with a clear message, bubblewrap and landlock removed (see above).
+- **Verified:** `cargo test --offline`, 133 passed; clippy, `cargo fmt --check` and `scripts/test-install.sh` clean; static x86_64 binary built, 12,239,152 bytes, prints `veloce 0.2.0`.
+- **Not done:** signature (the minisign key asks for its password), tag, push, GitHub release. x86_64 only (no `cross`).
