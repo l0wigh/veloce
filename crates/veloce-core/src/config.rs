@@ -1,0 +1,214 @@
+//! Configuration : global `~/.veloce/`, surchargé par `<projet>/.veloce/`.
+//!
+//! Sécurité : les providers ne sont lus que dans la config globale. Sinon un
+//! dépôt cloné pourrait rediriger une clé API vers son propre serveur.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use serde::Deserialize;
+use veloce_proto::BotSpec;
+use veloce_providers::{Anthropic, MockProvider, OpenAiCompat, Provider, ProviderError};
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("lecture de {path} : {source}")]
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("{path} : {source}")]
+    Parse {
+        path: PathBuf,
+        source: Box<toml::de::Error>,
+    },
+    #[error("nom invalide « {0} » (lettres, chiffres, - et _ uniquement)")]
+    InvalidName(String),
+    #[error("bot inconnu : {0}")]
+    UnknownBot(String),
+    #[error("provider inconnu : {0} (à déclarer dans la config globale)")]
+    UnknownProvider(String),
+    #[error("persona introuvable : {0}")]
+    UnknownPersona(String),
+    #[error("variable d'environnement {0} absente ou vide")]
+    MissingKey(String),
+    #[error("provider {0} : `base_url` manquante")]
+    MissingUrl(String),
+    #[error("provider {0} : `api_key_env` manquant")]
+    MissingKeyName(String),
+    #[error(transparent)]
+    Provider(#[from] ProviderError),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProviderKind {
+    /// Toute API compatible `/chat/completions`.
+    OpenAi,
+    Anthropic,
+    Mock,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderConfig {
+    pub kind: ProviderKind,
+    #[serde(default)]
+    pub base_url: Option<String>,
+    #[serde(default)]
+    pub api_key_env: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GlobalFile {
+    #[serde(default)]
+    providers: BTreeMap<String, ProviderConfig>,
+}
+
+#[derive(Debug, Default)]
+pub struct Config {
+    pub providers: BTreeMap<String, ProviderConfig>,
+    pub bots: BTreeMap<String, BotSpec>,
+    /// Par ordre de priorité croissante.
+    roots: Vec<PathBuf>,
+}
+
+/// Dossier global : `$VELOCE_HOME`, sinon `~/.veloce`.
+pub fn global_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("VELOCE_HOME") {
+        return Some(dir.into());
+    }
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(|home| PathBuf::from(home).join(".veloce"))
+}
+
+/// Premier `.veloce/` trouvé en remontant depuis `start`, hors dossier global.
+pub fn project_dir(start: &Path, global: &Path) -> Option<PathBuf> {
+    start
+        .ancestors()
+        .map(|d| d.join(".veloce"))
+        .find(|d| d.is_dir() && d != global)
+}
+
+fn valid_name(name: &str) -> Result<(), ConfigError> {
+    let ok = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    ok.then_some(())
+        .ok_or_else(|| ConfigError::InvalidName(name.to_owned()))
+}
+
+/// `Ok(None)` si le fichier n'existe pas.
+fn read(path: &Path) -> Result<Option<String>, ConfigError> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(ConfigError::Io {
+            path: path.to_owned(),
+            source,
+        }),
+    }
+}
+
+fn parse<T: serde::de::DeserializeOwned>(path: &Path, text: &str) -> Result<T, ConfigError> {
+    toml::from_str(text).map_err(|source| ConfigError::Parse {
+        path: path.to_owned(),
+        source: Box::new(source),
+    })
+}
+
+impl Config {
+    pub fn load(global: &Path, project: Option<&Path>) -> Result<Self, ConfigError> {
+        let mut config = Config::default();
+
+        let file = global.join("config.toml");
+        if let Some(text) = read(&file)? {
+            config.providers = parse::<GlobalFile>(&file, &text)?.providers;
+        }
+
+        config.roots = std::iter::once(global)
+            .chain(project)
+            .map(Path::to_owned)
+            .collect();
+        for root in &config.roots {
+            let dir = root.join("bots");
+            let entries = match std::fs::read_dir(&dir) {
+                Ok(entries) => entries,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(source) => return Err(ConfigError::Io { path: dir, source }),
+            };
+            for entry in entries {
+                let path = entry
+                    .map_err(|source| ConfigError::Io {
+                        path: dir.clone(),
+                        source,
+                    })?
+                    .path();
+                if path.extension().is_none_or(|e| e != "toml") {
+                    continue;
+                }
+                let Some(text) = read(&path)? else { continue };
+                let bot: BotSpec = parse(&path, &text)?;
+                valid_name(&bot.name)?;
+                config.bots.insert(bot.name.clone(), bot);
+            }
+        }
+        Ok(config)
+    }
+
+    pub fn bot(&self, name: &str) -> Result<&BotSpec, ConfigError> {
+        self.bots
+            .get(name)
+            .ok_or_else(|| ConfigError::UnknownBot(name.to_owned()))
+    }
+
+    pub fn persona(&self, bot: &BotSpec) -> Result<String, ConfigError> {
+        let Some(name) = &bot.persona else {
+            return Ok(String::new());
+        };
+        valid_name(name)?;
+        for root in self.roots.iter().rev() {
+            if let Some(text) = read(&root.join("personas").join(format!("{name}.md")))? {
+                return Ok(text.trim().to_owned());
+            }
+        }
+        Err(ConfigError::UnknownPersona(name.clone()))
+    }
+
+    pub fn provider(&self, name: &str) -> Result<Arc<dyn Provider>, ConfigError> {
+        let config = self
+            .providers
+            .get(name)
+            .ok_or_else(|| ConfigError::UnknownProvider(name.to_owned()))?;
+        let key = match &config.api_key_env {
+            Some(var) => Some(
+                std::env::var(var)
+                    .ok()
+                    .filter(|k| !k.is_empty())
+                    .ok_or_else(|| ConfigError::MissingKey(var.clone()))?,
+            ),
+            None => None,
+        };
+        let url = || {
+            config
+                .base_url
+                .as_deref()
+                .ok_or_else(|| ConfigError::MissingUrl(name.into()))
+        };
+        Ok(match config.kind {
+            ProviderKind::OpenAi => Arc::new(OpenAiCompat::new(url()?, key)?),
+            ProviderKind::Anthropic => Arc::new(Anthropic::new(
+                config
+                    .base_url
+                    .as_deref()
+                    .unwrap_or("https://api.anthropic.com"),
+                key.ok_or_else(|| ConfigError::MissingKeyName(name.into()))?,
+            )?),
+            ProviderKind::Mock => Arc::new(MockProvider::default()),
+        })
+    }
+}

@@ -1,0 +1,17 @@
+[package]
+name = "veloce-providers"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+veloce-proto.workspace = true
+async-stream.workspace = true
+eventsource-stream.workspace = true
+futures.workspace = true
+reqwest.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt", "net", "io-util"] }

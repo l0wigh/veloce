@@ -1,0 +1,156 @@
+//! Les deux adaptateurs contre un faux serveur SSE local.
+
+use futures::StreamExt;
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use veloce_proto::{Message, Role, Usage};
+use veloce_providers::{Anthropic, Chunk, OpenAiCompat, Provider, ProviderError, Request};
+
+/// Sert une seule requête ; renvoie l'URL et la requête reçue (en-têtes, corps).
+async fn serve(status: &str, body: String) -> (String, tokio::task::JoinHandle<(String, Value)>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let head = format!(
+        "HTTP/1.1 {status}\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n"
+    );
+    let task = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut data = Vec::new();
+        let (headers, request) = loop {
+            let mut buf = [0; 4096];
+            let n = socket.read(&mut buf).await.unwrap();
+            data.extend_from_slice(&buf[..n]);
+            let text = String::from_utf8_lossy(&data).into_owned();
+            if let Some((headers, rest)) = text.split_once("\r\n\r\n")
+                && let Ok(json) = serde_json::from_str::<Value>(rest)
+            {
+                break (headers.to_lowercase(), json);
+            }
+            assert!(n > 0, "requête incomplète");
+        };
+        socket.write_all((head + &body).as_bytes()).await.unwrap();
+        socket.shutdown().await.unwrap();
+        (headers, request)
+    });
+    (url, task)
+}
+
+fn request() -> Request {
+    Request {
+        model: "m".into(),
+        system: "sys".into(),
+        messages: vec![Message::text(Role::User, "salut")],
+        max_tokens: None,
+    }
+}
+
+async fn collect(provider: &dyn Provider) -> Vec<Result<Chunk, ProviderError>> {
+    provider.stream(request()).collect().await
+}
+
+fn sse(events: &[Value]) -> String {
+    events.iter().map(|e| format!("data: {e}\n\n")).collect()
+}
+
+#[tokio::test]
+async fn openai_streams_text_and_usage() {
+    let body = sse(&[
+        json!({"choices": [{"delta": {"content": "Bon"}}]}),
+        json!({"choices": [{"delta": {"content": "jour é"}, "finish_reason": "stop"}]}),
+        json!({"choices": [], "usage": {"prompt_tokens": 12, "completion_tokens": 3,
+               "prompt_tokens_details": {"cached_tokens": 8}}}),
+    ]) + "data: [DONE]\n\n";
+    let (url, server) = serve("200 OK", body).await;
+    let provider = OpenAiCompat::new(&url, Some("secret".into())).unwrap();
+
+    let chunks: Vec<Chunk> = collect(&provider)
+        .await
+        .into_iter()
+        .map(Result::unwrap)
+        .collect();
+    let (headers, sent) = server.await.unwrap();
+
+    assert!(headers.starts_with("post /chat/completions"));
+    assert!(headers.contains("authorization: bearer secret"));
+    assert_eq!(
+        sent["messages"][0],
+        json!({"role": "system", "content": "sys"})
+    );
+    assert_eq!(chunks[0], Chunk::Text("Bon".into()));
+    assert_eq!(chunks[1], Chunk::Text("jour é".into()));
+    let usage = Usage {
+        input_tokens: 12,
+        output_tokens: 3,
+        cache_read_tokens: 8,
+        cache_write_tokens: 0,
+    };
+    assert_eq!(
+        chunks[2],
+        Chunk::Done {
+            usage,
+            stop_reason: Some("stop".into())
+        }
+    );
+}
+
+#[tokio::test]
+async fn anthropic_streams_text_usage_and_marks_cache() {
+    let body = sse(&[
+        json!({"type": "message_start", "message": {"usage": {"input_tokens": 4,
+               "cache_read_input_tokens": 10, "cache_creation_input_tokens": 2}}}),
+        json!({"type": "content_block_delta", "delta": {"type": "text_delta", "text": "Salut"}}),
+        json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"},
+               "usage": {"output_tokens": 5}}),
+        json!({"type": "message_stop"}),
+    ]);
+    let (url, server) = serve("200 OK", body).await;
+    let provider = Anthropic::new(&url, "secret".into()).unwrap();
+
+    let chunks: Vec<Chunk> = collect(&provider)
+        .await
+        .into_iter()
+        .map(Result::unwrap)
+        .collect();
+    let (headers, sent) = server.await.unwrap();
+
+    assert!(headers.starts_with("post /v1/messages"));
+    assert!(headers.contains("x-api-key: secret"));
+    assert_eq!(sent["system"][0]["cache_control"]["type"], "ephemeral");
+    assert_eq!(
+        sent["messages"][0]["content"][0]["cache_control"]["type"],
+        "ephemeral"
+    );
+    assert_eq!(chunks[0], Chunk::Text("Salut".into()));
+    let usage = Usage {
+        input_tokens: 16,
+        output_tokens: 5,
+        cache_read_tokens: 10,
+        cache_write_tokens: 2,
+    };
+    assert_eq!(
+        chunks[1],
+        Chunk::Done {
+            usage,
+            stop_reason: Some("end_turn".into())
+        }
+    );
+}
+
+#[tokio::test]
+async fn truncated_stream_is_an_error() {
+    let body = sse(&[json!({"choices": [{"delta": {"content": "Bon"}}]})]);
+    let (url, _server) = serve("200 OK", body).await;
+    let chunks = collect(&OpenAiCompat::new(&url, None).unwrap()).await;
+    assert!(matches!(chunks.last(), Some(Err(ProviderError::Stream(_)))));
+}
+
+#[tokio::test]
+async fn http_error_is_reported() {
+    let (url, _server) = serve("401 Unauthorized", "bad key".into()).await;
+    let chunks = collect(&Anthropic::new(&url, "x".into()).unwrap()).await;
+    assert!(matches!(
+        &chunks[..],
+        [Err(ProviderError::Status { status: 401, .. })]
+    ));
+}

@@ -1,0 +1,17 @@
+[package]
+name = "veloce-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+veloce-proto.workspace = true
+veloce-providers.workspace = true
+futures.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+futures.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }
