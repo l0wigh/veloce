@@ -1,0 +1,6 @@
+[memory]
+traces_remain = "data deleted, but the database is in use elsewhere: traces remain in its journal"
+conversation_open = "a conversation is open: close `veloce chat` and `serve`"
+conversation_not_found = "conversation {id} not found"
+key_without_conversation = "key without a conversation: {key}"
+database_not_empty = "the database is not empty: run `veloce clean` first"

@@ -1,4 +1,4 @@
-//! Suppression réelle, remise à zéro, sauvegarde et restauration.
+//! Actual deletion, reset, backup and restore.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -10,8 +10,8 @@ use veloce_proto::Message;
 use crate::Result;
 use crate::sqlite::{Lock, Store, chat_key, searchable, text};
 
-/// Contenu de la base, tel qu'exporté. Les numéros sont conservés : les
-/// résumés et `recall` les citent.
+/// Content of the database, as exported. The numbers are kept: summaries and
+/// `recall` cite them.
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Dump {
@@ -19,11 +19,11 @@ pub struct Dump {
     pub messages: Vec<(i64, String, String, i64, i64)>,
     pub summaries: Vec<(String, String, i64)>,
     pub memories: Vec<(i64, String, String, bool, i64)>,
-    /// (id, chemin, auteur, contenu, date)
+    /// (id, path, author, content, date)
     pub skill_versions: Vec<(i64, String, String, String, i64)>,
 }
 
-/// Remplace chaque `#<ancien>` cité dans un résumé par le nouveau numéro.
+/// Replaces each `#<old>` cited in a summary with the new number.
 fn renumber(summary: &str, ids: &BTreeMap<i64, i64>) -> String {
     let mut parts = summary.split('#');
     let mut out = parts.next().unwrap_or_default().to_owned();
@@ -38,19 +38,19 @@ fn renumber(summary: &str, ids: &BTreeMap<i64, i64>) -> String {
     out
 }
 
-/// Bots dont une clé d'archive porte la mémoire : le titulaire (sauf pour une
-/// conversation, connue par sa table) puis les bots sollicités.
+/// Bots whose memory an archive key holds: the owner (except for a
+/// conversation, known from its table) then the bots that were called upon.
 fn participants(key: &str) -> Vec<&str> {
     let tail = if key.starts_with("chat#") {
         key.split_once('/').map_or("", |(_, rest)| rest)
     } else {
-        // `room:<salon>:<dossier>:<bot>/…` : le dossier peut contenir `/` et `:`.
+        // `room:<room>:<folder>:<bot>/…`: the folder may contain `/` and `:`.
         key.rsplit_once(':').map_or("", |(_, rest)| rest)
     };
     tail.split('/').filter(|p| !p.is_empty()).collect()
 }
 
-/// Clé verrouillée par la session qui écrit sous `key`.
+/// Key locked by the session that writes under `key`.
 fn root(key: &str) -> &str {
     if key.starts_with("chat#") {
         return key.split('/').next().unwrap_or(key);
@@ -79,7 +79,7 @@ fn drop_key(db: &Connection, key: &str) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Sans cela, le texte supprimé resterait lisible dans le fichier.
+/// Without this, the deleted text would remain readable in the file.
 fn erase(db: &Connection) -> Result<()> {
     db.execute_batch(
         "INSERT INTO messages_fts(messages_fts) VALUES ('optimize');
@@ -91,9 +91,7 @@ fn erase(db: &Connection) -> Result<()> {
         .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
         .map_err(text)?;
     if busy != 0 {
-        return Err("données supprimées, mais la base est utilisée ailleurs : \
-                    des traces restent dans son journal"
-            .into());
+        return Err(veloce_i18n::t!("memory.traces_remain"));
     }
     Ok(())
 }
@@ -109,7 +107,7 @@ fn all<T>(
 }
 
 impl Store {
-    /// Réserve toutes les conversations connues : échoue si l'une est ouverte.
+    /// Reserves every known conversation: fails if one of them is open.
     pub fn claim_all(&self) -> Result<Vec<Lock>> {
         let entries = match std::fs::read_dir(&self.locks) {
             Ok(entries) => entries,
@@ -120,18 +118,17 @@ impl Store {
             .map(|entry| {
                 let path = entry.map_err(|e| e.to_string())?.path();
                 let file = File::open(path).map_err(|e| e.to_string())?;
-                file.try_lock().map_err(|_| {
-                    "une conversation est ouverte : fermer `veloce chat` et `serve`".to_owned()
-                })?;
+                file.try_lock()
+                    .map_err(|_| veloce_i18n::t!("memory.conversation_open"))?;
                 Ok(Lock(file))
             })
             .collect()
     }
 
-    /// Efface une conversation et la mémoire des bots qu'elle a sollicités.
+    /// Erases a conversation and the memory of the bots it called upon.
     pub fn delete_conversation(&self, id: i64) -> Result<()> {
         if self.conversation(id)?.is_none() {
-            return Err(format!("conversation {id} introuvable"));
+            return Err(veloce_i18n::t!("memory.conversation_not_found", id = id));
         }
         let key = chat_key(id);
         let _lock = self.claim(&key)?;
@@ -148,7 +145,7 @@ impl Store {
         erase(&db)
     }
 
-    /// Change le dossier d'une conversation fermée ; `None` pour le défaut.
+    /// Changes the folder of a closed conversation; `None` for the default.
     pub fn set_folder(&self, id: i64, folder: Option<&str>) -> Result<()> {
         let _lock = self.claim(&chat_key(id))?;
         let changed = self
@@ -159,12 +156,12 @@ impl Store {
             )
             .map_err(text)?;
         if changed == 0 {
-            return Err(format!("conversation {id} introuvable"));
+            return Err(veloce_i18n::t!("memory.conversation_not_found", id = id));
         }
         Ok(())
     }
 
-    /// Conversations du bot, et celles où il a été sollicité.
+    /// Conversations of the bot, and those where it was called upon.
     pub fn conversations_involving(&self, bot: &str) -> Result<BTreeSet<i64>> {
         let mut ids: BTreeSet<i64> = self
             .conversations()?
@@ -181,8 +178,8 @@ impl Store {
         Ok(ids)
     }
 
-    /// Efface les conversations et souvenirs d'un bot, y compris ce qu'il a
-    /// retenu quand d'autres l'ont sollicité.
+    /// Erases the conversations and memories of a bot, including what it
+    /// remembered when others called upon it.
     pub fn delete_bot_data(&self, bot: &str) -> Result<()> {
         let own: Vec<i64> = self
             .conversations()?
@@ -226,7 +223,7 @@ impl Store {
         erase(&db)
     }
 
-    /// Vide la base. L'appelant tient les verrous de `claim_all`.
+    /// Empties the database. The caller holds the locks of `claim_all`.
     pub fn wipe(&self) -> Result<()> {
         let db = self.lock();
         db.execute_batch(
@@ -242,7 +239,7 @@ impl Store {
 
     pub fn dump(&self) -> Result<Dump> {
         let db = self.lock();
-        // Un seul instantané, même si une conversation écrit pendant l'export.
+        // A single snapshot, even if a conversation writes during the export.
         let tx = db.unchecked_transaction().map_err(text)?;
         Ok(Dump {
             conversations: all(
@@ -271,7 +268,7 @@ impl Store {
         })
     }
 
-    /// Aucune conversation ni aucun souvenir.
+    /// No conversation and no memory.
     pub fn is_empty(&self) -> Result<bool> {
         self.lock()
             .query_row(
@@ -283,8 +280,8 @@ impl Store {
             .map_err(text)
     }
 
-    /// Ajoute à une base en service en renumérotant tout ; un souvenir déjà
-    /// présent n'est pas doublé. En une seule transaction.
+    /// Adds to a database in use, renumbering everything; a memory already
+    /// present is not duplicated. In a single transaction.
     pub fn merge(&self, dump: &Dump) -> Result<()> {
         let db = self.lock();
         let tx = db.unchecked_transaction().map_err(text)?;
@@ -298,9 +295,10 @@ impl Store {
             keys.insert(chat_key(*old), chat_key(tx.last_insert_rowid()));
         }
         let moved = |key: &str| {
-            let new = keys
-                .get(root(key))
-                .ok_or_else(|| format!("clé sans conversation : {key:?}"))?;
+            let new = keys.get(root(key)).ok_or_else(|| {
+                let key = format!("{key:?}");
+                veloce_i18n::t!("memory.key_without_conversation", key = key)
+            })?;
             Ok::<_, String>(format!("{new}{}", &key[root(key).len()..]))
         };
         let mut ids = BTreeMap::new();
@@ -349,10 +347,10 @@ impl Store {
         tx.commit().map_err(text)
     }
 
-    /// Restaure dans une base vide, en une seule transaction.
+    /// Restores into an empty database, in a single transaction.
     pub fn restore(&self, dump: &Dump) -> Result<()> {
         if !self.is_empty()? {
-            return Err("la base n'est pas vide : lancer `veloce clean` d'abord".into());
+            return Err(veloce_i18n::t!("memory.database_not_empty"));
         }
         let db = self.lock();
         let tx = db.unchecked_transaction().map_err(text)?;

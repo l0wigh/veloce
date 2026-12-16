@@ -12,20 +12,20 @@ use crate::{Call, Context, Tool, arg, def};
 const TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_CAPTURE: usize = 1_000_000;
 
-/// Tue tout le groupe de processus, même si le tour est interrompu.
+/// Kills the whole process group, even if the turn is interrupted.
 struct Group(Option<u32>);
 
 impl Drop for Group {
     fn drop(&mut self) {
         #[cfg(unix)]
         if let Some(pid) = self.0 {
-            // SAFETY: `kill` n'a pas de précondition mémoire.
+            // SAFETY: `kill` has no memory precondition.
             unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
         }
     }
 }
 
-/// Lit jusqu'à la fin sans garder plus de `MAX_CAPTURE` octets.
+/// Reads to the end without keeping more than `MAX_CAPTURE` bytes.
 async fn capture(mut pipe: impl AsyncRead + Unpin) -> String {
     let mut kept = Vec::new();
     let mut buf = [0; 8192];
@@ -63,7 +63,7 @@ impl Tool for Shell {
                     .map_err(|e| e.to_string())?;
             let group = Group(child.id());
             let (Some(out), Some(err)) = (child.stdout.take(), child.stderr.take()) else {
-                return Err("sortie de la commande indisponible".into());
+                return Err("command output unavailable".into());
             };
             let run = async { tokio::join!(child.wait(), capture(out), capture(err)) };
             let (status, out, err) = tokio::time::timeout(TIMEOUT, run)

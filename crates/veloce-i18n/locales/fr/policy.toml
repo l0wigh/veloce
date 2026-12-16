@@ -1,0 +1,6 @@
+[memory]
+traces_remain = "données supprimées, mais la base est utilisée ailleurs : des traces restent dans son journal"
+conversation_open = "une conversation est ouverte : fermer `veloce chat` et `serve`"
+conversation_not_found = "conversation {id} introuvable"
+key_without_conversation = "clé sans conversation : {key}"
+database_not_empty = "la base n'est pas vide : lancer `veloce clean` d'abord"

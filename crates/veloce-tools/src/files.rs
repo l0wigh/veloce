@@ -15,14 +15,14 @@ fn target(args: &Value, context: &Context) -> Result<PathBuf, String> {
 }
 
 fn read_text(path: &Path) -> Result<String, String> {
-    let meta = std::fs::metadata(path).map_err(|e| format!("{} : {e}", path.display()))?;
+    let meta = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
     if !meta.is_file() || meta.len() > MAX_FILE {
-        return Err(format!("{} : pas un fichier, ou trop gros", path.display()));
+        return Err(format!("{}: not a file, or too large", path.display()));
     }
-    std::fs::read_to_string(path).map_err(|e| format!("{} : {e}", path.display()))
+    std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Fichiers sous `root`, sans suivre les liens ni entrer dans les secrets.
+/// Files under `root`, without following links or entering secrets.
 fn walk(root: PathBuf, private: PathBuf) -> impl Iterator<Item = PathBuf> {
     walkdir::WalkDir::new(&root)
         .sort_by_file_name()

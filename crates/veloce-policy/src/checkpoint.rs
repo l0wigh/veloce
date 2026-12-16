@@ -1,4 +1,4 @@
-//! Copie des fichiers avant écriture, pour `veloce undo`.
+//! Copy of files before writing, for `veloce undo`.
 
 use std::fs;
 use std::io;
@@ -13,7 +13,7 @@ struct Entry {
     existed: bool,
 }
 
-/// Points de reprise d'un workspace, groupés par tour.
+/// Checkpoints of a workspace, grouped by turn.
 #[derive(Debug, Clone)]
 pub struct Checkpoints {
     dir: PathBuf,
@@ -22,11 +22,11 @@ pub struct Checkpoints {
 #[derive(Debug, Default, PartialEq)]
 pub struct Undone {
     pub restored: Vec<PathBuf>,
-    /// Modifiés depuis par quelqu'un d'autre : laissés tels quels.
+    /// Modified since by someone else: left as they are.
     pub skipped: Vec<PathBuf>,
 }
 
-/// FNV-1a : stable d'une version à l'autre.
+/// FNV-1a: stable from one version to the next.
 fn hash(path: &Path) -> u64 {
     path.as_os_str()
         .as_encoded_bytes()
@@ -36,7 +36,7 @@ fn hash(path: &Path) -> u64 {
         })
 }
 
-/// Identifiant de tour, croissant dans le temps.
+/// Turn identifier, increasing over time.
 pub fn turn_id() -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -61,7 +61,7 @@ impl Checkpoints {
         }
     }
 
-    /// Écrit `content` après avoir conservé l'état précédent.
+    /// Writes `content` after keeping the previous state.
     pub fn write(&self, turn: &str, path: &Path, content: &[u8]) -> io::Result<()> {
         let dir = self.dir.join(turn);
         private_dir(&dir)?;
@@ -87,7 +87,7 @@ impl Checkpoints {
         fs::write(path, content)
     }
 
-    /// Annule les écritures du dernier tour. `None` s'il n'y a rien à annuler.
+    /// Undoes the writes of the last turn. `None` if there is nothing to undo.
     pub fn undo(&self) -> io::Result<Option<Undone>> {
         let turns = match fs::read_dir(&self.dir) {
             Ok(turns) => turns,

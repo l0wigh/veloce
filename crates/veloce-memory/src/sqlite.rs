@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS messages(
     id INTEGER PRIMARY KEY,
     conv TEXT NOT NULL,
     body TEXT NOT NULL,
-    -- 0 une fois la conversation recommencée ; la ligne reste dans l'archive.
+    -- 0 once the conversation is started over; the row stays in the archive.
     active INTEGER NOT NULL DEFAULT 1,
     created INTEGER NOT NULL DEFAULT (unixepoch()));
 CREATE INDEX IF NOT EXISTS messages_conv ON messages(conv, active, id);
@@ -44,7 +44,7 @@ pub struct Store {
     pub(crate) locks: PathBuf,
 }
 
-/// Garde une conversation ouverte ; la relâche quand il est détruit.
+/// Keeps a conversation open; releases it when dropped.
 #[derive(Debug)]
 pub struct Lock(#[allow(dead_code)] pub(crate) File);
 
@@ -54,14 +54,14 @@ pub struct SkillVersion {
     pub content: String,
 }
 
-/// Résumé, puis les messages avec leur id.
+/// Summary, then the messages with their id.
 pub type Saved = (Option<String>, Vec<(i64, Message)>);
 
 pub(crate) fn text(e: rusqlite::Error) -> String {
-    format!("base de mémoire : {e}")
+    format!("memory database: {e}")
 }
 
-/// Chaque mot est cherché tel quel : la syntaxe FTS5 ne vient jamais du modèle.
+/// Each word is searched as is: FTS5 syntax never comes from the model.
 fn fts_query(query: &str) -> String {
     query
         .split(|c: char| !c.is_alphanumeric())
@@ -86,7 +86,7 @@ fn memory(row: &Row) -> rusqlite::Result<Memory> {
 
 const CHAT: &str = "chat#";
 
-/// Clé sous laquelle les messages d'une conversation sont archivés.
+/// Key under which the messages of a conversation are archived.
 pub fn chat_key(id: i64) -> String {
     format!("{CHAT}{id}")
 }
@@ -100,7 +100,7 @@ fn conversation(row: &Row) -> rusqlite::Result<Conversation> {
     })
 }
 
-/// Les premières versions rangeaient les messages sous `chat:<dossier>:<bot>`.
+/// The first versions stored messages under `chat:<folder>:<bot>`.
 fn migrate(db: &Connection) -> rusqlite::Result<()> {
     let tx = db.unchecked_transaction()?;
     let old: Vec<String> = tx
@@ -117,7 +117,7 @@ fn migrate(db: &Connection) -> rusqlite::Result<()> {
             params![bot, folder, key],
         )?;
         let new = chat_key(tx.last_insert_rowid());
-        // Les messages écartés par `--new` restent sous l'ancienne clé.
+        // Messages set aside by `--new` stay under the old key.
         tx.execute(
             "UPDATE messages SET conv = ?1 WHERE conv = ?2 AND active",
             params![new, key],
@@ -130,7 +130,7 @@ fn migrate(db: &Connection) -> rusqlite::Result<()> {
     tx.commit()
 }
 
-/// Texte indexé d'un message : réponses et résultats d'outils.
+/// Indexed text of a message: replies and tool results.
 pub(crate) fn searchable(message: &Message) -> String {
     serde_json::to_value(&message.content)
         .map(|parts| {
@@ -165,7 +165,7 @@ impl Store {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        // Les conversations sont privées : le fichier l'est dès sa création.
+        // Conversations are private: so is the file, from its creation.
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create(true).truncate(false);
         #[cfg(unix)]
@@ -204,7 +204,7 @@ impl Store {
             .map_err(text)
     }
 
-    /// De la plus ancienne à la plus récente.
+    /// From the oldest to the most recent.
     pub fn skill_versions(&self, path: &str) -> Result<Vec<SkillVersion>> {
         let db = self.lock();
         let mut statement = db
@@ -221,7 +221,7 @@ impl Store {
         rows.collect::<rusqlite::Result<_>>().map_err(text)
     }
 
-    /// Messages envoyés au bot depuis le début de la conversation.
+    /// Messages sent to the bot since the start of the conversation.
     pub fn user_turns(&self, conv: &str) -> Result<u64> {
         self.lock()
             .query_row(
@@ -233,17 +233,17 @@ impl Store {
             .map_err(text)
     }
 
-    /// Réserve `conv` : deux écrivains mélangeraient leurs messages.
+    /// Reserves `conv`: two writers would mix up their messages.
     pub fn claim(&self, conv: &str) -> Result<Lock> {
         std::fs::create_dir_all(&self.locks).map_err(|e| e.to_string())?;
-        // FNV-1a : la clé peut contenir un chemin.
+        // FNV-1a: the key may contain a path.
         let hash = conv.bytes().fold(0xcbf29ce484222325_u64, |h, b| {
             (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
         });
         let file =
             File::create(self.locks.join(format!("{hash:016x}"))).map_err(|e| e.to_string())?;
         file.try_lock()
-            .map_err(|_| "cette conversation est déjà ouverte ailleurs".to_owned())?;
+            .map_err(|_| "this conversation is already open elsewhere".to_owned())?;
         Ok(Lock(file))
     }
 
@@ -273,7 +273,7 @@ impl Store {
             .map_err(text)
     }
 
-    /// La dernière conversation de ce bot dans ce dossier (ou hors dossier).
+    /// The last conversation of this bot in this folder (or outside any folder).
     pub fn latest(&self, bot: &str, folder: Option<&str>) -> Result<Option<Conversation>> {
         self.lock()
             .query_row(
@@ -286,7 +286,7 @@ impl Store {
             .map_err(text)
     }
 
-    /// Toutes les conversations, la plus récente d'abord.
+    /// All conversations, most recent first.
     pub fn conversations(&self) -> Result<Vec<Conversation>> {
         let db = self.lock();
         let mut statement = db
@@ -298,7 +298,7 @@ impl Store {
         rows.collect::<rusqlite::Result<_>>().map_err(text)
     }
 
-    /// Archive un message et renvoie son id.
+    /// Archives a message and returns its id.
     pub fn append(&self, conv: &str, message: &Message) -> Result<i64> {
         let mut db = self.lock();
         let tx = db.transaction().map_err(text)?;
@@ -314,7 +314,7 @@ impl Store {
             params![id, searchable(message)],
         )
         .map_err(text)?;
-        // Date et titre de la conversation, s'il s'agit d'une conversation.
+        // Date and title of the conversation, if it is a conversation.
         if let Some(number) = conv.strip_prefix(CHAT) {
             let title: String = match message.role {
                 Role::User => message
@@ -336,7 +336,7 @@ impl Store {
         Ok(id)
     }
 
-    /// Résumé courant et messages qu'il ne couvre pas.
+    /// Current summary and the messages it does not cover.
     pub fn load(&self, conv: &str) -> Result<Saved> {
         let db = self.lock();
         let summary: Option<(String, i64)> = db
@@ -366,7 +366,7 @@ impl Store {
         Ok((summary.map(|s| s.0), messages))
     }
 
-    /// Remplace le résumé ; il couvre les messages jusqu'à `upto` inclus.
+    /// Replaces the summary; it covers messages up to `upto` included.
     pub fn summarize(&self, conv: &str, summary: &str, upto: i64) -> Result<()> {
         self.lock()
             .execute(
@@ -378,7 +378,7 @@ impl Store {
             .map_err(text)
     }
 
-    /// Texte complet d'un message de cette conversation.
+    /// Full text of a message of this conversation.
     pub fn recall(&self, conv: &str, id: i64) -> Result<Option<String>> {
         self.lock()
             .query_row(
@@ -391,7 +391,7 @@ impl Store {
             .map_err(text)
     }
 
-    /// (id, rôle, extrait) des messages les plus pertinents.
+    /// (id, role, excerpt) of the most relevant messages.
     pub fn search_archive(
         &self,
         conv: &str,

@@ -1,4 +1,4 @@
-//! Exécution des commandes, isolées par bubblewrap quand il est disponible.
+//! Command execution, isolated by bubblewrap when it is available.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -8,7 +8,7 @@ use tokio::process::Command;
 
 use crate::{Mode, is_secret};
 
-/// Variables transmises : tout le reste, dont les clés API, est retiré.
+/// Variables passed on: everything else, including API keys, is removed.
 const ENV: &[&str] = &["PATH", "HOME", "LANG", "LC_ALL", "TERM", "USER"];
 
 pub fn available() -> bool {
@@ -30,7 +30,7 @@ pub fn available() -> bool {
     })
 }
 
-/// Secrets du workspace, à masquer dans le sandbox.
+/// Secrets of the workspace, to be hidden in the sandbox.
 fn secrets(workspace: &Path) -> Vec<PathBuf> {
     walkdir::WalkDir::new(workspace)
         .into_iter()
@@ -67,7 +67,7 @@ fn bwrap(workspace: &Path, private: &Path, mode: Mode) -> Command {
         }
     }
     c.args(["--dev", "/dev", "--proc", "/proc"]);
-    // Chaînes d'outils installées dans le dossier personnel, sans leurs identifiants.
+    // Toolchains installed in the home directory, without their credentials.
     if let Some(home) = &home {
         for sub in [".cargo/bin", ".cargo/registry", ".rustup"] {
             let dir = home.join(sub);
@@ -96,8 +96,8 @@ fn bwrap(workspace: &Path, private: &Path, mode: Mode) -> Command {
     c
 }
 
-/// Commande prête à lancer. Sans sandbox, `mode` ne peut pas être appliqué : la
-/// policy demande alors une validation pour chaque commande.
+/// Command ready to launch. Without a sandbox, `mode` cannot be applied: the
+/// policy then asks for approval of each command.
 pub fn command(line: &str, workspace: &Path, private: &Path, mode: Mode) -> Command {
     let mut c = if available() {
         bwrap(workspace, private, mode)
@@ -120,8 +120,8 @@ pub fn command(line: &str, workspace: &Path, private: &Path, mode: Mode) -> Comm
     c
 }
 
-/// Repli sans bubblewrap : landlock limite les écritures au workspace. Ni le
-/// réseau ni les lectures ne sont restreints, d'où la validation maintenue.
+/// Fallback without bubblewrap: landlock limits writes to the workspace. Neither
+/// the network nor reads are restricted, hence approval is still required.
 #[cfg(target_os = "linux")]
 pub fn confine(command: &mut Command, workspace: &Path, mode: Mode) {
     use landlock::{
@@ -139,7 +139,7 @@ pub fn confine(command: &mut Command, workspace: &Path, mode: Mode) {
         .and_then(|r| r.add_rules(path_beneath_rules(["/"], AccessFs::from_read(abi))))
         .and_then(|r| r.add_rules(path_beneath_rules(writable, AccessFs::from_all(abi))));
     let mut ruleset = ruleset.ok();
-    // SAFETY: après `fork`, on ne fait qu'appliquer un jeu de règles déjà construit.
+    // SAFETY: after `fork`, we only apply an already built ruleset.
     unsafe {
         command.pre_exec(move || match ruleset.take() {
             Some(rules) => rules

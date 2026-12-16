@@ -31,7 +31,7 @@ impl Tool for HttpFetch {
 
     fn run(&self, call: Call, _: Context) -> BoxFuture<'static, Result<String, String>> {
         async move {
-            // Pas de redirection : l'URL validée est la seule contactée.
+            // No redirection: the approved URL is the only one contacted.
             let client = reqwest::Client::builder()
                 .user_agent(concat!("veloce/", env!("CARGO_PKG_VERSION")))
                 .redirect(reqwest::redirect::Policy::none())

@@ -1,9 +1,9 @@
 use std::path::{Component, Path, PathBuf};
 
-/// Chemin absolu réel : les liens symboliques sont suivis avant toute décision.
+/// Real absolute path: symbolic links are followed before any decision.
 pub fn resolve(workspace: &Path, raw: &str) -> Result<PathBuf, String> {
     if raw.is_empty() {
-        return Err("chemin vide".into());
+        return Err("empty path".into());
     }
     let mut path = workspace.to_path_buf();
     for component in Path::new(raw).components() {
@@ -15,13 +15,13 @@ pub fn resolve(workspace: &Path, raw: &str) -> Result<PathBuf, String> {
             other => path.push(other),
         }
         if path.symlink_metadata().is_ok() {
-            path = path.canonicalize().map_err(|e| format!("{raw} : {e}"))?;
+            path = path.canonicalize().map_err(|e| format!("{raw}: {e}"))?;
         }
     }
     Ok(path)
 }
 
-/// Fichiers qu'aucun outil ne doit lire ni écrire.
+/// Files that no tool may read or write.
 pub fn is_secret(path: &Path) -> bool {
     path.components().any(|c| {
         let name = c.as_os_str().to_string_lossy().to_ascii_lowercase();
