@@ -131,7 +131,7 @@ function userItem(t: Transcript, text: string, files: SentFile[]): Item {
   return { kind: "user", key: key(t), text, ...(files.length ? { files } : {}) };
 }
 
-/** The history never holds the turn that is running: it is saved at its end. */
+/** Without the running turn: its events are replayed after it. */
 export function fromHistory(bot: string, history: Message[]): Transcript {
   const t = empty(bot);
   let turn: Turn | null = null;
@@ -287,7 +287,7 @@ function applyToTurn(t: Transcript, turn: Turn, event: Event) {
       append(turn, "reasoning", event.text);
       break;
     case "tool_call_requested":
-      // Given again to a window that reopens during the turn.
+      // A reflection may have shown it through its permission request.
       if (findTool(turn, event.call.id)) break;
       turn.blocks.push({
         kind: "tool",
@@ -308,7 +308,6 @@ function applyToTurn(t: Transcript, turn: Turn, event: Event) {
       if (event.type === "judged") {
         tool.judged = { allowed: event.allowed, reason: event.reason };
       } else if (!tool.result) {
-        // Given again at each opening: keep what was answered.
         tool.permission ??= {
           summary: event.summary,
           reason: event.reason,
@@ -484,24 +483,6 @@ export function apply(t: Transcript, event: Event) {
   t.running =
     waiting ||
     (!["message_end", "cancelled", "passed"].includes(event.type) && turn.status !== "error");
-}
-
-/**
- * Reopening during a turn: the history lacks it, so keep what was received of
- * it on the previous view.
- */
-export function carryOver(previous: Transcript, fresh: Transcript) {
-  let start = previous.items.length;
-  while (start > 0) {
-    const item = previous.items[start - 1];
-    if (!("live" in item && item.live)) break;
-    if (item.kind === "turn" && item.status !== "running" && !item.split) break;
-    start--;
-  }
-  for (const item of previous.items.slice(start)) {
-    fresh.items.push({ ...item, key: key(fresh) });
-  }
-  fresh.running = true;
 }
 
 export interface PendingPermission extends Permission {

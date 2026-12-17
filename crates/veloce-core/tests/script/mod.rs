@@ -20,6 +20,8 @@ use veloce_providers::{Chunk, ChunkStream, Provider, ProviderError, Request};
 pub enum Reply {
     Calls(Vec<(&'static str, Value)>),
     Text(&'static str),
+    /// A text whose second half waits for the test.
+    Halves(&'static str, &'static str, Arc<Semaphore>),
     Fail,
 }
 
@@ -89,6 +91,14 @@ impl Provider for Script {
         plan.requests.push(request);
         let number = plan.requests.len();
         let (gate, reply) = next.unwrap_or((Gate::Open, Reply::Text("ok")));
+        if let Reply::Halves(first, rest, held) = reply {
+            let text = |t: &str| Ok(Chunk::Text(t.into()));
+            let rest = async move {
+                held.acquire().await.unwrap().forget();
+                stream::iter([text(rest), Ok(done())])
+            };
+            return Box::pin(stream::iter([text(first)]).chain(stream::once(rest).flatten()));
+        }
         let chunks = async move {
             match gate {
                 Gate::Open => {}
@@ -110,6 +120,7 @@ impl Provider for Script {
                     })
                     .collect(),
                 Reply::Text(text) => vec![Ok(Chunk::Text(text.into()))],
+                Reply::Halves(..) => unreachable!("streamed above"),
                 Reply::Fail => return vec![Err(ProviderError::Stream("broken".into()))],
             };
             chunks.push(Ok(done()));

@@ -8,7 +8,6 @@ import type { Notification } from "../rpc/methods";
 import {
   answered,
   apply,
-  carryOver,
   empty,
   fromHistory,
   pendingPermissions,
@@ -29,13 +28,13 @@ export type Pending = PendingPermission & { conversation: number };
 
 export class ChatStore {
   views = $state<Record<number, ChatView>>({});
-  /** Events received while `conversation.open` is in flight. */
-  private buffers = new Map<number, Event[]>();
+  /** Conversations whose `conversation.open` is not answered yet. */
+  private loading = new Set<number>();
 
   constructor(private readonly client: RpcClient) {
     client.onNotification((n) => this.hear(n));
     client.onReady(() => {
-      this.buffers.clear();
+      this.loading.clear();
       for (const view of Object.values(this.views)) void this.load(view.id);
     });
   }
@@ -71,26 +70,29 @@ export class ChatStore {
 
   forget(id: number) {
     delete this.views[id];
-    this.buffers.delete(id);
+    this.loading.delete(id);
   }
 
   clear() {
     this.views = {};
-    this.buffers.clear();
+    this.loading.clear();
   }
 
+  /**
+   * The history, then what the server replays of the running turn as events.
+   * Those received before the answer are dropped: both already hold them.
+   * Every answer starts the view over, even if another request follows: its
+   * replay comes after it, and the server answers in order.
+   */
   async load(id: number) {
-    const buffer: Event[] = [];
-    this.buffers.set(id, buffer);
+    this.loading.add(id);
     try {
       const opened = await this.client.call("conversation.open", { conversation: id });
-      const previous = this.views[id];
-      // Forgotten, or a newer load has taken over.
-      if (!previous || this.buffers.get(id) !== buffer) return;
+      // Forgotten meanwhile.
+      if (!this.views[id]) return;
       const fresh = fromHistory(opened.conversation.bot, opened.history);
       const state = opened.conversation.state;
-      if (previous.running && state !== "idle") carryOver(previous, fresh);
-      else fresh.running = state === "running" || state === "permission";
+      fresh.running = state === "running" || state === "permission";
       this.views[id] = {
         ...fresh,
         id,
@@ -99,11 +101,9 @@ export class ChatStore {
         loading: false,
         error: null,
       };
-      this.buffers.delete(id);
-      buffer.forEach((e) => apply(this.views[id], e));
+      this.loading.delete(id);
     } catch (e) {
-      if (this.buffers.get(id) !== buffer) return;
-      this.buffers.delete(id);
+      this.loading.delete(id);
       const view = this.views[id];
       // A lost connection is not the conversation's fault: the next one reloads.
       if (view && this.client.status === "open") {
@@ -140,9 +140,7 @@ export class ChatStore {
   private hear(n: Notification) {
     if (n.method === "event") {
       const { conversation: id, ...event } = n.params;
-      const buffer = this.buffers.get(id);
-      if (buffer) buffer.push(event as Event);
-      else if (this.views[id]) apply(this.views[id], event as Event);
+      if (!this.loading.has(id) && this.views[id]) apply(this.views[id], event as Event);
     } else if (n.method === "lagged" || n.method === "closed") {
       // Reopen; a deleted conversation then ends with an error.
       if (this.views[n.params.conversation]) void this.load(n.params.conversation);

@@ -71,6 +71,11 @@ impl Archive {
         &self.conv
     }
 
+    /// Id of the last message of the history that is stored, 0 without any.
+    pub fn last_id(&self) -> i64 {
+        self.ids.last().copied().unwrap_or(0)
+    }
+
     pub fn user_turns(&self) -> Result<u64, String> {
         self.store.user_turns(&self.conv)
     }

@@ -28,12 +28,13 @@ function setup() {
 }
 
 describe("ChatStore", () => {
-  it("replays the events received while opening", async () => {
+  it("drops what came before the answer, and applies what follows it", async () => {
     const { chats, socket } = setup();
     chats.open(4);
     socket().notify("event", delta);
     socket().reply("conversation.open", opened);
     await settle();
+    socket().notify("event", delta);
     socket().notify("event", delta);
     expect(chats.views[4].loading).toBe(false);
     expect((chats.views[4].items[0] as Turn).blocks).toEqual([{ kind: "text", text: "aa" }]);
@@ -54,6 +55,54 @@ describe("ChatStore", () => {
     await settle();
     expect(chats.views[4].summary).toBe("s");
     client.stop();
+  });
+
+  it("shows the running turn once, however often it is opened", async () => {
+    const { chats, client, socket } = setup();
+    const running = { ...opened, conversation: { ...conversation, state: "running" } };
+    const replay = [
+      { conversation: 4, type: "user_message", text: "go" },
+      { conversation: 4, type: "message_start", id: 1, bot: "coder" },
+      delta,
+    ];
+    const answer = async () => {
+      socket().reply("conversation.open", running);
+      await settle();
+      replay.forEach((e) => socket().notify("event", e));
+    };
+    const shown = () => chats.views[4].items.map(({ key: _, ...item }) => item);
+    chats.open(4);
+    await answer();
+    const first = shown();
+    expect(first).toHaveLength(2);
+    // Too slow: what the old relay still had on the way is in the replay.
+    socket().notify("lagged", { conversation: 4 });
+    socket().notify("event", delta);
+    await answer();
+    expect(shown()).toEqual(first);
+    socket().drop();
+    client.wake();
+    socket().accept();
+    await answer();
+    expect(shown()).toEqual(first);
+    expect(chats.views[4].running).toBe(true);
+    client.stop();
+  });
+
+  it("shows the replay once when two requests are answered in turn", async () => {
+    const fake = fakeClient();
+    const chats = new ChatStore(fake.client);
+    fake.client.start();
+    // Asked before the connection: sent along with the one made once it is up.
+    chats.open(4);
+    fake.socket().accept();
+    for (let i = 0; i < 2; i++) {
+      fake.socket().reply("conversation.open", opened);
+      await settle();
+      fake.socket().notify("event", delta);
+    }
+    expect((chats.views[4].items[0] as Turn).blocks).toEqual([{ kind: "text", text: "a" }]);
+    fake.client.stop();
   });
 
   it("answers a permission request", async () => {

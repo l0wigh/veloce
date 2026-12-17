@@ -74,6 +74,10 @@ shared: do not edit it from a screen.
   `provider.*`, `device.*`, `pairing.create`), `onNotification(fn)` (returns the
   unsubscribe, so `$effect(() => client.onNotification(…))`).
 
+`chats.load(id)` shows the history, then applies the events the server replays
+of the running turn; those received before the answer are dropped, the history
+and the replay holding them.
+
 `chats.views[id].items` are `user`, `turn`, `warning` and `error`. A turn holds
 `blocks`: `text`, `reasoning`, `tool` (with `result`, `judged`, `permission`,
 and `delegated`, itself a turn), `delegated`, `learned`, `warning`, `error`,

@@ -53,14 +53,19 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
         "conversation.open" => {
             let id = p.conversation()?;
             let opened = hub.open(id)?;
-            let relay = tokio::spawn(relay(id, opened.events, client.out.clone()));
-            if let Some(old) = client.open.insert(id, relay) {
+            // Gone before the answer: the interface drops what it sent before it.
+            if let Some(old) = client.open.remove(&id) {
                 old.abort();
+                let _ = old.await;
             }
+            let (answered, after) = oneshot::channel();
+            client.answered = Some(answered);
+            let relay = tokio::spawn(relay(id, opened.events, after, client.out.clone()));
+            client.open.insert(id, relay);
             Ok(Reply {
                 result: json!({"conversation": opened.conversation, "summary": opened.summary,
                                "history": opened.history}),
-                after: opened.pending.into_iter().map(|e| event(id, e)).collect(),
+                after: opened.replay.into_iter().map(|e| event(id, e)).collect(),
             })
         }
         "conversation.set_folder" => reply(

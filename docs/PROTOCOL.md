@@ -49,7 +49,7 @@ Errors: `-32601` unknown method (also a method of this document that this versio
 | `provider.remove` | `provider` | `null`; custom providers only |
 | `conversation.list` | | `[Conversation]` `{id, bot, folder, title, updated_at?, preview?, reasoning?, provider?, model?, state?}`, most recent first |
 | `conversation.create` | `bot`, `folder?`, `provider?` + `model?` (as for `set_model`) | `Conversation` |
-| `conversation.open` | `conversation` | `{conversation, summary, history}`, then the events arrive; a waiting permission request is replayed, preceded by its `tool_call_requested` |
+| `conversation.open` | `conversation` | `{conversation, summary, history}`, then the events arrive, those of the running turn replayed first (see below) |
 | `conversation.rename` | `conversation`, `title` | `Conversation` |
 | `conversation.set_folder` | `conversation`, `folder` (or `null`: default folder) | `Conversation`; clients receive `closed` and the current turn is abandoned |
 | `conversation.set_reasoning` | `conversation`, `reasoning` (`Effort` or `null`: the bot's) | `Conversation` |
@@ -97,6 +97,12 @@ In `usage.summary`, `since` in the result is a Unix time in seconds. `total` and
 
 Several calls of one step may run at once. Their `tool_call_requested` are all sent first, in the order of the calls; each `tool_result` follows when its call ends, in any order, so match them by `call_id` (the history keeps the order of the calls). Events of consulted bots may interleave. Only one permission request waits at a time in a conversation, consulted bots included: the next `permission_asked` is sent once the previous one is answered, and its `expires_at` counts from then.
 
+### Opening during a turn
+
+The `history` of `conversation.open` lacks the turns that have not ended. Its answer is followed by the events of the running turn since it started, as `event` notifications, then by the live ones: applied in this order to the history, they give what an interface open from the start shows, without gap nor repetition. They include the `user_message` of the turn and of the messages still waiting. An interface opening again a conversation it holds drops what it showed, and any event of this conversation received before the answer: the server sends nothing of the new subscription before it.
+
+The replay differs from what was sent live: consecutive `delta` or `reasoning_delta` of one bot are joined; an answered `permission_asked` is left out (a waiting one keeps its `expires_at`). Past about 1 MiB, the oldest detail is lost: text from its beginning, a finished call with everything about it. A running call, its permission request and the messages of the user are always there.
+
 ### Background asks
 
 An `ask` with `"wait": false` in its arguments does not wait for the bot. Once allowed, it sends, in this order:
@@ -109,8 +115,6 @@ An `ask` with `"wait": false` in its arguments does not wait for the bot. Once a
 A turn does not reach `message_end` with an ask unanswered: after a reply without any call, it waits for an answer or a message of the user (`absorbed`), then calls the model again, and `delta` goes on under the same `id`. When the turn is stopped, fails or passes, the bots still at work are stopped: each gets an `ask_answered` with `is_error` true and the content `stopped before answering`, before the event that ends the turn, so that no ticket stays without an answer. A turn of which nothing is kept (a `pass` without a word) sends none, and a consulted bot dropped with its turn neither: an interface takes the asks of an ended turn without an answer as interrupted. A consulted bot has its own background asks, their events inside its `delegated`.
 
 In the history, an answer is a part `{"type": "answer", "call_id", "ticket", "bot", "content", "is_error"}` of a `tool` message: after the results of the last step (beside the messages of the user), or in a `tool` message of its own after an assistant message without any call. It is never something the user wrote, and does not start a turn. A background ask is known there by `wait: false` in the arguments of its `tool_call` and by its `answer`, which may come several messages later.
-
-`conversation.open` during a turn gives, in the events that follow the history, for each background ask of the turn: its `tool_call_requested`, `ask_sent`, `tool_result` (inside `delegated` for the ask of a consulted bot) and, once answered, `ask_answered` in that order, even if the answer came before the ticket; then the permission request if one waits. What the bot had already done is not replayed. An ask is dropped at the end of its turn or when its bot ends without an answer.
 
 `{"method":"closed","params":{"conversation":1}}`: the conversation was closed (deleted, or one of its bots was); reopen it if it still exists.
 

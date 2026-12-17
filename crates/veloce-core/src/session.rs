@@ -14,8 +14,15 @@ use crate::agent::Agent;
 use crate::config::{self, ConfigError};
 use crate::team::Team;
 
+/// For each turn whose end the hub has not seen, oldest first: the id of the
+/// last message stored before it. What is stored after it, that turn or a later
+/// one wrote.
+pub(crate) type Marks = Arc<Mutex<VecDeque<i64>>>;
+
 pub struct Session {
     agent: Agent,
+    /// Kept for who reads the history while turns run.
+    marks: Marks,
     /// Source for hot reloading.
     team: Option<(Team, String)>,
     /// `(provider, model)` of the conversation, over the bot's.
@@ -167,6 +174,7 @@ impl Session {
     pub fn from_agent(agent: Agent) -> Self {
         Self {
             agent,
+            marks: Marks::default(),
             team: None,
             model: None,
             next_id: 1,
@@ -211,6 +219,10 @@ impl Session {
     /// Messages resumed from a previous conversation.
     pub fn remembered(&self) -> usize {
         self.agent.remembered()
+    }
+
+    pub(crate) fn marks(&self) -> Marks {
+        self.marks.clone()
     }
 
     fn refresh(&mut self) {
@@ -270,6 +282,11 @@ impl Session {
             self.next_id += 1;
             self.refresh();
             self.agent.turn_reasoning = message.reasoning;
+            // Before anything of this turn can be stored or sent.
+            self.marks
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push_back(self.agent.stored());
             self.agent.begin(message.text, &message.attachments);
             let pending = Pending::Inbox(&inbox);
             let Some(end) = drive(&mut self.agent, id, &mut commands, &events, pending).await

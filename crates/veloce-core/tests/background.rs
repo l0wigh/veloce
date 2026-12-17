@@ -602,35 +602,42 @@ async fn a_window_that_arrives_sees_the_asks_not_answered() {
     let mut window = hub.open(id).unwrap();
     hub.send(id, "go".into(), None).await.unwrap();
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-    let shown = |pending: &[Event]| -> Vec<String> {
-        pending
+    let shown = |replay: &[Event]| -> Vec<String> {
+        replay
             .iter()
-            .map(|e| match e {
-                Event::ToolCallRequested { call, .. } => format!("call {}", call.arguments["bot"]),
-                Event::AskSent { bot, .. } => format!("sent {bot}"),
-                Event::ToolResult { .. } => "ticket".into(),
-                Event::AskAnswered { bot, .. } => format!("answered {bot}"),
-                other => format!("{other:?}"),
+            .filter_map(|e| match e {
+                Event::ToolCallRequested { call, .. } => {
+                    Some(format!("call {}", call.arguments["bot"]))
+                }
+                Event::AskSent { bot, .. } => Some(format!("sent {bot}")),
+                Event::ToolResult { .. } => Some("ticket".into()),
+                Event::AskAnswered { bot, .. } => Some(format!("answered {bot}")),
+                _ => None,
             })
             .collect()
     };
-    let of_x = [r#"call "x""#, "sent x", "ticket"];
-    let of_y = [r#"call "y""#, "sent y", "ticket"];
+    let sent = [
+        r#"call "x""#,
+        r#"call "y""#,
+        "sent x",
+        "ticket",
+        "sent y",
+        "ticket",
+    ];
     let arriving = hub.open(id).unwrap();
-    assert_eq!(shown(&arriving.pending), [of_x, of_y].concat());
+    assert_eq!(shown(&arriving.replay), sent);
 
     x.add_permits(1);
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-    let answered_x = [r#"call "x""#, "sent x", "ticket", "answered x"];
     assert_eq!(
-        shown(&hub.open(id).unwrap().pending),
-        [&answered_x[..], &of_y[..]].concat()
+        shown(&hub.open(id).unwrap().replay),
+        [&sent[..], &["answered x"]].concat()
     );
 
     y.add_permits(1);
     while !window.events.recv().await.unwrap().ends_turn() {}
     let after = hub.open(id).unwrap();
-    assert!(after.pending.is_empty(), "{:#?}", after.pending);
+    assert!(after.replay.is_empty(), "{:#?}", after.replay);
     // Answers are not turns of the user.
     assert_eq!(f.store.user_turns(&format!("chat#{id}")), Ok(1));
     assert_eq!(

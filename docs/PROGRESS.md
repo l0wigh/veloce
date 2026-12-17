@@ -440,3 +440,9 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Verified:** `cargo test --workspace --offline` (293 passed), clippy, fmt, `bun run check`, `bun run test`. Background asks tried by the user with real models: two bots at once, messages meanwhile, Stop.
 - **Not verified:** `bun run e2e` and `scripts/test-install.sh` not run again after the bump; upgrade from the released 0.3.0 binary; pasting a real screenshot, a file other than an image, a message during the turn of a bot that does not use Claude.
 - **Not done:** push, signature, tag, GitHub release. x86_64 only.
+
+## 2026-12-17 — Catching up with a running turn
+- **Done:** a window opened or reloaded during a turn shows all of it (messages with their files, text, reasoning, calls and results, consulted bots, background asks, the waiting permission), then goes on live. The hub keeps a journal of the events of the turns not ended (`journal.rs`), in place of the list of running calls and background asks: consecutive text of a bot is joined, about 1 MiB is kept, the oldest detail going first. It is read and followed under one lock. A turn is stored before the hub learns it ended, so the history given stops before the turns still in the journal. The server stops the old relay before answering and starts the new one after the replay; the interface drops what came before the answer instead of keeping it from the previous view.
+- **Verified:** see the tests `replay.rs` (opening mid-turn, and 60 turns opened while they end), `journal.rs`, the interface stores.
+- **Not verified:** no real model, phone, Safari or Firefox; a replay near 1 MiB on a slow link.
+- **Limits:** a replay longer to send than 1024 live events take to come makes the interface open again. Rooms are not served by the hub, so not concerned.

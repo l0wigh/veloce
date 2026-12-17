@@ -6,7 +6,6 @@ import {
   answered,
   apply,
   awaited,
-  carryOver,
   empty,
   fromHistory,
   type Item,
@@ -177,15 +176,20 @@ describe("history", () => {
     ]);
   });
 
-  it("keeps the running turn when reopened", () => {
-    const before = fromHistory("coder", history);
-    play([{ type: "user_message", text: "more" }, { type: "delta", id: 2, text: "Sure" }], before);
-    const after = fromHistory("coder", history);
-    carryOver(before, after);
-    expect(after.items.map((i) => i.kind)).toEqual(["user", "turn", "user", "turn"]);
-    apply(after, { type: "delta", id: 2, text: "!" });
-    expect(turn(after).blocks).toEqual([{ kind: "text", text: "Sure!" }]);
-    expect(new Set(after.items.map((i) => i.key)).size).toBe(4);
+  it("is followed by the replay of the running turn as a window from the start saw it", () => {
+    const running = (pieces: string[]): Event[] => [
+      { type: "user_message", text: "more" },
+      { type: "message_start", id: 2, bot: "coder" },
+      ...pieces.map((text): Event => ({ type: "delta", id: 2, text })),
+      call(2, "b"),
+      ask(2, "b"),
+    ];
+    const fromStart = play(running(["Su", "re"]), fromHistory("coder", history));
+    // The server merged the pieces.
+    const arriving = play(running(["Sure"]), fromHistory("coder", history));
+    expect(arriving).toEqual(fromStart);
+    expect(arriving.items.map((i) => i.kind)).toEqual(["user", "turn", "user", "turn"]);
+    expect(pendingPermissions(arriving)).toHaveLength(1);
   });
 });
 
@@ -243,13 +247,6 @@ describe("messages sent while working", () => {
     ]);
     expect(kinds(t)).toEqual(["user", "turn", "user", "turn"]);
     expect(lastReply(t)?.blocks.map((b) => b.kind)).toEqual(["tool", "text"]);
-  });
-
-  it("keeps the whole running reply when reopened", () => {
-    const previous = play([...before, result(1, "a"), { type: "absorbed", id: 1, count: 1 }]);
-    const fresh = empty("coder");
-    carryOver(previous, fresh);
-    expect(kinds(fresh)).toEqual(["user", "turn", "user", "turn"]);
   });
 });
 
@@ -442,44 +439,22 @@ describe("background asks", () => {
     expect(JSON.stringify(t.items.slice(0, 4))).toBe(before);
   });
 
-  it("duplicates nothing replayed to a view that reopens", () => {
-    const nested = [inside(1, "a", call(1, "n", "write")), inside(1, "a", ask(1, "n"))];
-    const previous = play([...start, ...nested, ...meanwhile]);
-    const fresh = fromHistory("lead", []);
-    carryOver(previous, fresh);
-    const before = fresh.items.length;
-    play(
-      [
-        ...launch(1, "a", 1, "x"),
-        ...launch(1, "b", 2, "y"),
-        ...nested.map((e) => e),
-        { type: "delta", id: 1, text: "Waiting." },
-      ],
-      fresh,
+  it("shows the same from a replay with merged pieces", () => {
+    const delta = (text: string): Event => ({ type: "delta", id: 1, text });
+    const answered = answer(1, "a", 1, "found");
+    const fromStart = play(
+      [...start, inside(1, "b", delta("o")), inside(1, "a", delta("ing")), inside(1, "b", delta("k"))],
+      empty("lead"),
     );
-    expect(fresh.items).toHaveLength(before);
-    expect(turn(fresh, 1).blocks).toHaveLength(2);
-    expect(tool(fresh, 1).delegated?.blocks).toHaveLength(2);
-    expect(turn(fresh).blocks).toMatchObject([{ kind: "text" }]);
-    expect(pendingPermissions(fresh)).toHaveLength(1);
-  });
-
-  it("replays an answer given while the view was away, on the same block", () => {
-    const opened = play([
-      { type: "user_message", text: "go" },
-      { type: "message_start", id: 1, bot: "lead" },
-      ...launch(1, "a", 1, "x"),
-    ]);
-    expect(awaited(opened)).toEqual(["x"]);
-    const fresh = fromHistory("lead", []);
-    carryOver(opened, fresh);
-    const before = fresh.items.length;
-    play([...launch(1, "a", 1, "x"), answer(1, "a", 1, "found")], fresh);
-    expect(fresh.items).toHaveLength(before);
-    expect(turn(fresh).blocks).toHaveLength(1);
-    expect(status(turn(fresh).blocks[0] as ToolBlock, true)).toBe("done");
-    expect((turn(fresh).blocks[0] as ToolBlock).background?.answer?.content).toBe("found");
-    expect(awaited(fresh)).toEqual([]);
+    play([...meanwhile, answered], fromStart);
+    // The journal joins the pieces of one bot past those of another.
+    const arriving = play(
+      [...start, inside(1, "b", delta("ok")), inside(1, "a", delta("ing"))],
+      empty("lead"),
+    );
+    play([...meanwhile, answered], arriving);
+    expect(arriving).toEqual(fromStart);
+    expect(awaited(arriving)).toEqual(["y"]);
   });
 
   it("is built from the replay alone by a new window", () => {

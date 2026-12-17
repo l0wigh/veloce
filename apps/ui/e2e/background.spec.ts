@@ -124,6 +124,9 @@ test("two bots in the background, a message meanwhile, then their answers", asyn
   await expect(calls).toHaveCount(2);
   await expect(calls.filter({ hasText: "In background" })).toHaveCount(2);
   await expect(page.getByText("Answer expected from left, right")).toBeVisible();
+  await expect(page.locator(".user")).toHaveText(["go", "also this"]);
+  await expect(page.getByText("Reply 1.")).toHaveCount(1);
+  await expect(page.getByText("Reply 2.")).toHaveCount(1);
 
   // The permission of a bot shown above the message can be answered.
   await model.release("left");

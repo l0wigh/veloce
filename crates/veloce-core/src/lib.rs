@@ -7,6 +7,7 @@ mod context;
 pub mod data;
 mod docs;
 pub mod hub;
+mod journal;
 mod judge;
 mod later;
 mod pricing;

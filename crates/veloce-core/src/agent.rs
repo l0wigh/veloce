@@ -276,6 +276,11 @@ impl Agent {
         self.history.len()
     }
 
+    /// Id of the last message stored, 0 without any.
+    pub(crate) fn stored(&self) -> i64 {
+        self.archive.as_ref().map_or(0, Archive::last_id)
+    }
+
     /// Takes the reloaded definition of a bot without losing its history.
     pub(crate) fn reload(&mut self, fresh: Agent) {
         let history = std::mem::take(&mut self.history);

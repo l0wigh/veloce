@@ -14,7 +14,8 @@ use veloce_proto::{
 };
 
 use crate::config::ConfigError;
-use crate::session::{Handle, Session};
+use crate::journal::Journal;
+use crate::session::{Handle, Marks, Session};
 use crate::team::Team;
 
 /// Without an answer within this delay, a permission request is refused.
@@ -29,6 +30,8 @@ struct Live {
     commands: mpsc::Sender<Command>,
     events: broadcast::Sender<Event>,
     status: Mutex<Status>,
+    /// Turns that may be stored already but are still in the journal.
+    marks: Marks,
     activity: broadcast::Sender<Activity>,
 }
 
@@ -38,11 +41,8 @@ struct Status {
     turns: usize,
     /// Pending request, given again to an interface that arrives.
     pending: Option<(String, Event)>,
-    /// Tool calls asked by the models and without result, delegations included.
-    calls: Vec<Event>,
-    /// Background asks of the turn: what shows each one, its call first and
-    /// its answer last once it came.
-    asks: Vec<(String, Vec<Event>)>,
+    /// What the history lacks of the turns not ended.
+    journal: Journal,
     /// Last state published.
     told: Option<ConversationState>,
 }
@@ -70,11 +70,9 @@ pub struct Opened {
     pub summary: Option<String>,
     pub history: Vec<Message>,
     pub events: broadcast::Receiver<Event>,
-    /// The background asks of the turn (call, `ask_sent`, ticket, and its
-    /// answer once it came), then
-    /// the waiting permission request, preceded by the call it is about:
-    /// without it, a window arriving now could not show what it approves.
-    pub pending: Vec<Event>,
+    /// What happened since the running turn started, its messages included,
+    /// to apply after the history: `events` goes on from there.
+    pub replay: Vec<Event>,
 }
 
 pub struct Hub {
@@ -123,93 +121,6 @@ fn dated(mut event: Event, expires: u64) -> Event {
     event
 }
 
-/// The id of the tool call an event announces, delegations included.
-fn requested(event: &Event) -> Option<&str> {
-    match event {
-        Event::ToolCallRequested { call, .. } => Some(&call.id),
-        Event::Delegated { event, .. } => requested(event),
-        _ => None,
-    }
-}
-
-/// The id of the tool call an event gives the result of, delegations included.
-fn ended(event: &Event) -> Option<&str> {
-    match event {
-        Event::ToolResult { call_id, .. } => Some(call_id),
-        Event::Delegated { event, .. } => ended(event),
-        _ => None,
-    }
-}
-
-/// The innermost event, out of its delegations.
-fn inner(event: &Event) -> &Event {
-    match event {
-        Event::Delegated { event, .. } => inner(event),
-        _ => event,
-    }
-}
-
-/// Whether the event comes from the bot called on by `call`, or one below it.
-fn under(event: &Event, call: &str) -> bool {
-    match event {
-        Event::Delegated { call_id, event, .. } => {
-            call_id.as_deref() == Some(call) || under(event, call)
-        }
-        _ => false,
-    }
-}
-
-/// The call served by a consulted bot whose turn the event ends.
-fn over(event: &Event) -> Option<&str> {
-    let Event::Delegated { call_id, event, .. } = event else {
-        return None;
-    };
-    if event.ends_turn() || matches!(**event, Event::Passed { .. }) {
-        call_id.as_deref()
-    } else {
-        over(event)
-    }
-}
-
-impl Status {
-    /// Keeps what a window arriving now needs to show the background asks,
-    /// answered ones included until the turn ends.
-    fn follow(&mut self, event: &Event) {
-        match inner(event) {
-            Event::AskSent { call_id, .. } => {
-                let call = self
-                    .calls
-                    .iter()
-                    .find(|c| requested(c) == Some(call_id.as_str()));
-                let shown = call.into_iter().chain([event]).cloned().collect();
-                self.asks.push((call_id.clone(), shown));
-            }
-            // The ticket, before the answer if it came after it.
-            Event::ToolResult { call_id, .. } => {
-                if let Some((_, shown)) = self.asks.iter_mut().find(|(c, _)| c == call_id) {
-                    let at = shown
-                        .iter()
-                        .position(|e| matches!(e, Event::AskAnswered { .. }))
-                        .unwrap_or(shown.len());
-                    shown.insert(at, event.clone());
-                }
-            }
-            // Kept too: a window arriving before the end of the turn shows it.
-            Event::AskAnswered { call_id, .. } => {
-                if let Some((_, shown)) = self.asks.iter_mut().find(|(c, _)| c == call_id) {
-                    shown.push(event.clone());
-                }
-            }
-            _ => {}
-        }
-        // A bot that is done leaves none of its own asks.
-        if let Some(call) = over(event) {
-            self.asks
-                .retain(|(_, shown)| !shown.iter().any(|e| under(e, call)));
-        }
-    }
-}
-
 fn not_found(id: i64) -> String {
     veloce_i18n::t!("core.hub.conversation_not_found", id = id)
 }
@@ -233,18 +144,12 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
         let Some(live) = live.upgrade() else {
             return;
         };
-        live.update(|s| s.follow(&event));
-        if requested(&event).is_some() {
-            live.update(|s| s.calls.push(event.clone()));
-        }
-        if let Some(call_id) = ended(&event) {
-            live.update(|s| s.calls.retain(|c| requested(c) != Some(call_id)));
-        }
-        if let Some(call_id) = asked(&event) {
-            let call_id = call_id.to_owned();
+        let asking = asked(&event).map(str::to_owned);
+        if asking.is_some() {
             let now = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
             event = dated(event, (now + ANSWER_TIMEOUT).as_secs());
-            live.update(|s| s.pending = Some((call_id.clone(), event.clone())));
+        }
+        if let Some(call_id) = asking.clone() {
             let live = Arc::downgrade(&live);
             tokio::spawn(async move {
                 tokio::time::sleep(ANSWER_TIMEOUT).await;
@@ -253,24 +158,34 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
                 }
             });
         }
-        // These messages will not have a turn of their own.
-        if let Event::Absorbed { count, .. } = event {
-            live.update(|s| s.turns = s.turns.saturating_sub(count));
-        }
-        if event.ends_turn() || matches!(event, Event::Passed { .. }) {
-            live.update(|s| {
+        // Kept and sent under one lock: a window arriving gets it either way,
+        // never both.
+        live.update(|s| {
+            if let Some(call_id) = asking {
+                s.pending = Some((call_id, event.clone()));
+            }
+            // These messages will not have a turn of their own.
+            if let Event::Absorbed { count, .. } = event {
+                s.turns = s.turns.saturating_sub(count);
+            }
+            if event.ends_turn() || matches!(event, Event::Passed { .. }) {
                 s.turns = s.turns.saturating_sub(1);
                 s.pending = None;
-                s.calls.clear();
-                s.asks.clear();
-            });
-        }
-        // Nobody listening is not an error.
-        let _ = live.events.send(event);
+                s.journal.turn_over();
+                lock(&live.marks).pop_front();
+            } else {
+                s.journal.push(&event);
+            }
+            // Nobody listening is not an error.
+            let _ = live.events.send(event);
+        });
     }
     // The session is gone: nothing runs anymore.
     if let Some(live) = live.upgrade() {
-        live.update(|s| (s.turns, s.pending) = (0, None));
+        live.update(|s| {
+            (s.turns, s.pending) = (0, None);
+            s.journal.clear();
+        });
     }
 }
 
@@ -302,7 +217,13 @@ impl Live {
 
     /// Only forwards the answer to the current request.
     async fn answer(&self, call_id: String, allow: bool) -> bool {
-        let matched = self.update(|s| s.pending.take_if(|(id, _)| *id == call_id).is_some());
+        let matched = self.update(|s| {
+            let matched = s.pending.take_if(|(id, _)| *id == call_id).is_some();
+            if matched {
+                s.journal.answered(&call_id);
+            }
+            matched
+        });
         if matched {
             let answer = Command::Permission { call_id, allow };
             let _ = self.commands.send(answer).await;
@@ -565,13 +486,16 @@ impl Hub {
             return Ok((live.clone(), conversation));
         }
         let team = self.team.in_folder(conversation.folder.as_deref())?;
-        let Handle { commands, events } = Session::resume(team, &conversation)?.spawn();
+        let session = Session::resume(team, &conversation)?;
+        let marks = session.marks();
+        let Handle { commands, events } = session.spawn();
         let live = Arc::new(Live {
             id,
             folder: conversation.folder.clone(),
             commands,
             events: broadcast::channel(1024).0,
             status: Mutex::default(),
+            marks,
             activity: self.activity.clone(),
         });
         tokio::spawn(forward(Arc::downgrade(&live), events));
@@ -580,33 +504,29 @@ impl Hub {
     }
 
     pub fn open(&self, id: i64) -> Result<Opened, ConfigError> {
-        let (live, conversation) = self.live(id)?;
+        let (live, mut conversation) = self.live(id)?;
+        let store = self.team.store()?;
+        // Held until the history is read: no turn can leave the journal meanwhile.
+        let status = lock(&live.status);
         let events = live.events.subscribe();
-        let (summary, saved) = self
-            .team
-            .store()?
-            .load(&chat_key(id))
-            .map_err(Self::memory)?;
-        let pending = {
-            let status = lock(&live.status);
-            let asked = status.pending.as_ref();
-            let call =
-                asked.and_then(|(id, _)| status.calls.iter().find(|c| requested(c) == Some(id)));
-            let background = status.asks.iter().flat_map(|(_, shown)| shown);
-            background
-                .chain(call)
-                .chain(asked.map(|(_, event)| event))
-                .cloned()
-                .collect()
-        };
-        let mut history: Vec<Message> = saved.into_iter().map(|(_, m)| m).collect();
+        let (summary, saved) = store.load(&chat_key(id)).map_err(Self::memory)?;
+        // Read after the history: a turn stored in it has its mark by now.
+        let mark = lock(&live.marks).front().copied();
+        let replay = status.journal.events();
+        conversation.state = Some(status.state());
+        drop(status);
+        let mut history: Vec<Message> = saved
+            .into_iter()
+            .filter(|(id, _)| mark.is_none_or(|mark| *id <= mark))
+            .map(|(_, m)| m)
+            .collect();
         self.team.attachments.show(&mut history);
         Ok(Opened {
-            conversation: self.stated(conversation),
+            conversation,
             summary,
             history,
             events,
-            pending,
+            replay,
         })
     }
 
@@ -637,23 +557,26 @@ impl Hub {
             .reserve()
             .await
             .map_err(|_| Self::memory(veloce_i18n::t!("core.hub.conversation_stopped")))?;
-        {
-            let _gate = lock(&self.folders);
-            live.update(|s| s.turns += 1);
-        }
         // The other windows see what was written.
         let files = attachments
             .iter()
             .filter_map(|id| Some(self.team.attachments.get(id)?.0))
             .collect();
-        let _ = live.events.send(Event::UserMessage {
+        let shown = Event::UserMessage {
             text: text.clone(),
             attachments: files,
-        });
-        room.send(Command::SendMessage {
-            text,
-            reasoning,
-            attachments,
+        };
+        let _gate = lock(&self.folders);
+        // Sent under the lock: the journal keeps the messages in their order.
+        live.update(|s| {
+            s.turns += 1;
+            s.journal.push(&shown);
+            let _ = live.events.send(shown);
+            room.send(Command::SendMessage {
+                text,
+                reasoning,
+                attachments,
+            });
         });
         Ok(())
     }

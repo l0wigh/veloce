@@ -295,21 +295,16 @@ async fn a_window_that_arrives_gets_the_call_the_request_is_about() {
     held.add_permits(1);
     tokio::time::sleep(Duration::from_secs(1)).await;
     let arriving = hub.open(id).unwrap();
-    let [requested, request] = arriving.pending.as_slice() else {
-        panic!("{:#?}", arriving.pending);
-    };
-    assert_eq!(asked(request).unwrap().1, call);
-    let Event::Delegated {
-        bot: asking, event, ..
-    } = requested
-    else {
-        panic!("{requested:#?}");
-    };
-    assert_eq!(asking, "x");
-    assert!(
-        matches!(event.as_ref(), Event::ToolCallRequested { call: c, .. } if c.id == call),
-        "{requested:#?}"
-    );
+    let at = arriving
+        .replay
+        .iter()
+        .position(|e| asked(e).is_some_and(|(_, id)| id == call))
+        .unwrap();
+    let about = arriving.replay[..at].iter().any(|e| {
+        matches!(e, Event::Delegated { bot, event, .. } if bot == "x"
+            && matches!(event.as_ref(), Event::ToolCallRequested { call: c, .. } if c.id == call))
+    });
+    assert!(about, "{:#?}", arriving.replay);
     assert!(hub.answer(id, call, false).await.unwrap());
 }
 

@@ -108,7 +108,14 @@ pub fn event(conversation: i64, payload: Event) -> String {
     notification("event", params)
 }
 
-pub async fn relay(id: i64, mut events: broadcast::Receiver<Event>, out: mpsc::Sender<String>) {
+pub async fn relay(
+    id: i64,
+    mut events: broadcast::Receiver<Event>,
+    answered: oneshot::Receiver<()>,
+    out: mpsc::Sender<String>,
+) {
+    // Nothing is ever sent: the drop of the sender is the signal.
+    let _ = answered.await;
     loop {
         let line = match events.recv().await {
             Ok(e) => event(id, e),
@@ -149,8 +156,8 @@ pub struct Client {
     pub tasks: Vec<JoinHandle<()>>,
     /// `activity.subscribe` already answered on this connection.
     pub watching: bool,
-    /// Dropped once the answer is queued: a task waiting on it then notifies
-    /// only after the result it completes.
+    /// Dropped once the answer, and what follows it, is queued: a task waiting
+    /// on it then notifies only after the result it completes.
     pub answered: Option<oneshot::Sender<()>>,
 }
 
@@ -223,12 +230,12 @@ impl Client {
         if self.out.send(answer.to_string()).await.is_err() {
             return false;
         }
-        self.answered = None;
         for line in after {
             if self.out.send(line).await.is_err() {
                 return false;
             }
         }
+        self.answered = None;
         true
     }
 }
