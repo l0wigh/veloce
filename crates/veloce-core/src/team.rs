@@ -252,6 +252,7 @@ impl Team {
         agent.ledger = self.store.clone();
         agent.processes = self.processes.clone();
         agent.pricing = config.pricing(&bot.provider, &self.global);
+        agent.limits = Some(self.global.clone());
         let memory = self
             .store
             .as_ref()

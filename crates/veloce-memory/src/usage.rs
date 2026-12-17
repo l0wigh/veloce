@@ -1,6 +1,6 @@
 //! Tokens consumed, one row per model call.
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use veloce_proto::Usage;
 
@@ -98,7 +98,85 @@ pub(crate) fn rows(db: &Connection) -> Result<Vec<UsageRow>> {
     rows.collect::<rusqlite::Result<_>>().map_err(text)
 }
 
+/// What was spent since the server's local midnight, by every conversation
+/// and process using this database.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Today {
+    /// `YYYY-MM-DD`, in the time zone of the server.
+    pub date: String,
+    /// Offset of that zone now, such as `UTC+01:00`.
+    pub zone: String,
+    /// Sum of the calls that have a price.
+    pub spent_microusd: u64,
+}
+
+/// The sum made so far, to only add the newer rows next time.
+#[derive(Default)]
+pub(crate) struct Sum {
+    since: i64,
+    /// Last row counted, and what it was: ids come back once rows are erased.
+    last: i64,
+    mark: Option<String>,
+    microusd: i64,
+}
+
+fn zone(seconds: i64) -> String {
+    let sign = if seconds < 0 { '-' } else { '+' };
+    let minutes = seconds.unsigned_abs() / 60;
+    format!("UTC{sign}{:02}:{:02}", minutes / 60, minutes % 60)
+}
+
 impl Store {
+    pub fn today(&self) -> Result<Today> {
+        let now = self
+            .lock()
+            .query_row("SELECT unixepoch()", [], |r| r.get(0))
+            .map_err(text)?;
+        self.day_of(now)
+    }
+
+    /// The local day holding `now`, and what was spent from its start.
+    fn day_of(&self, now: i64) -> Result<Today> {
+        let db = self.lock();
+        let (since, date, offset): (i64, String, i64) = db
+            .prepare_cached(
+                "SELECT unixepoch(?1, 'unixepoch', 'localtime', 'start of day', 'utc'),
+                        date(?1, 'unixepoch', 'localtime'),
+                        unixepoch(?1, 'unixepoch', 'localtime') - ?1",
+            )
+            .and_then(|mut s| s.query_row([now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))))
+            .map_err(text)?;
+        let mark = |id: i64| -> Result<Option<String>> {
+            db.prepare_cached("SELECT created || ' ' || turn FROM usage WHERE id = ?1")
+                .and_then(|mut s| s.query_row([id], |r| r.get(0)).optional())
+                .map_err(text)
+        };
+        let mut sum = self.spent.lock().unwrap_or_else(|e| e.into_inner());
+        if sum.since != since || mark(sum.last)? != sum.mark {
+            *sum = Sum {
+                since,
+                ..Sum::default()
+            };
+        }
+        // Only the rows after the last one counted are read, by their id.
+        let (added, last): (i64, i64) = db
+            .prepare_cached(
+                "SELECT (SELECT COALESCE(SUM(cost_microusd), 0) FROM usage
+                         WHERE id > ?1 AND created >= ?2),
+                        (SELECT COALESCE(MAX(id), 0) FROM usage)",
+            )
+            .and_then(|mut s| s.query_row([sum.last, since], |r| Ok((r.get(0)?, r.get(1)?))))
+            .map_err(text)?;
+        sum.microusd = sum.microusd.saturating_add(added);
+        sum.last = last;
+        sum.mark = mark(last)?;
+        Ok(Today {
+            date,
+            zone: zone(offset),
+            spent_microusd: u64::try_from(sum.microusd).unwrap_or(0),
+        })
+    }
+
     /// Records a call, dated now unless it has a date.
     pub fn record_usage(&self, row: &UsageRow) -> Result<()> {
         let db = self.lock();
@@ -230,6 +308,45 @@ pub fn summarize(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_day_adds_up_new_rows_and_starts_over() {
+        let path = std::env::temp_dir().join(format!("veloce-today-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let store = Store::open(&path.join("veloce.db")).unwrap();
+        let other = Store::open(&path.join("veloce.db")).unwrap();
+        // 2026-12-17, noon UTC.
+        let now = 1_797_508_800;
+        let row = |created, cost| UsageRow {
+            created,
+            turn: format!("{created}"),
+            cost_microusd: cost,
+            ..UsageRow::default()
+        };
+        store
+            .record_usage(&row(now - 3 * 86_400, Some(100)))
+            .unwrap();
+        store.record_usage(&row(now, Some(5))).unwrap();
+        store.record_usage(&row(now, None)).unwrap();
+        assert_eq!(store.day_of(now).unwrap().spent_microusd, 5);
+        // Written by another process.
+        other.record_usage(&row(now + 1, Some(7))).unwrap();
+        assert_eq!(store.day_of(now).unwrap().spent_microusd, 12);
+        assert_eq!(store.day_of(now).unwrap().spent_microusd, 12);
+        assert_eq!(store.day_of(now + 3 * 86_400).unwrap().spent_microusd, 0);
+        // Erased, the ids are given again.
+        store.day_of(now).unwrap();
+        other.wipe().unwrap();
+        for _ in 0..4 {
+            other.record_usage(&row(now + 2, Some(1))).unwrap();
+        }
+        assert_eq!(store.day_of(now).unwrap().spent_microusd, 4);
+        assert_eq!(
+            (zone(3_600), zone(-12_600)),
+            ("UTC+01:00".into(), "UTC-03:30".into())
+        );
+        std::fs::remove_dir_all(&path).unwrap();
+    }
 
     #[test]
     fn dates_are_written_in_utc() {

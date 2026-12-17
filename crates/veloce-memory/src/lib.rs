@@ -12,7 +12,7 @@ pub use admin::Dump;
 pub use devices::{NewPairing, PairError};
 
 pub use sqlite::{ALREADY_OPEN, Lock, Saved, SkillVersion, Store, chat_key};
-pub use usage::{UsageFilter, UsageGroup, UsageKey, UsageRow, UsageTotal, summarize};
+pub use usage::{Today, UsageFilter, UsageGroup, UsageKey, UsageRow, UsageTotal, summarize};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Memory {

@@ -3,8 +3,10 @@
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result};
-use serde_json::Value;
+use serde_json::{Value, json};
+use veloce_core::config::ProviderKind;
 use veloce_core::hub::Hub;
+use veloce_core::limits::{Limits, microusd};
 use veloce_core::team::expand_home;
 use veloce_memory::UsageFilter;
 use veloce_proto::{FsEntry, FsListing, ServerInfo};
@@ -21,13 +23,21 @@ const MAX_ENTRIES: usize = 1_000;
 const MAX_SCANNED: usize = 20_000;
 
 /// Implemented methods of this module, announced by `server.hello`.
-pub const METHODS: &[&str] = &["server.hello", "usage.summary", "fs.list"];
+pub const METHODS: &[&str] = &[
+    "server.hello",
+    "usage.summary",
+    "spending.get",
+    "spending.set",
+    "fs.list",
+];
 
 pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
     let hub = client.server.hub.clone();
     match method {
         "server.hello" => reply(hello(&hub)?),
         "usage.summary" => reply(summary(&hub, p.0)?),
+        "spending.get" => reply(spending(&hub)?),
+        "spending.set" => reply(set_spending(&hub, p.0)?),
         "fs.list" => reply(fs_list(&hub, p.optional_text("path")?)?),
         _ => unknown(method),
     }
@@ -159,11 +169,91 @@ fn summary(hub: &Hub, p: &Value) -> Result<Value> {
     Ok(report.json())
 }
 
+/// `spending.get`: the limits, what was spent today, and who they leave out.
+fn spending(hub: &Hub) -> Result<Value> {
+    let global = &hub.team().global;
+    let (limits, error) = match Limits::load(global) {
+        Ok(limits) => (limits, None),
+        Err(e) => (Limits::default(), Some(e)),
+    };
+    let today = hub.team().store()?.today().map_err(anyhow::Error::msg)?;
+    let config = hub.team().in_folder(None)?.config()?;
+    let uncovered: Vec<&String> = config
+        .bots
+        .values()
+        .filter(|bot| {
+            let provider = config.providers.get(&bot.provider);
+            provider.is_some_and(|p| p.kind == ProviderKind::ClaudeCode)
+        })
+        .map(|bot| &bot.name)
+        .collect();
+    let dollars = |micro: u64| micro as f64 / 1e6;
+    Ok(json!({
+        "turn_usd": limits.turn_microusd.map(dollars),
+        "day_usd": limits.day_microusd.map(dollars),
+        "today_usd": dollars(today.spent_microusd),
+        "date": today.date,
+        "timezone": today.zone,
+        "uncovered": uncovered,
+        "error": error,
+    }))
+}
+
+/// `spending.set`: both limits, `null` for none. A missing one is refused: it
+/// would lift a limit without a word.
+fn set_spending(hub: &Hub, p: &Value) -> Result<Value> {
+    let amount = |key: &str| {
+        let value = p.get(key).with_context(|| format!("`{key}` is required"))?;
+        if value.is_null() {
+            return Ok(None);
+        }
+        let micro = value.as_f64().and_then(microusd);
+        micro
+            .map(Some)
+            .with_context(|| format!("`{key}`: null or an amount of 0 or more expected"))
+    };
+    let limits = Limits {
+        turn_microusd: amount("turn_usd")?,
+        day_microusd: amount("day_usd")?,
+    };
+    limits.save(&hub.team().global)?;
+    spending(hub)
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use std::os::unix::fs::symlink;
 
     use super::*;
+
+    #[test]
+    fn refuses_what_is_not_a_limit() {
+        let home = std::env::temp_dir().join(format!("veloce-spending-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let mut team = veloce_core::Team::new(home.clone(), None, None);
+        team.open_store().unwrap();
+        let hub = Hub::new(team);
+        let set = json!({"turn_usd": 0.5, "day_usd": null});
+        assert_eq!(set_spending(&hub, &set).unwrap()["turn_usd"], 0.5);
+        for refused in [
+            json!({}),
+            json!({"turn_usd": 1}),
+            json!({"turn_usd": -1, "day_usd": null}),
+            json!({"turn_usd": null, "day_usd": "2"}),
+            json!({"turn_usd": null, "day_usd": 1e300}),
+        ] {
+            assert!(set_spending(&hub, &refused).is_err(), "{refused}");
+        }
+        // Nothing was changed by what was refused.
+        let now = spending(&hub).unwrap();
+        assert_eq!(now["turn_usd"], 0.5);
+        assert_eq!(now["day_usd"], Value::Null);
+        assert_eq!(now["error"], Value::Null);
+        std::fs::write(home.join("spending.json"), "no").unwrap();
+        assert!(spending(&hub).unwrap()["error"].is_string());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
 
     #[test]
     fn never_leaves_the_home_folder() {

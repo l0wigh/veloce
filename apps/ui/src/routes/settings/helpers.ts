@@ -110,3 +110,12 @@ export function count(value: number, locale: string): string {
     value,
   );
 }
+
+/** A limit as typed: `null` when left empty, `undefined` when it is no amount. */
+export function parseAmount(text: string): number | null | undefined {
+  const typed = text.trim().replace(",", ".");
+  if (!typed) return null;
+  if (!/^(\d+(\.\d*)?|\.\d+)(e-\d+)?$/i.test(typed)) return undefined;
+  const value = Number(typed);
+  return value <= 1e12 ? value : undefined;
+}

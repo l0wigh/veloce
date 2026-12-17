@@ -1,0 +1,113 @@
+<script lang="ts">
+  import { prefs, client, session } from "../../lib/stores";
+  import type { Spending } from "../../lib/rpc/methods";
+  import { Button, Card, errorText, Input, showError, Spinner, toasts } from "../../lib/ui";
+  import { money, parseAmount } from "./helpers";
+  import { t } from "./messages";
+
+  let spending = $state.raw<Spending | null>(null);
+  let failed = $state("");
+  let turn = $state("");
+  let day = $state("");
+  let saving = $state(false);
+
+  const turnAmount = $derived(parseAmount(turn));
+  const dayAmount = $derived(parseAmount(day));
+
+  function show(result: Spending) {
+    spending = result;
+    turn = result.turn_usd === null ? "" : String(result.turn_usd);
+    day = result.day_usd === null ? "" : String(result.day_usd);
+  }
+
+  async function load() {
+    failed = "";
+    try {
+      show(await client.call("spending.get", {}));
+    } catch (e) {
+      failed = errorText(e);
+    }
+  }
+  $effect(() => {
+    if (session.can("spending.get")) void load();
+  });
+
+  async function save(event: SubmitEvent) {
+    event.preventDefault();
+    if (turnAmount === undefined || dayAmount === undefined) return;
+    saving = true;
+    try {
+      show(await client.call("spending.set", { turn_usd: turnAmount, day_usd: dayAmount }));
+      toasts.show(t("limits_saved"), "ok");
+    } catch (e) {
+      showError(e);
+    } finally {
+      saving = false;
+    }
+  }
+</script>
+
+{#if session.can("spending.get")}
+  <section class="stack">
+    <h2>{t("limits")}</h2>
+    {#if failed}
+      <p class="error" role="alert">{failed}</p>
+      <div><Button onclick={load}>{t("retry")}</Button></div>
+    {:else if !spending}
+      <Spinner />
+    {:else}
+      <Card>
+        <form class="stack" onsubmit={save}>
+          {#if spending.error}
+            <p class="error" role="alert">{spending.error}</p>
+          {/if}
+          <Input
+            label={t("limit_turn")}
+            inputmode="decimal"
+            autocomplete="off"
+            bind:value={turn}
+            hint={t("limit_turn_help")}
+            error={turnAmount === undefined ? t("limit_invalid") : undefined}
+          />
+          <Input
+            label={t("limit_day")}
+            inputmode="decimal"
+            autocomplete="off"
+            bind:value={day}
+            hint={t("limit_day_help", { zone: spending.timezone })}
+            error={dayAmount === undefined ? t("limit_invalid") : undefined}
+          />
+          <p>
+            {t("spent_today", {
+              date: spending.date,
+              amount: money(spending.today_usd, prefs.locale),
+            })}
+          </p>
+          <p class="muted">{t("limit_values")}</p>
+          <p class="muted"><strong>{t("limit_not_covered")}</strong></p>
+          {#if spending.uncovered.length}
+            <p class="muted">{t("limit_bots", { bots: spending.uncovered.join(", ") })}</p>
+          {/if}
+          <p class="muted">{t("limit_how")}</p>
+          <p class="muted">{t("limit_unpriced")}</p>
+          <div>
+            <Button
+              type="submit"
+              variant="primary"
+              busy={saving}
+              disabled={turnAmount === undefined || dayAmount === undefined}
+            >
+              {t("limits_save")}
+            </Button>
+          </div>
+        </form>
+      </Card>
+    {/if}
+  </section>
+{/if}
+
+<style>
+  .error {
+    color: var(--v-danger);
+  }
+</style>

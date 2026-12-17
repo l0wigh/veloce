@@ -122,6 +122,25 @@ export const t = messages(
     install_desktop: "Computer (Chrome or Edge): press the install icon at the right of the address bar.",
     install_https: "Installing needs a secure address (https), except on the computer where Veloce runs.",
 
+    limits: "Spending limits",
+    limit_turn: "Per turn, in US dollars",
+    limit_turn_help: "A turn is one bot’s reply, with all the bots it consults.",
+    limit_day: "Per day, in US dollars",
+    limit_day_help:
+      "All conversations together, from midnight to midnight in the server’s time zone ({zone}).",
+    limit_values: "Empty: no limit. 0: no billed call at all.",
+    spent_today: "Spent on {date}: {amount}",
+    limit_not_covered:
+      "These limits do not apply to bots and conversations on Claude Code (subscription): Veloce has no price for them, so they are neither counted nor stopped.",
+    limit_bots: "Bots without any limit: {bots}.",
+    limit_how:
+      "Checked before each model call. A call already running is not cut: the limit can be passed by one call for each bot working at the same time. A change counts from the next call.",
+    limit_unpriced:
+      "Calls without a known price (local model, price list not received yet) and replies cut by Stop or an error are not counted. For a guaranteed ceiling, set one in your account at the provider.",
+    limit_invalid: "Type an amount of 0 or more, such as 0.50.",
+    limits_save: "Save limits",
+    limits_saved: "Limits saved.",
+
     devices: "Devices",
     devices_help: "Connect your phone with a QR code, or remove a device.",
     version: "Version",
@@ -244,6 +263,25 @@ export const t = messages(
     install_ios: "iPhone et iPad (Safari) : bouton Partager, puis « Sur l'écran d'accueil ».",
     install_desktop: "Ordinateur (Chrome ou Edge) : icône d'installation à droite de la barre d'adresse.",
     install_https: "L'installation demande une adresse sécurisée (https), sauf sur l'ordinateur où tourne Veloce.",
+
+    limits: "Plafonds de dépense",
+    limit_turn: "Par tour, en dollars américains",
+    limit_turn_help: "Un tour, c'est la réponse d'un bot, avec tous les bots qu'il consulte.",
+    limit_day: "Par jour, en dollars américains",
+    limit_day_help:
+      "Toutes les conversations ensemble, de minuit à minuit dans le fuseau du serveur ({zone}).",
+    limit_values: "Vide : pas de limite. 0 : aucun appel facturé.",
+    spent_today: "Dépensé le {date} : {amount}",
+    limit_not_covered:
+      "Ces plafonds ne s'appliquent pas aux bots ni aux conversations sur Claude Code (abonnement) : Veloce n'a pas de prix pour eux, ils ne sont donc ni comptés ni arrêtés.",
+    limit_bots: "Bots sans aucune limite : {bots}.",
+    limit_how:
+      "Vérifié avant chaque appel à un modèle. Un appel déjà parti n'est pas coupé : la limite peut être dépassée d'un appel par bot au travail en même temps. Un changement compte dès l'appel suivant.",
+    limit_unpriced:
+      "Les appels sans prix connu (modèle local, liste des prix pas encore reçue) et les réponses coupées par Stop ou par une erreur ne sont pas comptés. Pour un plafond garanti, réglez-en un dans votre compte chez le fournisseur.",
+    limit_invalid: "Indiquez un montant de 0 ou plus, par exemple 0,50.",
+    limits_save: "Enregistrer les plafonds",
+    limits_saved: "Plafonds enregistrés.",
 
     devices: "Appareils",
     devices_help: "Connectez votre téléphone avec un QR code, ou retirez un appareil.",

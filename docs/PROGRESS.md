@@ -470,3 +470,10 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Verified:** tests of `processes.rs`, the policy, `tests/processes.rs`, `e2e/processes.spec.ts`.
 - **Not verified:** no real model, judge or `claude`; no real systemd restart or update; no real phone, screenshots not looked at.
 - **Limits:** a process that leaves its group (`setsid`) is not stopped; a server killed outright, or ended by a closed terminal (SIGHUP), leaves them running and shows them `stopped`. `veloce bot rm` or `conv rm` from the command line does not reach the processes of a running server. 20 ended entries are kept.
+
+## 2026-12-17 — Spending limits
+- **Done:** optional limits in dollars per turn and per day, in Settings (`spending.get`, `spending.set`, `spending.json`). Checked before every model call: reply, summary, judge, reflection, bots consulted. A turn counts all of its branches together; a day is the server's local day, all conversations and processes on the same database. Past a limit, no summary, no reflection, and the judge is not asked: the question goes to the human.
+- **Choices:** `claude-code` has no price and is never stopped. On other providers a call without a known price is not counted, but is refused once a limit is reached. An unreadable file refuses billed calls. A turn is one bot's reply, in a room too.
+- **Verified:** tests of `limits.rs`, `tests/limits.rs`, the day total, `spending.set`, the form, `e2e/settings.spec.ts`.
+- **Not verified:** no real model, price list or `claude`; no real phone, screenshots not looked at; no real change of day or daylight saving time.
+- **Limits:** a limit can be passed by one call per branch at work. Replies cut by Stop or an error are not counted. A turn refused at its first call keeps nothing of the message. An older version ignores `spending.json`, and refuses a backup that contains it.

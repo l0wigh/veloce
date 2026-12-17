@@ -5,6 +5,7 @@ use std::sync::{Mutex, MutexGuard};
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 use veloce_proto::{ContentPart, Conversation, Effort, Message, Role};
 
+use crate::usage::Sum;
 use crate::{Memory, MemoryStore, Result};
 
 const SCHEMA: &str = "
@@ -61,6 +62,8 @@ CREATE TABLE IF NOT EXISTS usage(
 pub struct Store {
     db: Mutex<Connection>,
     pub(crate) locks: PathBuf,
+    /// Today's spending, as far as it was added up.
+    pub(crate) spent: Mutex<Sum>,
 }
 
 /// Error of [`Store::claim`] when someone else holds the conversation.
@@ -275,6 +278,7 @@ impl Store {
         Ok(Self {
             db: Mutex::new(connection),
             locks: path.with_file_name("locks"),
+            spent: Mutex::default(),
         })
     }
 

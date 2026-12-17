@@ -1,6 +1,8 @@
 //! A bot and its history: the model → tools → model loop.
 
 use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::StreamExt;
@@ -18,8 +20,9 @@ use crate::attachments::Attachments;
 use crate::pricing::{self, Pricing};
 
 use crate::context::{Archive, RECALL, recall_def, session_of};
-use crate::judge::{Case, judge};
+use crate::judge::{Case, deny, judge};
 use crate::later::{Asks, Consultation, JOB, Job, Place, Source};
+use crate::limits;
 use crate::session::Inbox;
 use crate::team::{ASK, Delegate};
 
@@ -129,6 +132,11 @@ pub struct Agent {
     pub(crate) ledger: Option<Arc<Store>>,
     /// Absent, the calls have no cost.
     pub(crate) pricing: Option<Pricing>,
+    /// Folder of the spending limits; absent, none applies.
+    pub(crate) limits: Option<PathBuf>,
+    /// Millionths of a dollar spent by the turn, shared as it goes with the
+    /// bots called on: the limit of a turn covers all of its branches.
+    turn_spent: Arc<AtomicU64>,
     pub(crate) origin: Origin,
     /// Files attached to the messages of this conversation.
     pub(crate) attachments: Option<Attachments>,
@@ -238,6 +246,8 @@ impl Agent {
             delegate: None,
             ledger: None,
             pricing: None,
+            limits: None,
+            turn_spent: Arc::default(),
             origin: Origin::default(),
             attachments: None,
             processes: None,
@@ -319,6 +329,10 @@ impl Agent {
         self.state = Turn::default();
         self.passed = false;
         self.tally = Arc::default();
+        // A bot called on goes on with the count of the turn that asked.
+        if self.checkpoint.is_none() {
+            self.turn_spent = Arc::default();
+        }
     }
 
     pub(crate) fn tally(&self) -> std::sync::MutexGuard<'_, Tally> {
@@ -427,6 +441,9 @@ impl Agent {
         let processes = self.process_note();
 
         for step in 0..MAX_STEPS {
+            if let Some(message) = self.limit_reached() {
+                return Event::Error { message };
+            }
             let mut messages: Vec<Message> =
                 self.archive.iter().filter_map(Archive::preamble).collect();
             messages.extend_from_slice(&self.history);
@@ -538,6 +555,10 @@ impl Agent {
                 self.run_calls(id, &calls, &checkpoint, events, &desk).await;
                 self.state.close();
             } else if !last {
+                // What is still to come could not be read: not worth waiting.
+                if let Some(message) = self.limit_reached() {
+                    return Event::Error { message };
+                }
                 // Nothing left to do but to read what is still to come.
                 self.state.close();
                 self.news(inbox).await;
@@ -751,7 +772,11 @@ impl Agent {
         row.created = pricing::now();
         row.cost_microusd = self.pricing.as_ref().and_then(|p| p.cost(model, &row));
         match row.cost_microusd {
-            Some(cost) => (spent.microusd, spent.priced) = (cost, 1),
+            Some(cost) => {
+                (spent.microusd, spent.priced) = (cost, 1);
+                let cost = u64::try_from(cost).unwrap_or(0);
+                self.turn_spent.fetch_add(cost, Ordering::Relaxed);
+            }
             None => spent.unpriced = 1,
         }
         if let Err(e) = ledger.record_usage(&row) {
@@ -759,6 +784,20 @@ impl Agent {
             let _ = events.send(Event::Warning { message }).await;
         }
         spent
+    }
+
+    /// Why no model call may start: a spending limit is reached. Never for a
+    /// provider whose calls are not billed by the token (`claude-code`).
+    fn limit_reached(&self) -> Option<String> {
+        self.pricing.as_ref()?;
+        let (global, ledger) = (self.limits.as_ref()?, self.ledger.as_ref()?);
+        let reached = || limits::reached(global, ledger, self.turn_spent.load(Ordering::Relaxed));
+        // A delegated turn's error also goes back to the calling model.
+        if self.checkpoint.is_some() {
+            veloce_i18n::in_english(reached)
+        } else {
+            reached()
+        }
     }
 
     /// Prunes then compacts the history before querying the model.
@@ -773,6 +812,13 @@ impl Agent {
             return;
         };
         archive.prune(&mut self.history);
+        // No summary then: the turn is about to stop anyway.
+        if self.limit_reached().is_some() {
+            return;
+        }
+        let Some(archive) = self.archive.as_mut() else {
+            return;
+        };
         let model = self
             .bot
             .light_model
@@ -828,6 +874,9 @@ impl Agent {
         // The current message is not archived yet.
         let turns = archive.user_turns().map_or(0, |n| n + 1);
         if every == 0 || tools.is_empty() || turns == 0 || !turns.is_multiple_of(every) {
+            return;
+        }
+        if self.limit_reached().is_some() {
             return;
         }
         let mut messages = self.history.clone();
@@ -1139,7 +1188,11 @@ impl Agent {
             request: self.request(),
         };
         let mut spent = Usage::default();
-        let verdict = judge(self.provider.as_ref(), model.clone(), case, &mut spent).await;
+        // Past a limit the judge is not asked, and nothing is allowed for it.
+        let verdict = match self.limit_reached() {
+            Some(reason) => deny(reason),
+            None => judge(self.provider.as_ref(), model.clone(), case, &mut spent).await,
+        };
         // Nothing spent: the judge was not asked, or did not answer.
         if spent != Usage::default() {
             let cost = self.record(turn, "judge", &model, spent, events).await;
@@ -1173,6 +1226,7 @@ impl Agent {
         let mut other = delegate.agent(&name)?;
         other.checkpoint = Some(checkpoint.to_owned());
         other.issued = self.issued.clone();
+        other.turn_spent = self.turn_spent.clone();
         // Set even if the conversation could not be attached.
         other.origin = Origin {
             caller: Some(self.bot.name.clone()),

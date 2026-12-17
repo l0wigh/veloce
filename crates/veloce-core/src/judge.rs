@@ -26,7 +26,7 @@ pub(crate) struct Verdict {
     pub reason: String,
 }
 
-fn deny(reason: impl Into<String>) -> Verdict {
+pub(crate) fn deny(reason: impl Into<String>) -> Verdict {
     Verdict {
         allow: false,
         reason: reason.into(),

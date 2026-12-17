@@ -13,6 +13,7 @@ use veloce_proto::{BotSpec, Profile};
 
 use crate::attachments::Attachments;
 use crate::config::{Config, RoomMode, RoomSpec};
+use crate::limits;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -103,7 +104,7 @@ fn allowed(path: &str, kind: Kind) -> bool {
     let named = |file: &str, ext: &str| file.strip_suffix(ext).is_some_and(valid_name);
     let backup = kind == Kind::Backup;
     match path.split('/').collect::<Vec<_>>()[..] {
-        ["config.toml" | "policy.toml"] => backup,
+        ["config.toml" | "policy.toml" | limits::FILE] => backup,
         ["rooms", file] => backup && named(file, ".toml"),
         ["bots", file] => named(file, ".toml"),
         ["personas", file] => named(file, ".md"),
@@ -158,6 +159,7 @@ impl Export {
         let mut export = Self::new(Kind::Backup);
         export.add(global, "config.toml".into());
         export.add(global, "policy.toml".into());
+        export.add(global, limits::FILE.into());
         for dir in ["bots", "personas", "rooms"] {
             for name in names(&global.join(dir)) {
                 export.add(global, format!("{dir}/{name}"));

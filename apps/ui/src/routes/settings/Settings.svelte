@@ -7,6 +7,7 @@
   import { install } from "./install.svelte";
   import { t } from "./messages";
   import Providers from "./Providers.svelte";
+  import Spending from "./Spending.svelte";
   import Usage from "./Usage.svelte";
 
   // Each language under its own name.
@@ -48,6 +49,7 @@
 
   <Providers />
   <Usage />
+  <Spending />
 
   <section class="stack">
     <h2>{t("install")}</h2>

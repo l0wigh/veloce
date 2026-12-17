@@ -44,6 +44,7 @@ const ENTRIES: &[&str] = &[
     "rooms",
     "serve.token",
     "skills",
+    "spending.json",
     "veloce.db",
     "veloce.db-journal",
     "veloce.db-shm",

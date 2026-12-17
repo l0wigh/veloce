@@ -41,6 +41,20 @@ export interface Opened {
   history: Message[];
 }
 
+/** `spending.get`. A limit is `null` when there is none. */
+export interface Spending {
+  turn_usd: number | null;
+  day_usd: number | null;
+  today_usd: number;
+  /** The server's day, `YYYY-MM-DD`, and its time zone. */
+  date: string;
+  timezone: string;
+  /** Bots that no limit applies to. */
+  uncovered: string[];
+  /** The limits cannot be read: billed calls are refused. */
+  error: string | null;
+}
+
 type M<P, R> = { params: P; result: R };
 type None = Record<string, never>;
 
@@ -50,6 +64,8 @@ export interface Methods {
     { since?: string; bot?: string; room?: string; conversation?: number; by?: UsageKey },
     UsageSummary
   >;
+  "spending.get": M<None, Spending>;
+  "spending.set": M<{ turn_usd: number | null; day_usd: number | null }, Spending>;
   "fs.list": M<{ path?: string }, FsListing>;
   "bot.list": M<None, string[]>;
   "bot.get": M<{ bot: string }, BotDetails>;
