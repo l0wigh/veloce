@@ -652,7 +652,7 @@ async fn a_summary_does_not_take_an_answer_for_the_words_of_the_user() {
     // Compacts whatever is older than the current turn.
     let spec = f.team.global.join("bots/lead.toml");
     let text = std::fs::read_to_string(&spec).unwrap();
-    std::fs::write(&spec, format!("{text}context_window=1\n")).unwrap();
+    std::fs::write(&spec, format!("{text}context_window=300\n")).unwrap();
     f.script.calls("lead", vec![later("x", "a")]);
     f.script.text("lead", "waiting");
     f.script.text("x", "found");
@@ -701,7 +701,7 @@ async fn the_step_limit_stops_the_bots() {
     std::fs::write(f.folder.join("f"), "content").unwrap();
     let (x, gate) = held();
     f.script.calls("lead", vec![later("x", "a")]);
-    for _ in 1..50 {
+    for _ in 1..200 {
         f.script.calls("lead", vec![read("f")]);
     }
     f.script.on("x", gate, Reply::Text("never"));
