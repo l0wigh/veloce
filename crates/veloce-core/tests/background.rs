@@ -130,6 +130,37 @@ async fn the_ticket_comes_at_once_and_the_answer_between_two_steps() {
     assert_eq!(answers(&third.messages), [answer_from(1, "x", "found")]);
 }
 
+/// Interfaces rely on it to start a new text where a new step begins.
+#[tokio::test(start_paused = true)]
+async fn an_answer_that_comes_mid_sentence_waits_for_its_end() {
+    let f = fixture("mid-sentence", "yolo");
+    let (x, x_gate) = held();
+    let rest = Arc::new(Semaphore::new(0));
+    f.script.calls("lead", vec![later("x", "a")]);
+    let halves = Reply::Halves("Let me ", "see.", rest.clone());
+    f.script.on("lead", Gate::Open, halves);
+    f.script.text("lead", "thanks");
+    f.script.on("x", x_gate, Reply::Text("found"));
+    let mut handle = f.session();
+    send(&mut handle, message("go")).await;
+    settled(&mut handle).await;
+    x.add_permits(1);
+    let meanwhile = settled(&mut handle).await;
+    assert!(meanwhile.iter().any(bot_done));
+    assert!(!meanwhile.iter().any(answered), "{meanwhile:#?}");
+    rest.add_permits(1);
+    let events = finish(&mut handle).await;
+    let order: Vec<&str> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Delta { text, .. } => Some(text.as_str()),
+            Event::AskAnswered { .. } => Some("(answer)"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(order, ["see.", "(answer)", "thanks"]);
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_turn_does_not_end_before_the_answer() {
     let f = fixture("late", "yolo");

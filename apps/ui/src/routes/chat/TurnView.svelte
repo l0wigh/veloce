@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { AvatarState } from "../../lib/avatar/identity";
-  import { copyOf, type Turn } from "../../lib/stores/transcript";
+  import { copyOf, type Awaited, type Turn } from "../../lib/stores/transcript";
   import { Avatar, Chip, Icon, Markdown, Spinner } from "../../lib/ui";
   import { visible } from "../permissions/visible";
   import Disclosure from "./Disclosure.svelte";
@@ -8,10 +8,10 @@
   import { t } from "./messages";
   import ToolTrace from "./ToolTrace.svelte";
   import Self from "./TurnView.svelte";
-  import { botLabel } from "./tools";
+  import { awaitedLabel, botLabel } from "./tools";
 
-  /** `nested`: what a consulted bot did. `awaited`: bots at work in the background. */
-  let { turn, nested = false, awaited = [] }: { turn: Turn; nested?: boolean; awaited?: string[] } =
+  /** `nested`: what a consulted bot did. `awaited`: what works in the background. */
+  let { turn, nested = false, awaited = [] }: { turn: Turn; nested?: boolean; awaited?: Awaited[] } =
     $props();
 
   const running = $derived(turn.status === "running");
@@ -71,7 +71,7 @@
     {/each}
     {#if running && awaited.length}
       <p class="muted row" role="status">
-        <Spinner size={12} />{t("awaited", { bots: visible(awaited.map(botLabel).join(", ")) })}
+        <Spinner size={12} />{t("awaited", { bots: visible(awaited.map(awaitedLabel).join(", ")) })}
       </p>
     {:else if running && turn.blocks.length === 0}
       <p class="muted row"><Spinner size={12} />{t("thinking_wait", { bot: botLabel(turn.bot) })}</p>

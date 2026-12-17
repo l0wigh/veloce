@@ -61,6 +61,8 @@ export interface Turn {
   live?: boolean;
   /** Goes on below a message the bot read while working. */
   split?: boolean;
+  /** A new step began: its text does not go on with the last block. */
+  cut?: boolean;
 }
 
 /** A file of a user message. */
@@ -241,8 +243,9 @@ function findTool(turn: Turn, callId: string): ToolBlock | undefined {
 
 function append(turn: Turn, kind: "text" | "reasoning", text: string) {
   const last = turn.blocks.at(-1);
-  if (last?.kind === kind) last.text += text;
+  if (last?.kind === kind && !turn.cut) last.text += text;
   else turn.blocks.push({ kind, text });
+  turn.cut = false;
 }
 
 /** Nothing can be waited for once a turn is over. */
@@ -278,21 +281,24 @@ function above(t: Transcript, last: Turn): Turn[] {
   return found;
 }
 
+/** A bot, by its name, or a command, by its ticket. */
+export type Awaited = string | { command: number };
+
 /** The bots and commands whose answer the running turn still expects. */
-export function awaited(t: Transcript): string[] {
+export function awaited(t: Transcript): Awaited[] {
   const turn = running(t);
   if (!turn) return [];
   const open = [...above(t, turn).reverse(), turn].flatMap((part) =>
     part.blocks.filter((b): b is ToolBlock => b.kind === "tool" && isOpen(b)),
   );
-  const bots = open.map((block) =>
+  const expected = open.map((block): Awaited =>
     block.name === "shell"
-      ? `shell #${block.background!.ticket}`
+      ? { command: block.background!.ticket }
       : block.name === "subagent"
         ? (SENT_TO.exec(block.result?.content ?? "")?.[1] ?? "?")
         : String(argument(block, "bot") ?? "?"),
   );
-  return [...new Set(bots)];
+  return [...new Set(expected)];
 }
 
 /** An event inside one turn, delegated or not. */
@@ -352,6 +358,8 @@ function applyToTurn(t: Transcript, turn: Turn, event: Event) {
       break;
     }
     case "ask_answered": {
+      // Only sent between two steps: what the bot writes next is another text.
+      turn.cut = true;
       const tool = findTool(turn, event.call_id);
       if (!tool) break;
       tool.background ??= { ticket: event.ticket };
@@ -496,6 +504,8 @@ export function apply(t: Transcript, event: Event) {
   const callId = event.type === "tool_call_requested" ? event.call.id : callOf(event);
   const home = callId ? [turn, ...earlier].find((part) => findTool(part, callId)) : undefined;
   applyToTurn(t, home ?? turn, event);
+  // The call may be above a message read since; the next step is written here.
+  if (event.type === "ask_answered") turn.cut = true;
   if (turn.status !== "running") earlier.forEach((part) => settle(part, turn.status));
   if (event.type === "passed" && turn.blocks.length === 0) {
     t.items.splice(t.items.indexOf(turn), 1);

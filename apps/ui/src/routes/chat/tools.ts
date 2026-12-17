@@ -1,6 +1,6 @@
 // Tool calls in plain words.
 import type { JsonValue } from "../../lib/proto/serde_json/JsonValue";
-import { copyOf, type ToolBlock, type Turn } from "../../lib/stores/transcript";
+import { copyOf, type ToolBlock, type Turn, type Awaited } from "../../lib/stores/transcript";
 import { t } from "./messages";
 
 /** The tool, and the argument that says what it works on. */
@@ -53,6 +53,12 @@ export function describe(name: string, args: JsonValue): Described {
 export function botLabel(bot: string): string {
   const copy = copyOf(bot);
   return copy ? t("subagent", { n: copy.n }) : bot;
+}
+
+export function awaitedLabel(awaited: Awaited): string {
+  return typeof awaited === "string"
+    ? botLabel(awaited)
+    : t("awaited_command", { n: awaited.command });
 }
 
 export function title(d: Described): string {

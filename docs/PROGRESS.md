@@ -531,3 +531,9 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Choices:** closing the window puts away all the requests then waiting; asking for it back undoes that. Kept in the page only: after a reload, a waiting request shows again. The window that reopens starts inert and unread, as any other.
 - **Verified:** `e2e/permissions.spec.ts`, `e2e/reconnect.spec.ts` (new: connection cut while a request waits), `bun run check`.
 - **Not verified:** no real phone or network.
+
+## 2026-12-17 — Waiting for a command, and texts stuck together
+- **Done:** a command waited for in the background showed as « Subagent 1 »; it now shows as « command #1 ». What a bot wrote after such a result was glued to what it had written before; it now starts its own block, as when read from the history, which was not affected.
+- **Choices:** `awaited()` gives a command by its ticket, apart from the names of bots. `ask_answered` is only sent between two steps (a result that comes mid-sentence waits for its end, now tested), so the interface starts a new text after it. No protocol change.
+- **Verified:** `bun run check`, `bun run test`, clippy and `--test background` of `veloce-core`.
+- **Not verified:** no real browser, model or `claude`; no e2e.

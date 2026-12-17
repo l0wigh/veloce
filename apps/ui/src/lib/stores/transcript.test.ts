@@ -530,6 +530,66 @@ describe("background asks", () => {
   });
 });
 
+describe("a new step after a result", () => {
+  const delta = (text: string): Event => ({ type: "delta", id: 1, text });
+  const sent: Event[] = [
+    { type: "message_start", id: 1, bot: "nova" },
+    { type: "tool_call_requested", id: 1, call: { id: "a", name: "shell", arguments: {} } },
+    { type: "ask_sent", id: 1, call_id: "a", ticket: 1, bot: "", command: "make" },
+    { type: "tool_result", id: 1, call_id: "a", content: "#1", is_error: false },
+  ];
+  const result: Event = {
+    type: "ask_answered",
+    id: 1,
+    call_id: "a",
+    ticket: 1,
+    bot: "",
+    content: "ok",
+    is_error: false,
+    command: "make",
+  };
+  const texts = (t: { items: unknown[] }) =>
+    t.items.flatMap((i) =>
+      (i as Turn).kind === "turn"
+        ? (i as Turn).blocks.flatMap((b) => (b.kind === "text" ? [b.text] : []))
+        : [],
+    );
+
+  it("starts its own text, the one before left whole", () => {
+    // The server holds a result back until the text being written is over.
+    const t = play([...sent, delta("Let me "), delta("see."), result, delta("Re"), delta("sult")]);
+    expect(texts(t)).toEqual(["Let me see.", "Result"]);
+  });
+
+  it("does so when the call is above a message read since", () => {
+    const t = play([
+      ...sent,
+      { type: "user_message", text: "also" },
+      { type: "absorbed", id: 1, count: 1 },
+      delta("Noted."),
+      result,
+      delta("Result"),
+    ]);
+    expect(texts(t)).toEqual(["Noted.", "Result"]);
+  });
+
+  it("does so inside a consulted bot", () => {
+    const inside = (event: Event): Event => ({
+      type: "delegated",
+      id: 1,
+      call_id: "x",
+      bot: "nova",
+      event,
+    });
+    const t = play([
+      { type: "tool_call_requested", id: 1, call: { id: "x", name: "ask", arguments: {} } },
+      ...[...sent, delta("Wait."), result, delta("Done.")].map(inside),
+    ]);
+    const child = (turn(t).blocks[0] as ToolBlock).delegated!;
+    expect(texts({ items: [child] })).toEqual(["Wait.", "Done."]);
+  });
+});
+
 describe("background commands", () => {
   const args = { command: "make", wait: false };
   const content = "#1 started in the background; its result will come to you";
@@ -543,7 +603,7 @@ describe("background commands", () => {
       { type: "tool_result", id: 1, call_id: "a", content, is_error: false },
     ];
     const live = play(events);
-    expect(awaited(live)).toEqual(["shell #1"]);
+    expect(awaited(live)).toEqual([{ command: 1 }]);
     const answered = { call_id: "a", ticket: 1, bot: "", content: stopped, is_error: true };
     apply(live, { type: "ask_answered", id: 1, command: "make", ...answered });
     expect(awaited(live)).toEqual([]);

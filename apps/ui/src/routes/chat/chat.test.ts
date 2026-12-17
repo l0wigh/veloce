@@ -5,7 +5,8 @@ import { cost, tokens, truncated } from "./format";
 import { pasted } from "./files";
 import { sends } from "./keys";
 import { follows } from "./scroll";
-import { botLabel, describe, lastChange, status, title } from "./tools";
+import { t as say } from "./messages";
+import { awaitedLabel, botLabel, describe, lastChange, status, title } from "./tools";
 
 suite("tools", () => {
   it("says what a call does", () => {
@@ -23,6 +24,15 @@ suite("tools", () => {
     expect(botLabel("dev#2")).toBe("Subagent 2");
     expect(title(describe("subagent", { task: "look" }))).toBe("Subagent");
     expect(describe("subagent", { task: "look" }).target).toBe("look");
+  });
+
+  it("says what is waited for, commands and bots together", () => {
+    const sentence = () =>
+      say("awaited", { bots: [{ command: 1 }, "dev#1", "nova"].map(awaitedLabel).join(", ") });
+    prefs.locale = "en";
+    expect(sentence()).toBe("Answer expected from command #1, Subagent 1, nova");
+    prefs.locale = "fr";
+    expect(sentence()).toBe("Réponse attendue de la commande #1, Sous-agent 1, nova");
   });
 
   it("gives the state of a call", () => {
