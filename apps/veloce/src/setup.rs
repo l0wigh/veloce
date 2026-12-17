@@ -759,8 +759,6 @@ mod tests {
         let editor = include_str!("../../ui/src/routes/bots/form.ts");
         assert_eq!(sorted(names(editor, "export const TOOLS = [")), all);
         // The bots made at the first start.
-        let first = include_str!("../../ui/src/routes/settings/helpers.ts");
-        assert_eq!(sorted(names(first, "export const TOOLS = [")), all);
         let init = include_str!("init.rs");
         assert_eq!(names(init, "\ntools = ["), ["all"]);
     }

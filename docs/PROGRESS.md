@@ -546,3 +546,8 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Verified:** tests of `config`, `team`, every integration file of `veloce-core`, `veloce-proto`, `veloce-i18n`, of the binary `setup`, `serve::bots`, `init`, `claude_bridge` and `usage`; clippy, fmt, `bun run check`, `bun run test`; `init`, `bot new`, `bot set` and `bot show` in a throwaway home.
 - **Not verified:** no older binary run (read in the 0.4.0 code), no e2e, no real model.
 - **Next:** the "Bot rights" page.
+
+## 2026-12-17 — Bot rights: the page
+- **Done:** `/rights`, reached from the Bots page: one row per tool, one column per bot, an "All" column (asks first), and "can create other bots" apart. A click is saved at once, after reading the bot again; only that right changes. The interface has one list of tools (`bots/form.ts`).
+- **Choices:** one queue for all changes, not one per bot: the server rewrites bot files in place and reads them all at each `bot.get`. "All" asks in both directions, and ignores project bots.
+- **Limits:** a bot file that cannot be read makes every `bot.get` fail, so every column shows as unreadable. Saving a bot rewrites its file, without its comments, as the editor does.

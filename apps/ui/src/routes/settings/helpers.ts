@@ -37,21 +37,6 @@ const DEFAULT_MODELS: Record<Known, string> = {
   opencode: "deepseek-v4.1-flash",
 };
 
-/** As `veloce bot new` gives them. */
-export const TOOLS = [
-  "read",
-  "write",
-  "edit",
-  "glob",
-  "grep",
-  "shell",
-  "http_fetch",
-  "ask",
-  "subagent",
-  "memory",
-  "skills",
-];
-
 export const isKnown = (name: string): name is Known => (KNOWN as readonly string[]).includes(name);
 
 export const label = (name: string) => (isKnown(name) ? LABELS[name] : name);

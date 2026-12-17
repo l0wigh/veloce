@@ -4,6 +4,7 @@ export const t = messages(
   {
     title: "Bots",
     new_bot: "New bot",
+    rights: "Rights",
     edit_bot: "Edit bot",
     view_bot: "Bot",
     none_title: "No bot yet",
@@ -110,6 +111,7 @@ export const t = messages(
   {
     title: "Bots",
     new_bot: "Nouveau bot",
+    rights: "Droits",
     edit_bot: "Modifier le bot",
     view_bot: "Bot",
     none_title: "Aucun bot pour l'instant",

@@ -4,7 +4,8 @@
   import { router } from "../../lib/router/router.svelte";
   import { bots, client, conversations, session } from "../../lib/stores";
   import { Avatar, Button, Card, errorText, Input, Page, Select, Spinner } from "../../lib/ui";
-  import { defaultModel, isKnown, keyState, label, sortProviders, TOOLS, toName } from "./helpers";
+  import { defaultModel, isKnown, keyState, label, sortProviders, toName } from "./helpers";
+  import { TOOLS } from "../bots/form";
   import KeyNote from "./KeyNote.svelte";
   import { t } from "./messages";
 
@@ -120,7 +121,7 @@
             model,
             persona: botName,
             max_tokens: null,
-            tools: TOOLS,
+            tools: [...TOOLS],
             policy: "smart",
             can_create_bots: false,
             parent: null,

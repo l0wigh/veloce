@@ -41,6 +41,9 @@
 
 <Page title={t("title")}>
   {#snippet actions()}
+    {#if session.can("bot.get") && session.can("bot.update")}
+      <Button small onclick={() => router.navigate("/rights")}>{t("rights")}</Button>
+    {/if}
     {#if session.can("bot.create")}
       <Button variant="primary" small onclick={() => router.navigate("/bots/new")}>
         <Icon name="plus" size={14} />{t("new_bot")}
