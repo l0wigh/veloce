@@ -442,6 +442,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn subagent_is_accepted_at_creation_and_update() {
+        let (mut client, home) = client("subagent");
+        let c = &mut client;
+        let mut spec = bot("a");
+        spec["tools"] = json!(["read", "subagent"]);
+        let made = ask(c, "bot.create", json!({"spec": spec})).await.unwrap();
+        assert_eq!(made["spec"]["tools"], json!(["read", "subagent"]));
+        spec["tools"] = json!(["subagent"]);
+        let updated = ask(c, "bot.update", json!({"spec": spec})).await.unwrap();
+        assert_eq!(updated["spec"]["tools"], json!(["subagent"]));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[tokio::test]
     async fn what_comes_from_the_network_is_checked() {
         let (mut client, home) = client("checks");
         let c = &mut client;

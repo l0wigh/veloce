@@ -519,3 +519,9 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Verified:** `push.test.ts`, `bun run check`.
 - **Not verified:** no real browser or phone.
 - **Limits:** someone reading for over 2 minutes without touching anything also gets the notification.
+
+## 2026-12-17 — `subagent` can be chosen when a bot is made or changed
+- **Done:** the server and the command line accept `subagent` in `tools`; the editor failed with "unknown tool". It stays off for a new bot, in the editor as on the command line and at the first start.
+- **Choices:** `setup::TOOLS` is every tool a bot can have; the default leaves `subagent` out. A test reads the lists of the interface and of `init.rs` so that they do not drift apart.
+- **Verified:** tests of `setup` and `serve::bots`, `form.test.ts`, `bun run check`, clippy, `e2e/bots.spec.ts`, `bot new` and `bot set` on a throwaway home.
+- **Not verified:** the interactive tool picker; no real model.

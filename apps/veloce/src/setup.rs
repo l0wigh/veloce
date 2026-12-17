@@ -12,7 +12,7 @@ use veloce_core::{Config, Team};
 use veloce_i18n::t;
 use veloce_proto::{BotSpec, Effort, Profile, ProviderInfo};
 
-/// Given to a new bot unless told otherwise.
+/// Every tool a bot can be given.
 pub const TOOLS: &[&str] = &[
     "read",
     "write",
@@ -22,9 +22,19 @@ pub const TOOLS: &[&str] = &[
     "shell",
     "http_fetch",
     "ask",
+    "subagent",
     "memory",
     "skills",
 ];
+
+/// Given to a new bot unless told otherwise: `subagent` is turned on by hand.
+fn default_tools() -> Vec<String> {
+    TOOLS
+        .iter()
+        .filter(|&&tool| tool != "subagent")
+        .map(|tool| (*tool).to_owned())
+        .collect()
+}
 
 const POLICIES: &[(&str, Profile)] = &[
     ("strict", Profile::Strict),
@@ -271,8 +281,8 @@ pub fn new_bot(team: &Team, new: New) -> Result<()> {
     let tools = match new.tools {
         Some(tools) => tool_list(tools)?,
         None => {
-            let all: Vec<String> = TOOLS.iter().map(|t| (*t).to_owned()).collect();
-            if guided { pick_tools(&all)? } else { all }
+            let usual = default_tools();
+            if guided { pick_tools(&usual)? } else { usual }
         }
     };
     let spec = BotSpec {
@@ -739,4 +749,36 @@ pub fn remove_provider(name: &str) -> Result<()> {
     undeclare_provider(&crate::load()?, &global()?, name)?;
     println!("{}", t!("setup.provider.removed", name = name));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_interface_offers_the_same_tools() {
+        let names = |source: &str, after: &str| -> Vec<String> {
+            let list = source.split_once(after).unwrap().1;
+            let list = list.split_once(']').unwrap().0;
+            list.split('"')
+                .skip(1)
+                .step_by(2)
+                .map(str::to_owned)
+                .collect()
+        };
+        let sorted = |mut list: Vec<String>| {
+            list.sort();
+            list
+        };
+        let all = sorted(TOOLS.iter().map(|t| (*t).to_owned()).collect());
+        let editor = include_str!("../../ui/src/routes/bots/form.ts");
+        assert_eq!(sorted(names(editor, "export const TOOLS = [")), all);
+        // The bots made at the first start.
+        let usual = sorted(default_tools());
+        assert!(!usual.iter().any(|t| t == "subagent"));
+        let first = include_str!("../../ui/src/routes/settings/helpers.ts");
+        assert_eq!(sorted(names(first, "export const TOOLS = [")), usual);
+        let init = include_str!("init.rs");
+        assert_eq!(sorted(names(init, "\ntools = [")), usual);
+    }
 }
