@@ -88,6 +88,21 @@ pub enum Exit {
     Settings,
 }
 
+/// The line telling what goes on in the background.
+fn sent(ticket: u32, bot: &str, command: Option<&str>) -> String {
+    match command {
+        Some(command) => {
+            let command: String = command.chars().take(80).collect();
+            t!(
+                "app.chat.job_sent",
+                ticket = ticket,
+                command = sanitize(&command)
+            )
+        }
+        None => t!("app.chat.ask_sent", ticket = ticket, bot = sanitize(bot)),
+    }
+}
+
 /// Strips control characters: a model reply must not drive the terminal.
 fn sanitize(text: &str) -> String {
     text.chars()
@@ -117,27 +132,29 @@ fn render(event: &Event, conversation: Option<i64>, json: bool) -> Result<()> {
                 }
                 write!(out, "{}", sanitize(text))?
             }
-            Event::AskSent { ticket, bot, .. } => {
-                let bot = sanitize(bot);
-                writeln!(
-                    out,
-                    "  ↗ {}",
-                    t!("app.chat.ask_sent", ticket = ticket, bot = bot)
-                )?
-            }
+            Event::AskSent {
+                ticket,
+                bot,
+                command,
+                ..
+            } => writeln!(out, "  ↗ {}", sent(*ticket, bot, command.as_deref()))?,
             Event::AskAnswered {
                 ticket,
                 bot,
                 is_error,
+                command,
                 ..
             } => {
                 let mark = if *is_error { "✗" } else { "↙" };
-                let bot = sanitize(bot);
-                writeln!(
-                    out,
-                    "\n  {mark} {}",
-                    t!("app.chat.ask_answered", ticket = ticket, bot = bot)
-                )?
+                let done = match command {
+                    Some(_) => t!("app.chat.job_done", ticket = ticket),
+                    None => t!(
+                        "app.chat.ask_answered",
+                        ticket = ticket,
+                        bot = sanitize(bot)
+                    ),
+                };
+                writeln!(out, "\n  {mark} {done}")?
             }
             Event::ToolCallRequested { call, .. } => {
                 let args: String = call.arguments.to_string().chars().take(120).collect();
@@ -236,9 +253,12 @@ fn render(event: &Event, conversation: Option<i64>, json: bool) -> Result<()> {
                     }
                     Event::Error { message } => writeln!(out, "    {bot} ✗ {}", sanitize(message))?,
                     Event::AskSent {
-                        ticket, bot: to, ..
+                        ticket,
+                        bot: to,
+                        command,
+                        ..
                     } => {
-                        let sent = t!("app.chat.ask_sent", ticket = ticket, bot = sanitize(to));
+                        let sent = sent(*ticket, to, command.as_deref());
                         writeln!(out, "    {bot} ↗ {sent}")?
                     }
                     _ => {}

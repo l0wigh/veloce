@@ -25,7 +25,7 @@ export interface ToolBlock {
   permission?: Permission;
   /** What the consulted bot did during this call. */
   delegated?: Turn;
-  /** An `ask` that does not wait: `result` is only its ticket. */
+  /** An `ask` or `shell` that does not wait: `result` is only its ticket. */
   background?: {
     ticket: number;
     answer?: { content: string; isError: boolean };
@@ -182,7 +182,7 @@ export function fromHistory(bot: string, history: Message[]): Transcript {
         const tool = findTool(turn, part.call_id);
         if (!tool) continue;
         tool.result = { content: part.content, isError: part.is_error };
-        const ticket = tool.name === "ask" && !part.is_error && TICKET.exec(part.content);
+        const ticket = !part.is_error && ticketOf(tool, part.content);
         if (ticket) tool.background = { ticket: Number(ticket[1]) };
       } else if (part.type === "answer") {
         // Its ask may be above messages read since.
@@ -200,10 +200,21 @@ export function fromHistory(bot: string, history: Message[]): Transcript {
   return t;
 }
 
-// The result of a background `ask` (crates/veloce-core/src/agent.rs).
-const TICKET = /^#(\d+) sent to /;
+// The results of a background `ask` and `shell` (crates/veloce-core/src/agent.rs).
+const ASKED = /^#(\d+) sent to /;
+const STARTED = /^#(\d+) started in the background/;
 
-/** The last background ask of this id still without answer. */
+const argument = ({ args }: ToolBlock, name: string) =>
+  args && typeof args === "object" && !Array.isArray(args) ? args[name] : undefined;
+
+function ticketOf(tool: ToolBlock, result: string) {
+  if (tool.name === "ask") return ASKED.exec(result);
+  // A command that was waited for may have written anything.
+  if (tool.name === "shell" && argument(tool, "wait") === false) return STARTED.exec(result);
+  return null;
+}
+
+/** The last background call of this id still without answer. */
 function lastOpen(t: Transcript, callId: string): ToolBlock | undefined {
   for (let i = t.items.length - 1; i >= 0; i--) {
     const item = t.items[i];
@@ -213,7 +224,7 @@ function lastOpen(t: Transcript, callId: string): ToolBlock | undefined {
   }
 }
 
-/** A background ask whose answer is still to come. */
+/** A background call whose answer is still to come. */
 const isOpen = (block: ToolBlock) =>
   !!block.background && !block.background.answer && !block.background.over;
 
@@ -260,15 +271,17 @@ function above(t: Transcript, last: Turn): Turn[] {
   return found;
 }
 
-/** The bots whose answer the running turn still expects. */
+/** The bots and commands whose answer the running turn still expects. */
 export function awaited(t: Transcript): string[] {
   const turn = running(t);
   if (!turn) return [];
   const open = [...above(t, turn).reverse(), turn].flatMap((part) =>
     part.blocks.filter((b): b is ToolBlock => b.kind === "tool" && isOpen(b)),
   );
-  const bots = open.map(({ args }) =>
-    args && typeof args === "object" && !Array.isArray(args) ? String(args.bot ?? "?") : "?",
+  const bots = open.map((block) =>
+    block.name === "shell"
+      ? `shell #${block.background!.ticket}`
+      : String(argument(block, "bot") ?? "?"),
   );
   return [...new Set(bots)];
 }

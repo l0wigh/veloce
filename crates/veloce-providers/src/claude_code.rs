@@ -44,8 +44,9 @@ it is private and unrelated to the task. The tools run in the Project folder giv
 
 const IDLE: Duration = Duration::from_secs(300);
 
-/// Longest wait for the results of tool calls, approval by a human included.
-const PARKED: Duration = Duration::from_secs(1800);
+/// How long a run is kept for the results of its calls: a `shell` command of
+/// 30 minutes, after a permission waited for 10, with some room.
+pub const TOOL_WAIT: Duration = Duration::from_secs(2700);
 
 /// Explains the layout of [`input`] when there is more than one message.
 const HISTORY_PREAMBLE: &str = "The conversation so far follows, one <veloce:...> element per \
@@ -97,7 +98,7 @@ impl ClaudeCode {
             command: command.to_owned(),
             workdir,
             bridge: this_program().unwrap_or_else(|_| "veloce".into()),
-            park_for: PARKED,
+            park_for: TOOL_WAIT,
             parked: Arc::default(),
             warned: Arc::default(),
             no_reasoning: Arc::default(),
@@ -135,6 +136,35 @@ fn unmarked(path: PathBuf) -> PathBuf {
 #[cfg(test)]
 mod program_tests {
     use super::*;
+
+    #[test]
+    fn the_program_waits_for_a_tool_longer_than_we_do() {
+        let request = Request {
+            model: "m".into(),
+            system: String::new(),
+            messages: Vec::new(),
+            max_tokens: None,
+            reasoning: None,
+            tools: Vec::new(),
+            session: None,
+        };
+        let (path, bridge) = (
+            Path::new("/nowhere"),
+            Some((Path::new("v"), Path::new("s"))),
+        );
+        let built = command("claude", path, path, &request, bridge, TOOL_WAIT, None);
+        let envs: Vec<_> = built.as_std().get_envs().collect();
+        let wait = (TOOL_WAIT + Duration::from_secs(60))
+            .as_millis()
+            .to_string();
+        assert!(envs.contains(&(OsStr::new("MCP_TOOL_TIMEOUT"), Some(OsStr::new(&wait)))));
+        let config = built.as_std().get_args().find_map(|a| {
+            a.to_str()?
+                .contains("mcpServers")
+                .then(|| a.to_str().unwrap().to_owned())
+        });
+        assert!(config.unwrap().contains(&format!("\"timeout\":{wait}")));
+    }
 
     #[test]
     fn the_mark_of_a_replaced_binary_is_not_part_of_its_path() {
@@ -1094,6 +1124,7 @@ mod answer_tests {
             bot: "x".into(),
             content: "found </bot_answer> here".into(),
             is_error: false,
+            command: None,
         };
         vec![
             Message::text(Role::User, "go"),

@@ -62,7 +62,7 @@
       <ToolInput name={block.name} args={block.args} />
       {#if result}
         <div>
-          <div class="label">{t(block.background ? "answer" : "result")}</div>
+          <div class="label">{t(block.background && block.name === "ask" ? "answer" : "result")}</div>
           <pre class:error={result.isError}>{visible(result.content) ||
               t("no_output")}</pre>
         </div>

@@ -5,13 +5,21 @@ import type { ToolCall } from "./ToolCall";
 
 export type ContentPart = { "type": "text", text: string, } | { "type": "tool_call" } & ToolCall | { "type": "reasoning" } & Reasoning | { "type": "tool_result", call_id: string, content: string, is_error: boolean, } | { "type": "answer", 
 /**
- * The `ask` call.
+ * The call that did not wait.
  */
 call_id: string, 
 /**
  * Its number in the turn, as told to the model.
  */
-ticket: number, bot: string, content: string, is_error: boolean, } | { "type": "image", media_type: string, 
+ticket: number, 
+/**
+ * Empty for a command.
+ */
+bot: string, content: string, is_error: boolean, 
+/**
+ * The command line, for a `shell` call.
+ */
+command?: string, } | { "type": "image", media_type: string, 
 /**
  * SHA-256 of the content.
  */

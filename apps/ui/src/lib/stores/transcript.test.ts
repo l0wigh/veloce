@@ -510,3 +510,40 @@ describe("background asks", () => {
     expect(status(tool(late, 0), false)).toBe("done");
   });
 });
+
+describe("background commands", () => {
+  const args = { command: "make", wait: false };
+  const content = "#1 started in the background; its result will come to you";
+  const stopped = "stopped before its end, after 2 s\n";
+
+  it("shows its ticket, then its result, live and from the history", () => {
+    const events: Event[] = [
+      { type: "message_start", id: 1, bot: "coder" },
+      { type: "tool_call_requested", id: 1, call: { id: "a", name: "shell", arguments: args } },
+      { type: "ask_sent", id: 1, call_id: "a", ticket: 1, bot: "", command: "make" },
+      { type: "tool_result", id: 1, call_id: "a", content, is_error: false },
+    ];
+    const live = play(events);
+    expect(awaited(live)).toEqual(["shell #1"]);
+    const answered = { call_id: "a", ticket: 1, bot: "", content: stopped, is_error: true };
+    apply(live, { type: "ask_answered", id: 1, command: "make", ...answered });
+    expect(awaited(live)).toEqual([]);
+    const stored = fromHistory("coder", [
+      { role: "assistant", content: [{ type: "tool_call", id: "a", name: "shell", arguments: args }] },
+      { role: "tool", content: [{ type: "tool_result", call_id: "a", content, is_error: false }] },
+      { role: "tool", content: [{ type: "answer", command: "make", ...answered }] },
+    ]);
+    for (const t of [live, stored]) {
+      const block = turn(t).blocks[0] as ToolBlock;
+      expect(block.background).toMatchObject({ ticket: 1, answer: { content: stopped } });
+    }
+  });
+
+  it("does not take the output of a command waited for as a ticket", () => {
+    const t = fromHistory("coder", [
+      { role: "assistant", content: [{ type: "tool_call", id: "a", name: "shell", arguments: { command: "x" } }] },
+      { role: "tool", content: [{ type: "tool_result", call_id: "a", content, is_error: false }] },
+    ]);
+    expect((turn(t).blocks[0] as ToolBlock).background).toBeUndefined();
+  });
+});

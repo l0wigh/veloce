@@ -123,6 +123,15 @@ pub struct ProviderConfig {
     pub command: Option<String>,
 }
 
+/// `[shell]`: global config only.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShellConfig {
+    /// Longest `timeout` a command may be given, in seconds.
+    #[serde(default)]
+    pub max_timeout: Option<std::num::NonZeroU64>,
+}
+
 /// `[web]`: how browsers reach `veloce serve`; global config only.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -174,6 +183,8 @@ struct GlobalFile {
     lang: Option<String>,
     #[serde(default)]
     web: WebConfig,
+    #[serde(default)]
+    shell: ShellConfig,
 }
 
 #[derive(Debug, Default)]
@@ -187,6 +198,8 @@ pub struct Config {
     pub lang: Option<String>,
     /// Global config only.
     pub web: WebConfig,
+    /// `[shell] max_timeout`, in seconds; global config only.
+    pub shell_max_timeout: Option<u64>,
     default_folder: Option<PathBuf>,
     /// By increasing order of priority.
     roots: Vec<PathBuf>,
@@ -400,6 +413,7 @@ impl Config {
             config.prices = parsed.prices;
             config.lang = parsed.lang;
             config.web = parsed.web;
+            config.shell_max_timeout = parsed.shell.max_timeout.map(Into::into);
             config.update = parsed.update;
             config.default_folder = parsed.default_folder;
         }

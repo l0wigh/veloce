@@ -1,10 +1,11 @@
-//! Calling on another bot, during its call or in the background.
+//! What a turn does not wait for: other bots and shell commands. And the call
+//! on another bot, waited for or not.
 //!
 //! What runs in the background belongs to the turn that asked: it is polled
 //! along with the turn and dropped with it, never spawned. Stopping a turn so
 //! stops all of it at once, and frees the memory of the bots called on.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::convert::Infallible;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -12,9 +13,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use futures::StreamExt;
 use futures::future::{BoxFuture, FutureExt, Shared};
 use futures::stream::FuturesUnordered;
+use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 use veloce_memory::Store;
-use veloce_proto::{ContentPart, Event};
+use veloce_policy::Access;
+use veloce_proto::{ContentPart, Event, ToolDef};
+use veloce_tools::{Call, Context, Monitor, Tool};
 
 use crate::agent::{Agent, Desk, Tally, add_usage};
 
@@ -30,7 +34,63 @@ pub(crate) struct Place {
 
 type Task = BoxFuture<'static, ()>;
 
-/// The asks of one turn.
+/// Tool to read or stop a command running in the background.
+pub(crate) const JOB: &str = "job";
+/// Lines of each output that `job` shows.
+const TAIL: usize = 30;
+
+/// Only its definition: what it does is the business of the turn.
+pub(crate) struct Job;
+
+impl Tool for Job {
+    fn def(&self) -> ToolDef {
+        ToolDef {
+            name: JOB.into(),
+            description: "Look at one of your background commands: its last lines and how long \
+                          it has run; with `stop`, end it."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": {"ticket": {"type": "integer"}, "stop": {"type": "boolean"}},
+                "required": ["ticket"],
+            }),
+        }
+    }
+
+    fn access(&self, _: &Value, _: &Context) -> Result<Access, String> {
+        Ok(Access::Talk(String::new()))
+    }
+
+    fn run(&self, _: Call, _: Context) -> BoxFuture<'static, Result<String, String>> {
+        async { Err("job is not available".into()) }.boxed()
+    }
+}
+
+/// What a ticket was given for.
+#[derive(Clone)]
+pub(crate) enum Source {
+    Bot(String),
+    Command { line: String, monitor: Monitor },
+}
+
+impl Source {
+    fn answer(&self, call_id: String, ticket: u32, content: String, is_error: bool) -> ContentPart {
+        let (bot, command) = match self {
+            Source::Bot(bot) => (bot.clone(), None),
+            Source::Command { line, .. } => (String::new(), Some(line.clone())),
+        };
+        ContentPart::Answer {
+            call_id,
+            ticket,
+            bot,
+            content: veloce_tools::truncate(content),
+            is_error,
+            command,
+        }
+    }
+}
+
+/// The background asks and commands of one turn.
 pub(crate) struct Asks {
     launch: Option<mpsc::UnboundedSender<Task>>,
     answers: (
@@ -41,8 +101,10 @@ pub(crate) struct Asks {
     pub ready: VecDeque<ContentPart>,
     sent: AtomicU32,
     pub delivered: u32,
-    /// Asks launched whose answer has not come: ticket, call, bot.
-    open: Mutex<Vec<(u32, String, String)>>,
+    /// Launched, and whose answer has not come: ticket, call, source.
+    open: Mutex<Vec<(u32, String, Source)>>,
+    /// Every command of the turn, over or not, by ticket.
+    jobs: Mutex<BTreeMap<u32, (String, Monitor)>>,
     /// The last call made to each bot.
     last: Mutex<HashMap<String, Over>>,
 }
@@ -56,6 +118,7 @@ impl Default for Asks {
             sent: AtomicU32::new(0),
             delivered: 0,
             open: Mutex::default(),
+            jobs: Mutex::default(),
             last: Mutex::default(),
         }
     }
@@ -82,14 +145,14 @@ impl Asks {
         }
     }
 
-    /// Gives what runs the background asks of a turn: poll it with the turn.
+    /// Gives what runs the background tasks of a turn: poll it with the turn.
     pub fn start(&mut self) -> impl Future<Output = Infallible> + Send + use<> {
         let (launch, launched) = mpsc::unbounded_channel();
         self.launch = Some(launch);
         run(launched)
     }
 
-    /// The number of a new background ask.
+    /// The number of a new background task.
     pub fn ticket(&self) -> u32 {
         self.sent.fetch_add(1, Ordering::Relaxed) + 1
     }
@@ -99,34 +162,61 @@ impl Asks {
         self.sent.load(Ordering::Relaxed) > self.delivered
     }
 
-    /// Runs `consultation` in the background: its outcome becomes the answer to
+    /// Runs `work` in the background: its outcome becomes the answer to
     /// `ticket`.
     pub fn launch(
         &self,
-        consultation: BoxFuture<'static, Result<String, String>>,
+        work: BoxFuture<'static, Result<String, String>>,
         call_id: String,
         ticket: u32,
-        bot: String,
+        source: Source,
     ) -> Result<(), String> {
         let answers = self.answers.0.clone();
-        let asked = (ticket, call_id.clone(), bot.clone());
+        let asked = (ticket, call_id.clone(), source.clone());
+        if let Source::Command { line, monitor } = &source {
+            let mut jobs = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+            jobs.insert(ticket, (line.clone(), monitor.clone()));
+        }
         let task = async move {
-            let outcome = consultation.await;
+            let outcome = work.await;
             let is_error = outcome.is_err();
+            let content = outcome.unwrap_or_else(|e| e);
             // The turn may be over: then nobody reads it.
-            let _ = answers.send(ContentPart::Answer {
-                call_id,
-                ticket,
-                bot,
-                content: veloce_tools::truncate(outcome.unwrap_or_else(|e| e)),
-                is_error,
-            });
+            let _ = answers.send(source.answer(call_id, ticket, content, is_error));
         };
-        let launch = self.launch.as_ref().ok_or("ask is not available")?;
+        let launch = self.launch.as_ref().ok_or("no background here")?;
         let _ = launch.send(task.boxed());
         let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
         open.push(asked);
         Ok(())
+    }
+
+    /// What `job` answers. Only the commands of this turn are known.
+    pub fn job(&self, args: &Value) -> Result<String, String> {
+        let ticket = args["ticket"]
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or("argument `ticket` (integer) required")?;
+        let jobs = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some((line, monitor)) = jobs.get(&ticket) else {
+            return Err(format!(
+                "no background command #{ticket} of yours in this turn"
+            ));
+        };
+        let ran = monitor.elapsed().as_secs();
+        if monitor.is_over() {
+            return Ok(format!(
+                "#{ticket} is over after {ran} s; its result comes to you on its own"
+            ));
+        }
+        if args["stop"] == true {
+            monitor.stop();
+            return Ok(format!(
+                "#{ticket} is being stopped; its output will come to you as its result"
+            ));
+        }
+        let tail = monitor.tail(TAIL);
+        Ok(format!("#{ticket} running for {ran} s: {line}\n{tail}"))
     }
 
     /// Takes the answers that have come.
@@ -145,20 +235,22 @@ impl Asks {
     }
 
     /// The turn is over: the answers not given to the model yet, in ticket
-    /// order. A bot still at work gets one saying it was stopped, so that no
+    /// order. What is still at work gets one saying it was stopped, so that no
     /// ticket waits forever.
     pub fn close(&mut self) -> Vec<ContentPart> {
         self.collect();
         let open = self.open.get_mut().unwrap_or_else(PoisonError::into_inner);
-        let stopped = open
-            .drain(..)
-            .map(|(ticket, call_id, bot)| ContentPart::Answer {
-                call_id,
-                ticket,
-                bot,
-                content: "stopped before answering".into(),
-                is_error: true,
-            });
+        let stopped = open.drain(..).map(|(ticket, call_id, source)| {
+            let content = match &source {
+                Source::Bot(_) => "stopped before answering".into(),
+                Source::Command { monitor, .. } => format!(
+                    "stopped before its end, after {} s\n{}",
+                    monitor.elapsed().as_secs(),
+                    monitor.output()
+                ),
+            };
+            source.answer(call_id, ticket, content, true)
+        });
         let mut late: Vec<ContentPart> = self.ready.drain(..).chain(stopped).collect();
         late.sort_by_key(|part| match part {
             ContentPart::Answer { ticket, .. } => *ticket,

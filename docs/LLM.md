@@ -71,6 +71,9 @@ api_key_env = "ANTHROPIC_API_KEY"   # name of an environment variable, never the
 # session_header = "x-..."      # openai, opencode-zen: header carrying the conversation id
 # requests_per_minute = 50
 
+[shell]                         # optional
+max_timeout = 7200              # longest `timeout` of a shell command, in seconds
+
 [update]                        # optional
 url = "https://example.org/releases/latest"
 public_key = "RWQ..."           # minisign
@@ -133,7 +136,8 @@ Tool names accepted in `tools`, and what each gives the model:
 
 | In `tools` | Model tools |
 |---|---|
-| `read`, `write`, `edit`, `glob`, `grep`, `shell`, `http_fetch` | same names |
+| `read`, `write`, `edit`, `glob`, `grep`, `http_fetch` | same names |
+| `shell` | `shell`, and `job` (read or stop a background command) |
 | `ask` | `ask` (consult another bot) |
 | `memory` | `memory_save`, `memory_search`, `memory_forget` |
 | `skills` | `skill_write`, and `skill_load` for all skills |
@@ -154,6 +158,14 @@ must. Bots share the folder: two that edit the same files can undo each other's 
 `ask` with `"wait": false` returns a ticket at once: the bot goes on, and the answer is given to it
 between two of its steps, its turn ending only once every answer has come. Stopping the turn stops
 the bots still at work. Asks of the same bot still follow each other, in the order they were made.
+
+`shell` takes `timeout` in seconds (120 by default, 1800 with `"wait": false`), bounded by
+`[shell] max_timeout` (7200 by default) and, for a command waited for, by 1800. A command that
+reaches it, or that is stopped, gives the output it had written; a long output keeps its start
+and its end. With `"wait": false` the permission is asked first, then the bot gets a ticket,
+numbered with those of `ask`, and goes on as above. `job(ticket)` shows the last lines and the
+time of one of its own commands of the turn, `job(ticket, stop: true)` ends it. Nothing outlives
+the turn: its end or a stop kills the whole process group.
 
 Under `policy = "smart"`, a model (`judge_model`, else `light_model`, else `model`) reviews
 each call that would ask the human: it either allows it or passes the question on, it never

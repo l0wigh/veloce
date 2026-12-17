@@ -191,6 +191,15 @@ impl Archive {
                         format!("call {} {}", c.name, clip(&c.arguments.to_string()))
                     }
                     ContentPart::ToolResult { content, .. } => format!("result {}", clip(content)),
+                    ContentPart::Answer {
+                        command: Some(command),
+                        content,
+                        ..
+                    } => format!(
+                        "result of background command {}: {}",
+                        clip(command),
+                        clip(content)
+                    ),
                     ContentPart::Answer { bot, content, .. } => {
                         format!("answer of bot {bot}: {}", clip(content))
                     }

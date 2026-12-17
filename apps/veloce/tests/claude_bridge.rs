@@ -216,6 +216,7 @@ fn answer() -> ContentPart {
         bot: "orion".into(),
         content: "found".into(),
         is_error: false,
+        command: None,
     }
 }
 

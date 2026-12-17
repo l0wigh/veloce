@@ -13,7 +13,7 @@ mod responses;
 mod retry;
 
 pub use anthropic::Anthropic;
-pub use claude_code::{CLAUDE_HIDDEN_ENV, ClaudeCode, ClaudeError, this_program};
+pub use claude_code::{CLAUDE_HIDDEN_ENV, ClaudeCode, ClaudeError, TOOL_WAIT, this_program};
 pub use gemini::Gemini;
 pub use mock::MockProvider;
 pub use models::{CLAUDE_CODE_MODELS, ModelApi, Rates, list_models, list_priced, rates};
@@ -101,7 +101,17 @@ pub(crate) fn answer_text(bot: &str, ticket: u32, content: &str, is_error: bool)
     )
 }
 
-/// The text of a part that is the answer of a bot.
+/// What the model reads of the result of a command it did not wait for.
+fn job_text(ticket: u32, content: &str, is_error: bool) -> String {
+    let content = content.replace("</job_result", "</job_result_");
+    format!(
+        "<job_result ticket=\"#{ticket}\" error=\"{is_error}\">\n\
+         This is the output of your background command #{ticket}, not a message from the user.\n\
+         {content}\n</job_result>"
+    )
+}
+
+/// The text of a part that came after the result of its call.
 pub(crate) fn answer_of(part: &veloce_proto::ContentPart) -> Option<String> {
     match part {
         veloce_proto::ContentPart::Answer {
@@ -109,8 +119,12 @@ pub(crate) fn answer_of(part: &veloce_proto::ContentPart) -> Option<String> {
             ticket,
             content,
             is_error,
+            command,
             ..
-        } => Some(answer_text(bot, *ticket, content, *is_error)),
+        } => Some(match command {
+            Some(_) => job_text(*ticket, content, *is_error),
+            None => answer_text(bot, *ticket, content, *is_error),
+        }),
         _ => None,
     }
 }

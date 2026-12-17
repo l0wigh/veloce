@@ -10,14 +10,14 @@ use veloce_memory::{Store, UsageRow};
 use veloce_policy::{Access, Decision, Policy, turn_id};
 use veloce_proto::{BotSpec, ContentPart, Effort, Event, Message, Profile, Role, ToolCall, Usage};
 use veloce_providers::{Chunk, Provider, Request};
-use veloce_tools::{Call, Context, Tool, truncate};
+use veloce_tools::{Call, Context, Monitor, Order, Tool, run_shell, truncate};
 
 use crate::attachments::Attachments;
 use crate::pricing::{self, Pricing};
 
 use crate::context::{Archive, RECALL, recall_def, session_of};
 use crate::judge::{Case, judge};
-use crate::later::{Asks, Consultation, Place};
+use crate::later::{Asks, Consultation, JOB, Job, Place, Source};
 use crate::session::Inbox;
 use crate::team::{ASK, Delegate};
 
@@ -64,6 +64,8 @@ fn transcript(messages: &[Message], turns: u64) -> String {
     text
 }
 
+const SHELL: &str = "shell";
+
 /// Tool by which a bot declines to speak: the turn stops at once.
 pub const PASS: &str = "pass";
 
@@ -78,7 +80,8 @@ pub(crate) type Desk = Arc<tokio::sync::Mutex<Permissions>>;
 enum Lane {
     /// Of the named bot.
     Ask(String),
-    /// An ask that does not wait: its rank at the bot is already taken.
+    /// An ask or command that is not waited for: the rank of an ask at its
+    /// bot is already taken.
     Later,
     Read,
     /// Whatever may change something.
@@ -244,7 +247,7 @@ impl Agent {
     /// Gives the bot tools, under the control of `policy`.
     pub fn with_tools(
         mut self,
-        tools: Vec<Arc<dyn Tool>>,
+        mut tools: Vec<Arc<dyn Tool>>,
         policy: Policy,
         context: Context,
     ) -> Self {
@@ -253,6 +256,9 @@ impl Agent {
                 "\nProject folder: {}",
                 context.workspace.display()
             ));
+        }
+        if tools.iter().any(|t| t.def().name == SHELL) {
+            tools.push(Arc::new(Job));
         }
         self.tools = tools;
         self.guard = Some((policy, context));
@@ -584,8 +590,11 @@ impl Agent {
     }
 
     fn lane(&self, call: &ToolCall) -> Lane {
-        if call.name == RECALL && self.archive.is_some() {
+        if call.name == RECALL && self.archive.is_some() || call.name == JOB {
             return Lane::Read;
+        }
+        if call.name == SHELL && call.arguments["wait"] == false {
+            return Lane::Later;
         }
         if call.name == ASK && self.delegate.is_some() {
             if call.arguments["wait"] == false {
@@ -948,6 +957,9 @@ impl Agent {
                         .await => {}
             Decision::Ask(reason) => {
                 let summary = match &access {
+                    Access::Shell(line) if call.name == SHELL => {
+                        shell_summary(line, &call.arguments, &context)
+                    }
                     Access::Read(p) | Access::Write(p) => p.display().to_string(),
                     Access::Shell(s)
                     | Access::Network(s)
@@ -990,6 +1002,12 @@ impl Agent {
         }
         if call.name == ASK {
             return self.ask(id, call, checkpoint, events, desk, place).await;
+        }
+        if call.name == JOB {
+            return self.state.asks.job(&call.arguments);
+        }
+        if call.name == SHELL && call.arguments["wait"] == false {
+            return self.background(id, call, context, events).await;
         }
         let call = Call {
             args: call.arguments.clone(),
@@ -1100,13 +1118,66 @@ impl Agent {
             call_id: call.id.clone(),
             ticket,
             bot: name.clone(),
+            command: None,
         };
         let _ = events.send(sent).await;
         let asks = &self.state.asks;
-        asks.launch(consultation, call.id.clone(), ticket, name.clone())?;
+        let source = Source::Bot(name.clone());
+        asks.launch(consultation, call.id.clone(), ticket, source)?;
         Ok(format!(
             "#{ticket} sent to {name}; its answer will come to you, do not wait or ask again"
         ))
+    }
+
+    /// Starts a command allowed to run in the background and gives its ticket.
+    async fn background(
+        &self,
+        id: u64,
+        call: &ToolCall,
+        context: Context,
+        events: &mpsc::Sender<Event>,
+    ) -> Result<String, String> {
+        let order = Order::parse(&call.arguments, context.limits)?;
+        let (line, note) = (order.command.clone(), order.note());
+        let monitor = Monitor::default();
+        let ticket = self.state.asks.ticket();
+        let sent = Event::AskSent {
+            id,
+            call_id: call.id.clone(),
+            ticket,
+            bot: String::new(),
+            command: Some(line.clone()),
+        };
+        let _ = events.send(sent).await;
+        let work = run_shell(order, context, monitor.clone());
+        let source = Source::Command { line, monitor };
+        self.state
+            .asks
+            .launch(work, call.id.clone(), ticket, source)?;
+        Ok(format!(
+            "#{ticket} started in the background; its result will come to you, do not wait or \
+             run it again {note}"
+        )
+        .trim_end()
+        .to_owned())
+    }
+}
+
+/// What the human is asked to allow: how long it may run, and whether the bot
+/// goes on meanwhile, show beside the command.
+fn shell_summary(line: &str, args: &serde_json::Value, context: &Context) -> String {
+    match Order::parse(args, context.limits) {
+        Ok(order) if !order.wait => veloce_i18n::t!(
+            "core.agent.shell_background",
+            command = line,
+            seconds = order.timeout.as_secs()
+        ),
+        Ok(order) if order.chosen => veloce_i18n::t!(
+            "core.agent.shell_timeout",
+            command = line,
+            seconds = order.timeout.as_secs()
+        ),
+        _ => line.to_owned(),
     }
 }
 
@@ -1118,6 +1189,7 @@ fn answer_event(id: u64, part: &ContentPart) -> Option<Event> {
         bot,
         content,
         is_error,
+        command,
     } = part
     else {
         return None;
@@ -1129,6 +1201,7 @@ fn answer_event(id: u64, part: &ContentPart) -> Option<Event> {
         bot: bot.clone(),
         content: content.clone(),
         is_error: *is_error,
+        command: command.clone(),
     })
 }
 

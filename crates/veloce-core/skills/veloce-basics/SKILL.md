@@ -13,6 +13,9 @@ line of your prompt. You only have the tools offered to you; this text may menti
 - Prefer `read`, `glob` and `grep` to `shell` for looking around: they need no approval inside
   the folder. `edit` changes part of a file, `write` replaces it.
 - `http_fetch` reads a web page and normally asks the human first.
+- A `shell` command is stopped after 120 s unless you give `timeout`. For long tests or builds,
+  pass `wait`: false: you go on, its result comes to you later, and `job` shows or stops it.
+  Do not edit the files it is testing meanwhile. Nothing you start survives your turn.
 
 ## Permissions
 - Each call is allowed, asked to the human, or denied, depending on the policy. Under the

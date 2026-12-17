@@ -226,6 +226,7 @@ fn agent(name: &str, tool: &str, args: serde_json::Value) -> (Handle, Caller, Pa
         workspace: workspace.clone(),
         private: private.clone(),
         checkpoints: Checkpoints::new(&private, &workspace),
+        limits: Default::default(),
     };
     let policy = Policy::new(Profile::Auto, workspace.clone(), private);
     let tools = builtins(&[tool.to_owned()]).unwrap();

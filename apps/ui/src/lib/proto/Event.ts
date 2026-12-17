@@ -23,7 +23,15 @@ cost_partial?: boolean, } | { "type": "cancelled", id: number, } | { "type": "pa
 /**
  * The `ask` call being served: several may run at the same time.
  */
-call_id?: string, bot: string, event: Event, } | { "type": "ask_sent", id: number, call_id: string, ticket: number, bot: string, } | { "type": "ask_answered", id: number, call_id: string, ticket: number, bot: string, content: string, is_error: boolean, } | { "type": "user_message", text: string, 
+call_id?: string, bot: string, event: Event, } | { "type": "ask_sent", id: number, call_id: string, ticket: number, 
+/**
+ * Empty for a command.
+ */
+bot: string, 
+/**
+ * The command line, for a `shell` call.
+ */
+command?: string, } | { "type": "ask_answered", id: number, call_id: string, ticket: number, bot: string, content: string, is_error: boolean, command?: string, } | { "type": "user_message", text: string, 
 /**
  * The uploaded files that came with it.
  */

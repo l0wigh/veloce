@@ -111,16 +111,22 @@ pub enum ContentPart {
         content: String,
         is_error: bool,
     },
-    /// Answer of a bot to an `ask` that did not wait, given to the asking bot
-    /// between two steps. Never something the user wrote.
+    /// Answer of a bot to an `ask`, or result of a `shell` command, that was
+    /// not waited for, given to the bot between two steps. Never something the
+    /// user wrote.
     Answer {
-        /// The `ask` call.
+        /// The call that did not wait.
         call_id: String,
         /// Its number in the turn, as told to the model.
         ticket: u32,
+        /// Empty for a command.
         bot: String,
         content: String,
         is_error: bool,
+        /// The command line, for a `shell` call.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        command: Option<String>,
     },
     /// Reference to an uploaded image: its content is never kept.
     Image {
@@ -449,16 +455,22 @@ pub enum Event {
         bot: String,
         event: Box<Event>,
     },
-    /// The `ask` call `call_id` goes on in the background: its result, which
-    /// follows, is only a ticket. Its `delegated` events go on after it.
+    /// The `ask` or `shell` call `call_id` goes on in the background: its
+    /// result, which follows, is only a ticket. The `delegated` events of an
+    /// `ask` go on after it.
     AskSent {
         #[cfg_attr(test, ts(type = "number"))]
         id: u64,
         call_id: String,
         ticket: u32,
+        /// Empty for a command.
         bot: String,
+        /// The command line, for a `shell` call.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        command: Option<String>,
     },
-    /// The answer to a background ask is now part of the history of turn `id`.
+    /// The answer to a background ask or command is now part of the history of turn `id`.
     AskAnswered {
         #[cfg_attr(test, ts(type = "number"))]
         id: u64,
@@ -467,6 +479,9 @@ pub enum Event {
         bot: String,
         content: String,
         is_error: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        command: Option<String>,
     },
     /// Message sent by another window of the same conversation.
     UserMessage {

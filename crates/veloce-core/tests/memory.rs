@@ -282,7 +282,7 @@ async fn without_a_folder_the_default_one_is_used() {
     once(&team, "hello").await;
     let requests = script.requests.lock().unwrap().clone();
     let tools: Vec<&str> = requests[0].tools.iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(tools, ["read", "shell", "doc_read", "skill_load"]);
+    assert_eq!(tools, ["read", "shell", "doc_read", "skill_load", "job"]);
     let real = default.canonicalize().unwrap();
     assert!(requests[0].system.contains(&real.display().to_string()));
 }

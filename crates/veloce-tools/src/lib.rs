@@ -5,6 +5,8 @@ mod files;
 mod shell;
 mod web;
 
+pub use shell::{Limits, Monitor, Order, run as run_shell};
+
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -23,6 +25,8 @@ pub struct Context {
     /// Veloce directory, hidden from commands.
     pub private: PathBuf,
     pub checkpoints: Checkpoints,
+    /// Longest lives of a `shell` command.
+    pub limits: Limits,
 }
 
 /// Context of an allowed call.

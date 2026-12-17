@@ -458,3 +458,9 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Fixed:** once its file is replaced, Linux gives the running binary the path `veloce (deleted)`. The server used it to restore the old binary after a dead helper (nothing was put back, without a word) and to tell whether the service runs it (`manual` after a rollback or a `veloce update` without restart). One function, `veloce_providers::this_program`, now gives the real path; restoring without the old binary is an error.
 - **Verified:** tests of the stripping and of the restore without an old binary, `apply_tests.rs`, `updates_tests.rs`.
 - **Not verified:** no real replacement of a running binary by the server.
+
+## 2026-12-17 — Shell commands in the background, chosen duration
+- **Done:** `shell(command, timeout?, wait?)` and `job(ticket, stop?)`. `later.rs` now runs asks and commands with one numbering; a late result is the same `answer` part and `ask_sent`/`ask_answered` events with `command`, so 0.4.0 still reads the conversation and the replay journal keeps running calls. The model reads it as `<job_result>`, told that the user did not write it. A command gives its output at its timeout or stop; the start and end of a long one are kept (32 kB each per stream). `[shell] max_timeout` in the global config. A `claude-code` run now waits 45 min for its results (30 min before): a permission of 10 min and a command of 30 min.
+- **Verified:** tests of `shell.rs`, `journal.rs`, `shell_background.rs`, interface stores.
+- **Not verified:** no real model or `claude`; no command actually waited for 30 minutes; no e2e, screenshot or phone.
+- **Limits:** a process that leaves the group (`setsid`) is not killed. Several long commands waited for in one message may exceed what a `claude-code` run waits: a new one is then given the history. A server killed outright leaves the commands running, as before. No bound on how many commands run at once.

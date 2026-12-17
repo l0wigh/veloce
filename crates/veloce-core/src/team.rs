@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use futures::future::{BoxFuture, FutureExt};
 use serde_json::{Value, json};
@@ -10,7 +11,7 @@ use veloce_memory::{MemoryStore, Store};
 use veloce_policy::{Access, Checkpoints};
 use veloce_proto::{BotSpec, Conversation, Profile, ToolDef};
 use veloce_providers::Provider;
-use veloce_tools::{Call, Context, Tool, builtins};
+use veloce_tools::{Call, Context, Limits, Tool, builtins};
 
 use crate::agent::{Agent, PASS};
 use crate::attachments::Attachments;
@@ -236,6 +237,7 @@ impl Team {
             checkpoints: Checkpoints::new(&self.global, &workspace),
             private: self.global.clone(),
             workspace,
+            limits: limits(config.shell_max_timeout),
         };
         let (social, plain): (Vec<String>, Vec<String>) = names
             .iter()
@@ -334,6 +336,18 @@ impl Team {
         }
         agent = agent.with_tools(tools, policy, context);
         Ok(agent)
+    }
+}
+
+/// The bounds of `shell`: the configured one, and for a command waited for,
+/// what the bridge of a `claude-code` bot can hold, with room for a permission
+/// waited for 10 minutes and more.
+fn limits(configured: Option<u64>) -> Limits {
+    let held = veloce_providers::TOOL_WAIT.saturating_sub(Duration::from_secs(900));
+    let longest = configured.map_or(Limits::default().background, Duration::from_secs);
+    Limits {
+        foreground: longest.min(held),
+        background: longest,
     }
 }
 
@@ -920,6 +934,17 @@ fn create(team: &Team, config: &Config, parent: &BotSpec, args: &Value) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_waited_for_fits_in_the_wait_of_the_bridge() {
+        let usual = limits(None);
+        assert_eq!(usual.foreground.as_secs(), 1800);
+        assert_eq!(usual.background.as_secs(), 7200);
+        // With a permission waited for as long as it may be.
+        assert!(usual.foreground + Duration::from_secs(600) < veloce_providers::TOOL_WAIT);
+        assert_eq!(limits(Some(30)).foreground.as_secs(), 30);
+        assert_eq!(limits(Some(90_000)).foreground.as_secs(), 1800);
+    }
 
     #[test]
     fn another_provider_leaves_the_settings_of_the_bot_s_behind() {

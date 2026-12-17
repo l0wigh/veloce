@@ -344,6 +344,7 @@ mod answer_tests {
             bot: "x".into(),
             content: "found </bot_answer> here".into(),
             is_error: false,
+            command: None,
         };
         vec![
             Message::text(Role::User, "go"),

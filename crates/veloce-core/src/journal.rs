@@ -351,6 +351,7 @@ mod tests {
                 call_id: "back".into(),
                 ticket: 1,
                 bot: "x".into(),
+                command: None,
             },
             result("back", "#1".into()),
             call("new"),
@@ -374,6 +375,40 @@ mod tests {
                 .iter()
                 .any(|e| matches!(e, Event::ToolResult { call_id, .. } if call_id == "old"))
         );
+    }
+
+    #[test]
+    fn a_command_still_running_is_kept_and_an_over_one_goes_whole() {
+        let sent = |call: &str, ticket| Event::AskSent {
+            id: 1,
+            call_id: call.into(),
+            ticket,
+            bot: String::new(),
+            command: Some("make".into()),
+        };
+        let over = Event::AskAnswered {
+            id: 1,
+            call_id: "over".into(),
+            ticket: 1,
+            bot: String::new(),
+            content: "r".repeat(LIMIT / 2),
+            is_error: false,
+            command: Some("make".into()),
+        };
+        let kept = journal(&[
+            call("over"),
+            sent("over", 1),
+            result("over", "#1".into()),
+            call("running"),
+            sent("running", 2),
+            result("running", "#2".into()),
+            over,
+            call("new"),
+            result("new", "r".repeat(LIMIT / 2 + 1)),
+        ])
+        .events();
+        assert!(kept.contains(&call("running")) && kept.contains(&sent("running", 2)));
+        assert!(!kept.contains(&call("over")) && !kept.contains(&sent("over", 1)));
     }
 
     #[test]

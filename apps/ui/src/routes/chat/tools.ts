@@ -11,6 +11,7 @@ const TOOLS = {
   glob: "pattern",
   grep: "pattern",
   shell: "command",
+  job: "",
   http_fetch: "url",
   ask: "question",
   doc_read: "name",
@@ -62,8 +63,8 @@ export type ToolStatus =
   | "refused"
   | "stopped";
 
-// The answer the server writes for a bot it stopped.
-const STOPPED = "stopped before answering";
+// What the server writes for a bot it stopped, and a command stopped.
+const STOPPED = /^(stopped before answering$|stopped (after|before its end))/;
 
 export function status(block: ToolBlock, turnRunning: boolean): ToolStatus {
   // Its result is only the ticket, and it outlives the part of the turn it is in.
@@ -71,7 +72,7 @@ export function status(block: ToolBlock, turnRunning: boolean): ToolStatus {
     const { answer, over } = block.background;
     if (!answer) return over ? "stopped" : "background";
     if (!answer.isError) return "done";
-    return answer.content === STOPPED ? "stopped" : "failed";
+    return STOPPED.test(answer.content) ? "stopped" : "failed";
   }
   if (block.result) {
     if (!block.result.isError) return "done";
