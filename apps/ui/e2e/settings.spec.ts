@@ -43,11 +43,17 @@ test("spending limits", async ({ veloce, browsers }) => {
   await expect(save).toBeDisabled();
   await turn.fill("0,5");
   await day.fill("0");
+  const steps = page.getByLabel("Tool steps per turn");
+  await expect(steps).toHaveValue("200");
+  await steps.fill("1001");
+  await expect(save).toBeDisabled();
+  await steps.fill("300");
   await save.click();
   await expect(page.getByText("Limits saved.")).toBeVisible();
   await page.reload();
   await expect(turn).toHaveValue("0.5");
   await expect(day).toHaveValue("0");
+  await expect(steps).toHaveValue("300");
   await expect(page.getByText("do not apply to bots and conversations on Claude Code")).toBeVisible();
 
   // The trial provider is billed by the token: nothing may be called.

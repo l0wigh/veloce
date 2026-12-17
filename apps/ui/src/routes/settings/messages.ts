@@ -143,12 +143,16 @@ export const t = messages(
     spent_today: "Spent on {date}: {amount}",
     limit_not_covered:
       "These limits do not apply to bots and conversations on Claude Code (subscription): Veloce has no price for them, so they are neither counted nor stopped.",
-    limit_bots: "Bots without any limit: {bots}.",
+    limit_bots: "Bots without any spending limit: {bots}.",
     limit_how:
       "Checked before each model call. A call already running is not cut: the limit can be passed by one call for each bot working at the same time. A change counts from the next call.",
     limit_unpriced:
       "Calls without a known price (local model, price list not received yet) and replies cut by Stop or an error are not counted. For a guaranteed ceiling, set one in your account at the provider.",
     limit_invalid: "Type an amount of 0 or more, such as 0.50.",
+    limit_steps: "Tool steps per turn",
+    limit_steps_help:
+      "Protection against a bot going in circles, for every bot, Claude Code included. From 1 to 1000, 200 by default. A higher value can cost more.",
+    limit_steps_invalid: "Type a whole number from 1 to 1000.",
     limits_save: "Save limits",
     limits_saved: "Limits saved.",
 
@@ -296,12 +300,16 @@ export const t = messages(
     spent_today: "Dépensé le {date} : {amount}",
     limit_not_covered:
       "Ces plafonds ne s'appliquent pas aux bots ni aux conversations sur Claude Code (abonnement) : Veloce n'a pas de prix pour eux, ils ne sont donc ni comptés ni arrêtés.",
-    limit_bots: "Bots sans aucune limite : {bots}.",
+    limit_bots: "Bots sans aucun plafond de dépense : {bots}.",
     limit_how:
       "Vérifié avant chaque appel à un modèle. Un appel déjà parti n'est pas coupé : la limite peut être dépassée d'un appel par bot au travail en même temps. Un changement compte dès l'appel suivant.",
     limit_unpriced:
       "Les appels sans prix connu (modèle local, liste des prix pas encore reçue) et les réponses coupées par Stop ou par une erreur ne sont pas comptés. Pour un plafond garanti, réglez-en un dans votre compte chez le fournisseur.",
     limit_invalid: "Indiquez un montant de 0 ou plus, par exemple 0,50.",
+    limit_steps: "Étapes d'outils par tour",
+    limit_steps_help:
+      "Protection contre un bot qui tourne en boucle, pour tous les bots, Claude Code compris. De 1 à 1000, 200 par défaut. Une valeur plus haute peut coûter plus cher.",
+    limit_steps_invalid: "Indiquez un nombre entier de 1 à 1000.",
     limits_save: "Enregistrer les plafonds",
     limits_saved: "Plafonds enregistrés.",
 

@@ -30,9 +30,6 @@ mod subagent;
 use subagent::Crew;
 pub(crate) use subagent::{SUBAGENT, Subagent};
 
-/// Safeguard against a model that calls tools endlessly.
-const MAX_STEPS: usize = 50;
-
 const REFLECT_EVERY: u32 = 10;
 const LEARNING: &[&str] = &["skill_write", "memory_save"];
 const REFLECT_PROMPT: &str = "Review the exchange below. Only if it taught something reusable, \
@@ -146,6 +143,9 @@ pub struct Agent {
     pub(crate) pricing: Option<Pricing>,
     /// Folder of the spending limits; absent, none applies.
     pub(crate) limits: Option<PathBuf>,
+    /// Tool steps of this turn, read when it starts; the bots it calls on are
+    /// given the same, each counting its own.
+    max_steps: u32,
     /// Millionths of a dollar spent by the turn, shared as it goes with the
     /// bots called on: the limit of a turn covers all of its branches.
     turn_spent: Arc<AtomicU64>,
@@ -263,6 +263,7 @@ impl Agent {
             ledger: None,
             pricing: None,
             limits: None,
+            max_steps: limits::DEFAULT_STEPS,
             turn_spent: Arc::default(),
             origin: Origin::default(),
             attachments: None,
@@ -457,7 +458,12 @@ impl Agent {
         // Said with the message of this turn, not kept.
         let processes = self.process_note();
 
-        for step in 0..MAX_STEPS {
+        if self.checkpoint.is_none() {
+            let set = self.limits.as_deref().map(limits::steps);
+            self.max_steps = set.unwrap_or(limits::DEFAULT_STEPS);
+        }
+        let max_steps = self.max_steps;
+        for step in 0..max_steps {
             if let Some(message) = self.limit_reached() {
                 return Event::Error { message };
             }
@@ -567,7 +573,7 @@ impl Agent {
                     cost_partial: spent.partial(),
                 };
             }
-            let last = step + 1 == MAX_STEPS;
+            let last = step + 1 == max_steps;
             if !calls.is_empty() {
                 self.run_calls(id, &calls, &checkpoint, events, &desk).await;
                 self.state.close();
@@ -588,9 +594,14 @@ impl Agent {
                 }
             }
         }
-        Event::Error {
-            message: format!("stopped after {MAX_STEPS} tool steps"),
-        }
+        let stopped = || veloce_i18n::t!("core.agent.max_steps", steps = max_steps);
+        // A delegated turn's error also goes back to the calling model.
+        let message = if self.checkpoint.is_some() {
+            veloce_i18n::in_english(stopped)
+        } else {
+            stopped()
+        };
+        Event::Error { message }
     }
 
     /// Runs the calls of one step, at the same time where their order cannot

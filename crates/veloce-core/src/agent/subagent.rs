@@ -125,6 +125,7 @@ impl Agent {
         other.checkpoint = Some(checkpoint.to_owned());
         other.issued = self.issued.clone();
         other.turn_spent = self.turn_spent.clone();
+        other.max_steps = self.max_steps;
         other.crew = self.crew.clone();
         other.origin = Origin {
             caller: Some(self.bot.name.clone()),

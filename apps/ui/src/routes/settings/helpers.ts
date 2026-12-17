@@ -119,3 +119,10 @@ export function parseAmount(text: string): number | null | undefined {
   const value = Number(typed);
   return value <= 1e12 ? value : undefined;
 }
+
+/** The tool steps of a turn as typed; `undefined` outside 1 to 1000. */
+export function parseSteps(text: string): number | undefined {
+  const typed = text.trim();
+  const value = /^\d+$/.test(typed) ? Number(typed) : 0;
+  return value >= 1 && value <= 1000 ? value : undefined;
+}

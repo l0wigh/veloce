@@ -343,6 +343,7 @@ async fn the_limit_of_a_turn_stops_copies_at_work_and_waiting() {
     let limits = Limits {
         turn_microusd: Some(200),
         day_microusd: None,
+        max_steps: None,
     };
     limits.save(&f.team.global).unwrap();
     copies(&f, 6);
@@ -417,4 +418,32 @@ async fn undo_takes_back_what_the_bot_and_its_copies_wrote() {
         "before"
     );
     assert!(!f.folder.join("b").exists());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_copy_counts_its_own_steps_up_to_the_same_number() {
+    let f = fixture("sub-steps", "yolo");
+    tools(&f, "yolo", &["subagent", "read"]);
+    std::fs::write(f.folder.join("f"), "content").unwrap();
+    let limits = Limits {
+        max_steps: Some(2),
+        ..Limits::default()
+    };
+    limits.save(&f.team.global).unwrap();
+    f.script.calls("lead", vec![copy("loop")]);
+    for _ in 0..2 {
+        f.script.calls("lead", vec![read("f")]);
+    }
+    let events = say(&mut f.session(), "go").await;
+    assert!(
+        matches!(events.last(), Some(Event::MessageEnd { .. })),
+        "{events:#?}"
+    );
+    // One for the bot, two for the copy, one more for the bot.
+    assert_eq!(f.script.requests("lead").len(), 4);
+    let (content, is_error) = last_results(&f).remove(0);
+    assert!(
+        is_error && content.contains("after 2 tool steps"),
+        "{content}"
+    );
 }

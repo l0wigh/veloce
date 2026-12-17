@@ -2,22 +2,25 @@
   import { prefs, client, session } from "../../lib/stores";
   import type { Spending } from "../../lib/rpc/methods";
   import { Button, Card, errorText, Input, showError, Spinner, toasts } from "../../lib/ui";
-  import { money, parseAmount } from "./helpers";
+  import { money, parseAmount, parseSteps } from "./helpers";
   import { t } from "./messages";
 
   let spending = $state.raw<Spending | null>(null);
   let failed = $state("");
   let turn = $state("");
   let day = $state("");
+  let steps = $state("");
   let saving = $state(false);
 
   const turnAmount = $derived(parseAmount(turn));
   const dayAmount = $derived(parseAmount(day));
+  const stepCount = $derived(parseSteps(steps));
 
   function show(result: Spending) {
     spending = result;
     turn = result.turn_usd === null ? "" : String(result.turn_usd);
     day = result.day_usd === null ? "" : String(result.day_usd);
+    steps = String(result.max_steps);
   }
 
   async function load() {
@@ -34,10 +37,11 @@
 
   async function save(event: SubmitEvent) {
     event.preventDefault();
-    if (turnAmount === undefined || dayAmount === undefined) return;
+    if (turnAmount === undefined || dayAmount === undefined || stepCount === undefined) return;
     saving = true;
     try {
-      show(await client.call("spending.set", { turn_usd: turnAmount, day_usd: dayAmount }));
+      const limits = { turn_usd: turnAmount, day_usd: dayAmount, max_steps: stepCount };
+      show(await client.call("spending.set", limits));
       toasts.show(t("limits_saved"), "ok");
     } catch (e) {
       showError(e);
@@ -90,12 +94,22 @@
           {/if}
           <p class="muted">{t("limit_how")}</p>
           <p class="muted">{t("limit_unpriced")}</p>
+          <Input
+            label={t("limit_steps")}
+            inputmode="numeric"
+            autocomplete="off"
+            bind:value={steps}
+            hint={t("limit_steps_help")}
+            error={stepCount === undefined ? t("limit_steps_invalid") : undefined}
+          />
           <div>
             <Button
               type="submit"
               variant="primary"
               busy={saving}
-              disabled={turnAmount === undefined || dayAmount === undefined}
+              disabled={turnAmount === undefined ||
+                dayAmount === undefined ||
+                stepCount === undefined}
             >
               {t("limits_save")}
             </Button>

@@ -492,3 +492,9 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Verified:** vector of RFC 8291, VAPID signature, events and silences, expired subscription, revoked device, refused addresses (fake transport); `tests/notices.rs`; interface unit tests; once in headless Chromium with a simulated push service: both workers registered, turned on and off.
 - **Not verified:** no real push service, browser push, phone or iPhone; no notification seen on a screen.
 - **Limits:** where a proxy is the only way out, nothing is sent. A notification that cannot be delivered is not tried again. A browser that replaces its subscription by itself turns them off until they are turned on again.
+
+## 2026-12-17 — Tool steps per turn
+- **Done:** the fixed limit of 50 tool steps is now a setting, 200 by default, 1 to 1000, in the spending card of Settings (`max_steps` of `spending.get` and `spending.set`, kept in `spending.json`). Read when the turn starts and shared with the bots it calls on, each with its own count. The stop message is translated (English for a delegated turn) and says how to go on; the work is kept.
+- **Choices:** no setting per bot. Not in `config.toml`, which 0.4.0 refuses with unknown fields. A file without the field, or unreadable, gives 200; a value out of bounds makes the file unreadable, so billed calls are refused as for any other fault in it.
+- **Verified:** tests of `limits.rs`, `tests/limits.rs`, `tests/subagent.rs`, `spending.set`, the form, `e2e/settings.spec.ts`.
+- **Not verified:** no real model or `claude`; no `veloce chat`, room or phone; screenshots not looked at.

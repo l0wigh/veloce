@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use veloce_core::config::ProviderKind;
 use veloce_core::hub::Hub;
-use veloce_core::limits::{Limits, microusd};
+use veloce_core::limits::{DEFAULT_STEPS, Limits, MAX_SET_STEPS, microusd};
 use veloce_core::team::expand_home;
 use veloce_memory::UsageFilter;
 use veloce_proto::{FsEntry, FsListing, ServerInfo};
@@ -192,6 +192,7 @@ fn spending(hub: &Hub) -> Result<Value> {
     Ok(json!({
         "turn_usd": limits.turn_microusd.map(dollars),
         "day_usd": limits.day_microusd.map(dollars),
+        "max_steps": limits.max_steps.unwrap_or(DEFAULT_STEPS),
         "today_usd": dollars(today.spent_microusd),
         "date": today.date,
         "timezone": today.zone,
@@ -200,8 +201,8 @@ fn spending(hub: &Hub) -> Result<Value> {
     }))
 }
 
-/// `spending.set`: both limits, `null` for none. A missing one is refused: it
-/// would lift a limit without a word.
+/// `spending.set`: both limits, `null` for none, and the steps of a turn. A
+/// missing one is refused: it would change a limit without a word.
 fn set_spending(hub: &Hub, p: &Value) -> Result<Value> {
     let amount = |key: &str| {
         let value = p.get(key).with_context(|| format!("`{key}` is required"))?;
@@ -213,7 +214,17 @@ fn set_spending(hub: &Hub, p: &Value) -> Result<Value> {
             .map(Some)
             .with_context(|| format!("`{key}`: null or an amount of 0 or more expected"))
     };
+    let max_steps = p
+        .get("max_steps")
+        .context("`max_steps` is required")?
+        .as_u64()
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|n| (1..=MAX_SET_STEPS).contains(n))
+        .with_context(|| {
+            format!("`max_steps`: a whole number from 1 to {MAX_SET_STEPS} expected")
+        })?;
     let limits = Limits {
+        max_steps: Some(max_steps),
         turn_microusd: amount("turn_usd")?,
         day_microusd: amount("day_usd")?,
     };
@@ -235,14 +246,22 @@ mod tests {
         let mut team = veloce_core::Team::new(home.clone(), None, None);
         team.open_store().unwrap();
         let hub = Hub::new(team);
-        let set = json!({"turn_usd": 0.5, "day_usd": null});
+        assert_eq!(spending(&hub).unwrap()["max_steps"], 200);
+        let set = json!({"turn_usd": 0.5, "day_usd": null, "max_steps": 300});
         assert_eq!(set_spending(&hub, &set).unwrap()["turn_usd"], 0.5);
+        let steps = |n: Value| json!({"turn_usd": null, "day_usd": null, "max_steps": n});
         for refused in [
             json!({}),
-            json!({"turn_usd": 1}),
-            json!({"turn_usd": -1, "day_usd": null}),
-            json!({"turn_usd": null, "day_usd": "2"}),
-            json!({"turn_usd": null, "day_usd": 1e300}),
+            json!({"turn_usd": 1, "max_steps": 5}),
+            json!({"turn_usd": null, "day_usd": null}),
+            json!({"turn_usd": -1, "day_usd": null, "max_steps": 5}),
+            json!({"turn_usd": null, "day_usd": "2", "max_steps": 5}),
+            json!({"turn_usd": null, "day_usd": 1e300, "max_steps": 5}),
+            steps(json!(0)),
+            steps(json!(1001)),
+            steps(json!(2.5)),
+            steps(json!(null)),
+            steps(json!("5")),
         ] {
             assert!(set_spending(&hub, &refused).is_err(), "{refused}");
         }
@@ -250,9 +269,11 @@ mod tests {
         let now = spending(&hub).unwrap();
         assert_eq!(now["turn_usd"], 0.5);
         assert_eq!(now["day_usd"], Value::Null);
+        assert_eq!(now["max_steps"], 300);
         assert_eq!(now["error"], Value::Null);
         std::fs::write(home.join("spending.json"), "no").unwrap();
         assert!(spending(&hub).unwrap()["error"].is_string());
+        assert_eq!(spending(&hub).unwrap()["max_steps"], 200);
         std::fs::remove_dir_all(&home).unwrap();
     }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ProviderInfo } from "../../lib/proto/ProviderInfo";
-import { defaultModel, keyState, keyVariable, money, sortProviders, toName, parseAmount } from "./helpers";
+import { defaultModel, keyState, keyVariable, money, sortProviders, toName, parseAmount, parseSteps } from "./helpers";
 
 const provider = (name: string, more: Partial<ProviderInfo> = {}): ProviderInfo => ({
   name,
@@ -57,5 +57,14 @@ it("a limit is empty, an amount, or refused", () => {
   expect(parseAmount(".25")).toBe(0.25);
   for (const refused of ["-1", "NaN", "Infinity", "1e999", "1e13", "0x10", "$2", "1.2.3"]) {
     expect(parseAmount(refused), refused).toBeUndefined();
+  }
+});
+
+it("reads the tool steps of a turn", () => {
+  expect(parseSteps(" 200 ")).toBe(200);
+  expect(parseSteps("1")).toBe(1);
+  expect(parseSteps("1000")).toBe(1000);
+  for (const refused of ["", "0", "1001", "2.5", "-3", "1e2", "ten"]) {
+    expect(parseSteps(refused)).toBeUndefined();
   }
 });

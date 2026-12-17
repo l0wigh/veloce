@@ -45,6 +45,8 @@ export interface Opened {
 export interface Spending {
   turn_usd: number | null;
   day_usd: number | null;
+  /** Tool steps a turn may take. */
+  max_steps: number;
   today_usd: number;
   /** The server's day, `YYYY-MM-DD`, and its time zone. */
   date: string;
@@ -65,7 +67,10 @@ export interface Methods {
     UsageSummary
   >;
   "spending.get": M<None, Spending>;
-  "spending.set": M<{ turn_usd: number | null; day_usd: number | null }, Spending>;
+  "spending.set": M<
+    { turn_usd: number | null; day_usd: number | null; max_steps: number },
+    Spending
+  >;
   "fs.list": M<{ path?: string }, FsListing>;
   "bot.list": M<None, string[]>;
   "bot.get": M<{ bot: string }, BotDetails>;

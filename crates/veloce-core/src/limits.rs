@@ -1,5 +1,6 @@
-//! Optional spending limits, per turn and per day. Kept in a file of their own:
-//! older versions refuse a `config.toml` with fields they do not know.
+//! Optional spending limits, per turn and per day, and the tool steps of a turn.
+//! Kept in a file of their own: older versions refuse a `config.toml` with
+//! fields they do not know.
 
 use std::io::Write;
 use std::path::Path;
@@ -11,12 +12,19 @@ use veloce_memory::Store;
 /// In the global folder, which no file tool may touch.
 pub const FILE: &str = "spending.json";
 
+/// Tool steps of a turn when none are set: a guard against a bot going in circles.
+pub const DEFAULT_STEPS: u32 = 200;
+pub const MAX_SET_STEPS: u32 = 1000;
+
 /// Millionths of a dollar; `None` is no limit, 0 allows no billed call.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Limits {
     pub turn_microusd: Option<u64>,
     pub day_microusd: Option<u64>,
+    /// 1 to `MAX_SET_STEPS`; absent, `DEFAULT_STEPS`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_steps: Option<u32>,
 }
 
 /// An amount in dollars; `None` if it is negative, not a number, or absurd.
@@ -41,7 +49,15 @@ impl Limits {
             )
         };
         match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| fail(&e)),
+            Ok(bytes) => {
+                let limits: Self = serde_json::from_slice(&bytes).map_err(|e| fail(&e))?;
+                match limits.max_steps {
+                    Some(n) if !(1..=MAX_SET_STEPS).contains(&n) => {
+                        Err(fail(&format_args!("max_steps: {n}")))
+                    }
+                    _ => Ok(limits),
+                }
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(fail(&e)),
         }
@@ -66,6 +82,15 @@ impl Limits {
         }
         written
     }
+}
+
+/// Tool steps a turn may take. An unreadable file gives the default: it only
+/// stops what is billed, which `reached` sees to.
+pub(crate) fn steps(global: &Path) -> u32 {
+    let set = Limits::load(global)
+        .ok()
+        .and_then(|limits| limits.max_steps);
+    set.unwrap_or(DEFAULT_STEPS)
 }
 
 fn dollars(microusd: u64) -> String {
@@ -122,6 +147,7 @@ mod tests {
         let limits = Limits {
             turn_microusd: Some(5),
             day_microusd: None,
+            max_steps: None,
         };
         limits.save(&home).unwrap();
         assert_eq!(Limits::load(&home), Ok(limits));
@@ -132,9 +158,26 @@ mod tests {
             r#"{"turn_microusd":-1}"#,
             r#"{"turn_microusd":1.5}"#,
             r#"{"turn":1}"#,
+            r#"{"max_steps":0}"#,
+            r#"{"max_steps":1001}"#,
+            r#"{"max_steps":2.5}"#,
         ] {
             std::fs::write(home.join(FILE), bad).unwrap();
             assert!(Limits::load(&home).is_err(), "{bad}");
+            assert_eq!(steps(&home), DEFAULT_STEPS, "{bad}");
+        }
+        // Written before the steps could be set.
+        let old = r#"{"turn_microusd":5,"day_microusd":null}"#;
+        std::fs::write(home.join(FILE), old).unwrap();
+        assert_eq!(Limits::load(&home), Ok(limits));
+        assert_eq!(steps(&home), DEFAULT_STEPS);
+        for set in [1, MAX_SET_STEPS] {
+            let limits = Limits {
+                max_steps: Some(set),
+                ..limits
+            };
+            limits.save(&home).unwrap();
+            assert_eq!(steps(&home), set);
         }
         std::fs::remove_dir_all(&home).unwrap();
     }

@@ -36,8 +36,8 @@ Errors: `-32601` unknown method (also a method of this document that this versio
 |---|---|---|
 | `server.hello` | | `ServerInfo` `{version, protocol, capabilities, default_folder}`; `capabilities` are the implemented method names |
 | `usage.summary` | `since?` (`"30d"` by default; h, d, w), `bot?`, `room?`, `conversation?`, `by?` (`bot`, `model`, `provider`, `room`, `conv`, `day`; bot and model by default) | `{since, groups, total}`, as `veloce usage --json` |
-| `spending.get` | none | `{turn_usd, day_usd, today_usd, date, timezone, uncovered, error}` |
-| `spending.set` | `turn_usd`, `day_usd`: both required, an amount of 0 or more or `null` | as `spending.get` |
+| `spending.get` | none | `{turn_usd, day_usd, max_steps, today_usd, date, timezone, uncovered, error}` |
+| `spending.set` | `turn_usd`, `day_usd`: an amount of 0 or more or `null`; `max_steps`: 1 to 1000; all three required | as `spending.get` |
 | `fs.list` | `path?` (default folder) | `FsListing` `{path, parent, entries: [{name, path}]}`: folders only, sorted, inside the home folder; hidden folders and the Veloce directory left out; `parent` is `null` at the home folder |
 | `bot.list` | | bot names |
 | `bot.get` | `bot` | `BotDetails` `{spec, persona_text?, project}` |
@@ -122,6 +122,8 @@ Without `folder`, the bot works in the default folder (`default_folder` of the g
 In `usage.summary`, `since` in the result is a Unix time in seconds. `total` and each group have `calls`, `input`, `output`, `cache_read`, `cache_write`, `cost_usd` (`null` if no call has a price), `unpriced_calls` and `partial`; each group also has a field per grouping key (`null` outside any room or conversation).
 
 `spending.*` are the spending limits, kept in `spending.json` in the Veloce directory. `null` is no limit, 0 allows no billed call. `today_usd` adds up the calls with a price since midnight in the server's time zone (`date`, `timezone` such as `UTC+01:00`). `uncovered` names the bots no limit applies to (`claude-code`). `error` tells that the file cannot be read: billed calls are then refused until `spending.set` rewrites it. A turn stopped by a limit ends with an `error` event.
+
+`max_steps` is the number of tool steps a turn may take (200 by default, also when the file cannot be read or does not say), for every bot, `claude-code` included. It is read when a turn starts; the bots consulted and the subagents have the same number, each counting its own steps. A turn stopped by it ends with an `error` event too, and its work stays in the history.
 
 ## Notifications
 

@@ -16,6 +16,7 @@ fn limit(f: &Fixture, turn: Option<u64>, day: Option<u64>) {
     let limits = Limits {
         turn_microusd: turn,
         day_microusd: day,
+        max_steps: None,
     };
     limits.save(&f.team.global).unwrap();
 }
@@ -233,4 +234,107 @@ async fn no_file_tool_reaches_the_limits() {
         Limits::load(&f.team.global).unwrap().day_microusd,
         Some(1_000_000)
     );
+}
+
+fn steps(f: &Fixture, max: u32) {
+    let limits = Limits {
+        max_steps: Some(max),
+        ..Limits::default()
+    };
+    limits.save(&f.team.global).unwrap();
+}
+
+/// `bot` reads a file `times` times over, one call per step.
+fn loops(f: &Fixture, bot: &'static str, times: usize) {
+    std::fs::write(f.folder.join("f"), "content").unwrap();
+    for _ in 0..times {
+        f.script.calls(bot, vec![read("f")]);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_turn_stops_after_its_steps_and_keeps_its_work() {
+    // Without a file, or with one written before the steps could be set.
+    for (name, file, max) in [
+        ("none", None, 200),
+        (
+            "old",
+            Some(r#"{"turn_microusd":null,"day_microusd":null}"#),
+            200,
+        ),
+        (
+            "set",
+            Some(r#"{"turn_microusd":null,"day_microusd":null,"max_steps":3}"#),
+            3,
+        ),
+    ] {
+        let f = fixture(&format!("steps-{name}"), "yolo");
+        if let Some(file) = file {
+            std::fs::write(f.team.global.join(FILE), file).unwrap();
+        }
+        loops(&f, "lead", max);
+        let mut handle = f.session();
+        let events = say(&mut handle, "go").await;
+        let said = format!("Stopped after {max} tool steps");
+        assert!(stopped(&events, &said), "{name}: {:?}", events.last());
+        assert_eq!(f.script.requests("lead").len(), max, "{name}");
+
+        assert!(answered(&say(&mut handle, "continue").await));
+        let request = f.script.requests("lead").pop().unwrap();
+        valid(&request.messages);
+        assert_eq!(results(&request.messages).len(), max, "{name}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_bot_counts_its_own_steps_of_the_value_read_at_the_start() {
+    let f = fixture("steps-consulted", "yolo");
+    steps(&f, 2);
+    f.script.calls("lead", vec![ask("x", "a")]);
+    loops(&f, "x", 2);
+    let mut handle = f.session();
+    let events = say(&mut handle, "go").await;
+    // `x` stopped at its second step; `lead` still had one of its own.
+    assert!(answered(&events), "{events:#?}");
+    assert_eq!(f.script.requests("x").len(), 2);
+    assert_eq!(f.script.requests("lead").len(), 2);
+    let request = f.script.requests("lead").pop().unwrap();
+    let (content, is_error) = results(&request.messages).remove(0);
+    assert!(
+        is_error && content.contains("Stopped after 2 tool steps"),
+        "{content}"
+    );
+
+    // Changed while the turn runs: it counts from the next one.
+    let held = Arc::new(Semaphore::new(0));
+    f.script.on(
+        "lead",
+        Gate::Held(held.clone()),
+        Reply::Calls(vec![read("f")]),
+    );
+    loops(&f, "lead", 1);
+    send(&mut handle, message("again")).await;
+    settled(&mut handle).await;
+    steps(&f, 50);
+    held.add_permits(1);
+    let events = finish(&mut handle).await;
+    assert!(
+        stopped(&events, "Stopped after 2 tool steps"),
+        "{events:#?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unreadable_file_leaves_the_subscription_the_default_steps() {
+    let f = fixture("steps-broken", "yolo");
+    let config = "[providers.c]\nkind='claude-code'\n";
+    std::fs::write(f.team.global.join("config.toml"), config).unwrap();
+    let spec = "name='x'\nprovider='c'\nmodel='x'\npolicy='yolo'\ntools=['read']\n";
+    std::fs::write(f.team.global.join("bots/x.toml"), spec).unwrap();
+    std::fs::write(f.team.global.join(FILE), "{").unwrap();
+    loops(&f, "x", 200);
+    let mut handle = Session::from_team(f.team.clone(), "x").unwrap().spawn();
+    let events = say(&mut handle, "go").await;
+    assert!(stopped(&events, "after 200 tool steps"), "{events:#?}");
+    assert_eq!(f.script.requests("x").len(), 200);
 }
