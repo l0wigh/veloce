@@ -505,3 +505,10 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Verified:** tests of `tests/skills.rs` (schemas, consulted bot, refusals, reflection without a folder), `tests/memory.rs`, clippy.
 - **Not verified:** no real model or `claude`; no room.
 - **Still lost:** a reflection makes one model call, keeps at most 3 calls and gives no result back to the model, so a refused one is not retried. It only runs after a turn that ends well. Its permission requests hold the end of the turn, and Stop drops what it was writing.
+
+## 2026-12-17 — Long turns
+- **Done:** during a turn, from the second step, beyond 70% of the window the oldest tool results and bot answers over 2,000 characters are replaced, in the copy sent only, by a short note until below 40%. History, database, interface and `undo` keep everything. The request for a summary is bounded: each text to 4,000 characters, the whole to half of the window, whole messages left out in the middle.
+- **Choices:** a mark in the turn says up to where results are left out, so that requests keep the same start until the window fills again. The last two steps, texts, calls and reasoning are never touched. Size is our estimate or what the provider counted, whichever is larger. Window: `context_window`, else 128,000 (64,000 for summaries, unchanged). Nothing for `claude-code` (`Provider::manages_context`).
+- **Verified:** `tests/long_turn.rs`, `tests/core.rs`, `tests/usage.rs`, `tests/builtin.rs`, clippy.
+- **Not verified:** no real model or `claude`, no real prompt cache; no consulted bot or subagent in a long turn.
+- **Limits:** arguments of tool calls and the model's texts are not reduced, nor are the last two steps: a turn made of those can still exceed the window. `reflect` is unchanged.

@@ -19,7 +19,7 @@ use veloce_tools::{Call, Context, Monitor, Order, Owner, Processes, Tool, run_sh
 use crate::attachments::Attachments;
 use crate::pricing::{self, Pricing};
 
-use crate::context::{Archive, RECALL, recall_def, session_of};
+use crate::context::{self, Archive, Lightening, RECALL, recall_def, session_of};
 use crate::judge::{Case, deny, judge};
 use crate::later::{Asks, Consultation, JOB, Job, Place, Source};
 use crate::limits;
@@ -463,12 +463,14 @@ impl Agent {
             self.max_steps = set.unwrap_or(limits::DEFAULT_STEPS);
         }
         let max_steps = self.max_steps;
+        let mut light = Lightening::default();
         for step in 0..max_steps {
             if let Some(message) = self.limit_reached() {
                 return Event::Error { message };
             }
             let mut messages: Vec<Message> =
                 self.archive.iter().filter_map(Archive::preamble).collect();
+            let head = messages.len();
             messages.extend_from_slice(&self.history);
             if let Some(text) = processes.clone()
                 && let Some(last) = messages.last_mut().filter(|m| m.role == Role::User)
@@ -476,6 +478,13 @@ impl Agent {
                 last.content.push(ContentPart::Text { text });
             }
             messages.extend_from_slice(&self.state.done);
+            if !self.provider.manages_context() {
+                let (preamble, rest) = messages.split_at_mut(head);
+                let overhead = self.system.len() as u64 / 4 + context::tokens(preamble);
+                let ids = self.archive.as_ref().map_or(&[][..], Archive::ids);
+                let window = self.bot.context_window;
+                light.apply(rest, ids, overhead, window, step > 0);
+            }
             if let Some(attachments) = &self.attachments {
                 attachments.load(&mut messages);
             }
@@ -483,7 +492,7 @@ impl Agent {
             if self
                 .archive
                 .as_ref()
-                .is_some_and(|a| a.needs_recall(&self.history))
+                .is_some_and(|a| light.recall || a.needs_recall(&self.history))
             {
                 tools.push(recall_def());
             }
@@ -523,6 +532,7 @@ impl Agent {
                             .await;
                         self.tally().spent.add(spent);
                         add_usage(&mut total, usage);
+                        light.counted(usage, &self.state.parts);
                         break stop_reason;
                     }
                     Some(Err(e)) => {

@@ -16,6 +16,12 @@ const DEFAULT_WINDOW: u64 = 64_000;
 const KEEP_TURNS: usize = 4;
 /// A longer tool result is pruned once old.
 const BIG_RESULT: usize = 2_000;
+/// Window assumed during a turn when the bot does not set it, in tokens. Higher
+/// than `DEFAULT_WINDOW`: lightening too early would make the bot read its
+/// files again for nothing.
+const TURN_WINDOW: u64 = 128_000;
+/// A longer text is cut in the request for a summary, in characters.
+const SUMMARY_TEXT: usize = 4_000;
 
 const SUMMARY_PROMPT: &str = "You compact a conversation so that it can continue without it. \
 Reply with the new summary only, merging the previous one. Sections: facts, decisions, open \
@@ -42,7 +48,7 @@ fn turn_starts(history: &[Message]) -> Vec<usize> {
 }
 
 /// Rough estimate: four bytes per token.
-fn tokens(messages: &[Message]) -> u64 {
+pub(crate) fn tokens(messages: &[Message]) -> u64 {
     messages
         .iter()
         .flat_map(|m| &m.content)
@@ -69,6 +75,11 @@ impl Archive {
     /// Key of the conversation in the database.
     pub fn key(&self) -> &str {
         &self.conv
+    }
+
+    /// Ids of the stored messages, the first of the history.
+    pub fn ids(&self) -> &[i64] {
+        &self.ids
     }
 
     /// Id of the last message of the history that is stored, 0 without any.
@@ -100,10 +111,7 @@ impl Archive {
                     part
                     && content.len() > BIG_RESULT
                 {
-                    *content = format!(
-                        "[tool_result #{id}, ~{} tokens — recall(id={id})]",
-                        content.len() / 4
-                    );
+                    *content = reference(content, Some(*id));
                 }
             }
         }
@@ -182,10 +190,13 @@ impl Archive {
             "Previous summary:\n{}\n\nMessages:\n",
             self.summary.as_deref().unwrap_or("(none)")
         );
+        // The lines of each message, to leave out whole ones if need be.
+        let mut blocks = Vec::with_capacity(cut);
         for (message, id) in history[..cut].iter().zip(&self.ids) {
+            let mut block = String::new();
             for part in &message.content {
                 let line = match part {
-                    ContentPart::Text { text } => text.clone(),
+                    ContentPart::Text { text } => ends(text),
                     ContentPart::Image { name, .. } => format!("[image: {name}]"),
                     ContentPart::ToolCall(c) => {
                         format!("call {} {}", c.name, clip(&c.arguments.to_string()))
@@ -219,9 +230,14 @@ impl Archive {
                     }
                     Role::Tool => "tool",
                 };
-                text.push_str(&format!("#{id} {role}: {line}\n"));
+                block.push_str(&format!("#{id} {role}: {line}\n"));
             }
+            blocks.push((*id, block));
         }
+        // Half of the window, at four bytes per token, previous summary included.
+        let room = window.unwrap_or(DEFAULT_WINDOW).saturating_mul(2);
+        let room = usize::try_from(room).unwrap_or(usize::MAX);
+        text.push_str(&fit(&blocks, room.saturating_sub(text.len())));
         let mut stream = provider.stream(Request {
             model,
             system: SUMMARY_PROMPT.into(),
@@ -253,6 +269,139 @@ impl Archive {
 
 fn clip(text: &str) -> String {
     text.chars().take(500).collect()
+}
+
+/// Start and end of a long text.
+fn ends(text: &str) -> String {
+    let length = text.chars().count();
+    if length <= SUMMARY_TEXT {
+        return text.to_owned();
+    }
+    let start: String = text.chars().take(SUMMARY_TEXT / 2).collect();
+    let end: String = text.chars().skip(length - SUMMARY_TEXT / 2).collect();
+    let cut = length - SUMMARY_TEXT;
+    format!("{start}\n[… {cut} characters omitted …]\n{end}")
+}
+
+/// The blocks, or if they exceed `room` bytes the first and the last ones, with
+/// the ids of those missing between them.
+fn fit(blocks: &[(i64, String)], room: usize) -> String {
+    let join = |blocks: &[(i64, String)]| blocks.iter().map(|(_, b)| b.as_str()).collect();
+    if blocks.iter().map(|(_, b)| b.len()).sum::<usize>() <= room {
+        return join(blocks);
+    }
+    let (mut head, mut tail, mut used) = (0, blocks.len(), 0);
+    while head < tail && used + blocks[head].1.len() <= room / 2 {
+        used += blocks[head].1.len();
+        head += 1;
+    }
+    while head < tail && used + blocks[tail - 1].1.len() <= room {
+        used += blocks[tail - 1].1.len();
+        tail -= 1;
+    }
+    let start: String = join(&blocks[..head]);
+    let end: String = join(&blocks[tail..]);
+    let (first, last) = (blocks[head].0, blocks[tail - 1].0);
+    format!("{start}[messages #{first} to #{last} omitted — readable with `recall`]\n{end}")
+}
+
+/// What stands for a tool result left out: archived, it can be read again.
+fn reference(content: &str, id: Option<i64>) -> String {
+    let tokens = content.len() / 4;
+    match id {
+        Some(id) => format!("[tool_result #{id}, ~{tokens} tokens — recall(id={id})]"),
+        None => format!(
+            "[tool_result removed to save room, ~{tokens} tokens — call the tool again if you need it]"
+        ),
+    }
+}
+
+/// Replaces the big results of a message.
+fn lighten(message: &mut Message, id: Option<i64>) -> bool {
+    let mut replaced = false;
+    for part in &mut message.content {
+        if let ContentPart::ToolResult { content, .. } | ContentPart::Answer { content, .. } = part
+            && content.len() > BIG_RESULT
+        {
+            *content = reference(content, id);
+            replaced = true;
+        }
+    }
+    replaced
+}
+
+/// What a running turn leaves out of what it sends. Only the copy sent is
+/// changed, the same way from one step to the next, so that the prompt cache
+/// holds until the window fills up again.
+#[derive(Default)]
+pub(crate) struct Lightening {
+    /// The big results of the messages before this one are left out.
+    upto: usize,
+    /// Estimate of the last request.
+    sent: u64,
+    /// Tokens the provider counted for the last call, and our estimate of the
+    /// same content.
+    counted: Option<(u64, u64)>,
+    /// A result is replaced by its archive id: `recall` must be offered.
+    pub recall: bool,
+}
+
+impl Lightening {
+    /// Prepares the messages to send, the preamble aside: its size is part of
+    /// `overhead`, with the system prompt. `ids` are those of the first
+    /// messages, the archived ones. With `grow`, beyond 70% of the window the
+    /// oldest big results are left out until below 40%, those of the last two
+    /// steps excepted.
+    pub fn apply(
+        &mut self,
+        messages: &mut [Message],
+        ids: &[i64],
+        overhead: u64,
+        window: Option<u64>,
+        grow: bool,
+    ) {
+        for (i, message) in messages.iter_mut().enumerate().take(self.upto) {
+            self.recall |= lighten(message, ids.get(i).copied()) && i < ids.len();
+        }
+        let local = overhead + tokens(messages);
+        // The last measure, plus what came since, if more than our estimate.
+        let mut size = self.counted.map_or(local, |(counted, then)| {
+            local.max(counted + local.saturating_sub(then))
+        });
+        let window = window.unwrap_or(TURN_WINDOW);
+        if grow && size > window.saturating_mul(7) / 10 {
+            let steps = messages.iter().enumerate().rev();
+            let kept = steps
+                .filter(|(_, m)| m.role == Role::Assistant)
+                .nth(1)
+                .map_or(0, |(i, _)| i);
+            while self.upto < kept && size > window.saturating_mul(4) / 10 {
+                let message = &mut messages[self.upto..=self.upto];
+                let before = tokens(message);
+                let id = ids.get(self.upto).copied();
+                self.recall |= lighten(&mut message[0], id) && id.is_some();
+                size = size.saturating_sub(before.saturating_sub(tokens(message)));
+                self.upto += 1;
+            }
+        }
+        self.sent = overhead + tokens(messages);
+    }
+
+    /// Takes the usage of the call that answered with `reply`. `input_tokens`
+    /// includes what was read from the cache.
+    pub fn counted(&mut self, usage: Usage, reply: &[ContentPart]) {
+        let reply = Message {
+            role: Role::Assistant,
+            content: reply.to_vec(),
+        };
+        // Some providers count nothing.
+        self.counted = (usage.input_tokens > 0).then(|| {
+            (
+                usage.input_tokens + usage.output_tokens,
+                self.sent + tokens(std::slice::from_ref(&reply)),
+            )
+        });
+    }
 }
 
 pub(crate) fn recall_def() -> ToolDef {

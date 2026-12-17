@@ -1020,6 +1020,10 @@ impl Provider for ClaudeCode {
     fn end_turn(&self, call_ids: &[String]) {
         lock(&self.parked).retain(|p| !p.calls.iter().any(|c| call_ids.contains(&c.id)));
     }
+
+    fn manages_context(&self) -> bool {
+        true
+    }
 }
 
 /// Whether the program stopped on one of the reasoning options.

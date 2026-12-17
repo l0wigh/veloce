@@ -80,6 +80,12 @@ pub trait Provider: Send + Sync {
     /// The turn that made these tool calls is over: no result will come for
     /// those still without one, and what was kept for them can be released.
     fn end_turn(&self, _call_ids: &[String]) {}
+
+    /// The program behind keeps and trims its own context: nothing is to be
+    /// removed from what it is sent.
+    fn manages_context(&self) -> bool {
+        false
+    }
 }
 
 pub(crate) fn http_client() -> Result<reqwest::Client, ProviderError> {
