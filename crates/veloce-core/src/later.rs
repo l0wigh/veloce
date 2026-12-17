@@ -41,6 +41,8 @@ pub(crate) struct Asks {
     pub ready: VecDeque<ContentPart>,
     sent: AtomicU32,
     pub delivered: u32,
+    /// Asks launched whose answer has not come: ticket, call, bot.
+    open: Mutex<Vec<(u32, String, String)>>,
     /// The last call made to each bot.
     last: Mutex<HashMap<String, Over>>,
 }
@@ -53,6 +55,7 @@ impl Default for Asks {
             ready: VecDeque::new(),
             sent: AtomicU32::new(0),
             delivered: 0,
+            open: Mutex::default(),
             last: Mutex::default(),
         }
     }
@@ -106,6 +109,7 @@ impl Asks {
         bot: String,
     ) -> Result<(), String> {
         let answers = self.answers.0.clone();
+        let asked = (ticket, call_id.clone(), bot.clone());
         let task = async move {
             let outcome = consultation.await;
             let is_error = outcome.is_err();
@@ -120,20 +124,53 @@ impl Asks {
         };
         let launch = self.launch.as_ref().ok_or("ask is not available")?;
         let _ = launch.send(task.boxed());
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        open.push(asked);
         Ok(())
     }
 
     /// Takes the answers that have come.
     pub fn collect(&mut self) {
         while let Ok(answer) = self.answers.1.try_recv() {
-            self.ready.push_back(answer);
+            self.receive(answer);
         }
+    }
+
+    fn receive(&mut self, answer: ContentPart) {
+        if let ContentPart::Answer { ticket, .. } = &answer {
+            let open = self.open.get_mut().unwrap_or_else(PoisonError::into_inner);
+            open.retain(|(t, ..)| t != ticket);
+        }
+        self.ready.push_back(answer);
+    }
+
+    /// The turn is over: the answers not given to the model yet, in ticket
+    /// order. A bot still at work gets one saying it was stopped, so that no
+    /// ticket waits forever.
+    pub fn close(&mut self) -> Vec<ContentPart> {
+        self.collect();
+        let open = self.open.get_mut().unwrap_or_else(PoisonError::into_inner);
+        let stopped = open
+            .drain(..)
+            .map(|(ticket, call_id, bot)| ContentPart::Answer {
+                call_id,
+                ticket,
+                bot,
+                content: "stopped before answering".into(),
+                is_error: true,
+            });
+        let mut late: Vec<ContentPart> = self.ready.drain(..).chain(stopped).collect();
+        late.sort_by_key(|part| match part {
+            ContentPart::Answer { ticket, .. } => *ticket,
+            _ => 0,
+        });
+        late
     }
 
     /// Waits for the next answer. Cancel safe.
     pub async fn next(&mut self) {
         if let Some(answer) = self.answers.1.recv().await {
-            self.ready.push_back(answer);
+            self.receive(answer);
         }
     }
 }

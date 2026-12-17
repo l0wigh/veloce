@@ -53,6 +53,10 @@ fn answer_from(ticket: u32, bot: &str, content: &str) -> (u32, String, String, b
     (ticket, bot.into(), content.into(), false)
 }
 
+fn stopped(ticket: u32, bot: &str) -> (u32, String, String, bool) {
+    (ticket, bot.into(), "stopped before answering".into(), true)
+}
+
 fn ticket(number: u32, bot: &str) -> (String, bool) {
     ok(&format!(
         "#{number} sent to {bot}; its answer will come to you, do not wait or ask again"
@@ -246,7 +250,10 @@ async fn stopping_stops_the_bots_which_keep_their_memory() {
     settled(&mut handle).await;
     send(&mut handle, Command::Cancel).await;
     let events = finish(&mut handle).await;
-    assert!(matches!(events.last(), Some(Event::Cancelled { .. })));
+    assert!(
+        matches!(events.as_slice(), [a, Event::Cancelled { .. }] if answered(a)),
+        "{events:#?}"
+    );
     // Nobody is left to take it.
     x.add_permits(1);
     assert!(settled(&mut handle).await.is_empty());
@@ -256,6 +263,8 @@ async fn stopping_stops_the_bots_which_keep_their_memory() {
     f.script.text("x", "yes");
     send(&mut handle, message("three")).await;
     finish(&mut handle).await;
+    let history = f.script.requests("lead").pop().unwrap();
+    assert_eq!(answers(&history.messages), [stopped(1, "x")]);
     let asked = f.script.requests("x").pop().unwrap();
     assert_eq!(asked.messages[0].plain_text(), "lead: remember");
     assert_eq!(asked.messages[1].plain_text(), "noted");
@@ -281,6 +290,63 @@ async fn an_answer_not_read_when_the_turn_stops_is_kept() {
     finish(&mut handle).await;
     let last = f.script.requests("lead").pop().unwrap();
     assert_eq!(answers(&last.messages), [answer_from(1, "x", "found")]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn stopped_bots_and_late_answers_follow_the_tickets() {
+    let f = fixture("mixed", "yolo");
+    let (_x, x_gate) = held();
+    let (_step, step_gate) = held();
+    f.script
+        .calls("lead", vec![later("x", "a"), later("y", "b")]);
+    f.script.on("lead", step_gate, Reply::Text("never"));
+    f.script.on("x", x_gate, Reply::Text("never"));
+    f.script.text("y", "found");
+    let mut handle = f.session();
+    send(&mut handle, message("go")).await;
+    settled(&mut handle).await;
+    send(&mut handle, Command::Cancel).await;
+    let events = finish(&mut handle).await;
+    assert!(
+        matches!(
+            events.as_slice(),
+            [
+                Event::AskAnswered { ticket: 1, .. },
+                Event::AskAnswered { ticket: 2, .. },
+                Event::Cancelled { .. }
+            ]
+        ),
+        "{events:#?}"
+    );
+    send(&mut handle, message("next")).await;
+    finish(&mut handle).await;
+    let last = f.script.requests("lead").pop().unwrap();
+    assert_eq!(
+        answers(&last.messages),
+        [stopped(1, "x"), answer_from(2, "y", "found")]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_consulted_bot_that_fails_answers_for_its_own_bots() {
+    let f = fixture("sub-error", "yolo");
+    let (_y, gate) = held();
+    f.script.calls("lead", vec![ask("x", "a")]);
+    f.script.calls("x", vec![later("y", "b")]);
+    f.script.on("x", Gate::Open, Reply::Fail);
+    f.script.on("y", gate, Reply::Text("never"));
+    f.script.text("lead", "ok");
+    f.script.calls("lead", vec![ask("x", "again")]);
+    f.script.text("x", "yes");
+    let mut handle = f.session();
+    send(&mut handle, message("go")).await;
+    let events = finish(&mut handle).await;
+    let nested = |e: &Event| matches!(e, Event::Delegated { event, .. } if answered(event));
+    assert!(events.iter().any(nested), "{events:#?}");
+    send(&mut handle, message("more")).await;
+    finish(&mut handle).await;
+    let asked = f.script.requests("x").pop().unwrap();
+    assert_eq!(answers(&asked.messages), [stopped(1, "y")]);
 }
 
 #[tokio::test(start_paused = true)]

@@ -174,7 +174,8 @@ impl Spent {
 pub struct Outcome {
     pub text: String,
     pub passed: bool,
-    /// Answers that came too late for the model, kept in the history.
+    /// Answers that came too late for the model, and those of the bots stopped,
+    /// kept in the history.
     pub(crate) answered: Vec<Event>,
     /// Archiving failed.
     pub warning: Option<String>,
@@ -323,8 +324,7 @@ impl Agent {
     /// message is removed, unless the bot chose to pass: it did read it then.
     pub(crate) fn finish(&mut self) -> Outcome {
         self.state.close();
-        self.state.asks.collect();
-        let late = std::mem::take(&mut self.state.asks.ready);
+        let late = self.state.asks.close();
         let id = self.state.id;
         let mut answered: Vec<Event> = late.iter().filter_map(|a| answer_event(id, a)).collect();
         if !late.is_empty() && !self.state.done.is_empty() {
@@ -353,6 +353,7 @@ impl Agent {
         } else if !self.passed || !text.is_empty() {
             self.history.extend(done);
         } else {
+            // Nothing of the turn is kept.
             answered.clear();
         }
         let warning = self
