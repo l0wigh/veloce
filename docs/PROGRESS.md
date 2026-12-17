@@ -525,3 +525,9 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Choices:** `setup::TOOLS` is every tool a bot can have; the default leaves `subagent` out. A test reads the lists of the interface and of `init.rs` so that they do not drift apart.
 - **Verified:** tests of `setup` and `serve::bots`, `form.test.ts`, `bun run check`, clippy, `e2e/bots.spec.ts`, `bot new` and `bot set` on a throwaway home.
 - **Not verified:** the interactive tool picker; no real model.
+
+## 2026-12-17 — A permission window lost when a conversation is read again
+- **Done:** a page that arrived, or reconnected, while a request was waiting could show only the banner. A conversation read again empties the view before the request is replayed, which closed the window, and a request already seen did not reopen it. Now only the requests the user put away stay closed.
+- **Choices:** closing the window puts away all the requests then waiting; asking for it back undoes that. Kept in the page only: after a reload, a waiting request shows again. The window that reopens starts inert and unread, as any other.
+- **Verified:** `e2e/permissions.spec.ts`, `e2e/reconnect.spec.ts` (new: connection cut while a request waits), `bun run check`.
+- **Not verified:** no real phone or network.

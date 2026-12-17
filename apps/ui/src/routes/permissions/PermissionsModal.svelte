@@ -22,7 +22,8 @@
   let seen = $state(false);
   let sending = $state(false);
   let now = $state(Date.now());
-  const known = new Set<string>();
+  /** The requests the user put away: they alone do not open the window. */
+  const hidden = new Set<string>();
 
   const pending = $derived(chats.pending);
   const current = $derived(pending.find((p) => keyOf(p) === currentKey));
@@ -48,19 +49,28 @@
 
   const details = $derived(current ? missing(current.name, current.args) : "complete");
 
-  // A new request opens the window; once hidden, only another one reopens it.
+  // A waiting request opens the window, even one that left and came back: a
+  // conversation read again replays it.
   $effect(() => {
     const keys = pending.map(keyOf);
     untrack(() => {
       const next = pick(pending, currentKey);
       currentKey = next && keyOf(next);
-      for (const key of keys) {
-        if (!known.has(key)) ui.permissionsOpen = true;
-        known.add(key);
-      }
+      if (keys.some((key) => !hidden.has(key))) ui.permissionsOpen = true;
       if (keys.length === 0) ui.permissionsOpen = false;
     });
   });
+
+  // Asked back by the user: what it shows is no longer put away.
+  $effect(() => {
+    if (!ui.permissionsOpen) return;
+    untrack(() => pending.forEach((p) => hidden.delete(keyOf(p))));
+  });
+
+  function hide() {
+    for (const p of pending) hidden.add(keyOf(p));
+    ui.permissionsOpen = false;
+  }
 
   // Each request, each time it shows, starts inert and unread.
   $effect(() => {
@@ -110,7 +120,7 @@
 
 {#if ui.permissionsOpen && current}
   <div class="window">
-  <Modal title={t("title")} onclose={() => (ui.permissionsOpen = false)}>
+  <Modal title={t("title")} onclose={hide}>
     {#key currentKey}
       <div class="who">
         <Avatar bot={copyOf(current.bot)?.bot ?? current.bot} state="permission" size={34} />

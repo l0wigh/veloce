@@ -1,4 +1,5 @@
 import { newConversation, say, write } from "./helpers";
+import type { WebSocketRoute } from "@playwright/test";
 import { bot, DESKTOP, expect, PHONE, test } from "./veloce";
 
 test("the server restarts under an open conversation", async ({ veloce, browsers }) => {
@@ -33,4 +34,47 @@ test("a server that is down when the page loads", async ({ veloce, browsers }) =
   await expect(page.getByText("Veloce cannot be reached. Trying again…")).toBeVisible();
   await veloce.start();
   await expect(page.getByRole("navigation")).toBeAttached({ timeout: 20_000 });
+});
+
+test("the connection drops while a request waits", async ({ veloce, browsers }) => {
+  await veloce.install({ careful: bot("careful", "strict") });
+  const page = await browsers.paired(PHONE);
+  // Stands between the page and the server, to cut the line at will.
+  let line: WebSocketRoute | undefined;
+  let replayed = 0;
+  await page.routeWebSocket(/\/ws$/, (ws) => {
+    line = ws;
+    const server = ws.connectToServer();
+    server.onMessage((message) => {
+      if (String(message).includes('"permission_asked"')) replayed += 1;
+      ws.send(message);
+    });
+  });
+  await page.reload();
+  await newConversation(page, "careful");
+  await say(page, "careful", write("kept.txt", "x"));
+  const request = page.getByRole("dialog", { name: "Your permission is needed" });
+  await expect(request).toContainText("kept.txt");
+
+  const drop = async () => {
+    const before = replayed;
+    await line!.close();
+    await expect.poll(() => replayed, { timeout: 20_000 }).toBeGreaterThan(before);
+  };
+  await drop();
+  await expect(request).toContainText("kept.txt");
+
+  // Put away by the user: the replay leaves it so.
+  await request.getByRole("button", { name: "Close" }).click();
+  await drop();
+  await expect(page.getByText(/waiting for you/)).toBeVisible();
+  await expect(request).toBeHidden();
+
+  // Asked back, it is shown again after the next cut.
+  await page.getByRole("button", { name: /waiting for you/ }).click();
+  await expect(request).toBeVisible();
+  await drop();
+  await request.getByRole("button", { name: "Allow" }).click();
+  await expect(request).toBeHidden();
+  await expect(page.getByText("Done", { exact: true })).toBeVisible();
 });
