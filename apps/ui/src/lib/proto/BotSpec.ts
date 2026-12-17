@@ -12,7 +12,8 @@ provider: string, model: string,
  */
 persona: string | null, max_tokens: number | null, 
 /**
- * Allowed tools. None by default.
+ * Allowed tools. None by default. A bot file writes `all`, then `-name`
+ * for each tool cut, or nothing: everywhere else this is the list itself.
  */
 tools: Array<string>, policy: Profile, can_create_bots: boolean, 
 /**

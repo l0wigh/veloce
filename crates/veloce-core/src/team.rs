@@ -819,7 +819,8 @@ impl Tool for BotTool {
         match self.kind {
             Manage::Create => def(
                 "bot_create",
-                "Create a bot. It cannot have more tools or rights than you.",
+                "Create a bot. It cannot have more tools or rights than you; \
+                 without `tools`, it gets yours.",
                 json!({"name": name, "persona": {"type": "string"},
                        "tools": {"type": "array", "items": {"type": "string"}},
                        "provider": provider, "model": {"type": "string"}}),
@@ -945,7 +946,7 @@ fn chosen_provider(config: &Config, current: &str, args: &Value) -> Result<Optio
 /// The child receives a subset of the parent's rights.
 fn create(team: &Team, config: &Config, parent: &BotSpec, args: &Value) -> Result<String, String> {
     let name = arg(args, "name")?;
-    let tools = granted(parent, args)?.unwrap_or_default();
+    let tools = granted(parent, args)?.unwrap_or_else(|| parent.tools.clone());
     let mut bot = BotSpec {
         name: name.clone(),
         provider: parent.provider.clone(),

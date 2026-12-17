@@ -29,7 +29,7 @@ export interface Form {
   judgeModel: string;
 }
 
-/** A new bot, as `veloce bot new` makes it: every tool but `subagent`, the `smart` profile. */
+/** A new bot, as `veloce bot new` makes it: every tool, the `smart` profile. */
 export function blankSpec(): BotSpec {
   return {
     name: "",
@@ -37,7 +37,7 @@ export function blankSpec(): BotSpec {
     model: "",
     persona: null,
     max_tokens: null,
-    tools: TOOLS.filter((tool) => tool !== "subagent"),
+    tools: [...TOOLS],
     policy: "smart",
     can_create_bots: false,
     parent: null,

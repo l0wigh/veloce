@@ -206,7 +206,7 @@ async fn a_copy_asks_what_its_bot_would_and_says_which_it_is() {
 async fn a_consulted_bot_gives_its_copies_no_more_than_it_was_given() {
     for (lead, expected) in [
         (&["ask", "subagent", "read"][..], Some(1)),
-        (&["ask", "read", "write"][..], None),
+        (&["all", "-subagent"][..], None),
     ] {
         let f = fixture(
             &format!(

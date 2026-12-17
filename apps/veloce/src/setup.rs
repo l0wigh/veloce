@@ -7,34 +7,11 @@ use std::sync::Mutex;
 use anyhow::{Context as _, Result, bail, ensure};
 use inquire::{MultiSelect, Password, PasswordDisplayMode, Select, Text};
 use toml_edit::{DocumentMut, Item, Table, value};
+pub use veloce_core::config::TOOLS;
 use veloce_core::config::{self, ProviderKind, built_in_providers};
 use veloce_core::{Config, Team};
 use veloce_i18n::t;
 use veloce_proto::{BotSpec, Effort, Profile, ProviderInfo};
-
-/// Every tool a bot can be given.
-pub const TOOLS: &[&str] = &[
-    "read",
-    "write",
-    "edit",
-    "glob",
-    "grep",
-    "shell",
-    "http_fetch",
-    "ask",
-    "subagent",
-    "memory",
-    "skills",
-];
-
-/// Given to a new bot unless told otherwise: `subagent` is turned on by hand.
-fn default_tools() -> Vec<String> {
-    TOOLS
-        .iter()
-        .filter(|&&tool| tool != "subagent")
-        .map(|tool| (*tool).to_owned())
-        .collect()
-}
 
 const POLICIES: &[(&str, Profile)] = &[
     ("strict", Profile::Strict),
@@ -218,10 +195,17 @@ fn provider_and_model(
     Ok((provider, model))
 }
 
-/// `none` alone means no tool.
+fn every_tool() -> Vec<String> {
+    TOOLS.iter().map(|tool| (*tool).to_owned()).collect()
+}
+
+/// `none` alone means no tool, `all` alone every one.
 pub fn tool_list(tools: Vec<String>) -> Result<Vec<String>> {
     if tools == ["none"] {
         return Ok(Vec::new());
+    }
+    if tools == ["all"] {
+        return Ok(every_tool());
     }
     for tool in &tools {
         ensure!(
@@ -281,8 +265,8 @@ pub fn new_bot(team: &Team, new: New) -> Result<()> {
     let tools = match new.tools {
         Some(tools) => tool_list(tools)?,
         None => {
-            let usual = default_tools();
-            if guided { pick_tools(&usual)? } else { usual }
+            let all = every_tool();
+            if guided { pick_tools(&all)? } else { all }
         }
     };
     let spec = BotSpec {
@@ -515,7 +499,8 @@ pub fn menu(team: &Team, name: &str) -> Result<()> {
 pub fn show(team: &Team, name: &str) -> Result<()> {
     let config = team.config()?;
     let bot = config.stored_bot(name)?;
-    print!("{}", toml::to_string(&bot)?);
+    // As in the file: a list of names copied into one would not keep the cuts.
+    print!("{}", config::bot_text(&bot)?);
     if bot.reasoning.is_none() {
         println!("# reasoning: {}", level_name(None));
     }
@@ -774,11 +759,18 @@ mod tests {
         let editor = include_str!("../../ui/src/routes/bots/form.ts");
         assert_eq!(sorted(names(editor, "export const TOOLS = [")), all);
         // The bots made at the first start.
-        let usual = sorted(default_tools());
-        assert!(!usual.iter().any(|t| t == "subagent"));
         let first = include_str!("../../ui/src/routes/settings/helpers.ts");
-        assert_eq!(sorted(names(first, "export const TOOLS = [")), usual);
+        assert_eq!(sorted(names(first, "export const TOOLS = [")), all);
         let init = include_str!("init.rs");
-        assert_eq!(sorted(names(init, "\ntools = [")), usual);
+        assert_eq!(names(init, "\ntools = ["), ["all"]);
+    }
+
+    #[test]
+    fn all_and_none_stand_alone() {
+        let list = |tools: &[&str]| tool_list(tools.iter().map(|t| (*t).to_owned()).collect());
+        assert_eq!(list(&["all"]).unwrap(), TOOLS);
+        assert!(list(&["none"]).unwrap().is_empty());
+        assert!(list(&["all", "read"]).is_err());
+        assert!(list(&["-shell"]).is_err());
     }
 }

@@ -243,7 +243,8 @@ pub struct BotSpec {
     pub persona: Option<String>,
     #[serde(default)]
     pub max_tokens: Option<u32>,
-    /// Allowed tools. None by default.
+    /// Allowed tools. None by default. A bot file writes `all`, then `-name`
+    /// for each tool cut, or nothing: everywhere else this is the list itself.
     #[serde(default)]
     pub tools: Vec<String>,
     #[serde(default)]

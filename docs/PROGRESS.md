@@ -537,3 +537,12 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Choices:** `awaited()` gives a command by its ticket, apart from the names of bots. `ask_answered` is only sent between two steps (a result that comes mid-sentence waits for its end, now tested), so the interface starts a new text after it. No protocol change.
 - **Verified:** `bun run check`, `bun run test`, clippy and `--test background` of `veloce-core`.
 - **Not verified:** no real browser, model or `claude`; no e2e.
+
+## 2026-12-17 — Bot rights: on unless cut (core)
+- **Done:** a bot file now says what is cut (`all`, then `-name`), so a new tool is on by itself and a cut one stays cut. `BotSpec.tools` stays the list of tools had, everywhere else. A new bot gets every tool, `subagent` included; `bot_create` without `tools` gives the parent's; `--tools all`.
+- **Choices:** two functions in `config.rs` read and write every bot file. Old lists are read as they were, plus `subagent`; files are only rewritten when saved. `echo`, the bot of `veloce init` without network, keeps no tool. `can_create_bots` stays off.
+- **Older Veloce:** it does not know `all`; such a bot, and its rooms, fail to open, the rest runs.
+- **Also:** `bot show` prints the tools as in the file; `subagent` is documented in `veloce-team`.
+- **Verified:** tests of `config`, `team`, every integration file of `veloce-core`, `veloce-proto`, `veloce-i18n`, of the binary `setup`, `serve::bots`, `init`, `claude_bridge` and `usage`; clippy, fmt, `bun run check`, `bun run test`; `init`, `bot new`, `bot set` and `bot show` in a throwaway home.
+- **Not verified:** no older binary run (read in the 0.4.0 code), no e2e, no real model.
+- **Next:** the "Bot rights" page.

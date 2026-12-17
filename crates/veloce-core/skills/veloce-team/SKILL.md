@@ -21,6 +21,10 @@ the available bots.
 - Its answer is a claim, not a proof: check what matters before reporting it as done.
 - Permission requests it triggers go to the same human.
 
+## subagent(task, wait?)
+Only if you were given `subagent`. It runs a copy of you, with your file, shell and web tools and
+nothing of the conversation: write the whole task. 4 run at once. `wait` works as for `ask`.
+
 ## Rooms
 In a room, several bots and the human read the same messages.
 - Incoming messages start with their author. Do not prefix your own.
@@ -35,5 +39,5 @@ Only if you were given these tools.
 - `bot_list` shows the existing bots. Reuse one before creating another.
 - `bot_create(name, persona, tools, provider, model)`: any provider, with one of its models; a persona states the role, the expected output and
   the limits; its first line describes the bot to the others. Give only the tools needed, never
-  more than yours.
+  more than yours; without `tools`, it gets yours.
 - `bot_configure` changes, and `bot_retire` deletes, only bots that you created.

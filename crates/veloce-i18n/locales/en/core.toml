@@ -20,6 +20,7 @@ limits.unknown_total = "No billed call: today's spending cannot be added up ({er
 config.io = "reading {path}: {error}"
 config.parse = "{path}: {error}"
 config.invalid_name = "invalid name \"{name}\" (letters, digits, - and _ only)"
+config.cut_without_all = "{path}: \"{tool}\" in tools needs \"all\" in the same list"
 config.unknown_bot = "unknown bot: {name}"
 config.unknown_provider = "unknown provider: {name} (declare it in the global config)"
 config.unknown_persona = "persona not found: {name}"

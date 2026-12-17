@@ -121,7 +121,7 @@ name = "dev"
 provider = "anthropic"          # a key of [providers]
 model = "claude-sonnet-5-5"
 persona = "dev"                 # personas/dev.md; its first line describes the bot to others
-tools = ["read", "write", "edit", "glob", "grep", "shell", "http_fetch", "ask", "memory", "skills"]
+tools = ["all", "-http_fetch"] # every tool but these; ["all"]: everything; []: none
 policy = "auto"                 # strict | auto | smart (default) | yolo
 can_create_bots = false
 # max_tokens = 8000
@@ -133,14 +133,23 @@ can_create_bots = false
 # reasoning = "high"            # off | low | medium | high | max; absent: the model's default
 ```
 
-Tool names accepted in `tools`, and what each gives the model:
+`tools` says what is cut, so that a tool a later Veloce brings is on by itself and one that was
+cut stays cut. `["all"]` is every tool, `["all", "-shell"]` all but those (an unknown `-name` is
+ignored), `[]` or nothing is none, later tools included. A `-name` without `all` is an error. A
+list of names, as written before, gives those tools and those that came after that form (today
+`subagent`); the file takes the new form the next time the bot is saved, not before.
+`can_create_bots` stays off unless turned on. An older Veloce (0.4.0) does not know `all`:
+there the bot, and a room it is in, fail to open with `unknown tool: all`, while Veloce and the
+other bots run; `veloce bot set <name> --tools ...` repairs it.
+
+The tools, as named after `-`, in `--tools` and in the protocol, and what each gives the model:
 
 | In `tools` | Model tools |
 |---|---|
 | `read`, `write`, `edit`, `glob`, `grep`, `http_fetch` | same names |
 | `shell` | `shell`, and `job` (read or stop a background command or a kept process) |
 | `ask` | `ask` (consult another bot) |
-| `subagent` | `subagent` (run copies of the bot, 4 at once per turn); Veloce 0.4.0 does not know it |
+| `subagent` | `subagent` (run copies of the bot, 4 at once per turn) |
 | `memory` | `memory_save`, `memory_search`, `memory_forget` |
 | `skills` | `skill_write`, and `skill_load` for all skills |
 
@@ -241,9 +250,9 @@ markdown. Names starting with `veloce-` are reserved for the built-in skills.
 | `veloce provider list`, `veloce provider models <p>` | providers (built-in ones need no config) and their models |
 | `veloce provider add <p> --url u [--kind k] [--key-env V\|--no-key]`, `veloce provider remove <p>` | custom endpoints |
 | `veloce provider key <p>` | saves a key in `env`; asked, or read from stdin |
-| `veloce bot new [n] [--provider p --model m] [--persona t] [--tools a,b] [--policy x]` | creates a bot; a human is asked for what is missing |
+| `veloce bot new [n] [--provider p --model m] [--persona t] [--tools a,b\|all\|none] [--policy x]` | creates a bot, with every tool unless told otherwise; a human is asked for what is missing |
 | `veloce bot model [n] [--provider p] [--model m]` | changes provider and model |
-| `veloce bot set [n] [--tools a,b] [--policy x] [--persona t] [--light-model m] [--judge-model m] [--can-create-bots true] [--reasoning off\|low\|medium\|high\|max\|default]` | changes settings; a menu without options |
+| `veloce bot set [n] [--tools a,b\|all\|none] [--policy x] [--persona t] [--light-model m] [--judge-model m] [--can-create-bots true] [--reasoning off\|low\|medium\|high\|max\|default]` | changes settings; a menu without options |
 | `veloce bot show <n>` | prints a bot's definition |
 | `veloce init [--provider p] [--model m] [--no-bots] [--yes]` | global config and example bots (none with `--no-bots`); never overwrites |
 | `veloce service install`, `veloce service uninstall`, `veloce service status` | `serve` as a systemd user service |

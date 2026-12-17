@@ -236,7 +236,8 @@ async fn ask_answers_without_escalating() {
 
     let asked = &script.requests("strong")[0];
     let tools: Vec<&str> = asked.tools.iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(tools, ["read", "doc_read", "skill_load"]);
+    // Both lists are old ones: `subagent` came after them.
+    assert_eq!(tools, ["read", "doc_read", "skill_load", "subagent"]);
     let ask = &script.requests("weak")[0].tools;
     let ask = ask.iter().find(|t| t.name == "ask").unwrap();
     assert!(ask.description.contains("- strong"));
@@ -381,4 +382,53 @@ async fn a_subagent_of_a_room_hears_nothing_of_the_room() {
     let own = copy.system.split("\nYou are a subagent").next().unwrap();
     assert!(main.system.starts_with(own) && main.system.len() > own.len());
     assert_eq!(copy.messages.len(), 1);
+}
+
+#[tokio::test]
+async fn a_child_made_without_tools_gets_those_of_its_parent_and_no_more() {
+    let (team, script, home) = team(
+        "inherit",
+        &[
+            ("boss", "tools=['all','-shell']\ncan_create_bots=true\n"),
+            ("mute", "tools=[]\ncan_create_bots=true\n"),
+        ],
+    );
+    for (parent, child) in [("boss", "kid"), ("mute", "quiet")] {
+        let create = json!({"name": child, "persona": "p"});
+        script.plan(parent, [Step::Call("bot_create", create), Step::Say("ok")]);
+        let mut session = Session::from_team(team.clone(), parent).unwrap().spawn();
+        send(&session, "go").await;
+        while !session.events.recv().await.unwrap().ends_turn() {}
+    }
+    let config = team.config().unwrap();
+    let boss = config.bot("boss").unwrap().tools.clone();
+    assert!(!boss.iter().any(|t| t == "shell") && boss.iter().any(|t| t == "subagent"));
+    assert_eq!(config.bot("kid").unwrap().tools, boss);
+    let text = std::fs::read_to_string(home.join("bots/kid.toml")).unwrap();
+    assert!(text.contains("-shell"), "{text}");
+    assert!(config.bot("quiet").unwrap().tools.is_empty());
+}
+
+#[tokio::test]
+async fn a_bot_asked_gets_nothing_that_is_cut_for_the_caller() {
+    let (team, script, _) = team(
+        "cut",
+        &[
+            ("a", "tools=['all','-shell','-write','-subagent']\n"),
+            ("b", "tools=['all']\n"),
+        ],
+    );
+    let question = json!({"bot": "b", "question": "?"});
+    script.plan("a", [Step::Call("ask", question), Step::Say("thanks")]);
+    script.plan("b", [Step::Say("!")]);
+    let mut session = Session::from_team(team, "a").unwrap().spawn();
+    send(&session, "go").await;
+    while !session.events.recv().await.unwrap().ends_turn() {}
+
+    let asked = &script.requests("b")[0];
+    let tools: Vec<&str> = asked.tools.iter().map(|t| t.name.as_str()).collect();
+    assert!(tools.contains(&"read"), "{tools:?}");
+    for cut in ["shell", "write", "subagent"] {
+        assert!(!tools.contains(&cut), "{tools:?}");
+    }
 }

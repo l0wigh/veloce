@@ -359,7 +359,7 @@ enum BotCmd {
         /// Personality, in one or a few sentences.
         #[arg(long)]
         persona: Option<String>,
-        /// Allowed tools, separated by commas; `none` for none.
+        /// Allowed tools, separated by commas; `all` or `none` alone.
         #[arg(long, value_delimiter = ',')]
         tools: Option<Vec<String>>,
         /// strict, auto, smart or yolo.
@@ -380,7 +380,7 @@ enum BotCmd {
         /// Personality, in one or a few sentences.
         #[arg(long)]
         persona: Option<String>,
-        /// Allowed tools, separated by commas; `none` for none.
+        /// Allowed tools, separated by commas; `all` or `none` alone.
         #[arg(long, value_delimiter = ',')]
         tools: Option<Vec<String>>,
         /// strict, auto, smart or yolo.

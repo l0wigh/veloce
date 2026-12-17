@@ -102,8 +102,7 @@ fn built_in_skills_cannot_be_replaced_and_are_never_cut_from_the_index() {
 /// A tool added without being documented makes the tests fail.
 #[tokio::test]
 async fn every_tool_is_documented() {
-    let tools = "tools=['read','write','edit','glob','grep','shell','http_fetch','ask',\
-                 'memory','skills']\ncan_create_bots=true\n";
+    let tools = "tools=['all']\ncan_create_bots=true\n";
     let (team, mock, _) = team("docs", tools);
     let spec = RoomSpec {
         bots: vec!["a".into(), "b".into()],

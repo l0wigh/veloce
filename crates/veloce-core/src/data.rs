@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use veloce_memory::{Dump, Store, chat_key};
-use veloce_proto::{BotSpec, Profile};
+use veloce_proto::Profile;
+
+use crate::config::{bot_text, parse_bot};
 
 use crate::attachments::Attachments;
 use crate::config::{Config, RoomMode, RoomSpec};
@@ -348,8 +350,7 @@ impl Import {
         let mut installed = BTreeSet::new();
         for path in bots {
             let text = files.remove(&path).unwrap_or_default();
-            let mut bot: BotSpec =
-                toml::from_str(&text).map_err(|e| path_error(Path::new(&path), &e))?;
+            let mut bot = parse_bot(Path::new(&path), &text).map_err(show)?;
             if path != format!("bots/{}.toml", bot.name) {
                 return Err(veloce_i18n::t!("core.data.name_mismatch", path = path));
             }
@@ -395,7 +396,7 @@ impl Import {
             }
             personas.extend(bot.persona.clone());
             installed.insert(bot.name.clone());
-            let text = toml::to_string(&bot).map_err(show)?;
+            let text = bot_text(&bot).map_err(show)?;
             self.keep(global, path, text);
         }
         for (path, content) in files {

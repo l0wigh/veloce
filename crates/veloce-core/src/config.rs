@@ -21,6 +21,39 @@ use crate::pricing::{self, Pricing};
 const ANTHROPIC_URL: &str = "https://api.anthropic.com";
 const GEMINI_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
 
+/// Every tool a bot can be given.
+pub const TOOLS: &[&str] = &[
+    "read",
+    "write",
+    "edit",
+    "glob",
+    "grep",
+    "shell",
+    "http_fetch",
+    "ask",
+    "subagent",
+    "memory",
+    "skills",
+];
+
+/// The tools there were when a bot file listed what it allowed: one that came
+/// later is not refused by such a list. This list must never grow.
+const LISTED: &[&str] = &[
+    "read",
+    "write",
+    "edit",
+    "glob",
+    "grep",
+    "shell",
+    "http_fetch",
+    "ask",
+    "memory",
+    "skills",
+];
+
+/// In a bot file, every tool but those written `-name`.
+const ALL: &str = "all";
+
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     #[error("{}", veloce_i18n::t!("core.config.io", path = .path.display(), error = .source))]
@@ -35,6 +68,8 @@ pub enum ConfigError {
     },
     #[error("{}", veloce_i18n::t!("core.config.invalid_name", name = .0))]
     InvalidName(String),
+    #[error("{}", veloce_i18n::t!("core.config.cut_without_all", path = .path.display(), tool = .tool))]
+    CutWithoutAll { path: PathBuf, tool: String },
     #[error("{}", veloce_i18n::t!("core.config.unknown_bot", name = .0))]
     UnknownBot(String),
     #[error("{}", veloce_i18n::t!("core.config.unknown_provider", name = .0))]
@@ -398,6 +433,57 @@ fn parse<T: serde::de::DeserializeOwned>(path: &Path, text: &str) -> Result<T, C
     })
 }
 
+/// The tools a bot has, among `known`, from the `tools` of its file. The error
+/// is a `-name` written without `all`.
+fn tools_from_file(written: &[String], known: &[&str]) -> Result<Vec<String>, String> {
+    let has = |tool: &str| written.iter().any(|w| w == tool);
+    if has(ALL) {
+        let cut = |tool: &str| written.iter().any(|w| w.strip_prefix('-') == Some(tool));
+        let kept = known.iter().filter(|tool| !cut(tool));
+        return Ok(kept.map(|tool| (*tool).to_owned()).collect());
+    }
+    if let Some(cut) = written.iter().find(|w| w.starts_with('-')) {
+        return Err(cut.clone());
+    }
+    let mut tools = written.to_vec();
+    // No tool at all stays so, whatever comes later.
+    if !tools.is_empty() {
+        let later = known.iter().filter(|t| !LISTED.contains(t) && !has(t));
+        tools.extend(later.map(|tool| (*tool).to_owned()));
+    }
+    Ok(tools)
+}
+
+/// The `tools` to write for a bot that has these: what is cut is what is kept
+/// in the file, so that a tool added later is on.
+fn tools_for_file(tools: &[String], known: &[&str]) -> Vec<String> {
+    if tools.is_empty() {
+        return Vec::new();
+    }
+    let cut = known
+        .iter()
+        .filter(|&&tool| !tools.iter().any(|t| t == tool))
+        .map(|tool| format!("-{tool}"));
+    std::iter::once(ALL.to_owned()).chain(cut).collect()
+}
+
+/// The only way to read a bot file.
+pub(crate) fn parse_bot(path: &Path, text: &str) -> Result<BotSpec, ConfigError> {
+    let mut bot: BotSpec = parse(path, text)?;
+    bot.tools = tools_from_file(&bot.tools, TOOLS).map_err(|tool| ConfigError::CutWithoutAll {
+        path: path.to_owned(),
+        tool,
+    })?;
+    Ok(bot)
+}
+
+/// The only way to write a bot file.
+pub fn bot_text(bot: &BotSpec) -> Result<String, ConfigError> {
+    let mut bot = bot.clone();
+    bot.tools = tools_for_file(&bot.tools, TOOLS);
+    toml::to_string(&bot).map_err(|e| ConfigError::Tool(e.to_string()))
+}
+
 impl Config {
     pub fn load(global: &Path, project: Option<&Path>) -> Result<Self, ConfigError> {
         let mut config = Config {
@@ -442,7 +528,7 @@ impl Config {
                     continue;
                 }
                 let Some(text) = read(&path)? else { continue };
-                let mut bot: BotSpec = parse(&path, &text)?;
+                let mut bot = parse_bot(&path, &text)?;
                 // A cloned repository cannot lift the safeguards.
                 if root != global && bot.policy > Profile::Auto {
                     bot.policy = Profile::Auto;
@@ -460,7 +546,7 @@ impl Config {
         if self.bots.contains_key(&bot.name) {
             return Err(ConfigError::Exists(bot.name.clone()));
         }
-        let text = toml::to_string(bot).map_err(|e| ConfigError::Tool(e.to_string()))?;
+        let text = bot_text(bot)?;
         create(
             &root.join("personas").join(format!("{}.md", bot.name)),
             persona,
@@ -484,7 +570,7 @@ impl Config {
     pub fn stored_bot(&self, name: &str) -> Result<BotSpec, ConfigError> {
         let file = self.bot_file(name)?;
         let text = read(&file)?.ok_or_else(|| ConfigError::UnknownBot(name.to_owned()))?;
-        parse(&file, &text)
+        parse_bot(&file, &text)
     }
 
     /// Models the provider offers. Fails when it cannot be reached or has no key.
@@ -577,8 +663,7 @@ impl Config {
             })?;
             write(&dir.join(format!("{}.md", bot.name)), text)?;
         }
-        let text = toml::to_string(&bot).map_err(|e| ConfigError::Tool(e.to_string()))?;
-        write(&file, &text)
+        write(&file, &bot_text(&bot)?)
     }
 
     /// Deletes the definition of a bot, and its persona if it is its alone.
@@ -810,5 +895,104 @@ mod tests {
                 assert_eq!(provider.session_header, None, "{name}");
             }
         }
+    }
+
+    fn names(tools: &[&str]) -> Vec<String> {
+        tools.iter().map(|t| (*t).to_owned()).collect()
+    }
+
+    fn from_file(written: &[&str], known: &[&str]) -> Result<Vec<String>, String> {
+        tools_from_file(&names(written), known)
+    }
+
+    #[test]
+    fn an_empty_tool_list_stays_empty() {
+        assert_eq!(from_file(&[], TOOLS), Ok(vec![]));
+        assert_eq!(from_file(&[], &["read", "later"]), Ok(vec![]));
+        assert!(tools_for_file(&[], TOOLS).is_empty());
+    }
+
+    #[test]
+    fn all_gives_every_known_tool_but_the_cut_ones() {
+        assert_eq!(from_file(&["all"], TOOLS), Ok(names(TOOLS)));
+        let known = ["read", "shell", "ask"];
+        let had = from_file(&["all", "-shell", "-gone"], &known);
+        assert_eq!(had, Ok(names(&["read", "ask"])));
+        // A cut wins over the same tool named.
+        let had = from_file(&["shell", "all", "-shell"], &known);
+        assert_eq!(had, Ok(names(&["read", "ask"])));
+    }
+
+    #[test]
+    fn an_old_list_gets_the_tools_that_came_after_it() {
+        let had = from_file(&["read", "typo"], TOOLS);
+        assert_eq!(had, Ok(names(&["read", "typo", "subagent"])));
+        let had = from_file(&["subagent"], TOOLS);
+        assert_eq!(had, Ok(names(&["subagent"])));
+        // Not being in an old list refuses none of the later ones.
+        let had = from_file(&["shell"], &["shell", "read", "later"]);
+        assert_eq!(had, Ok(names(&["shell", "later"])));
+    }
+
+    #[test]
+    fn a_cut_without_all_is_refused() {
+        assert_eq!(
+            from_file(&["read", "-shell"], TOOLS),
+            Err("-shell".to_owned())
+        );
+        let path = Path::new("bots/a.toml");
+        let text = "name='a'\nprovider='p'\nmodel='m'\ntools=['-shell']\n";
+        let error = parse_bot(path, text).unwrap_err().to_string();
+        assert!(
+            error.contains("bots/a.toml") && error.contains("-shell"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_written_list_reads_back_and_a_cut_tool_never_returns() {
+        for tools in [&["read"][..], &["read", "ask", "skills"], TOOLS] {
+            let written = tools_for_file(&names(tools), TOOLS);
+            assert_eq!(written[0], "all");
+            assert_eq!(tools_from_file(&written, TOOLS), Ok(names(tools)));
+        }
+        let written = tools_for_file(&names(&["ask", "read"]), &["read", "shell", "ask", "glob"]);
+        assert_eq!(written, ["all", "-shell", "-glob"]);
+        // A later Veloce knows one more tool.
+        let known = ["read", "shell", "ask", "glob", "later"];
+        let had = tools_from_file(&written, &known);
+        assert_eq!(had, Ok(names(&["read", "ask", "later"])));
+    }
+
+    #[test]
+    fn a_bot_file_changes_form_only_when_saved() {
+        let home = std::env::temp_dir().join(format!("veloce-tools-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("bots")).unwrap();
+        let old = "name='a'\nprovider='p'\nmodel='m'\ntools=['read']\n";
+        let file = home.join("bots/a.toml");
+        std::fs::write(&file, old).unwrap();
+
+        let config = Config::load(&home, None).unwrap();
+        assert_eq!(config.bot("a").unwrap().tools, ["read", "subagent"]);
+        let stored = config.stored_bot("a").unwrap();
+        assert_eq!(stored.tools, ["read", "subagent"]);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), old);
+
+        config.update_bot(&stored, None).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        let written: toml::Table = toml::from_str(&text).unwrap();
+        let tools: Vec<&str> = written["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t.as_str().unwrap())
+            .collect();
+        assert_eq!(tools[0], "all");
+        assert_eq!(tools.len(), TOOLS.len() - 1);
+        assert!(!tools.contains(&"-read") && !tools.contains(&"-subagent"));
+        let again = Config::load(&home, None).unwrap();
+        assert_eq!(again.bot("a").unwrap().tools, ["read", "subagent"]);
+        std::fs::remove_dir_all(home).unwrap();
     }
 }

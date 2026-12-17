@@ -47,6 +47,7 @@ export const TOOLS = [
   "shell",
   "http_fetch",
   "ask",
+  "subagent",
   "memory",
   "skills",
 ];

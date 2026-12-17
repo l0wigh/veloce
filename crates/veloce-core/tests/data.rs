@@ -204,6 +204,35 @@ fn a_hostile_pack_is_refused_or_disarmed() {
     }
 }
 
+/// What a bot of a pack has cut stays cut, and one with no tool gains none.
+#[test]
+fn a_pack_keeps_what_its_bots_have_cut() {
+    let source = temp("cut-source");
+    install(&source);
+    for (name, tools) in [("a", "['all','-shell']"), ("b", "[]")] {
+        let spec = format!("name='{name}'\nprovider='m'\nmodel='x'\ntools={tools}\n");
+        put(&source, &format!("bots/{name}.toml"), &spec);
+    }
+    let file = temp("cut-file").join("pack.json");
+    let empty = Store::open(&source.join("veloce.db")).unwrap();
+    let bots = ["a".into(), "b".into()];
+    Export::pack(&source, &empty, &bots, &[], Level::Bot)
+        .unwrap()
+        .write(&file)
+        .unwrap();
+
+    let home = temp("cut-target");
+    let store = Store::open(&home.join("veloce.db")).unwrap();
+    let import = Import::prepare(&home, &store, Export::read(&file).unwrap(), None).unwrap();
+    import.apply(&home, &store).unwrap();
+    let config = veloce_core::Config::load(&home, None).unwrap();
+    let had = &config.bot("a").unwrap().tools;
+    assert!(had.iter().any(|t| t == "read") && !had.iter().any(|t| t == "shell"));
+    assert!(config.bot("b").unwrap().tools.is_empty());
+    let written = std::fs::read_to_string(home.join("bots/a.toml")).unwrap();
+    assert!(written.contains("-shell"), "{written}");
+}
+
 #[tokio::test]
 async fn the_hub_closes_a_conversation_before_deleting_it() {
     let home = temp("hub");

@@ -76,7 +76,7 @@ Errors: `-32601` unknown method (also a method of this document that this versio
 | `device.rename` | `id`, `name` | `Device` |
 | `device.revoke` | `id` | `false` if there was no such device; its connections are closed |
 
-`bot.create` and `bot.update` refuse a `parent` that differs from the stored one (absent keeps it), and `can_create_bots` for a bot that has one. With `persona_text`, the file is `personas/<name>.md`, whatever `spec.persona` says; the text of the current persona sent back unchanged writes nothing.
+`bot.create` and `bot.update` refuse a `parent` that differs from the stored one (absent keeps it), and `can_create_bots` for a bot that has one. With `persona_text`, the file is `personas/<name>.md`, whatever `spec.persona` says; the text of the current persona sent back unchanged writes nothing. `spec.tools` is always the list of the tools the bot has, by name: the `all` and `-name` of the bot files never appear in the protocol, and are refused there.
 
 Deletions ask for no confirmation: that is up to the interface.
 

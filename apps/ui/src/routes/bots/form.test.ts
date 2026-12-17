@@ -43,7 +43,7 @@ describe("bot form", () => {
   it("starts a new bot with safe defaults", () => {
     expect(blankSpec()).toMatchObject({ policy: "smart", can_create_bots: false });
     expect(blankSpec().tools).toContain("ask");
-    expect(blankSpec().tools).not.toContain("subagent");
+    expect(blankSpec().tools).toContain("subagent");
   });
 
   it("checks numbers and names", () => {

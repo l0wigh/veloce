@@ -77,7 +77,7 @@ kind = "mock"
         r#"name = "atlas"
 {model}
 persona = "atlas"
-tools = ["read", "write", "edit", "glob", "grep", "shell", "http_fetch", "ask", "memory", "skills"]
+tools = ["all"]
 can_create_bots = true
 policy = "smart"
 "#,

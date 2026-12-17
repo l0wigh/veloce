@@ -20,6 +20,7 @@ limits.unknown_total = "Aucun appel facturé : impossible d'additionner la dépe
 config.io = "lecture de {path} : {error}"
 config.parse = "{path} : {error}"
 config.invalid_name = "nom invalide « {name} » (lettres, chiffres, - et _ uniquement)"
+config.cut_without_all = "{path} : « {tool} » dans tools demande « all » dans la même liste"
 config.unknown_bot = "bot inconnu : {name}"
 config.unknown_provider = "provider inconnu : {name} (à déclarer dans la config globale)"
 config.unknown_persona = "persona introuvable : {name}"
