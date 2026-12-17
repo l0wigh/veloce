@@ -9,7 +9,7 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use veloce_proto::{Envelope, Event};
 
-use super::{Notice, Server, bots, conv, devices, system, updates};
+use super::{Notice, Server, bots, conv, devices, processes, system, updates};
 
 const METHOD_NOT_FOUND: i64 = -32601;
 const FAILED: i64 = -32000;
@@ -195,6 +195,9 @@ impl Client {
                 json!({"conversations": ids}),
             )),
             Notice::Update(status) => Heard::Send(notification("update", json!(status))),
+            Notice::Processes(list) => {
+                Heard::Send(notification("processes", json!({"processes": list})))
+            }
         }
     }
 
@@ -207,6 +210,7 @@ impl Client {
             Some("bot" | "provider") => bots::call(self, method, p).await,
             Some("device" | "pairing") => devices::call(self, method, p).await,
             Some("update") => updates::call(self, method, p).await,
+            Some("process") => processes::call(self, method, p).await,
             _ => system::call(self, method, p).await,
         }
     }

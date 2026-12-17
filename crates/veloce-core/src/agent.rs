@@ -8,9 +8,11 @@ use futures::stream::FuturesUnordered;
 use tokio::sync::mpsc;
 use veloce_memory::{Store, UsageRow};
 use veloce_policy::{Access, Decision, Policy, turn_id};
-use veloce_proto::{BotSpec, ContentPart, Effort, Event, Message, Profile, Role, ToolCall, Usage};
+use veloce_proto::{
+    BotSpec, ContentPart, Effort, Event, Message, ProcessState, Profile, Role, ToolCall, Usage,
+};
 use veloce_providers::{Chunk, Provider, Request};
-use veloce_tools::{Call, Context, Monitor, Order, Tool, run_shell, truncate};
+use veloce_tools::{Call, Context, Monitor, Order, Owner, Processes, Tool, run_shell, truncate};
 
 use crate::attachments::Attachments;
 use crate::pricing::{self, Pricing};
@@ -130,6 +132,8 @@ pub struct Agent {
     pub(crate) origin: Origin,
     /// Files attached to the messages of this conversation.
     pub(crate) attachments: Option<Attachments>,
+    /// Where `keep` commands go.
+    pub(crate) processes: Option<Arc<Processes>>,
     /// Turn of the requesting bot: `undo` then reverts all the work at once.
     checkpoint: Option<String>,
     tally: Arc<Mutex<Tally>>,
@@ -236,6 +240,7 @@ impl Agent {
             pricing: None,
             origin: Origin::default(),
             attachments: None,
+            processes: None,
             checkpoint: None,
             tally: Arc::default(),
             state: Turn::default(),
@@ -418,11 +423,18 @@ impl Agent {
             pricing.refresh();
         }
         self.shrink(id, &checkpoint, &mut total, events).await;
+        // Said with the message of this turn, not kept.
+        let processes = self.process_note();
 
         for step in 0..MAX_STEPS {
             let mut messages: Vec<Message> =
                 self.archive.iter().filter_map(Archive::preamble).collect();
             messages.extend_from_slice(&self.history);
+            if let Some(text) = processes.clone()
+                && let Some(last) = messages.last_mut().filter(|m| m.role == Role::User)
+            {
+                last.content.push(ContentPart::Text { text });
+            }
             messages.extend_from_slice(&self.state.done);
             if let Some(attachments) = &self.attachments {
                 attachments.load(&mut messages);
@@ -627,7 +639,13 @@ impl Agent {
             .call(id, call, checkpoint, events, desk, &mut false, place)
             .await;
         let is_error = outcome.is_err();
-        let content = truncate(outcome.unwrap_or_else(|e| e));
+        let mut content = truncate(outcome.unwrap_or_else(|e| e));
+        // With the result of a call, the bot reads it before its next step.
+        if let Some((processes, owner)) = self.kept()
+            && let Some(deaths) = processes.deaths(&owner)
+        {
+            content = format!("{content}\n\n{deaths}");
+        }
         let result = Event::ToolResult {
             id,
             call_id: call.id.clone(),
@@ -944,6 +962,13 @@ impl Agent {
             .find(|t| t.def().name == call.name)
             .ok_or_else(unknown)?;
         let access = tool.access(&call.arguments, context)?;
+        // Refused before anyone is asked.
+        if matches!(access, Access::Keep(_)) && self.processes.is_none() {
+            return Err(
+                "`keep` needs `veloce serve`: nothing here could show or stop the process".into(),
+            );
+        }
+        let keep = matches!(access, Access::Keep(_));
         let (tool, context) = (tool.clone(), context.clone());
         let decision = policy.evaluate(&call.name, &access);
         let judged = policy.profile() == Profile::Smart && !policy.needs_human(&call.name, &access);
@@ -959,6 +984,9 @@ impl Agent {
                 let summary = match &access {
                     Access::Shell(line) if call.name == SHELL => {
                         shell_summary(line, &call.arguments, &context)
+                    }
+                    Access::Keep(line) => {
+                        veloce_i18n::t!("core.agent.shell_keep", command = line)
                     }
                     Access::Read(p) | Access::Write(p) => p.display().to_string(),
                     Access::Shell(s)
@@ -1004,7 +1032,17 @@ impl Agent {
             return self.ask(id, call, checkpoint, events, desk, place).await;
         }
         if call.name == JOB {
-            return self.state.asks.job(&call.arguments);
+            return match process_number(&call.arguments)? {
+                Some(number) => {
+                    let (processes, owner) = self.kept().ok_or("no process here")?;
+                    let stop = call.arguments["stop"] == true;
+                    processes.job(&owner, number, stop).await
+                }
+                None => self.state.asks.job(&call.arguments),
+            };
+        }
+        if keep {
+            return self.keep(&call.arguments, &context).await;
         }
         if call.name == SHELL && call.arguments["wait"] == false {
             return self.background(id, call, context, events).await;
@@ -1014,6 +1052,51 @@ impl Agent {
             turn: checkpoint.to_owned(),
         };
         tool.run(call, context).await
+    }
+
+    /// The registry, and who this bot is there; `None` without `shell`.
+    fn kept(&self) -> Option<(&Arc<Processes>, Owner)> {
+        let processes = self.processes.as_ref()?;
+        let (_, context) = self.guard.as_ref()?;
+        self.tools.iter().find(|t| t.def().name == SHELL)?;
+        let owner = Owner {
+            project: context.workspace.display().to_string(),
+            bot: self.bot.name.clone(),
+            conversation: self.origin.conversation,
+        };
+        Some((processes, owner))
+    }
+
+    /// What a turn is told of the processes: those that ended unexpectedly,
+    /// and those that run.
+    fn process_note(&self) -> Option<String> {
+        let (processes, owner) = self.kept()?;
+        let notes = [processes.deaths(&owner), processes.reminder(&owner.project)];
+        let notes: Vec<String> = notes.into_iter().flatten().collect();
+        (!notes.is_empty()).then(|| notes.join("\n"))
+    }
+
+    /// Starts an allowed `keep` command.
+    async fn keep(&self, args: &serde_json::Value, context: &Context) -> Result<String, String> {
+        let (processes, owner) = self.kept().ok_or("`keep` is not available")?;
+        let order = Order::parse(args, context.limits)?;
+        let number = processes.start(&order.command, owner)?;
+        let info = processes.settle(number).await;
+        let tail = processes.tail(number, 20);
+        match info {
+            Some(info) if info.state == ProcessState::Running => Ok(format!(
+                "p{number} started; it goes on after this turn. `job` with `process` \
+                 \"p{number}\" shows or stops it.\n{tail}"
+            )),
+            Some(info) if info.code == Some(0) => {
+                Ok(format!("p{number} ended at once, with status 0\n{tail}"))
+            }
+            Some(info) => {
+                let code = info.code.map_or_else(|| "?".into(), |c| c.to_string());
+                Err(format!("p{number} ended at once, status {code}\n{tail}"))
+            }
+            None => Err(format!("p{number} was removed as it started")),
+        }
     }
 
     /// What the user asked for in this turn, later messages included.
@@ -1179,6 +1262,19 @@ fn shell_summary(line: &str, args: &serde_json::Value, context: &Context) -> Str
         ),
         _ => line.to_owned(),
     }
+}
+
+/// The process a `job` call is about, such as `p3`; `None` for a ticket.
+fn process_number(args: &serde_json::Value) -> Result<Option<u32>, String> {
+    let given = match (&args["process"], args["ticket"].as_str()) {
+        (serde_json::Value::Null, Some(ticket)) if ticket.starts_with('p') => ticket,
+        (serde_json::Value::Null, _) => return Ok(None),
+        (process, _) => process.as_str().unwrap_or_default(),
+    };
+    let number = given.strip_prefix('p').and_then(|n| n.parse().ok());
+    number
+        .map(Some)
+        .ok_or_else(|| "argument `process` must be like \"p3\"".into())
 }
 
 /// The event telling that an answer is given to the bot.

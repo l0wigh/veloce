@@ -12,6 +12,7 @@ use veloce_policy::Checkpoints;
 use veloce_proto::{
     Activity, Command, Conversation, ConversationState, Effort, Event, Message, Undone,
 };
+use veloce_tools::{Doomed, Processes, Removal};
 
 use crate::config::ConfigError;
 use crate::journal::Journal;
@@ -254,7 +255,8 @@ impl Drop for Live {
 
 impl Hub {
     /// `team` must have an open database.
-    pub fn new(team: Team) -> Self {
+    pub fn new(mut team: Team) -> Self {
+        team.processes = Processes::open(&team.global);
         Self {
             team,
             open: Mutex::default(),
@@ -269,6 +271,17 @@ impl Hub {
         &self.team
     }
 
+    /// The processes that outlive turns; `None` if another server of this
+    /// Veloce directory holds them.
+    pub fn processes(&self) -> Option<&Arc<Processes>> {
+        self.team.processes.as_ref()
+    }
+
+    /// Stops the processes of what is about to be deleted.
+    fn remove_processes(&self, doomed: Vec<Doomed>) -> Option<Removal> {
+        self.processes().map(|p| p.remove(doomed))
+    }
+
     fn memory(e: String) -> ConfigError {
         ConfigError::Memory(e)
     }
@@ -276,6 +289,7 @@ impl Hub {
     /// Closes then erases a conversation.
     pub async fn delete_conversation(&self, id: i64) -> Result<(), ConfigError> {
         let _closed = self.close_for_deletion(vec![id]);
+        let _processes = self.remove_processes(vec![Doomed::Conversation(id)]);
         let store = self.team.store()?;
         released(|| store.delete_conversation(id))
             .await
@@ -467,8 +481,16 @@ impl Hub {
             let all = store.conversations();
             all.map(|all| all.iter().filter(|c| c.bot == name).map(|c| c.id).collect())
         };
+        // Its own conversations go with its data.
+        let mut doomed = vec![Doomed::Bot(name.to_owned())];
+        if data {
+            let all = store.conversations().map_err(Self::memory)?;
+            let own = all.iter().filter(|c| c.bot == name);
+            doomed.extend(own.map(|c| Doomed::Conversation(c.id)));
+        }
         let _closed =
             self.close_for_deletion(involved.map_err(Self::memory)?.into_iter().collect());
+        let _processes = self.remove_processes(doomed);
         let files = &self.team.attachments;
         released(|| crate::data::delete_bot(&self.team.global, None, store, name, data, files))
             .await

@@ -1,6 +1,7 @@
 [core]
 agent.shell_timeout = "{command} (stopped after {seconds} s)"
 agent.shell_background = "{command} (in the background, stopped after {seconds} s)"
+agent.shell_keep = "{command} (keeps running after this turn)"
 agent.compaction_failed = "compaction failed: {error}"
 agent.usage_not_recorded = "token usage not recorded: {error}"
 agent.reflection_failed = "reflection failed: {error}"

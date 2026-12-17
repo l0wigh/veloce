@@ -11,7 +11,7 @@ use veloce_memory::{MemoryStore, Store};
 use veloce_policy::{Access, Checkpoints};
 use veloce_proto::{BotSpec, Conversation, Profile, ToolDef};
 use veloce_providers::Provider;
-use veloce_tools::{Call, Context, Limits, Tool, builtins};
+use veloce_tools::{Call, Context, Doomed, Limits, Processes, Tool, builtins};
 
 use crate::agent::{Agent, PASS};
 use crate::attachments::Attachments;
@@ -48,6 +48,9 @@ pub struct Team {
     pub store: Option<Arc<Store>>,
     /// Files attached to messages.
     pub attachments: Attachments,
+    /// Processes that outlive turns; absent where nothing could show or stop
+    /// them, and `keep` is then refused.
+    pub processes: Option<Arc<Processes>>,
 }
 
 /// Rights that a called bot cannot exceed.
@@ -85,6 +88,7 @@ impl Team {
             providers: Arc::new(|config: &Config, name: &str| config.provider(name)),
             store: None,
             attachments: Attachments::from_env(),
+            processes: None,
         }
     }
 
@@ -246,6 +250,7 @@ impl Team {
         let mut tools = builtins(&plain).map_err(ConfigError::Tool)?;
         let mut agent = Agent::new(bot.clone(), &persona, provider);
         agent.ledger = self.store.clone();
+        agent.processes = self.processes.clone();
         agent.pricing = config.pricing(&bot.provider, &self.global);
         let memory = self
             .store
@@ -832,6 +837,10 @@ impl Tool for BotTool {
                         if bot.parent.as_ref() != Some(&parent.name) {
                             return Err(format!("{name} was not created by you"));
                         }
+                        // Its processes go with it.
+                        let processes = team.processes.as_ref();
+                        let _removal =
+                            processes.map(|p| p.remove(vec![Doomed::Bot(name.to_owned())]));
                         config.remove_bot(&name).map_err(|e| e.to_string())?;
                         Ok(format!("{name} retired"))
                     }

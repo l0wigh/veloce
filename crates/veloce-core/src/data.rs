@@ -490,6 +490,7 @@ pub fn clean(global: &Path, store: &Store, attachments: &Attachments) -> Result<
         "skills",
         "checkpoints",
         "prices",
+        "processes",
     ] {
         match std::fs::remove_dir_all(global.join(dir)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {

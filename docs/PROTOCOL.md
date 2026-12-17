@@ -64,6 +64,11 @@ Errors: `-32601` unknown method (also a method of this document that this versio
 | `update.check` | | `UpdateStatus`, after asking the release source now |
 | `update.install` | `when`: `"now"` or `"idle"` | `{status, busy}`, see below; refused when `how` is `manual` |
 | `update.cancel` | | `UpdateStatus`; only a `waiting` installation is cancelled |
+| `process.list` | | `[ProcessInfo]` `{number, command, project, bot, conversation?, started, ended?, state, code?}`, `state` being `running`, `exited` or `stopped` |
+| `process.output` | `process` (number) | the last lines of its log, one string |
+| `process.stop` | `process` | `null`, once it has ended |
+| `process.restart` | `process` | `null`; runs the recorded command again, refused if it runs or 5 already do in its project |
+| `process.clear` | `process` | `null`; forgets an ended one and its log |
 | `pairing.create` | | `Pairing` `{url, code, qr_svg, expires_at}`; single use, 5 minutes |
 | `device.list` | | `[Device]` `{id, name, created_at, last_seen_at, current}` |
 | `device.rename` | `id`, `name` | `Device` |
@@ -137,6 +142,8 @@ In the history, an answer is a part `{"type": "answer", "call_id", "ticket", "bo
 `message_end` may carry `cost_usd`: the US dollars spent by the turn, consulted bots included. It is absent if no call has a known price; `cost_partial: true` (absent otherwise) says that some calls are left out of it.
 
 A permission request with no answer is refused after 10 minutes.
+
+`processes` (`{"processes": [ProcessInfo]}`, the whole list) is sent to every WebSocket connection when a kept process starts or ends; not over `--stdio`, where `process.list` is to be asked again. Kept processes are stopped when the server receives SIGTERM or SIGINT, or its standard input closes with `--stdio`.
 
 ## Update
 

@@ -10,6 +10,7 @@ import type { FsListing } from "../proto/FsListing";
 import type { Message } from "../proto/Message";
 import type { Pairing } from "../proto/Pairing";
 import type { ProviderInfo } from "../proto/ProviderInfo";
+import type { ProcessInfo } from "../proto/ProcessInfo";
 import type { ServerInfo } from "../proto/ServerInfo";
 import type { Undone } from "../proto/Undone";
 import type { UpdateStatus } from "../proto/UpdateStatus";
@@ -91,6 +92,11 @@ export interface Methods {
   /** `busy` not empty: refused, nothing was done. */
   "update.install": M<{ when: "now" | "idle" }, { status: UpdateStatus; busy: Activity[] }>;
   "update.cancel": M<None, UpdateStatus>;
+  "process.list": M<None, ProcessInfo[]>;
+  "process.output": M<{ process: number }, string>;
+  "process.stop": M<{ process: number }, null>;
+  "process.restart": M<{ process: number }, null>;
+  "process.clear": M<{ process: number }, null>;
 }
 
 export type MethodName = keyof Methods;
@@ -102,5 +108,6 @@ export type Notification =
   | { method: "lagged"; params: { conversation: number } }
   | { method: "activity"; params: Activity }
   | { method: "update"; params: UpdateStatus }
+  | { method: "processes"; params: { processes: ProcessInfo[] } }
   | { method: "device_paired"; params: { device: Device } }
   | { method: "device_revoked"; params: { id: number } };

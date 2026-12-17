@@ -9,6 +9,7 @@
   import { toasts } from "../ui/toast.svelte";
   import { t } from "./messages";
   import { resolve } from "./routes";
+  import ProcessesButton from "./ProcessesButton.svelte";
   import UpdateButton from "./UpdateButton.svelte";
 
   const found = $derived(resolve(router.path));
@@ -70,6 +71,7 @@
         </a>
       {/each}
     </div>
+    <ProcessesButton place="sidebar" />
     <UpdateButton place="sidebar" />
   </nav>
 

@@ -45,6 +45,8 @@ pub struct Order {
     pub timeout: Duration,
     /// `false`: in the background.
     pub wait: bool,
+    /// It outlives the turn.
+    pub keep: bool,
     /// A `timeout` was given.
     pub chosen: bool,
     /// It was longer than allowed.
@@ -59,6 +61,14 @@ impl Order {
             Value::Bool(wait) => *wait,
             _ => return Err("argument `wait` must be true or false".into()),
         };
+        let keep = match &args["keep"] {
+            Value::Null => false,
+            Value::Bool(keep) => *keep,
+            _ => return Err("argument `keep` must be true or false".into()),
+        };
+        if keep && !(args["wait"].is_null() && args["timeout"].is_null()) {
+            return Err("`keep` goes with neither `wait` nor `timeout`".into());
+        }
         let chosen = match &args["timeout"] {
             Value::Null => None,
             value => Some(
@@ -78,6 +88,7 @@ impl Order {
             command,
             timeout: asked.min(longest),
             wait,
+            keep,
             chosen: chosen.is_some(),
             lowered: chosen.is_some() && asked > longest,
         })
@@ -191,10 +202,10 @@ impl Monitor {
 }
 
 /// Kills the whole process group, even if the turn is interrupted.
-struct Group(Option<u32>);
+pub(crate) struct Group(pub Option<u32>);
 
 impl Group {
-    fn kill(&self) {
+    pub(crate) fn kill(&self) {
         #[cfg(unix)]
         if let Some(pid) = self.0 {
             // SAFETY: `kill` has no memory precondition.
@@ -277,11 +288,13 @@ impl Tool for Shell {
             "Run a shell command in the project folder. It is stopped after `timeout` seconds \
              (default 120, or 1800 with `wait` false), its output so far kept. With `wait`: false \
              you get a ticket at once and the result comes later: editing files while tests run \
-             that way falsifies them.",
+             that way falsifies them. With `keep`: true, alone, for a server: it goes on after \
+             your turn (do not add `&`).",
             json!({
                 "command": {"type": "string"},
                 "timeout": {"type": "integer"},
                 "wait": {"type": "boolean"},
+                "keep": {"type": "boolean"},
             }),
             &["command"],
         )
@@ -289,13 +302,20 @@ impl Tool for Shell {
 
     fn access(&self, args: &Value, context: &Context) -> Result<Access, String> {
         // A bad value is refused before anyone is asked.
-        Ok(Access::Shell(Order::parse(args, context.limits)?.command))
+        let order = Order::parse(args, context.limits)?;
+        Ok(match order.keep {
+            true => Access::Keep(order.command),
+            false => Access::Shell(order.command),
+        })
     }
 
     /// Waited for: the background is the business of the turn.
     fn run(&self, call: Call, context: Context) -> BoxFuture<'static, Result<String, String>> {
         async move {
             let order = Order::parse(&call.args, context.limits)?;
+            if order.keep {
+                return Err("`keep` is not available here".into());
+            }
             let note = order.note();
             let noted = |text: String| match note.as_str() {
                 "" => text,

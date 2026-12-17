@@ -1,6 +1,6 @@
 <script lang="ts">
   import { router } from "../router/router.svelte";
-  import { conversations, session, updates } from "../stores";
+  import { conversations, processes, session, updates } from "../stores";
   import Button from "../ui/Button.svelte";
   import Modal from "../ui/Modal.svelte";
   import Spinner from "../ui/Spinner.svelte";
@@ -60,6 +60,9 @@
       {/if}
       {#if status.state === "failed"}
         <p class="failed" role="alert">{t("update_failed", { error: status.error ?? "" })}</p>
+      {/if}
+      {#if processes.running > 0}
+        <p>{t("update_processes", { n: processes.running })}</p>
       {/if}
       {#if status.how === "manual"}
         <p>{t("update_manual")}</p>

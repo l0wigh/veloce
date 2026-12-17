@@ -40,6 +40,7 @@ const ENTRIES: &[&str] = &[
     "locks",
     "personas",
     "policy.toml",
+    "processes",
     "rooms",
     "serve.token",
     "skills",

@@ -11,6 +11,7 @@ mod bots;
 mod conv;
 pub mod devices;
 mod http;
+mod processes;
 mod rpc;
 mod system;
 mod updates;
@@ -39,6 +40,8 @@ pub enum Notice {
     ConversationsDeleted(Vec<i64>),
     /// Where the update stands, at each change.
     Update(UpdateStatus),
+    /// The list of the kept processes, at each change.
+    Processes(serde_json::Value),
 }
 
 /// State shared by all the connections.
@@ -100,13 +103,54 @@ pub async fn listen(hub: Arc<Hub>, address: SocketAddr, token: String) -> Result
     let system = Arc::new(Installed::new(hub.clone(), address));
     let server = Server::new(hub, token, Some(address), Some(system))?;
     server.updates.start();
-    http::listen(server, address).await
+    processes::watch(&server.hub, server.notices.clone());
+    let hub = server.hub.clone();
+    // Kept processes are in groups of their own: no signal reaches them.
+    let stopped = stop_signal()?;
+    let result = tokio::select! {
+        result = http::listen(server, address) => result,
+        () = stopped => Ok(()),
+    };
+    close(&hub).await;
+    result
+}
+
+/// Ends the kept processes, within a few seconds: systemd waits, and so does
+/// the restart of an update.
+async fn close(hub: &Hub) {
+    if let Some(processes) = hub.processes() {
+        processes.shutdown().await;
+    }
+}
+
+/// Over once the server is asked to end. Listening starts at once.
+#[cfg(unix)]
+fn stop_signal() -> Result<impl Future<Output = ()>> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut term = signal(SignalKind::terminate())?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    Ok(async move {
+        tokio::select! {
+            _ = term.recv() => {}
+            _ = interrupt.recv() => {}
+        }
+    })
+}
+
+#[cfg(not(unix))]
+fn stop_signal() -> Result<impl Future<Output = ()>> {
+    Ok(async {
+        let _ = tokio::signal::ctrl_c().await;
+    })
 }
 
 /// For an application that runs Veloce as a subprocess: one line per message,
 /// without a token, the parent already having all the user's rights.
 pub async fn stdio(hub: Arc<Hub>) -> Result<()> {
     let server = Server::new(hub, String::new(), None, None)?;
+    let hub = server.hub.clone();
+    let stopped = stop_signal()?;
+    let mut stopped = std::pin::pin!(stopped);
     let (input, mut requests) = mpsc::channel::<std::io::Result<String>>(16);
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
@@ -124,11 +168,19 @@ pub async fn stdio(hub: Arc<Hub>) -> Result<()> {
         }
     });
     let mut client = Client::new(server, out, None);
-    while let Some(line) = requests.recv().await {
+    loop {
+        let line = tokio::select! {
+            line = requests.recv() => line,
+            () = &mut stopped => None,
+        };
+        let Some(line) = line else {
+            break;
+        };
         if !client.handle(&line?).await {
             break;
         }
     }
+    close(&hub).await;
     drop(client);
     let _ = tokio::task::spawn_blocking(move || writer.join()).await;
     Ok(())

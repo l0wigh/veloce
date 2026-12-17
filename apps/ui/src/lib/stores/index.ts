@@ -5,6 +5,7 @@ import { BotStore } from "./bots.svelte";
 import { ChatStore } from "./chats.svelte";
 import { ConversationStore } from "./conversations.svelte";
 import { DraftStore } from "./drafts.svelte";
+import { ProcessStore } from "./processes.svelte";
 import { SessionStore } from "./session.svelte";
 import { UpdateStore } from "./update.svelte";
 
@@ -16,11 +17,13 @@ export const drafts = new DraftStore();
 export const conversations = new ConversationStore(client, chats, (id) => drafts.discard(id));
 export const bots = new BotStore(client);
 export const updates = new UpdateStore(client, reloadForNewVersion);
+export const processes = new ProcessStore(client);
 export const session = new SessionStore(client, undefined, () => {
   chats.clear();
   conversations.clear();
   bots.clear();
   updates.clear();
+  processes.clear();
   drafts.clear();
 });
 

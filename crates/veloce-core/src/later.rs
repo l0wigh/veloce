@@ -46,13 +46,17 @@ impl Tool for Job {
     fn def(&self) -> ToolDef {
         ToolDef {
             name: JOB.into(),
-            description: "Look at one of your background commands: its last lines and how long \
-                          it has run; with `stop`, end it."
+            description: "Look at one of your background commands (`ticket`), or at a `keep` \
+                          process of this project (`process`, such as \"p3\"): its last lines \
+                          and how long it has run; with `stop`, end it."
                 .into(),
             schema: json!({
                 "type": "object",
-                "properties": {"ticket": {"type": "integer"}, "stop": {"type": "boolean"}},
-                "required": ["ticket"],
+                "properties": {
+                    "ticket": {"type": "integer"},
+                    "process": {"type": "string"},
+                    "stop": {"type": "boolean"},
+                },
             }),
         }
     }

@@ -19,6 +19,9 @@ pub enum Access {
     Read(PathBuf),
     Write(PathBuf),
     Shell(String),
+    /// A shell command that goes on after the turn. Rules of `keep` allow it,
+    /// never those of `shell`, whose `deny` and `ask` still apply.
+    Keep(String),
     Network(String),
     /// Talk to another bot.
     Talk(String),
@@ -102,6 +105,9 @@ const READ_ONLY: &[&str] = &[
     "git log",
     "git diff",
 ];
+
+/// Name of the rules about processes that outlive the turn.
+const KEEP: &str = "keep";
 
 /// Long options that write a file, run a program or read paths not on the line.
 const RISKY: &[&str] = &[
@@ -193,7 +199,9 @@ impl Policy {
     /// Requests that no judge settles: an `ask` rule of the user, or a write
     /// into the git or Veloce configuration.
     pub fn needs_human(&self, tool: &str, access: &Access) -> bool {
-        self.matches(tool, &self.subject(access), Action::Ask)
+        let subject = self.subject(access);
+        self.matches(tool, &subject, Action::Ask)
+            || matches!(access, Access::Keep(_)) && self.matches(KEEP, &subject, Action::Ask)
             || matches!(access, Access::Write(p) if is_config(p))
     }
 
@@ -230,6 +238,7 @@ impl Policy {
                 .to_string_lossy()
                 .into_owned(),
             Access::Shell(s)
+            | Access::Keep(s)
             | Access::Network(s)
             | Access::Talk(s)
             | Access::Manage(s)
@@ -249,15 +258,22 @@ impl Policy {
                 return Decision::Deny("file likely to contain a secret".into());
             }
         }
-        if self.matches(tool, &subject, Action::Deny) {
+        // The names whose `deny` and `ask` rules apply, and whose `allow` ones do.
+        let (guarded, granting) = match access {
+            Access::Keep(_) => ([tool, KEEP], KEEP),
+            _ => ([tool, tool], tool),
+        };
+        let ruled = |action| guarded.iter().any(|t| self.matches(t, &subject, action));
+        if ruled(Action::Deny) {
             return Decision::Deny("`deny` rule".into());
         }
-        if self.matches(tool, &subject, Action::Ask) {
+        if ruled(Action::Ask) {
             return Decision::Ask("`ask` rule".into());
         }
         // An `allow` rule does not cover a compound command.
-        let simple = !matches!(access, Access::Shell(c) if c.contains(SHELL_META));
-        if simple && self.matches(tool, &subject, Action::Allow) {
+        let simple = !matches!(access, Access::Shell(c) | Access::Keep(c)
+            if c.contains(SHELL_META));
+        if simple && self.matches(granting, &subject, Action::Allow) {
             return Decision::Allow;
         }
         if self.profile == Profile::Yolo {
@@ -284,6 +300,9 @@ impl Policy {
                 Decision::Allow
             }
             Access::Shell(_) => Decision::Ask("shell command".into()),
+            Access::Keep(_) => {
+                Decision::Ask("`keep`: the process goes on running after this turn".into())
+            }
             Access::Network(_) => Decision::Ask("network access".into()),
             Access::Talk(_) => Decision::Allow,
             Access::Manage(_) if self.profile >= Profile::Auto => Decision::Allow,
@@ -295,5 +314,58 @@ impl Policy {
             Access::Learn(_) if self.profile >= Profile::Auto => Decision::Allow,
             Access::Learn(_) => Decision::Ask("strict profile".into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn policy(profile: Profile, rules: &str) -> Policy {
+        let workspace = PathBuf::from("/nowhere/project");
+        let mut policy = Policy::new(profile, workspace, PathBuf::from("/nowhere/private"));
+        policy.add_rules(rules, true).unwrap();
+        policy
+    }
+
+    fn rule(tool: &str, action: &str) -> String {
+        format!("[[rules]]\ntool='{tool}'\npattern='*'\naction='{action}'\n")
+    }
+
+    #[test]
+    fn keep_is_allowed_apart_from_shell_and_still_bound_by_it() {
+        let keep = Access::Keep("tail -f log".into());
+        let ruled = |profile, rules: &str| policy(profile, rules).evaluate("shell", &keep);
+        // Read-only commands run without asking, not once kept.
+        let auto = policy(Profile::Auto, "");
+        let plain = Access::Shell("tail -f log".into());
+        assert_eq!(auto.evaluate("shell", &plain), Decision::Allow);
+        assert!(matches!(ruled(Profile::Auto, ""), Decision::Ask(_)));
+        assert!(matches!(ruled(Profile::Smart, ""), Decision::Ask(_)));
+        assert_eq!(ruled(Profile::Yolo, ""), Decision::Allow);
+        let allow_shell = rule("shell", "allow");
+        assert!(matches!(
+            ruled(Profile::Auto, &allow_shell),
+            Decision::Ask(_)
+        ));
+        assert_eq!(
+            ruled(Profile::Auto, &rule("keep", "allow")),
+            Decision::Allow
+        );
+        for tool in ["shell", "keep"] {
+            let deny = rule(tool, "deny") + &rule("keep", "allow");
+            assert!(matches!(ruled(Profile::Yolo, &deny), Decision::Deny(_)));
+            let ask = policy(Profile::Yolo, &(rule(tool, "ask") + &rule("keep", "allow")));
+            assert!(matches!(ask.evaluate("shell", &keep), Decision::Ask(_)));
+            assert!(ask.needs_human("shell", &keep));
+        }
+        // A rule of `keep` does not cover a compound command, nor `shell`.
+        let chained = Access::Keep("serve; rm x".into());
+        let policy = policy(Profile::Strict, &rule("keep", "allow"));
+        assert!(matches!(
+            policy.evaluate("shell", &chained),
+            Decision::Ask(_)
+        ));
+        assert!(matches!(policy.evaluate("shell", &plain), Decision::Ask(_)));
     }
 }

@@ -8,7 +8,8 @@ human and to each other. User-facing messages are translated: `VELOCE_LANG`, els
 ## Where things live
 - Global directory: `~/.veloce/`, or `$VELOCE_HOME`.
   `config.toml`, `policy.toml`, `bots/*.toml`, `personas/*.md`, `rooms/*.toml`,
-  `skills/<name>/SKILL.md`, `veloce.db` (conversations, memory), `serve.token`, `checkpoints/`, `env` (mode 600: `KEY=value`
+  `skills/<name>/SKILL.md`, `veloce.db` (conversations, memory), `serve.token`, `checkpoints/`,
+  `processes/` (kept processes and their logs, readable by you only), `env` (mode 600: `KEY=value`
   lines such as API keys, read by the CLI and the service; the shell's variables win), `locales/`.
   A shell command runs as your user: it can read any file you can, `~/.veloce/env` included.
   API keys are removed from its environment. For untrusted content (web, mail, unknown
@@ -137,7 +138,7 @@ Tool names accepted in `tools`, and what each gives the model:
 | In `tools` | Model tools |
 |---|---|
 | `read`, `write`, `edit`, `glob`, `grep`, `http_fetch` | same names |
-| `shell` | `shell`, and `job` (read or stop a background command) |
+| `shell` | `shell`, and `job` (read or stop a background command or a kept process) |
 | `ask` | `ask` (consult another bot) |
 | `memory` | `memory_save`, `memory_search`, `memory_forget` |
 | `skills` | `skill_write`, and `skill_load` for all skills |
@@ -164,8 +165,21 @@ the bots still at work. Asks of the same bot still follow each other, in the ord
 reaches it, or that is stopped, gives the output it had written; a long output keeps its start
 and its end. With `"wait": false` the permission is asked first, then the bot gets a ticket,
 numbered with those of `ask`, and goes on as above. `job(ticket)` shows the last lines and the
-time of one of its own commands of the turn, `job(ticket, stop: true)` ends it. Nothing outlives
-the turn: its end or a stop kills the whole process group.
+time of one of its own commands of the turn, `job(ticket, stop: true)` ends it. Without `keep`,
+nothing outlives the turn: its end or a stop kills the whole process group.
+
+`shell(command, keep: true)`, without `timeout` or `wait`, starts a process that goes on after
+the turn: a server, a watcher. Only under `veloce serve`: `chat` and `room` refuse it. It is a
+permission of its own: an `allow` rule of `shell` does not give it (`tool = "keep"` does), a
+`deny` or `ask` rule of `shell` still applies, and only `yolo` runs it without asking (under
+`smart` the judge may allow it). 5 at most run per project, the project being the folder the
+conversation works in (all conversations without a folder share the default one). The bot gets a
+number (`p1`) and the first lines; `job(process: "p1")`, with `stop` to end it, works for every
+bot of the project that has `shell`, and those running are recalled to it at the start of a turn.
+An end of its own is told once to the bot that started it, at its next step or turn; nothing
+wakes it. The human sees them under "Running processes" (stop, run again, clear). Each log keeps
+its last 1 to 2 MB. They are stopped when the server stops or restarts (updates included), and
+when their conversation or bot is deleted from the server.
 
 Under `policy = "smart"`, a model (`judge_model`, else `light_model`, else `model`) reviews
 each call that would ask the human: it either allows it or passes the question on, it never
@@ -187,6 +201,7 @@ tool = "shell"
 pattern = "cargo test*"
 action = "allow"                # an allow rule never covers a compound command
 ```
+`tool = "keep"` rules are about the commands started with `keep`.
 Secret files and the global directory are always denied to tools (`doc_read` only reaches
 `docs/`).
 

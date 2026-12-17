@@ -544,6 +544,46 @@ pub struct Activity {
     pub state: ConversationState,
 }
 
+/// Where a process started with `keep` stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
+#[serde(rename_all = "lowercase")]
+pub enum ProcessState {
+    Running,
+    /// Ended on its own.
+    Exited,
+    /// Stopped by a bot, the human, or Veloce as it closed.
+    Stopped,
+}
+
+/// A process that outlives the turn which started it, as `process.list` and
+/// the `processes` notification give it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
+pub struct ProcessInfo {
+    pub number: u32,
+    pub command: String,
+    /// Folder it runs in.
+    pub project: String,
+    pub bot: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, type = "number"))]
+    pub conversation: Option<i64>,
+    /// Unix time, in seconds.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub started: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, type = "number"))]
+    pub ended: Option<u64>,
+    pub state: ProcessState,
+    /// Exit status once over; 128 + the signal if one ended it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub code: Option<i32>,
+}
+
 /// A paired browser.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]

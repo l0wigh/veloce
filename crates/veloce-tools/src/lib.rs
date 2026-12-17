@@ -2,9 +2,11 @@
 //! acting (`run`), so that the policy decides in between.
 
 mod files;
+mod processes;
 mod shell;
 mod web;
 
+pub use processes::{Doomed, Owner, Processes, Removal};
 pub use shell::{Limits, Monitor, Order, run as run_shell};
 
 use std::path::PathBuf;

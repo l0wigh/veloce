@@ -1,6 +1,7 @@
 [core]
 agent.shell_timeout = "{command} (arrêtée au bout de {seconds} s)"
 agent.shell_background = "{command} (en arrière-plan, arrêtée au bout de {seconds} s)"
+agent.shell_keep = "{command} (continuera de tourner après le tour)"
 agent.compaction_failed = "compaction impossible : {error}"
 agent.usage_not_recorded = "consommation non enregistrée : {error}"
 agent.reflection_failed = "réflexion impossible : {error}"
