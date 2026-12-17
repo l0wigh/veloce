@@ -4,7 +4,7 @@
   import Spinner from "./Spinner.svelte";
 
   let {
-    variant = "secondary",
+    variant = "standard",
     small = false,
     block = false,
     busy = false,
@@ -14,7 +14,8 @@
     children,
     ...rest
   }: HTMLButtonAttributes & {
-    variant?: "primary" | "secondary" | "danger" | "ghost";
+    /** "secondary" is the old name of "standard". */
+    variant?: "primary" | "standard" | "secondary" | "selected" | "success" | "danger" | "ghost";
     small?: boolean;
     block?: boolean;
     /** Shows a spinner and refuses clicks. */
@@ -23,51 +24,114 @@
   } = $props();
 </script>
 
-<button {type} class="btn {variant} {extra}" class:small class:block disabled={disabled || busy} {...rest}>
+<button
+  {type}
+  class="key {variant === 'secondary' ? 'standard' : variant} {extra}"
+  class:small
+  class:block
+  disabled={disabled || busy}
+  {...rest}
+>
   {#if busy}<Spinner size={14} />{/if}
   {@render children()}
 </button>
 
 <style>
-  .btn {
-    min-height: var(--v-touch);
-    padding: 0 var(--v-space-4);
+  /* A PBT key: glint on top, lip below. Hover changes the background only;
+     pressing sinks it and squashes the lip. */
+  .key {
+    --bg: var(--key-bg);
+    --bg-hover: var(--key-bg-hover);
+    --edge: var(--key-border);
+    --ink: var(--key-text);
+    --lip: var(--key-shadow);
+    --lip-pressed: var(--key-shadow-pressed);
+    min-height: var(--touch);
+    padding: 0 var(--space-4);
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: var(--v-space-2);
-    border: 1px solid var(--v-border-strong);
-    border-radius: var(--v-radius-sm);
-    background: var(--v-surface-2);
-    font-size: var(--v-text-sm);
+    gap: var(--space-2);
+    border: 1px solid var(--edge);
+    border-radius: var(--radius-sm);
+    background-color: var(--bg);
+    color: var(--ink);
+    box-shadow: var(--lip);
+    transform: translateY(0);
+    transition:
+      background-color var(--dur-fast) ease,
+      color var(--dur-fast) ease,
+      transform var(--dur-press) ease-out,
+      box-shadow var(--dur-press) ease-out;
+    font-size: var(--text-sm);
     font-weight: 600;
+    line-height: 1.2;
+    white-space: nowrap;
+    user-select: none;
     cursor: pointer;
   }
+  .key:hover:not(:disabled) {
+    background-color: var(--bg-hover);
+  }
+  .key:active:not(:disabled) {
+    transform: translateY(var(--press-depth));
+    box-shadow: var(--lip-pressed);
+  }
   .primary {
-    background: var(--v-accent);
-    border-color: var(--v-accent);
-    color: var(--v-accent-ink);
+    --bg: var(--key-primary-bg);
+    --bg-hover: var(--key-primary-bg-hover);
+    --edge: var(--key-primary-border);
+    --ink: var(--on-accent);
+    --lip: var(--key-primary-shadow);
+    --lip-pressed: var(--key-primary-shadow-pressed);
+  }
+  .success {
+    --bg: var(--key-success-bg);
+    --bg-hover: var(--key-success-bg-hover);
+    --edge: var(--key-success-border);
+    --ink: var(--on-accent);
+    --lip: var(--key-success-shadow);
+    --lip-pressed: var(--key-success-shadow-pressed);
   }
   .danger {
-    background: var(--v-danger-soft);
-    border-color: var(--v-danger);
-    color: var(--v-danger);
+    --bg: var(--key-danger-bg);
+    --bg-hover: var(--key-danger-bg-hover);
+    --edge: var(--key-danger-border);
+    --ink: var(--on-danger);
+    --lip: var(--key-danger-shadow);
+    --lip-pressed: var(--key-danger-shadow-pressed);
   }
+  .selected {
+    --bg: var(--key-selected-bg);
+    --bg-hover: var(--key-selected-bg-hover);
+    --edge: var(--accent-border);
+    --ink: var(--key-selected-text);
+  }
+  /* Tertiary: no key, no lip, nothing to press. */
   .ghost {
-    background: transparent;
-    border-color: transparent;
-    color: var(--v-muted);
+    --bg: transparent;
+    --bg-hover: var(--surface-2);
+    --edge: transparent;
+    --ink: var(--text-2);
+    --lip: none;
+    --lip-pressed: none;
+  }
+  .ghost:hover:not(:disabled) {
+    color: var(--text-1);
+  }
+  .ghost:active:not(:disabled) {
+    transform: none;
   }
   .small {
-    min-height: 30px;
-    padding: 0 var(--v-space-3);
-    border-radius: var(--v-radius-xs);
+    min-height: var(--touch-sm);
+    padding: 0 var(--space-3);
+    border-radius: var(--radius-xs);
   }
   .block {
     width: 100%;
   }
-  .btn:disabled {
-    opacity: 0.5;
-    cursor: default;
+  .key:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
   }
 </style>

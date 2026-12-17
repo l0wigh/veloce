@@ -31,18 +31,18 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    padding: var(--v-space-4);
+    padding: var(--space-4);
   }
   .column {
     display: flex;
     flex-direction: column;
-    gap: var(--v-space-4);
+    gap: var(--space-4);
     width: 100%;
     max-width: 780px;
     margin: 0 auto;
   }
   .footer {
     flex-shrink: 0;
-    padding: var(--v-space-3) var(--v-space-4) max(var(--v-space-3), env(safe-area-inset-bottom));
+    padding: var(--space-3) var(--space-4) max(var(--space-3), env(safe-area-inset-bottom));
   }
 </style>

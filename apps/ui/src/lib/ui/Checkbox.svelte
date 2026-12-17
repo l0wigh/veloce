@@ -19,18 +19,18 @@
   label {
     display: flex;
     align-items: flex-start;
-    gap: var(--v-space-3);
-    min-height: var(--v-touch);
+    gap: var(--space-3);
+    min-height: var(--touch);
     cursor: pointer;
   }
   input {
     width: 18px;
     height: 18px;
-    margin: 2px 0 0;
-    accent-color: var(--v-accent);
+    margin: calc((var(--touch) - 18px) / 2) 0 0;
+    accent-color: var(--accent);
   }
   small {
     display: block;
-    color: var(--v-muted);
+    color: var(--text-2);
   }
 </style>

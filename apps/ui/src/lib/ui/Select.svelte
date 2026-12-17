@@ -27,18 +27,24 @@
   label {
     display: flex;
     flex-direction: column;
-    gap: var(--v-space-1);
+    gap: var(--space-1);
   }
   span {
-    font-size: var(--v-text-sm);
+    font-size: var(--text-sm);
     font-weight: 600;
   }
+  select:focus {
+    border-color: var(--accent);
+    outline: none;
+  }
   select {
-    min-height: var(--v-touch);
-    padding: 0 var(--v-space-3);
-    border: 1px solid var(--v-border-strong);
-    border-radius: var(--v-radius-sm);
-    background: var(--v-surface);
-    font-size: 16px;
+    min-height: var(--touch);
+    padding: 0 var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--recessed);
+    box-shadow: var(--recess-shadow);
+    color: var(--text-1);
+    font-size: var(--text-field);
   }
 </style>

@@ -79,6 +79,8 @@ export const t = messages(
     theme_daylight: "Light",
     theme_system: "Same as this device",
     avatars: "Bot faces",
+    no_motion: "No animation",
+    no_motion_hint: "Turns off every transition and movement on this device.",
 
     providers: "AI providers",
     providers_help: "The services your bots use to think.",
@@ -236,6 +238,8 @@ export const t = messages(
     theme_daylight: "Clair",
     theme_system: "Comme cet appareil",
     avatars: "Visages des bots",
+    no_motion: "Sans animation",
+    no_motion_hint: "Désactive toutes les transitions et mouvements sur cet appareil.",
 
     providers: "Fournisseurs d'IA",
     providers_help: "Les services que vos bots utilisent pour réfléchir.",

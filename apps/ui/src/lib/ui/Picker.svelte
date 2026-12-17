@@ -323,31 +323,31 @@
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: var(--v-space-1);
+    gap: var(--space-1);
     min-width: 0;
   }
   .caption {
-    font-size: var(--v-text-sm);
+    font-size: var(--text-sm);
     font-weight: 600;
   }
   .trigger {
     display: flex;
     align-items: center;
-    gap: var(--v-space-1);
+    gap: var(--space-1);
     min-width: 0;
     max-width: 100%;
     height: 32px;
-    padding: 0 var(--v-space-2) 0 calc(var(--v-space-2) + 2px);
-    border: 1px solid var(--v-border);
-    border-radius: var(--v-radius-pill);
+    padding: 0 var(--space-2) 0 calc(var(--space-2) + 2px);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
     background: none;
-    color: color-mix(in srgb, var(--v-ink) 90%, transparent);
-    font-size: var(--v-text-sm);
+    color: color-mix(in srgb, var(--text-1) 90%, transparent);
+    font-size: var(--text-sm);
     font-weight: 500;
     cursor: pointer;
   }
   .trigger:hover:enabled {
-    background: var(--v-glass);
+    background: var(--surface-1);
   }
   .trigger:disabled {
     opacity: 0.5;
@@ -378,11 +378,11 @@
     margin: 0;
     padding: 0;
     overflow: hidden;
-    border: 1px solid var(--v-border);
-    border-radius: var(--v-radius-panel);
-    background: var(--v-surface);
-    color: var(--v-ink);
-    box-shadow: var(--v-shadow-soft);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-panel);
+    background: var(--surface-1);
+    color: var(--text-1);
+    box-shadow: var(--float-shadow);
   }
   /* Not on `.panel` alone: a closed popover stays hidden. */
   .panel:popover-open {
@@ -392,11 +392,11 @@
     display: flex;
     flex-shrink: 0;
     align-items: center;
-    gap: var(--v-space-2);
+    gap: var(--space-2);
     height: 40px;
-    padding: 0 var(--v-space-3);
-    border-bottom: 1px solid var(--v-border);
-    color: var(--v-muted);
+    padding: 0 var(--space-3);
+    border-bottom: 1px solid var(--border);
+    color: var(--text-2);
   }
   input {
     flex: 1;
@@ -405,8 +405,8 @@
     border: 0;
     outline: none;
     background: none;
-    color: var(--v-ink);
-    font-size: var(--v-text-sm);
+    color: var(--text-1);
+    font-size: var(--text-sm);
   }
   /* Below 16px, iOS zooms into the field. */
   @media (pointer: coarse) {
@@ -433,14 +433,14 @@
     right: 6px;
     left: 6px;
     height: 36px;
-    border-radius: var(--v-radius-sm);
-    background: var(--v-surface-2);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
     transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
   }
   .heading {
-    padding: var(--v-space-2) var(--v-space-2) var(--v-space-1);
-    color: var(--v-subtle);
-    font-size: var(--v-text-2xs);
+    padding: var(--space-2) var(--space-2) var(--space-1);
+    color: var(--text-3);
+    font-size: var(--text-2xs);
     font-weight: 600;
   }
   .option {
@@ -448,17 +448,17 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: var(--v-space-2);
+    gap: var(--space-2);
     height: 36px;
-    padding: 0 var(--v-space-2);
-    border-radius: var(--v-radius-sm);
-    color: color-mix(in srgb, var(--v-ink) 65%, transparent);
-    font-size: var(--v-text-sm);
+    padding: 0 var(--space-2);
+    border-radius: var(--radius-sm);
+    color: color-mix(in srgb, var(--text-1) 65%, transparent);
+    font-size: var(--text-sm);
     font-weight: 500;
     cursor: pointer;
   }
   .option.active {
-    color: color-mix(in srgb, var(--v-ink) 90%, transparent);
+    color: color-mix(in srgb, var(--text-1) 90%, transparent);
   }
   .option span {
     overflow: hidden;
@@ -466,16 +466,16 @@
     text-overflow: ellipsis;
   }
   .none {
-    padding: var(--v-space-3) var(--v-space-2);
-    color: var(--v-muted);
-    font-size: var(--v-text-sm);
+    padding: var(--space-3) var(--space-2);
+    color: var(--text-2);
+    font-size: var(--text-sm);
   }
 
   @media (max-width: 799px) {
     .trigger {
       height: 28px;
-      padding-left: var(--v-space-2);
-      font-size: var(--v-text-xs);
+      padding-left: var(--space-2);
+      font-size: var(--text-xs);
     }
     .trigger :global(svg) {
       width: 12px;

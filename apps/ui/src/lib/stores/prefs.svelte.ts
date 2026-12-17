@@ -27,6 +27,7 @@ class Prefs {
   #locale = $state<Locale>((read("locale") as Locale) || browserLocale());
   #theme = $state<Theme>((read("theme") as Theme) || "nocturne");
   #pack = $state(read("avatar-pack") || "mochi");
+  #noMotion = $state(read("no-motion") === "1");
 
   get locale() {
     return this.#locale;
@@ -39,6 +40,13 @@ class Prefs {
   }
   set theme(value: Theme) {
     write("theme", (this.#theme = value));
+  }
+  /** "No animation": also applies on top of prefers-reduced-motion. */
+  get noMotion() {
+    return this.#noMotion;
+  }
+  set noMotion(value: boolean) {
+    write("no-motion", (this.#noMotion = value) ? "1" : "0");
   }
   get avatarPack() {
     return this.#pack;

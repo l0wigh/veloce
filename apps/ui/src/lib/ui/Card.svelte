@@ -13,9 +13,9 @@
 
 <style>
   .card {
-    background: var(--v-glass);
-    border: 1px solid var(--v-border);
-    border-radius: var(--v-radius-md);
-    padding: var(--v-space-4);
+    background: var(--surface-1);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: var(--space-4);
   }
 </style>

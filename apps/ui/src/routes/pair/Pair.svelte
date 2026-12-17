@@ -11,6 +11,7 @@
   import { session } from "../../lib/stores";
   import Button from "../../lib/ui/Button.svelte";
   import Card from "../../lib/ui/Card.svelte";
+  import Logo from "../../lib/ui/Logo.svelte";
   import Input from "../../lib/ui/Input.svelte";
   import Page from "../../lib/ui/Page.svelte";
   import Spinner from "../../lib/ui/Spinner.svelte";
@@ -74,6 +75,7 @@
 
 <main>
   <Page title={t("title")}>
+    {#snippet leading()}<Logo size={28} />{/snippet}
     {#if linking}
       <div class="linking" role="status">
         <Spinner size={32} />

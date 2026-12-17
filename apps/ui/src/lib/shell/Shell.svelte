@@ -6,6 +6,7 @@
   import { bots, chats, client, conversations, session, ui } from "../stores";
   import EmptyState from "../ui/EmptyState.svelte";
   import Icon from "../ui/Icon.svelte";
+  import Logo from "../ui/Logo.svelte";
   import { toasts } from "../ui/toast.svelte";
   import { t } from "./messages";
   import { resolve } from "./routes";
@@ -46,7 +47,7 @@
 
 <div class="shell" class:full={found?.route.full}>
   <nav aria-label={t("nav")}>
-    <div class="brand"><img src="/icons/icon.svg" alt="" width="22" height="22" />veloce</div>
+    <div class="brand"><Logo size={22} />veloce</div>
     <ul>
       {#each tabs as tab (tab.id)}
         <li>

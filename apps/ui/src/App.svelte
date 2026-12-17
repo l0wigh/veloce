@@ -13,11 +13,17 @@
   });
 
   $effect(() => {
+    // Zero durations in tokens.css, no animation in app.css.
+    if (prefs.noMotion) document.documentElement.dataset.motion = "reduced";
+    else delete document.documentElement.dataset.motion;
+  });
+
+  $effect(() => {
     const light = matchMedia("(prefers-color-scheme: light)");
     const paint = () => {
       const system = light.matches ? "daylight" : "nocturne";
       document.documentElement.dataset.theme = prefs.theme === "system" ? system : prefs.theme;
-      const color = getComputedStyle(document.documentElement).getPropertyValue("--v-bg");
+      const color = getComputedStyle(document.documentElement).getPropertyValue("--shell-bg");
       document.querySelector('meta[name="theme-color"]')?.setAttribute("content", color.trim());
     };
     paint();

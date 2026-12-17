@@ -1,101 +1,306 @@
-/* "Nocturne Atelier". Components only use these variables. */
+/* Design tokens (DESIGN.md). The only place where colors, radii, shadows,
+   spacings and sizes are written down: components and pages use the variables.
+   To change the look, edit this file. Themes: dark ("nocturne", default) and
+   light ("daylight"). */
+
+/* ---- Values that do not depend on the theme ---- */
 :root {
-  color-scheme: dark;
-  --v-bg: #0f1115;
-  --v-bg-glow: radial-gradient(circle at 72% 0%, #1a1d26 0%, #0f1115 62%);
-  --v-surface: #151821;
-  --v-surface-2: #1c202b;
-  --v-surface-3: #232836;
-  --v-glass: rgb(255 255 255 / 0.035);
-  --v-bar: rgb(15 17 21 / 0.92);
-  --v-backdrop: rgb(7 8 11 / 0.72);
-  --v-border: rgb(255 255 255 / 0.07);
-  --v-border-strong: rgb(255 255 255 / 0.14);
-  --v-shadow: 0 24px 60px rgb(0 0 0 / 0.55);
-  --v-shadow-soft: 0 8px 24px rgb(0 0 0 / 0.24);
-
-  --v-ink: #f5f5f4;
-  --v-muted: #a1a1aa;
-  --v-subtle: #83838d;
-
-  --v-accent: #f59e0b;
-  --v-accent-ink: #0f1115;
-  --v-accent-soft: rgb(245 158 11 / 0.14);
-  --v-ok: #34d399;
-  --v-ok-soft: rgb(52 211 153 / 0.14);
-  --v-danger: #fb7185;
-  --v-danger-soft: rgb(251 113 133 / 0.14);
-  --v-info: #38bdf8;
-  --v-info-soft: rgb(56 189 248 / 0.14);
-  --v-code-inline: #fde68a;
-
-  --v-avatar-1: #f59e0b;
-  --v-avatar-2: #34d399;
-  --v-avatar-3: #38bdf8;
-  --v-avatar-4: #a78bfa;
-  --v-avatar-5: #fbbf24;
-  --v-avatar-6: #f472b6;
-  --v-avatar-eyes: #0f1115;
-
-  --v-radius-xs: 6px;
-  --v-radius-sm: 10px;
-  --v-radius-md: 14px;
-  --v-radius-lg: 18px;
-  --v-radius-xl: 24px;
-  --v-radius-pill: 999px;
-  --v-radius-control: 12px;
-  --v-radius-bubble: 16px;
-  --v-radius-tail: 4px;
-  --v-radius-panel: 16px;
-
-  --v-space-1: 4px;
-  --v-space-2: 8px;
-  --v-space-3: 12px;
-  --v-space-4: 16px;
-  --v-space-5: 22px;
-  --v-space-6: 28px;
-
-  --v-text-2xs: 0.6875rem;
-  --v-text-xs: 0.75rem;
-  --v-text-sm: 0.8125rem;
-  --v-text: 0.875rem;
-  --v-text-lg: 1.0625rem;
-  --v-text-xl: 1.375rem;
-
   /* System fonts only: nothing is fetched from elsewhere. */
-  --v-font: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --v-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  --v-touch: 40px;
-  /* Height of a screen header, safe area not included. */
-  --v-sidebar: 268px;
+  --text-2xs: 0.6875rem;
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-md: 0.875rem;
+  --text-lg: 1.0625rem;
+  --text-xl: 1.375rem;
+  /* Fields: 16px, or iOS zooms into them. */
+  --text-field: 16px;
+
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-pill: 999px;
+  --radius-panel: 16px;
+  --radius-float: 14px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 22px;
+  --space-6: 28px;
+
+  --touch: 40px;
+  --touch-sm: 30px;
+  --sidebar-width: 268px;
+  --shell-gap: 10px;
+  --column-width: 780px;
+  --press-depth: 1.5px;
+  --frame-xs: 20px;
+  --frame-sm: 24px;
+  --frame-md: 28px;
+  --frame-lg: 44px;
+  --diode-size: 4px;
+  --diode-gap: 2px;
+
+  /* Durations. Zero when motion is reduced (see the end of this file). */
+  --dur-fast: 110ms;
+  --dur-press: 55ms;
+  --dur-panel: 180ms;
 }
 
+/* ---- Dark (default) ---- */
+:root,
+:root[data-theme="nocturne"] {
+  color-scheme: dark;
+
+  --shell-bg: #090a0d;
+  --panel-bg: #13151b;
+  --surface-1: #171a22;
+  --surface-2: #1a1d26;
+  --surface-3: #222633;
+  --recessed: #0e1015;
+  --border: rgb(255 255 255 / 0.08);
+  --border-strong: rgb(255 255 255 / 0.15);
+  --text-1: #f2f4f8;
+  --text-2: #9ca3b2;
+  --text-3: #6b7280;
+
+  --accent: #10b981;
+  --accent-strong: #059669;
+  --accent-text: #34d399;
+  --accent-soft: rgb(16 185 129 / 0.14);
+  --accent-border: rgb(16 185 129 / 0.28);
+  --on-accent: #ffffff;
+  /* Amber: only for permission requests. */
+  --accent-warn: #f59e0b;
+  --accent-warn-soft: rgb(245 158 11 / 0.14);
+  --danger: #f43f5e;
+  --danger-strong: #be123c;
+  --danger-soft: rgb(244 63 94 / 0.14);
+  --on-danger: #ffffff;
+  --info: #38bdf8;
+  --info-soft: rgb(56 189 248 / 0.14);
+
+  /* Logo ribbons. */
+  --logo-1: #10b981;
+  --logo-2: #059669;
+  --logo-fold: #047857;
+  --logo-diamond: #99f6d0;
+
+  /* PBT keys: top glint, bottom lip, pressed lip. Never a pure white border. */
+  --key-bg: #20242f;
+  --key-bg-hover: #282d3b;
+  --key-border: rgb(255 255 255 / 0.08);
+  --key-text: var(--text-1);
+  --key-glint: rgb(255 255 255 / 0.06);
+  --key-lip: rgb(0 0 0 / 0.55);
+  --key-shadow: inset 0 1px 0 var(--key-glint), 0 2px 0 var(--key-lip);
+  --key-shadow-pressed: inset 0 1px 0 rgb(255 255 255 / 0.03), 0 0.5px 0 var(--key-lip);
+
+  --key-primary-bg: #059669;
+  --key-primary-bg-hover: #10b981;
+  --key-primary-border: rgb(255 255 255 / 0.1);
+  --key-primary-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16), 0 2px 0 #064e3b;
+  --key-primary-shadow-pressed: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 0.5px 0 #064e3b;
+
+  --key-danger-bg: #be123c;
+  --key-danger-bg-hover: #e11d48;
+  --key-danger-border: rgb(255 255 255 / 0.1);
+  --key-danger-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14), 0 2px 0 #881337;
+  --key-danger-shadow-pressed: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 0.5px 0 #881337;
+
+  --key-success-bg: #047857;
+  --key-success-bg-hover: #059669;
+  --key-success-border: rgb(255 255 255 / 0.1);
+  --key-success-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14), 0 2px 0 #022c22;
+  --key-success-shadow-pressed: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 0.5px 0 #022c22;
+
+  --key-selected-bg: var(--accent-soft);
+  --key-selected-bg-hover: rgb(16 185 129 / 0.2);
+  --key-selected-text: var(--accent-text);
+
+  /* Inset fields, logs, segmented tracks. */
+  --recess-shadow: inset 0 1px 2px rgb(0 0 0 / 0.35);
+  --diode-off: #2d3140;
+  --float-shadow: 0 10px 28px rgb(0 0 0 / 0.44), 0 2px 6px rgb(0 0 0 / 0.32);
+  --overlay: rgb(5 6 9 / 0.68);
+  --fade-bottom: linear-gradient(to top, #13151b 55%, rgb(19 21 27 / 0.88) 78%, rgb(19 21 27 / 0) 100%);
+
+  --diff-add-bg: rgb(16 185 129 / 0.13);
+  --diff-add-text: #6ee7b7;
+  --diff-del-bg: rgb(244 63 94 / 0.14);
+  --diff-del-text: #fda4af;
+  --code-inline: #6ee7b7;
+
+  --avatar-1: #3b82f6;
+  --avatar-2: #10b981;
+  --avatar-3: #f59e0b;
+  --avatar-4: #f43f5e;
+  --avatar-5: #ec4899;
+  --avatar-6: #a78bfa;
+  --avatar-eyes: #090a0d;
+}
+
+/* ---- Light ---- */
 :root[data-theme="daylight"] {
   color-scheme: light;
-  --v-bg: #faf9f7;
-  --v-bg-glow: radial-gradient(circle at 72% 0%, #ffffff 0%, #faf9f7 62%);
-  --v-surface: #ffffff;
-  --v-surface-2: #f1efeb;
-  --v-surface-3: #e7e4de;
-  --v-glass: rgb(0 0 0 / 0.025);
-  --v-bar: rgb(250 249 247 / 0.94);
-  --v-backdrop: rgb(40 36 30 / 0.45);
-  --v-border: rgb(0 0 0 / 0.09);
-  --v-border-strong: rgb(0 0 0 / 0.17);
-  --v-shadow: 0 24px 60px rgb(40 36 30 / 0.2);
-  --v-shadow-soft: 0 8px 24px rgb(40 36 30 / 0.08);
-  --v-ink: #1c1917;
-  --v-muted: #57534e;
-  --v-subtle: #6f6a64;
-  --v-accent: #b45309;
-  --v-accent-ink: #ffffff;
-  --v-accent-soft: rgb(180 83 9 / 0.12);
-  --v-ok: #047857;
-  --v-ok-soft: rgb(4 120 87 / 0.12);
-  --v-danger: #be123c;
-  --v-danger-soft: rgb(190 18 60 / 0.1);
-  --v-info: #0369a1;
-  --v-info-soft: rgb(3 105 161 / 0.1);
-  --v-code-inline: #92400e;
+
+  --shell-bg: #e5e8ee;
+  --panel-bg: #ffffff;
+  --surface-1: #f7f8fa;
+  --surface-2: #ffffff;
+  --surface-3: #eaecef;
+  --recessed: #f1f3f7;
+  --border: rgb(15 23 42 / 0.09);
+  --border-strong: rgb(15 23 42 / 0.18);
+  --text-1: #14171f;
+  --text-2: #4e5566;
+  --text-3: #7b8396;
+
+  --accent: #059669;
+  --accent-strong: #047857;
+  --accent-text: #047857;
+  --accent-soft: rgb(5 150 105 / 0.1);
+  --accent-border: rgb(5 150 105 / 0.28);
+  --on-accent: #ffffff;
+  --accent-warn: #b45309;
+  --accent-warn-soft: rgb(180 83 9 / 0.11);
+  --danger: #e11d48;
+  --danger-strong: #be123c;
+  --danger-soft: rgb(225 29 72 / 0.1);
+  --on-danger: #ffffff;
+  --info: #0369a1;
+  --info-soft: rgb(3 105 161 / 0.1);
+
+  --logo-diamond: #6ee7b7;
+
+  --key-bg: #ffffff;
+  --key-bg-hover: #f2f4f8;
+  --key-border: #d5d9e2;
+  --key-glint: #ffffff;
+  --key-lip: #d5d9e2;
+  --key-shadow: inset 0 1px 0 var(--key-glint), 0 2px 0 var(--key-lip);
+  --key-shadow-pressed: inset 0 1px 0 rgb(15 23 42 / 0.03), 0 0.5px 0 var(--key-lip);
+
+  --key-primary-bg: #059669;
+  --key-primary-bg-hover: #047857;
+  --key-primary-border: #047857;
+  --key-primary-shadow: inset 0 1px 0 rgb(255 255 255 / 0.22), 0 2px 0 #065f46;
+  --key-primary-shadow-pressed: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 0.5px 0 #065f46;
+
+  --key-danger-bg: #e11d48;
+  --key-danger-bg-hover: #be123c;
+  --key-danger-border: #be123c;
+  --key-danger-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), 0 2px 0 #9f1239;
+  --key-danger-shadow-pressed: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 0.5px 0 #9f1239;
+
+  --key-success-bg: #047857;
+  --key-success-bg-hover: #065f46;
+  --key-success-border: #065f46;
+  --key-success-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), 0 2px 0 #064e3b;
+  --key-success-shadow-pressed: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 0.5px 0 #064e3b;
+
+  --key-selected-bg-hover: rgb(5 150 105 / 0.16);
+
+  --recess-shadow: inset 0 1px 2px rgb(15 23 42 / 0.08);
+  --diode-off: #cfd4de;
+  --float-shadow: 0 8px 24px rgb(15 23 42 / 0.1), 0 2px 6px rgb(15 23 42 / 0.06);
+  --overlay: rgb(15 23 42 / 0.36);
+  --fade-bottom: linear-gradient(to top, #ffffff 55%, rgb(255 255 255 / 0.9) 78%, rgb(255 255 255 / 0) 100%);
+
+  --diff-add-bg: #e7f7ee;
+  --diff-add-text: #065f46;
+  --diff-del-bg: #fcecec;
+  --diff-del-text: #9f1239;
+  --code-inline: #047857;
+
+  --avatar-eyes: #14171f;
+}
+
+/* ---- No animation: the preference (attribute on <html>) or the system ---- */
+:root[data-motion="reduced"] {
+  --dur-fast: 0ms;
+  --dur-press: 0ms;
+  --dur-panel: 0ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur-press: 0ms;
+    --dur-panel: 0ms;
+  }
+}
+
+/* ---- Old names (--v-*), until the screens use the new ones ---- */
+:root {
+  --v-bg: var(--panel-bg);
+  --v-bg-glow: var(--panel-bg);
+  --v-surface: var(--surface-1);
+  --v-surface-2: var(--surface-2);
+  --v-surface-3: var(--surface-3);
+  --v-glass: var(--surface-1);
+  --v-bar: var(--panel-bg);
+  --v-backdrop: var(--overlay);
+  --v-border: var(--border);
+  --v-border-strong: var(--border-strong);
+  --v-shadow: var(--float-shadow);
+  --v-shadow-soft: var(--float-shadow);
+
+  --v-ink: var(--text-1);
+  --v-muted: var(--text-2);
+  --v-subtle: var(--text-3);
+
+  --v-accent: var(--accent);
+  --v-accent-ink: var(--on-accent);
+  --v-accent-soft: var(--accent-soft);
+  --v-ok: var(--accent-text);
+  --v-ok-soft: var(--accent-soft);
+  --v-danger: var(--danger);
+  --v-danger-soft: var(--danger-soft);
+  --v-info: var(--info);
+  --v-info-soft: var(--info-soft);
+  --v-code-inline: var(--code-inline);
+
+  --v-avatar-1: var(--avatar-1);
+  --v-avatar-2: var(--avatar-2);
+  --v-avatar-3: var(--avatar-3);
+  --v-avatar-4: var(--avatar-4);
+  --v-avatar-5: var(--avatar-5);
+  --v-avatar-6: var(--avatar-6);
+  --v-avatar-eyes: var(--avatar-eyes);
+
+  --v-radius-xs: var(--radius-xs);
+  --v-radius-sm: var(--radius-sm);
+  --v-radius-md: var(--radius-md);
+  --v-radius-lg: var(--radius-lg);
+  --v-radius-xl: var(--radius-xl);
+  --v-radius-pill: var(--radius-pill);
+  --v-radius-control: var(--radius-md);
+  --v-radius-bubble: var(--radius-lg);
+  --v-radius-tail: 4px;
+  --v-radius-panel: var(--radius-panel);
+
+  --v-space-1: var(--space-1);
+  --v-space-2: var(--space-2);
+  --v-space-3: var(--space-3);
+  --v-space-4: var(--space-4);
+  --v-space-5: var(--space-5);
+  --v-space-6: var(--space-6);
+
+  --v-text-2xs: var(--text-2xs);
+  --v-text-xs: var(--text-xs);
+  --v-text-sm: var(--text-sm);
+  --v-text: var(--text-md);
+  --v-text-lg: var(--text-lg);
+  --v-text-xl: var(--text-xl);
+
+  --v-font: var(--font);
+  --v-font-mono: var(--font-mono);
+  --v-touch: var(--touch);
+  --v-sidebar: var(--sidebar-width);
 }

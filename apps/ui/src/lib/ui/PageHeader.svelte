@@ -32,18 +32,18 @@
     display: flex;
     flex-shrink: 0;
     align-items: center;
-    gap: var(--v-space-2);
+    gap: var(--space-2);
     min-height: 54px;
-    padding: env(safe-area-inset-top) var(--v-space-4) 0;
-    border-bottom: 1px solid var(--v-border);
+    padding: env(safe-area-inset-top) var(--space-4) 0;
+    border-bottom: 1px solid var(--border);
   }
   a {
     display: grid;
     place-items: center;
-    width: var(--v-touch);
-    height: var(--v-touch);
-    margin-left: calc(-1 * var(--v-space-3));
-    color: var(--v-muted);
+    width: var(--touch);
+    height: var(--touch);
+    margin-left: calc(-1 * var(--space-3));
+    color: var(--text-2);
   }
   h1 {
     flex: 1;
@@ -51,6 +51,6 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
-    font-size: var(--v-text-lg);
+    font-size: var(--text-lg);
   }
 </style>

@@ -20,7 +20,7 @@
 <style>
   .toasts {
     position: fixed;
-    inset: auto var(--v-space-4) calc(72px + env(safe-area-inset-bottom)) var(--v-space-4);
+    inset: auto var(--space-4) calc(72px + env(safe-area-inset-bottom)) var(--space-4);
     width: auto;
     max-width: 420px;
     margin: 0 0 0 auto;
@@ -32,21 +32,21 @@
   .toasts:popover-open {
     display: flex;
     flex-direction: column;
-    gap: var(--v-space-2);
+    gap: var(--space-2);
   }
   .toast {
-    padding: var(--v-space-3) var(--v-space-4);
-    border: 1px solid var(--v-border-strong);
-    border-radius: var(--v-radius-sm);
-    background: var(--v-surface-3);
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--surface-3);
     text-align: left;
-    box-shadow: var(--v-shadow);
+    box-shadow: var(--float-shadow);
     cursor: pointer;
   }
   .ok {
-    border-color: var(--v-ok);
+    border-color: var(--accent-text);
   }
   .danger {
-    border-color: var(--v-danger);
+    border-color: var(--danger);
   }
 </style>

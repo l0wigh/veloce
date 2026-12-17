@@ -3,7 +3,7 @@
   import { router } from "../../lib/router/router.svelte";
   import { prefs, session } from "../../lib/stores";
   import type { Locale, Theme } from "../../lib/stores/prefs.svelte";
-  import { Avatar, Button, Card, Icon, Page, Select, showError } from "../../lib/ui";
+  import { Avatar, Button, Card, Checkbox, Icon, Page, Select, showError } from "../../lib/ui";
   import { install } from "./install.svelte";
   import { t } from "./messages";
   import Notifications from "./Notifications.svelte";
@@ -30,6 +30,7 @@
         <Select label={t("language")} options={locales} bind:value={prefs.locale} />
         <Select label={t("theme")} options={themes} bind:value={prefs.theme} />
         <Select label={t("avatars")} options={avatars} bind:value={prefs.avatarPack} />
+        <Checkbox label={t("no_motion")} hint={t("no_motion_hint")} bind:checked={prefs.noMotion} />
         <div class="row">
           {#each ["atlas", "coder", "reviewer", "ops"] as bot (bot)}
             <Avatar {bot} size={36} />

@@ -48,27 +48,27 @@
 
 <style>
   dialog {
-    width: min(480px, calc(100% - 2 * var(--v-space-4)));
-    max-height: calc(100dvh - 2 * var(--v-space-4));
+    width: min(480px, calc(100% - 2 * var(--space-4)));
+    max-height: calc(100dvh - 2 * var(--space-4));
     padding: 0;
-    border: 1px solid var(--v-border-strong);
-    border-radius: var(--v-radius-lg);
-    background: var(--v-surface);
-    color: var(--v-ink);
-    box-shadow: var(--v-shadow);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface-2);
+    color: var(--text-1);
+    box-shadow: var(--float-shadow);
   }
   dialog.wide {
-    width: min(1100px, calc(100% - 2 * var(--v-space-4)));
+    width: min(1100px, calc(100% - 2 * var(--space-4)));
   }
   dialog::backdrop {
-    background: var(--v-backdrop);
-    backdrop-filter: blur(5px);
+    background: var(--overlay);
+    
   }
   .content {
     display: flex;
     flex-direction: column;
-    gap: var(--v-space-4);
-    padding: var(--v-space-5);
+    gap: var(--space-4);
+    padding: var(--space-5);
   }
   h2 {
     min-width: 0;
@@ -78,22 +78,22 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: var(--v-space-3);
+    gap: var(--space-3);
   }
   .close {
     display: grid;
     place-items: center;
-    width: var(--v-touch);
-    height: var(--v-touch);
+    width: var(--touch);
+    height: var(--touch);
     border: 0;
     background: none;
-    color: var(--v-muted);
+    color: var(--text-2);
     cursor: pointer;
   }
   footer {
     display: flex;
     justify-content: flex-end;
     flex-wrap: wrap;
-    gap: var(--v-space-2);
+    gap: var(--space-2);
   }
 </style>

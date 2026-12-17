@@ -16,11 +16,11 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: var(--v-space-3);
-    padding: var(--v-space-6) var(--v-space-4);
+    gap: var(--space-3);
+    padding: var(--space-6) var(--space-4);
     text-align: center;
   }
   p {
-    color: var(--v-muted);
+    color: var(--text-2);
   }
 </style>

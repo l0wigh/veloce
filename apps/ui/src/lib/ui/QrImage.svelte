@@ -12,7 +12,7 @@
     height: auto;
     /* A code is read dark on light, whatever the theme. */
     background: white;
-    border-radius: var(--v-radius-sm);
-    padding: var(--v-space-2);
+    border-radius: var(--radius-sm);
+    padding: var(--space-2);
   }
 </style>

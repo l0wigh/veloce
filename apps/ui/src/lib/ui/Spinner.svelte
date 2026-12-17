@@ -14,7 +14,7 @@
   .spinner {
     display: inline-block;
     flex-shrink: 0;
-    border: 2px solid var(--v-border-strong);
+    border: 2px solid var(--border-strong);
     border-top-color: currentColor;
     border-radius: 50%;
     animation: spin 0.8s linear infinite;

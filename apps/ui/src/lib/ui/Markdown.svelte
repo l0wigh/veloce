@@ -18,29 +18,29 @@
     overflow-wrap: anywhere;
   }
   .markdown :global(> * + *) {
-    margin-top: var(--v-space-3);
+    margin-top: var(--space-3);
   }
   .markdown :global(:is(h1, h2, h3, h4, h5, h6)) {
-    font-size: var(--v-text-lg);
+    font-size: var(--text-lg);
   }
   .markdown :global(:is(ul, ol)) {
-    padding-left: var(--v-space-5);
+    padding-left: var(--space-5);
   }
   .markdown :global(pre) {
     overflow-x: auto;
-    padding: var(--v-space-3);
-    border: 1px solid var(--v-border);
-    border-radius: var(--v-radius-sm);
-    background: var(--v-surface);
+    padding: var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface-1);
     overflow-wrap: normal;
   }
   .markdown :global(code) {
-    font-family: var(--v-font-mono);
+    font-family: var(--font-mono);
     font-size: 0.9em;
-    color: var(--v-code-inline);
+    color: var(--code-inline);
   }
   .markdown :global(pre code) {
-    color: var(--v-ink);
+    color: var(--text-1);
   }
   .markdown :global(table) {
     display: block;
@@ -48,15 +48,15 @@
     border-collapse: collapse;
   }
   .markdown :global(:is(th, td)) {
-    padding: var(--v-space-1) var(--v-space-3);
-    border: 1px solid var(--v-border-strong);
+    padding: var(--space-1) var(--space-3);
+    border: 1px solid var(--border-strong);
     /* Words stay whole in a narrow column: the table scrolls instead. */
     overflow-wrap: break-word;
   }
   .markdown :global(blockquote) {
     margin-inline: 0;
-    padding-left: var(--v-space-3);
-    border-left: 2px solid var(--v-border-strong);
-    color: var(--v-muted);
+    padding-left: var(--space-3);
+    border-left: 2px solid var(--border-strong);
+    color: var(--text-2);
   }
 </style>
