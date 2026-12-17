@@ -434,3 +434,9 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 ## 2026-12-17 — An answer given while a window was away is replayed
 - **Done:** the hub keeps an answered background ask in the events given to a window arriving during the turn (`tool_call_requested`, `ask_sent`, `tool_result`, `ask_answered`, in that order even if the answer came before the ticket), instead of dropping it at `ask_answered`; it is still dropped at the end of the turn and when its bot ends. A window opening after the answer but before the end of the turn therefore shows the answer, not "awaited". The interface needed no change.
 - **Verified:** `cargo test -p veloce-core -p veloce --offline`, clippy, fmt, `bun run check`, `bun run test`.
+
+## 2026-12-17 — Version 0.4.0 prepared
+- **Done:** version bumped to 0.4.0 (0.3.1 was never released: the notes start from 0.3.0); static x86_64 binary built with the web interface (13,476,272 bytes), prints `veloce 0.4.0`.
+- **Verified:** `cargo test --workspace --offline` (293 passed), clippy, fmt, `bun run check`, `bun run test`. Background asks tried by the user with real models: two bots at once, messages meanwhile, Stop.
+- **Not verified:** `bun run e2e` and `scripts/test-install.sh` not run again after the bump; upgrade from the released 0.3.0 binary; pasting a real screenshot, a file other than an image, a message during the turn of a bot that does not use Claude.
+- **Not done:** push, signature, tag, GitHub release. x86_64 only.
