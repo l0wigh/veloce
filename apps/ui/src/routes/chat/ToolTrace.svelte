@@ -119,7 +119,7 @@
   .running,
   .background,
   .waiting {
-    color: var(--v-accent);
+    color: var(--accent);
   }
   .ticket {
     color: var(--v-muted);

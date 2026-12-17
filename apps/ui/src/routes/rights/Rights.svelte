@@ -243,6 +243,6 @@
     width: 18px;
     height: 18px;
     margin: 0;
-    accent-color: var(--v-accent);
+    accent-color: var(--accent);
   }
 </style>

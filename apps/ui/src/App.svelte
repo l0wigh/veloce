@@ -53,9 +53,9 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: var(--v-space-4);
+    gap: var(--space-4);
     height: 100dvh;
-    padding: var(--v-space-4);
+    padding: var(--space-4);
     text-align: center;
   }
 </style>

@@ -23,6 +23,7 @@
     file: "M6 3h8l5 5v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM14 3v5h5",
     trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13",
     edit: "M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4",
+    sidebar: "M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM9.5 4v16",
     phone: "M8 3h8a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM11 18h2",
   };
   export type IconName = keyof typeof paths;

@@ -31,14 +31,14 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    padding: var(--space-4);
+    padding: var(--space-4) var(--space-4) calc(var(--space-4) + var(--scroll-end, 0px));
   }
   .column {
     display: flex;
     flex-direction: column;
     gap: var(--space-4);
     width: 100%;
-    max-width: 780px;
+    max-width: var(--column-width);
     margin: 0 auto;
   }
   .footer {

@@ -157,7 +157,7 @@
     height: 1em;
     margin-top: calc(-1 * var(--v-space-2));
     border-radius: var(--v-radius-pill);
-    background: var(--v-accent);
+    background: var(--accent);
   }
   .divider {
     color: var(--v-subtle);
@@ -167,7 +167,7 @@
   .notice {
     padding: var(--v-space-3);
     border-radius: var(--v-radius-sm);
-    background: var(--v-accent-soft);
+    background: var(--accent-soft);
     overflow-wrap: anywhere;
     white-space: pre-wrap;
   }

@@ -132,24 +132,24 @@
     }
   }
   p {
-    margin: 0 0 var(--v-space-3);
+    margin: 0 0 var(--space-3);
     overflow-wrap: anywhere;
   }
   .failed {
-    color: var(--v-danger);
+    color: var(--danger);
   }
   .progress,
   .command {
     display: flex;
     align-items: center;
-    gap: var(--v-space-3);
+    gap: var(--space-3);
   }
   code {
     user-select: all;
   }
   ul {
     margin: 0;
-    padding-left: var(--v-space-4);
+    padding-left: var(--space-4);
     overflow-wrap: anywhere;
   }
 </style>

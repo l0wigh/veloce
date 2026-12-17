@@ -280,9 +280,9 @@
     z-index: 1;
     display: grid;
     place-items: center;
-    border: 2px dashed var(--v-accent);
+    border: 2px dashed var(--accent);
     border-radius: var(--v-radius-lg);
-    background: var(--v-accent-soft);
+    background: var(--accent-soft);
     font-size: var(--v-text-lg);
     pointer-events: none;
   }
@@ -354,7 +354,7 @@
   .notice {
     padding: var(--v-space-3);
     border-radius: var(--v-radius-sm);
-    background: var(--v-accent-soft);
+    background: var(--accent-soft);
     overflow-wrap: anywhere;
   }
   .error {

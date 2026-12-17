@@ -38,9 +38,16 @@
     white-space: nowrap;
   }
   button {
-    min-height: 30px;
+    position: relative;
+    min-height: var(--touch-sm);
     cursor: pointer;
     border-color: var(--border);
+  }
+  /* Invisible: the tap area reaches 40px without making the chip bigger. */
+  button::after {
+    content: "";
+    position: absolute;
+    inset: calc((var(--touch-sm) - var(--touch-target)) / 2) 0;
   }
   .accent,
   .selected {

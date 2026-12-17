@@ -39,6 +39,14 @@
   --sidebar-width: 268px;
   --shell-gap: 10px;
   --column-width: 780px;
+  --sidebar-rail: 52px;
+  --dock-side: 16px;
+  --dock-bottom: 12px;
+  --dock-clearance: 96px;
+  --dock-height: 56px;
+  --modal-width: 480px;
+  --modal-width-wide: 1100px;
+  --touch-target: 40px;
   --press-depth: 1.5px;
   --frame-xs: 20px;
   --frame-sm: 24px;

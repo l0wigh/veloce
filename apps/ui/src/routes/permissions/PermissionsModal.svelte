@@ -257,7 +257,7 @@
     color: var(--v-danger);
   }
   .more {
-    color: var(--v-accent);
+    color: var(--accent-warn);
     font-size: var(--v-text-sm);
     font-weight: 600;
   }

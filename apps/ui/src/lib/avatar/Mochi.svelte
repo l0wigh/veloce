@@ -66,7 +66,7 @@
   }
   .halo {
     fill: none;
-    stroke: var(--v-accent);
+    stroke: var(--accent);
     stroke-width: 1.4;
     stroke-dasharray: 3 2.5;
     transform-origin: 12px 12px;

@@ -47,8 +47,8 @@
     cursor: pointer;
   }
   .chosen {
-    border-color: var(--v-accent);
-    background: var(--v-accent-soft);
+    border-color: var(--accent);
+    background: var(--accent-soft);
   }
   .danger.chosen {
     border-color: var(--v-danger);
@@ -59,7 +59,7 @@
     width: 18px;
     height: 18px;
     margin: 2px 0 0;
-    accent-color: var(--v-accent);
+    accent-color: var(--accent);
   }
   strong,
   small {

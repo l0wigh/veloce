@@ -48,7 +48,7 @@
 
 <style>
   dialog {
-    width: min(480px, calc(100% - 2 * var(--space-4)));
+    width: min(var(--modal-width), calc(100% - 2 * var(--space-4)));
     max-height: calc(100dvh - 2 * var(--space-4));
     padding: 0;
     border: 1px solid var(--border);
@@ -58,7 +58,7 @@
     box-shadow: var(--float-shadow);
   }
   dialog.wide {
-    width: min(1100px, calc(100% - 2 * var(--space-4)));
+    width: min(var(--modal-width-wide), calc(100% - 2 * var(--space-4)));
   }
   dialog::backdrop {
     background: var(--overlay);

@@ -3,7 +3,7 @@
   import Avatar from "../avatar/Avatar.svelte";
   import { isOne } from "../i18n";
   import { router } from "../router/router.svelte";
-  import { bots, chats, client, conversations, session, ui } from "../stores";
+  import { bots, chats, client, conversations, prefs, session, ui } from "../stores";
   import EmptyState from "../ui/EmptyState.svelte";
   import Icon from "../ui/Icon.svelte";
   import Logo from "../ui/Logo.svelte";
@@ -19,6 +19,8 @@
     { id: "bots", href: "/bots", icon: "bot" },
     { id: "settings", href: "/settings", icon: "settings" },
   ] as const;
+  // The tab bar only floats on the three root screens.
+  const root = $derived(tabs.some((tab) => tab.href === router.path));
   const pending = $derived(chats.pending.length);
 
   // A server without any bot yet: the first-run assistant, once.
@@ -45,13 +47,29 @@
   );
 </script>
 
-<div class="shell" class:full={found?.route.full}>
+<div class="shell" class:collapsed={prefs.sidebarCollapsed} class:dock={root} class:full={found?.route.full}>
   <nav aria-label={t("nav")}>
-    <div class="brand"><Logo size={22} />veloce</div>
+    <div class="head">
+      <div class="brand"><Logo size={22} /><span>veloce</span></div>
+      <button
+        type="button"
+        class="fold"
+        aria-label={prefs.sidebarCollapsed ? t("sidebar_show") : t("sidebar_hide")}
+        aria-expanded={!prefs.sidebarCollapsed}
+        onclick={() => (prefs.sidebarCollapsed = !prefs.sidebarCollapsed)}
+      >
+        <Icon name="sidebar" size={16} />
+      </button>
+    </div>
     <ul>
       {#each tabs as tab (tab.id)}
         <li>
-          <a href={tab.href} onclick={router.follow} aria-current={found?.route.tab === tab.id}>
+          <a
+            href={tab.href}
+            onclick={router.follow}
+            aria-current={found?.route.tab === tab.id}
+            aria-label={t(tab.id)}
+          >
             <Icon name={tab.icon} />
             <span>{t(tab.id)}</span>
           </a>
@@ -72,8 +90,10 @@
         </a>
       {/each}
     </div>
-    <ProcessesButton place="sidebar" />
-    <UpdateButton place="sidebar" />
+    <div class="tools">
+      <ProcessesButton place="sidebar" />
+      <UpdateButton place="sidebar" />
+    </div>
   </nav>
 
   <main>
@@ -103,23 +123,31 @@
 <PermissionsModal />
 
 <style>
-  /* One layout: a sidebar when wide, a tab bar when narrow. */
+  /* Wide: the shell (--shell-bg) holds the sidebar and wraps the panel by --shell-gap.
+     Narrow: the panel takes the screen and the tab bar floats above it. */
   .shell {
     display: flex;
     height: 100dvh;
-    background: var(--v-bg-glow);
-    padding-left: env(safe-area-inset-left);
-    padding-right: env(safe-area-inset-right);
+    padding: var(--shell-gap) var(--shell-gap) var(--shell-gap) 0;
+    background: var(--shell-bg);
+    color: var(--text-1);
+  }
+  .shell.collapsed {
+    padding-left: var(--shell-gap);
   }
   nav {
     display: flex;
     flex-direction: column;
     flex-shrink: 0;
-    width: var(--v-sidebar);
-    padding: var(--v-space-4) var(--v-space-3);
-    gap: var(--v-space-4);
-    border-right: 1px solid var(--v-border);
-    background: var(--v-bar);
+    width: var(--sidebar-width);
+    min-height: 0;
+    padding: 0 var(--shell-gap);
+    gap: var(--space-3);
+  }
+  .collapsed nav {
+    width: var(--sidebar-rail);
+    padding: 0;
+    align-items: center;
   }
   main {
     display: flex;
@@ -127,40 +155,89 @@
     flex-direction: column;
     min-width: 0;
     min-height: 0;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-panel);
+    background: var(--panel-bg);
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 46px;
+    padding: 0 var(--space-1);
   }
   .brand {
     display: flex;
     align-items: center;
-    gap: var(--v-space-2);
-    padding: 0 var(--v-space-2);
-    font-size: var(--v-text-lg);
+    gap: var(--space-2);
+    font-size: var(--text-lg);
     font-weight: 700;
+  }
+  .fold {
+    display: grid;
+    place-items: center;
+    width: var(--touch);
+    height: var(--touch);
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-2);
+    cursor: pointer;
+    transition: background-color var(--dur-fast) ease;
+  }
+  .fold:hover {
+    background: var(--surface-2);
+    color: var(--text-1);
+  }
+  /* Folded: a rail with the logo, the toggle and the three icons. */
+  .collapsed .head {
+    flex-direction: column;
+    justify-content: center;
+    gap: var(--space-1);
+    padding-top: var(--space-2);
+  }
+  .collapsed .brand span,
+  .collapsed nav li span,
+  .collapsed .recent,
+  .collapsed .tools {
+    display: none;
   }
   ul {
     display: flex;
     flex-direction: column;
-    gap: var(--v-space-1);
+    gap: var(--space-1);
     margin: 0;
     padding: 0;
     list-style: none;
   }
   a {
-    color: var(--v-muted);
+    color: var(--text-2);
     text-decoration: none;
   }
   nav li a,
   .recent a {
     display: flex;
     align-items: center;
-    gap: var(--v-space-2);
-    min-height: var(--v-touch);
-    padding: 0 var(--v-space-3);
-    border-radius: var(--v-radius-sm);
+    gap: var(--space-2);
+    min-height: var(--touch);
+    padding: 0 var(--space-3);
+    border-radius: var(--radius-sm);
     font-weight: 550;
+    transition: background-color var(--dur-fast) ease;
+  }
+  .collapsed nav li a {
+    justify-content: center;
+    width: var(--touch);
+    padding: 0;
+  }
+  nav a:hover {
+    background: var(--surface-1);
+    color: var(--text-1);
   }
   nav a[aria-current="true"] {
-    background: var(--v-surface-2);
-    color: var(--v-ink);
+    background: var(--surface-2);
+    color: var(--text-1);
   }
   .recent {
     flex: 1;
@@ -168,9 +245,9 @@
     overflow-y: auto;
   }
   .recent h2 {
-    padding: 0 var(--v-space-3) var(--v-space-2);
-    color: var(--v-subtle);
-    font-size: var(--v-text-xs);
+    padding: 0 var(--space-3) var(--space-2);
+    color: var(--text-3);
+    font-size: var(--text-xs);
     text-transform: uppercase;
   }
   .recent span {
@@ -178,67 +255,101 @@
     white-space: nowrap;
     text-overflow: ellipsis;
   }
+  .tools {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
   .banner {
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: var(--v-space-2);
+    gap: var(--space-2);
     min-height: 36px;
     margin: 0;
-    padding: env(safe-area-inset-top) var(--v-space-4) 0;
+    padding: env(safe-area-inset-top) var(--space-4) 0;
     border: 0;
-    background: var(--v-surface-2);
-    color: var(--v-muted);
-    font-size: var(--v-text-sm);
+    border-bottom: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text-2);
+    font-size: var(--text-sm);
   }
+  /* Amber: a permission request is waiting. */
   .requests {
-    min-height: var(--v-touch);
-    background: var(--v-accent-soft);
-    color: var(--v-accent);
+    min-height: var(--touch);
+    background: var(--accent-warn-soft);
+    color: var(--accent-warn);
     font-weight: 600;
     cursor: pointer;
   }
 
   @media (max-width: 799px) {
-    .shell {
-      flex-direction: column;
+    .shell,
+    .shell.collapsed {
+      display: block;
+      padding: 0;
+      background: var(--panel-bg);
     }
     main {
-      order: 0;
+      height: 100%;
+      border: 0;
+      border-radius: 0;
     }
-    nav {
-      order: 1;
-      width: auto;
-      padding: var(--v-space-1) var(--v-space-2) max(var(--v-space-1), env(safe-area-inset-bottom));
-      border-right: 0;
-      border-top: 1px solid var(--v-border);
+    /* Room for the floating bar at the end of the scroll. */
+    .dock main {
+      --scroll-end: var(--dock-clearance);
     }
-    .brand,
-    .recent {
+    .full nav,
+    .shell:not(.dock) nav {
       display: none;
+    }
+    .head,
+    .recent,
+    .tools {
+      display: none;
+    }
+    nav,
+    .collapsed nav {
+      position: fixed;
+      z-index: 5;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      width: auto;
+      align-items: stretch;
+      padding: var(--space-6) calc(var(--dock-side) + env(safe-area-inset-right)) calc(var(--dock-bottom) + env(safe-area-inset-bottom)) calc(var(--dock-side) + env(safe-area-inset-left));
+      /* The fade lets the content go under the bar. */
+      background: var(--fade-bottom);
+      pointer-events: none;
     }
     ul {
       flex-direction: row;
+      padding: var(--space-1);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      background: var(--surface-2);
+      box-shadow: var(--float-shadow);
+      pointer-events: auto;
     }
     li {
       flex: 1;
     }
-    nav li a {
+    nav li a,
+    .collapsed nav li a {
       flex-direction: column;
       justify-content: center;
       gap: 2px;
-      min-height: 50px;
-      font-size: var(--v-text-xs);
+      width: auto;
+      min-height: calc(var(--dock-height) - 2 * var(--space-1));
+      padding: 0;
+      font-size: var(--text-xs);
+    }
+    .collapsed nav li span {
+      display: inline;
     }
     nav li a[aria-current="true"] {
-      background: var(--v-accent-soft);
-      color: var(--v-accent);
-    }
-    .full nav {
-      display: none;
-    }
-    .full main {
-      padding-bottom: env(safe-area-inset-bottom);
+      background: var(--accent-soft);
+      color: var(--accent-text);
     }
   }
 </style>

@@ -93,7 +93,7 @@
             <div class="actions">
               <Button small onclick={() => show(p.number)}>{t("process_lines")}</Button>
               {#if p.state === "running"}
-                <Button small busy={sending} onclick={() => act(() => processes.stop(p.number))}>
+                <Button small variant="danger" busy={sending} onclick={() => act(() => processes.stop(p.number))}>
                   {t("process_stop")}
                 </Button>
               {:else}
@@ -128,36 +128,39 @@
     }
   }
   .count {
-    color: var(--v-accent);
+    color: var(--accent);
     font-weight: 700;
   }
   ul {
     display: flex;
     flex-direction: column;
-    gap: var(--v-space-4);
+    gap: var(--space-4);
     margin: 0;
     padding: 0;
     list-style: none;
     overflow-wrap: anywhere;
   }
   p {
-    margin: var(--v-space-1) 0 var(--v-space-2);
-    color: var(--v-muted);
-    font-size: var(--v-text-sm);
+    margin: var(--space-1) 0 var(--space-2);
+    color: var(--text-2);
+    font-size: var(--text-sm);
   }
   .actions {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--v-space-2);
+    gap: var(--space-2);
   }
   pre {
     max-height: 40vh;
     overflow: auto;
-    margin: var(--v-space-2) 0 0;
-    padding: var(--v-space-2);
-    border-radius: var(--v-radius-sm);
-    background: var(--v-surface-2);
-    font-size: var(--v-text-xs);
+    margin: var(--space-2) 0 0;
+    padding: var(--space-2);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--recessed);
+    box-shadow: var(--recess-shadow);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
     white-space: pre-wrap;
   }
 </style>

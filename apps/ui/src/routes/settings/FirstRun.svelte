@@ -306,7 +306,7 @@
     cursor: pointer;
   }
   li button:hover {
-    border-color: var(--v-accent);
+    border-color: var(--accent);
   }
   .actions {
     justify-content: space-between;

@@ -260,7 +260,7 @@
   }
   /* The card shows the focus of its borderless field. */
   form:has(textarea:focus-visible) {
-    border-color: var(--v-accent);
+    border-color: var(--accent);
   }
   textarea {
     width: 100%;
@@ -304,8 +304,8 @@
     padding: 0;
     border: 0;
     border-radius: var(--v-radius-control);
-    background: var(--v-accent);
-    color: var(--v-accent-ink);
+    background: var(--accent);
+    color: var(--on-accent);
     cursor: pointer;
   }
   .attach,
@@ -375,7 +375,7 @@
   progress {
     width: 100%;
     height: 4px;
-    accent-color: var(--v-accent);
+    accent-color: var(--accent);
   }
   .action:disabled {
     opacity: 0.5;

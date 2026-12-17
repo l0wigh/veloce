@@ -109,7 +109,7 @@
   .warning {
     padding: var(--v-space-3);
     border-radius: var(--v-radius-sm);
-    background: var(--v-accent-soft);
-    color: var(--v-accent);
+    background: var(--accent-soft);
+    color: var(--accent);
   }
 </style>

@@ -170,11 +170,11 @@
     overflow-wrap: anywhere;
   }
   label.selected {
-    border-color: var(--v-accent);
-    background: var(--v-accent-soft);
+    border-color: var(--accent);
+    background: var(--accent-soft);
   }
   label:focus-within {
-    outline: 2px solid var(--v-accent);
+    outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
   /* Kept for the keyboard and screen readers; the card shows the choice. */

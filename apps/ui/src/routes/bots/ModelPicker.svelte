@@ -221,7 +221,7 @@
     gap: var(--v-space-3);
     padding: var(--v-space-3);
     border-radius: var(--v-radius-sm);
-    background: var(--v-accent-soft);
+    background: var(--accent-soft);
   }
   .bad {
     color: var(--v-danger);
