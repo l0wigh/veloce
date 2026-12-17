@@ -159,12 +159,13 @@ pub(crate) fn systemd_run(helper: &Path, arguments: &[OsString]) -> Result<()> {
 
 /// The helper died without a word, and the server is still the old one: the
 /// binary of the service is made so too.
-pub(crate) fn restore(target: &Path) -> std::io::Result<()> {
+pub(crate) fn restore(target: &Path) -> Result<()> {
     let previous = old(target);
-    if previous.is_file() {
-        copy(&previous, target)?;
-    }
-    Ok(())
+    ensure!(
+        previous.is_file(),
+        t!("app.update.old_missing", path = previous.display())
+    );
+    copy(&previous, target).with_context(|| target.display().to_string())
 }
 
 /// What the helper does to the service.

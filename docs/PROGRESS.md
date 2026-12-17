@@ -453,3 +453,8 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Verified:** tests `gate.rs`, `apply_tests.rs`, `updates_tests.rs`, interface stores, `e2e/update.spec.ts` (the `update.*` replies faked).
 - **Not verified:** no real `systemd-run`, `systemctl`, restart or release source; screenshots not looked at; no real phone.
 - **Limits:** programs a bot left running in the background are in the group of the service and end with the restart. A `veloce chat` or `veloce room` in a terminal is another process: not waited for, not cut. If the helper dies, or the machine stops, between the rename and its check, the new binary stays without the way back (the old one is in `veloce.old`). An upload under way is cut.
+
+## 2026-12-17 — Update: path of a replaced binary
+- **Fixed:** once its file is replaced, Linux gives the running binary the path `veloce (deleted)`. The server used it to restore the old binary after a dead helper (nothing was put back, without a word) and to tell whether the service runs it (`manual` after a rollback or a `veloce update` without restart). One function, `veloce_providers::this_program`, now gives the real path; restoring without the old binary is an error.
+- **Verified:** tests of the stripping and of the restore without an old binary, `apply_tests.rs`, `updates_tests.rs`.
+- **Not verified:** no real replacement of a running binary by the server.

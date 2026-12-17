@@ -119,6 +119,7 @@ rolled_back = "la version {version} n'a pas démarré, la précédente est reven
 not_rolled_back = "la version {version} n'a pas démarré et la précédente n'a pas pu être remise (elle est dans {path}) : {error}"
 no_answer = "le service n'a pas répondu avec la version {version}"
 timed_out = "le redémarrage n'a pas eu lieu : la version précédente est conservée"
+old_missing = "l'ancien binaire manque, il ne peut pas être remis : {path}"
 does_not_start = "le binaire téléchargé ne démarre pas sur ce système : rien n'a été modifié"
 unexpected_comment = "commentaire signé inattendu : {comment}"
 wrong_target = "binaire destiné à {target}"

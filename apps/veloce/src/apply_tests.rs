@@ -146,6 +146,15 @@ fn a_helper_dead_after_the_rename_is_undone() {
     assert_eq!(read(&job.target), "old");
 }
 
+#[test]
+fn restoring_without_the_old_binary_is_an_error() {
+    let (job, _) = prepared("nothing-to-restore");
+    std::fs::remove_file(old(&job.target)).unwrap();
+    let refused = restore(&job.target).unwrap_err().to_string();
+    assert!(refused.contains("veloce.old"), "{refused}");
+    assert_eq!(read(&job.target), "old");
+}
+
 /// One test: a script just written cannot be run while another thread of the
 /// test binary forks.
 #[test]

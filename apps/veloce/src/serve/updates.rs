@@ -370,7 +370,7 @@ impl System for Installed {
 
     fn launch(&self, release: &Release) -> Result<()> {
         let job = Job {
-            target: std::env::current_exe()?,
+            target: veloce_providers::this_program()?,
             listen: self.listen,
             version: release.version.clone(),
             previous: env!("CARGO_PKG_VERSION").to_owned(),
@@ -384,7 +384,7 @@ impl System for Installed {
     }
 
     fn restore(&self) -> Result<()> {
-        Ok(apply::restore(&std::env::current_exe()?)?)
+        apply::restore(&veloce_providers::this_program()?)
     }
 }
 

@@ -119,6 +119,7 @@ rolled_back = "version {version} did not start, the previous one is back: {reaso
 not_rolled_back = "version {version} did not start and the previous one could not be put back (it is in {path}): {error}"
 no_answer = "the service did not answer with version {version}"
 timed_out = "the restart did not happen: the previous version is kept"
+old_missing = "the previous binary is missing, it cannot be put back: {path}"
 does_not_start = "the downloaded binary does not start on this system: nothing was changed"
 unexpected_comment = "unexpected signed comment: {comment}"
 wrong_target = "binary built for {target}"

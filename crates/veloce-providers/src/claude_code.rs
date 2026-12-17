@@ -10,7 +10,9 @@
 //! which the next request brings. If it is gone by then, a new one is given the
 //! whole history.
 
+use std::ffi::OsStr;
 use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -94,7 +96,7 @@ impl ClaudeCode {
         Self {
             command: command.to_owned(),
             workdir,
-            bridge: this_program(),
+            bridge: this_program().unwrap_or_else(|_| "veloce".into()),
             park_for: PARKED,
             parked: Arc::default(),
             warned: Arc::default(),
@@ -115,12 +117,30 @@ impl ClaudeCode {
     }
 }
 
-fn this_program() -> PathBuf {
-    let path = std::env::current_exe().unwrap_or_else(|_| "veloce".into());
-    // Linux marks the path of a binary replaced by an update.
-    match path.to_str().and_then(|p| p.strip_suffix(" (deleted)")) {
-        Some(replaced) => replaced.into(),
+/// Path of the running binary, even once an update has put another file there.
+/// To be used instead of `std::env::current_exe` by a process that lasts.
+pub fn this_program() -> std::io::Result<PathBuf> {
+    std::env::current_exe().map(unmarked)
+}
+
+/// Linux marks the path of a replaced binary.
+fn unmarked(path: PathBuf) -> PathBuf {
+    let bytes = path.as_os_str().as_bytes();
+    match bytes.strip_suffix(b" (deleted)") {
+        Some(replaced) => OsStr::from_bytes(replaced).into(),
         None => path,
+    }
+}
+
+#[cfg(test)]
+mod program_tests {
+    use super::*;
+
+    #[test]
+    fn the_mark_of_a_replaced_binary_is_not_part_of_its_path() {
+        let path = Path::new("/home/x/.local/bin/veloce");
+        assert_eq!(unmarked("/home/x/.local/bin/veloce (deleted)".into()), path);
+        assert_eq!(unmarked(path.into()), path);
     }
 }
 

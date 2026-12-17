@@ -145,7 +145,7 @@ fn environment() -> Result<Vec<(&'static str, OsString)>> {
 
 pub fn install() -> Result<()> {
     reachable()?;
-    let content = unit(&std::env::current_exe()?, &environment()?)?;
+    let content = unit(&veloce_providers::this_program()?, &environment()?)?;
     let was_running = state() == State::Running;
     let dir = unit_dir()?;
     let path = dir.join(UNIT);
@@ -205,7 +205,7 @@ fn warn_missing_keys() -> Result<()> {
 /// Whether the installed service runs this binary on this veloce directory.
 pub(crate) fn is_ours() -> Result<bool> {
     let text = std::fs::read_to_string(unit_dir()?.join(UNIT))?;
-    let exe = std::env::current_exe()?;
+    let exe = veloce_providers::this_program()?;
     let ours = unit(&exe, &environment()?)?;
     let identity = |unit: &str| {
         unit.lines()

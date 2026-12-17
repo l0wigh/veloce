@@ -13,7 +13,7 @@ mod responses;
 mod retry;
 
 pub use anthropic::Anthropic;
-pub use claude_code::{CLAUDE_HIDDEN_ENV, ClaudeCode, ClaudeError};
+pub use claude_code::{CLAUDE_HIDDEN_ENV, ClaudeCode, ClaudeError, this_program};
 pub use gemini::Gemini;
 pub use mock::MockProvider;
 pub use models::{CLAUDE_CODE_MODELS, ModelApi, Rates, list_models, list_priced, rates};
