@@ -609,6 +609,7 @@ async fn a_window_that_arrives_sees_the_asks_not_answered() {
                 Event::ToolCallRequested { call, .. } => format!("call {}", call.arguments["bot"]),
                 Event::AskSent { bot, .. } => format!("sent {bot}"),
                 Event::ToolResult { .. } => "ticket".into(),
+                Event::AskAnswered { bot, .. } => format!("answered {bot}"),
                 other => format!("{other:?}"),
             })
             .collect()
@@ -620,7 +621,11 @@ async fn a_window_that_arrives_sees_the_asks_not_answered() {
 
     x.add_permits(1);
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-    assert_eq!(shown(&hub.open(id).unwrap().pending), of_y);
+    let answered_x = [r#"call "x""#, "sent x", "ticket", "answered x"];
+    assert_eq!(
+        shown(&hub.open(id).unwrap().pending),
+        [&answered_x[..], &of_y[..]].concat()
+    );
 
     y.add_permits(1);
     while !window.events.recv().await.unwrap().ends_turn() {}

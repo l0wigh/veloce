@@ -464,6 +464,24 @@ describe("background asks", () => {
     expect(pendingPermissions(fresh)).toHaveLength(1);
   });
 
+  it("replays an answer given while the view was away, on the same block", () => {
+    const opened = play([
+      { type: "user_message", text: "go" },
+      { type: "message_start", id: 1, bot: "lead" },
+      ...launch(1, "a", 1, "x"),
+    ]);
+    expect(awaited(opened)).toEqual(["x"]);
+    const fresh = fromHistory("lead", []);
+    carryOver(opened, fresh);
+    const before = fresh.items.length;
+    play([...launch(1, "a", 1, "x"), answer(1, "a", 1, "found")], fresh);
+    expect(fresh.items).toHaveLength(before);
+    expect(turn(fresh).blocks).toHaveLength(1);
+    expect(status(turn(fresh).blocks[0] as ToolBlock, true)).toBe("done");
+    expect((turn(fresh).blocks[0] as ToolBlock).background?.answer?.content).toBe("found");
+    expect(awaited(fresh)).toEqual([]);
+  });
+
   it("is built from the replay alone by a new window", () => {
     const t = play([...launch(1, "a", 1, "x")], empty("lead"));
     expect(status(tool(t, 0), true)).toBe("background");

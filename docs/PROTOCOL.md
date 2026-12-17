@@ -110,7 +110,7 @@ A turn does not reach `message_end` with an ask unanswered: after a reply withou
 
 In the history, an answer is a part `{"type": "answer", "call_id", "ticket", "bot", "content", "is_error"}` of a `tool` message: after the results of the last step (beside the messages of the user), or in a `tool` message of its own after an assistant message without any call. It is never something the user wrote, and does not start a turn. A background ask is known there by `wait: false` in the arguments of its `tool_call` and by its `answer`, which may come several messages later.
 
-`conversation.open` during a turn gives, in the events that follow the history, for each background ask not answered yet: its `tool_call_requested`, `ask_sent` and `tool_result` (inside `delegated` for the ask of a consulted bot), then the permission request if one waits. What the bot had already done is not replayed.
+`conversation.open` during a turn gives, in the events that follow the history, for each background ask of the turn: its `tool_call_requested`, `ask_sent`, `tool_result` (inside `delegated` for the ask of a consulted bot) and, once answered, `ask_answered` in that order, even if the answer came before the ticket; then the permission request if one waits. What the bot had already done is not replayed. An ask is dropped at the end of its turn or when its bot ends without an answer.
 
 `{"method":"closed","params":{"conversation":1}}`: the conversation was closed (deleted, or one of its bots was); reopen it if it still exists.
 

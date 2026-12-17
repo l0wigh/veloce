@@ -40,7 +40,8 @@ struct Status {
     pending: Option<(String, Event)>,
     /// Tool calls asked by the models and without result, delegations included.
     calls: Vec<Event>,
-    /// Background asks not answered yet: what shows each one, its call first.
+    /// Background asks of the turn: what shows each one, its call first and
+    /// its answer last once it came.
     asks: Vec<(String, Vec<Event>)>,
     /// Last state published.
     told: Option<ConversationState>,
@@ -69,7 +70,8 @@ pub struct Opened {
     pub summary: Option<String>,
     pub history: Vec<Message>,
     pub events: broadcast::Receiver<Event>,
-    /// The background asks not answered yet (call, `ask_sent`, ticket), then
+    /// The background asks of the turn (call, `ask_sent`, ticket, and its
+    /// answer once it came), then
     /// the waiting permission request, preceded by the call it is about:
     /// without it, a window arriving now could not show what it approves.
     pub pending: Vec<Event>,
@@ -170,7 +172,8 @@ fn over(event: &Event) -> Option<&str> {
 }
 
 impl Status {
-    /// Keeps what a window arriving now needs to show the background asks.
+    /// Keeps what a window arriving now needs to show the background asks,
+    /// answered ones included until the turn ends.
     fn follow(&mut self, event: &Event) {
         match inner(event) {
             Event::AskSent { call_id, .. } => {
@@ -181,13 +184,22 @@ impl Status {
                 let shown = call.into_iter().chain([event]).cloned().collect();
                 self.asks.push((call_id.clone(), shown));
             }
-            // The ticket.
+            // The ticket, before the answer if it came after it.
             Event::ToolResult { call_id, .. } => {
+                if let Some((_, shown)) = self.asks.iter_mut().find(|(c, _)| c == call_id) {
+                    let at = shown
+                        .iter()
+                        .position(|e| matches!(e, Event::AskAnswered { .. }))
+                        .unwrap_or(shown.len());
+                    shown.insert(at, event.clone());
+                }
+            }
+            // Kept too: a window arriving before the end of the turn shows it.
+            Event::AskAnswered { call_id, .. } => {
                 if let Some((_, shown)) = self.asks.iter_mut().find(|(c, _)| c == call_id) {
                     shown.push(event.clone());
                 }
             }
-            Event::AskAnswered { call_id, .. } => self.asks.retain(|(c, _)| c != call_id),
             _ => {}
         }
         // A bot that is done leaves none of its own asks.
