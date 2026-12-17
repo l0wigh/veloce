@@ -48,19 +48,52 @@ async function decode(file: Blob): Promise<Picture> {
   };
 }
 
+/** Brands of the HEIF family a phone writes for its photos. */
+const HEIC_BRANDS = ["heic", "heix", "heim", "heis", "hevc", "hevx", "hevm", "hevs", "mif1", "msf1"];
+/** An AVIF may share `mif1`; it is told by these, later in the same box. */
+const AVIF_BRANDS = ["avif", "avis"];
+
+/** A HEIC/HEIF photo: kept aside, it holds a location no model can read. */
+export class HeicError extends Error {
+  constructor() {
+    super("HEIC images are not supported");
+    this.name = "HeicError";
+  }
+}
+
+function text(bytes: Uint8Array, from: number, to: number): string {
+  return String.fromCharCode(...bytes.slice(from, to));
+}
+
+/** Told by the `ftyp` box, not by the name nor the type announced. */
+async function heic(file: Blob, head: Uint8Array): Promise<boolean> {
+  if (head.length < 12 || text(head, 4, 8) !== "ftyp") return false;
+  if (!HEIC_BRANDS.includes(text(head, 8, 12))) return false;
+  const size = new DataView(head.buffer, head.byteOffset).getUint32(0);
+  const end = Math.min(size || file.size, file.size);
+  const box = new Uint8Array(await file.slice(0, end).arrayBuffer());
+  for (let at = 12; at + 4 <= box.length; at += 4)
+    if (AVIF_BRANDS.includes(text(box, at, at + 4))) return false;
+  return true;
+}
+
 /** From the first bytes, as the server tells them: neither name nor type is believed. */
 async function kind(file: Blob): Promise<string | undefined> {
-  const head = String.fromCharCode(...new Uint8Array(await file.slice(0, 12).arrayBuffer()));
+  const bytes = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+  const head = String.fromCharCode(...bytes);
   if (head.startsWith("\x89PNG\r\n\x1a\n")) return "image/png";
   if (head.startsWith("\xff\xd8\xff")) return "image/jpeg";
   if (head.startsWith("RIFF") && head.slice(8) === "WEBP") return "image/webp";
+  if (await heic(file, bytes)) throw new HeicError();
+  return undefined;
 }
 
 /**
  * The file to upload. A JPEG, PNG or WebP is always written again, upright and
  * reduced if need be: a camera leaves its position in them. Rejects if that
- * cannot be done, so that the original is never sent unsaid. A GIF, which may
- * move, and what is not one of these images are never touched.
+ * cannot be done, so that the original is never sent unsaid. A HEIC/HEIF
+ * photo is refused with a {@link HeicError}, whatever it is named. A GIF,
+ * which may move, and what is not one of these images are never touched.
  */
 export async function shrink(file: File, open = decode): Promise<File> {
   const type = await kind(file);

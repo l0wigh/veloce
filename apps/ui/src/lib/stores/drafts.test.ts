@@ -2,13 +2,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Attachment } from "../proto/Attachment";
 import { ChatStore } from "./chats.svelte";
 import { ConversationStore } from "./conversations.svelte";
+import { HeicError } from "../files/shrink";
 import { DraftStore } from "./drafts.svelte";
 import { fakeClient, settle } from "./fake";
 
 /** The uploads started, to be finished by hand. */
 const uploads = vi.hoisted(() => [] as { done: (a: Attachment) => void; aborted: boolean }[]);
 const shrink = vi.hoisted(() => vi.fn());
-vi.mock("../files/shrink", () => ({ shrink }));
+vi.mock("../files/shrink", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../files/shrink")>()),
+  shrink,
+}));
 vi.mock("../files/upload", () => ({
   MAX_FILES: 20,
   MAX_SIZE: 1000,
@@ -98,6 +102,16 @@ it("shows an image that cannot be written again, and sends nothing", async () =>
   drafts.add(4, [new File(["x"], "a.jpg")]);
   await settle();
   expect(drafts.of(4)[0].error).toBe("unreadable");
+  expect(drafts.of(4)[0].id).toBeUndefined();
+  expect(uploads).toEqual([]);
+});
+
+it("shows a HEIC photo refused, and sends nothing", async () => {
+  shrink.mockRejectedValue(new HeicError());
+  const drafts = new DraftStore();
+  drafts.add(4, [new File(["x"], "a.jpg", { type: "image/jpeg" })]);
+  await settle();
+  expect(drafts.of(4)[0].error).toBe("heic");
   expect(drafts.of(4)[0].id).toBeUndefined();
   expect(uploads).toEqual([]);
 });

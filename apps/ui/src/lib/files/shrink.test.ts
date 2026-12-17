@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_SIDE, shrink, SMALL, type Picture } from "./shrink";
+import { HeicError, MAX_SIDE, shrink, SMALL, type Picture } from "./shrink";
 
 const HEADS: Record<string, string> = {
   "image/png": "\x89PNG\r\n\x1a\n",
@@ -12,6 +12,19 @@ const HEADS: Record<string, string> = {
 function file(type: string, size: number, name = "shot.png") {
   const bytes = new Uint8Array(size);
   bytes.set([...(HEADS[type] ?? "")].map((c) => c.charCodeAt(0)));
+  return new File([bytes], name, { type });
+}
+
+/** A file starting with an `ftyp` box: major brand, then compatible ones. */
+function ftyp(major: string, compatible: string[], name = "photo.heic", type = "image/heic") {
+  const size = 12 + compatible.length * 4;
+  const bytes = new Uint8Array(size);
+  new DataView(bytes.buffer).setUint32(0, size);
+  const text = (at: number, s: string) =>
+    [...s].forEach((c, i) => (bytes[at + i] = c.charCodeAt(0)));
+  text(4, "ftyp");
+  text(8, major);
+  compatible.forEach((brand, i) => text(12 + i * 4, brand));
   return new File([bytes], name, { type });
 }
 
@@ -72,6 +85,27 @@ describe("shrink", () => {
     expect((await shrink(heavy(), fake(1000, 900, sizes).open)).name).toBe("shot.webp");
     const out = await shrink(heavy(), fake(1000, 900, sizes, false).open);
     expect([out.type, out.name]).toEqual(["image/jpeg", "shot.jpg"]);
+  });
+
+  it("refuses a HEIC photo whatever its name and type say", async () => {
+    const picture = fake(800, 600, {});
+    for (const major of ["heic", "heix", "mif1", "msf1", "hevc"]) {
+      const hidden = ftyp(major, [major], "photo.jpg", "image/jpeg");
+      await expect(shrink(hidden, picture.open)).rejects.toBeInstanceOf(HeicError);
+    }
+    expect(picture.asked).toEqual([]);
+  });
+
+  it("does not mistake an AVIF for a HEIC photo", async () => {
+    const avif = ftyp("mif1", ["mif1", "avif"], "photo.avif", "image/avif");
+    expect(await shrink(avif, fake(10, 10, {}).open)).toBe(avif);
+  });
+
+  it("leaves short files and ordinary text alone", async () => {
+    const picture = fake(10, 10, {});
+    for (const f of [new File(["ab"], "a.heic"), new File(["hello, world"], "a.txt")])
+      expect(await shrink(f, picture.open)).toBe(f);
+    expect(picture.asked).toEqual([]);
   });
 
   it("never sends the original of an image it cannot write again", async () => {

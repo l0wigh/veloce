@@ -407,3 +407,8 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Verified:** `cargo test`, clippy, fmt, `bun run check`, `bun run test`, `bun run e2e` (Chromium: GPS metadata gone from the stored JPEG, PNG and WebP, JPEG and PNG upright, download name, deletion from elsewhere), release build.
 - **Not verified:** no real phone, Safari, Firefox or real camera file; no real model call.
 - **Limits:** HEIC and other formats the interface does not know are sent with their metadata, as are GIF. An animated PNG or WebP becomes still. A WebP with an EXIF orientation is not turned by Chromium. Messages with files only, sent during a turn, still join the preceding one after a reload (nothing marks where a message starts without changing what the model reads). A deletion by the CLI is only noticed when the list is read again, and not if the number was given again meanwhile. `set_folder` and `set_model` on a conversation shown in another window may fail for the same reason as the deletion did. An older version cannot read a conversation holding a `file` part.
+
+## 2026-12-17 — HEIC photos refused in the interface
+- **Decision:** HEIC/HEIF refused for now, in every browser, and always: they keep their GPS position and the model does not read them as images.
+- **Done:** the interface tells them by the `ftyp` box (major brand, AVIF with `mif1` left out when `avif`/`avis` is among its compatible brands), whatever their name and announced type; the chip shows `upload_heic` and nothing is sent. This refusal is in the interface only, not on the upload route: the server still accepts a HEIC sent to `POST /api/attachments`.
+- **Verified:** `bun run check`, `bun run test`.

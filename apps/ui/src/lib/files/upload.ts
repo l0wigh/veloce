@@ -8,7 +8,13 @@ export const MAX_SIZE = 100 * 1024 * 1024;
 export const MAX_FILES = 20;
 
 /** `unreadable`: an image that could not be written without its metadata. */
-export type UploadFailure = "too_large" | "unpaired" | "network" | "refused" | "unreadable";
+export type UploadFailure =
+  | "too_large"
+  | "unpaired"
+  | "network"
+  | "refused"
+  | "unreadable"
+  | "heic";
 
 export function failure(status: number): UploadFailure {
   if (status === 413) return "too_large";

@@ -1,7 +1,7 @@
 // The files attached to the message being written, per conversation. They are
 // uploaded at once, and survive a visit to another screen like the typed text,
 // which is kept here too.
-import { shrink } from "../files/shrink";
+import { HeicError, shrink } from "../files/shrink";
 import { MAX_FILES, MAX_SIZE, upload, type UploadFailure } from "../files/upload";
 
 export interface DraftFile {
@@ -67,9 +67,9 @@ export class DraftStore {
     let file: File;
     try {
       file = await shrink(original);
-    } catch {
+    } catch (e) {
       const failed = this.find(conversation, key);
-      if (failed) failed.error = "unreadable";
+      if (failed) failed.error = e instanceof HeicError ? "heic" : "unreadable";
       return;
     }
     const draft = this.find(conversation, key);
