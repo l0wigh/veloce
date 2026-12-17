@@ -498,3 +498,10 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Choices:** no setting per bot. Not in `config.toml`, which 0.4.0 refuses with unknown fields. A file without the field, or unreadable, gives 200; a value out of bounds makes the file unreadable, so billed calls are refused as for any other fault in it.
 - **Verified:** tests of `limits.rs`, `tests/limits.rs`, `tests/subagent.rs`, `spending.set`, the form, `e2e/settings.spec.ts`.
 - **Not verified:** no real model or `claude`; no `veloce chat`, room or phone; screenshots not looked at.
+
+## 2026-12-17 — Memories and skills that failed
+- **Done:** `memory_save` and `skill_write` only offer the scopes that exist in the conversation: without a folder, `me` and `global`, and `global` for a skill. `skill_write` says which names it accepts, the `veloce-` prefix being reserved. A skill asked for the `project` scope without a project is refused, before any permission is asked, instead of being written as global.
+- **Choices:** a skill that names no scope is still global without a project. The reflection prompt is unchanged.
+- **Verified:** tests of `tests/skills.rs` (schemas, consulted bot, refusals, reflection without a folder), `tests/memory.rs`, clippy.
+- **Not verified:** no real model or `claude`; no room.
+- **Still lost:** a reflection makes one model call, keeps at most 3 calls and gives no result back to the model, so a refused one is not retried. It only runs after a turn that ends well. Its permission requests hold the end of the turn, and Stop drops what it was writing.

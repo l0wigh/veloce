@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use futures::stream;
 use serde_json::{Value, json};
-use veloce_core::{Handle, Session, Team};
+use veloce_core::{Handle, MemoryStore, Session, Team};
 use veloce_proto::{Command, ContentPart, Event, Profile, ToolCall};
 use veloce_providers::{Chunk, ChunkStream, Provider, Request};
 
@@ -193,4 +193,136 @@ async fn a_reflection_shows_what_it_asks_to_write() {
             if call.arguments["content"] == "hidden step")
     });
     assert!(shown < at(|e| matches!(e, Event::PermissionAsked { .. })));
+}
+
+/// The scopes offered by `tool` in a request.
+fn scopes(request: &Request, tool: &str) -> Value {
+    let tool = request.tools.iter().find(|t| t.name == tool).unwrap();
+    tool.schema["properties"]["scope"]["enum"].clone()
+}
+
+fn errors(request: &Request) -> Vec<String> {
+    let parts = request.messages.iter().flat_map(|m| &m.content);
+    parts
+        .filter_map(|p| match p {
+            ContentPart::ToolResult {
+                content, is_error, ..
+            } if *is_error => Some(content.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A team whose bot `a` also has a memory, and can ask `b`.
+fn learners(test: &str, folder: bool) -> (Team, Script) {
+    let (mut team, script) = team(test, "");
+    for (name, model) in [("a", "m"), ("b", "other")] {
+        let spec = format!(
+            "name='{name}'\nprovider='s'\nmodel='{model}'\nlight_model='light'\n\
+             tools=['ask','memory','skills']\n"
+        );
+        std::fs::write(team.global.join(format!("bots/{name}.toml")), spec).unwrap();
+    }
+    if !folder {
+        team.folder = None;
+    }
+    (team, script)
+}
+
+#[tokio::test]
+async fn only_the_scopes_of_the_folder_are_offered() {
+    for folder in [true, false] {
+        let (team, script) = learners(&format!("scopes-{folder}"), folder);
+        script
+            .calls
+            .lock()
+            .unwrap()
+            .push_back(("ask", json!({"bot": "b", "question": "hi"})));
+        let mut handle = Session::from_team(team, "a").unwrap().spawn();
+        say(&mut handle, "go").await;
+        let (memory, skill) = if folder {
+            (
+                json!(["me", "project", "global"]),
+                json!(["project", "global"]),
+            )
+        } else {
+            (json!(["me", "global"]), json!(["global"]))
+        };
+        let requests = script.requests.lock().unwrap().clone();
+        // The bot of the conversation, then the one it consults.
+        for model in ["m", "other"] {
+            let request = requests.iter().find(|r| r.model == model).unwrap();
+            assert_eq!(scopes(request, "memory_save"), memory, "{model}");
+            assert_eq!(scopes(request, "skill_write"), skill, "{model}");
+            let write = request.tools.iter().find(|t| t.name == "skill_write");
+            assert!(write.unwrap().description.contains("`veloce-` prefix"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn without_a_folder_a_project_scope_is_refused_and_never_widened() {
+    let (team, script) = learners("no-folder", false);
+    let reserved = json!({"name": "veloce-deploy", "description": "d", "content": "c"});
+    let mut projected = skill("x");
+    projected["scope"] = json!("project");
+    script.calls.lock().unwrap().extend([
+        (
+            "memory_save",
+            json!({"text": "widened", "scope": "project"}),
+        ),
+        ("skill_write", projected),
+        ("skill_write", reserved),
+        ("memory_save", json!({"text": "private fact"})),
+    ]);
+    let mut handle = Session::from_team(team.clone(), "a").unwrap().spawn();
+    say(&mut handle, "go").await;
+
+    let request = script.requests.lock().unwrap().last().unwrap().clone();
+    let errors = errors(&request);
+    assert_eq!(errors.len(), 3, "{errors:?}");
+    assert!(errors[0].starts_with("scope unavailable here"));
+    assert_eq!(errors[1], "no project folder here");
+    assert!(errors[2].contains("veloce-"));
+    assert!(team.skills().list().iter().all(|s| s.core));
+    let store = team.store.clone().unwrap();
+    let saved = store.list(&team.scopes("a")).unwrap();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(
+        (&*saved[0].scope, &*saved[0].text),
+        ("bot:a", "private fact")
+    );
+    assert!(store.list(&team.scopes("b")).unwrap().is_empty());
+
+    // A skill that names no scope is still written, for every project.
+    script
+        .calls
+        .lock()
+        .unwrap()
+        .push_back(("skill_write", skill("y")));
+    say(&mut handle, "again").await;
+    assert!(!team.skills().find("deploy").unwrap().project);
+}
+
+#[tokio::test]
+async fn a_reflection_without_a_folder_records_a_memory() {
+    let (mut team, script) = team("lesson", "");
+    let spec = "name='a'\nprovider='s'\nmodel='m'\nlight_model='light'\ntools=['memory']\n\
+                reflect_every=1\n";
+    std::fs::write(team.global.join("bots/a.toml"), spec).unwrap();
+    team.folder = None;
+    script
+        .lessons
+        .lock()
+        .unwrap()
+        .push_back(("memory_save", json!({"text": "likes tea"})));
+    let mut handle = Session::from_team(team.clone(), "a").unwrap().spawn();
+    let events = say(&mut handle, "I like tea").await;
+
+    assert!(events.iter().any(|e| matches!(e, Event::Learned { .. })));
+    let saved = team.store.clone().unwrap().list(&team.scopes("a")).unwrap();
+    assert_eq!((&*saved[0].scope, &*saved[0].text), ("bot:a", "likes tea"));
+    let requests = script.requests.lock().unwrap().clone();
+    let lesson = requests.iter().find(|r| r.model == "light").unwrap();
+    assert_eq!(scopes(lesson, "memory_save"), json!(["me", "global"]));
 }

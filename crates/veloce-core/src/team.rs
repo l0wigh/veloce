@@ -453,14 +453,26 @@ impl Tool for MemoryTool {
     fn def(&self) -> ToolDef {
         let string = json!({"type": "string"});
         match self.kind {
-            Recollection::Save => def(
-                "memory_save",
-                "Remember a durable fact across conversations.",
-                json!({"text": string,
-                       "scope": {"type": "string", "enum": ["me", "project", "global"]},
-                       "pinned": {"type": "boolean", "description": "always in your prompt"}}),
-                &["text"],
-            ),
+            Recollection::Save => {
+                // Only what `scope` accepts here: `project` needs a folder.
+                let offered: Vec<&str> = [
+                    ("me", "bot:"),
+                    ("project", "project:"),
+                    ("global", "global"),
+                ]
+                .into_iter()
+                .filter(|(_, prefix)| self.scopes.iter().any(|s| s.starts_with(prefix)))
+                .map(|(name, _)| name)
+                .collect();
+                def(
+                    "memory_save",
+                    "Remember a durable fact across conversations.",
+                    json!({"text": string,
+                           "scope": {"type": "string", "enum": offered},
+                           "pinned": {"type": "boolean", "description": "always in your prompt"}}),
+                    &["text"],
+                )
+            }
             Recollection::Search => def(
                 "memory_search",
                 "Search what was remembered.",
@@ -540,12 +552,18 @@ impl Tool for SkillTool {
     fn def(&self) -> ToolDef {
         let string = json!({"type": "string"});
         if self.write {
+            let offered: &[&str] = if self.has_project() {
+                &["project", "global"]
+            } else {
+                &["global"]
+            };
             def(
                 "skill_write",
-                "Create or rewrite a skill: a reusable procedure for later tasks.",
+                "Create or rewrite a skill: a reusable procedure for later tasks. Name: letters, \
+                 digits, - and _, 64 at most; the `veloce-` prefix is reserved.",
                 json!({"name": string, "description": string,
                        "content": {"type": "string", "description": "markdown steps"},
-                       "scope": {"type": "string", "enum": ["project", "global"]}}),
+                       "scope": {"type": "string", "enum": offered}}),
                 &["name", "description", "content"],
             )
         } else {
@@ -563,8 +581,11 @@ impl Tool for SkillTool {
         Ok(if self.write {
             let scope = if self.is_global(args) {
                 "global"
-            } else {
+            } else if self.has_project() {
                 "project"
+            } else {
+                // Refused before anyone is asked.
+                return Err("no project folder here".into());
             };
             Access::Learn(format!("{scope}/{name}"))
         } else {
@@ -600,10 +621,17 @@ impl Tool for SkillTool {
 }
 
 impl SkillTool {
-    /// Without a project, a skill can only be global.
+    fn has_project(&self) -> bool {
+        self.library.as_ref().is_some_and(|l| l.0.project.is_some())
+    }
+
+    /// A skill that names no scope goes to the project, else is global. A scope
+    /// that was asked for is never widened.
     fn is_global(&self, args: &Value) -> bool {
-        let project = self.library.as_ref().and_then(|l| l.0.project.as_ref());
-        args["scope"] == "global" || project.is_none()
+        match &args["scope"] {
+            Value::Null => !self.has_project(),
+            scope => scope == "global",
+        }
     }
 }
 
