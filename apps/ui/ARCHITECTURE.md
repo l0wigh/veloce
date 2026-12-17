@@ -77,7 +77,7 @@ shared: do not edit it from a screen.
 `chats.views[id].items` are `user`, `turn`, `warning` and `error`. A turn holds
 `blocks`: `text`, `reasoning`, `tool` (with `result`, `judged`, `permission`,
 and `delegated`, itself a turn), `delegated`, `learned`, `warning`, `error`,
-`compacted`. See `lib/stores/transcript.ts`.
+`compacted`. A background `ask` keeps its block open past the turn part it is in (a message cuts a turn): events are routed to their block by `call_id`. See `lib/stores/transcript.ts`.
 
 ## Components (`lib/ui`)
 

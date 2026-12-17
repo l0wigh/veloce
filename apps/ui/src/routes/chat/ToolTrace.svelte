@@ -16,6 +16,7 @@
   const progress = $derived(status(block, running));
   const icons: Record<typeof progress, IconName> = {
     running: "chevron", // the spinner takes its place
+    background: "chevron",
     waiting: "bell",
     done: "check",
     failed: "close",
@@ -23,12 +24,16 @@
     stopped: "stop",
   };
   const alert = $derived(progress === "failed" || progress === "refused");
+  // The result of a background ask is its ticket, written for the model.
+  const result = $derived(
+    !block.background ? block.result : progress === "stopped" ? undefined : block.background.answer,
+  );
 </script>
 
 <Disclosure bind:open {alert}>
   {#snippet summary()}
     <span class="state {progress}">
-      {#if progress === "running"}
+      {#if progress === "running" || progress === "background"}
         <Spinner size={14} />
       {:else}
         <Icon name={icons[progress]} size={14} />
@@ -39,6 +44,7 @@
       {#if described.target}<span class="target mono">{visible(described.target)}</span>{/if}
     </span>
     <span class="badges">
+      {#if block.background}<span class="ticket mono">#{block.background.ticket}</span>{/if}
       {#if block.judged}
         <span class="badge {block.judged.allowed ? 'done' : 'unsure'}">
           {t(block.judged.allowed ? "checked_ok" : "checked_no")}
@@ -54,10 +60,10 @@
         <p class="muted">{t("checker_said", { reason: visible(block.judged.reason) })}</p>
       {/if}
       <ToolInput name={block.name} args={block.args} />
-      {#if block.result}
+      {#if result}
         <div>
-          <div class="label">{t("result")}</div>
-          <pre class:error={block.result.isError}>{visible(block.result.content) ||
+          <div class="label">{t(block.background ? "answer" : "result")}</div>
+          <pre class:error={result.isError}>{visible(result.content) ||
               t("no_output")}</pre>
         </div>
       {/if}
@@ -111,8 +117,12 @@
     color: var(--v-ok);
   }
   .running,
+  .background,
   .waiting {
     color: var(--v-accent);
+  }
+  .ticket {
+    color: var(--v-muted);
   }
   .unsure {
     color: var(--v-info);

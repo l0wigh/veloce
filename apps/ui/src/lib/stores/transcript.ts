@@ -25,6 +25,13 @@ export interface ToolBlock {
   permission?: Permission;
   /** What the consulted bot did during this call. */
   delegated?: Turn;
+  /** An `ask` that does not wait: `result` is only its ticket. */
+  background?: {
+    ticket: number;
+    answer?: { content: string; isError: boolean };
+    /** The turn ended without it. */
+    over?: boolean;
+  };
 }
 
 export type Block =
@@ -142,6 +149,15 @@ export function fromHistory(bot: string, history: Message[]): Transcript {
       turn = null;
       continue;
     }
+    // Answers alone show nothing where they are stored.
+    if (!turn && message.content.every((p) => p.type === "answer")) {
+      for (const part of message.content) {
+        if (part.type !== "answer") continue;
+        const tool = lastOpen(t, part.call_id);
+        if (tool) tool.background!.answer = { content: part.content, isError: part.is_error };
+      }
+      continue;
+    }
     if (!turn) {
       turn = newTurn(t, bot);
       turn.status = "done";
@@ -164,7 +180,14 @@ export function fromHistory(bot: string, history: Message[]): Transcript {
         turn.blocks.push({ kind: "tool", callId: part.id, name: part.name, args: part.arguments });
       } else if (part.type === "tool_result") {
         const tool = findTool(turn, part.call_id);
-        if (tool) tool.result = { content: part.content, isError: part.is_error };
+        if (!tool) continue;
+        tool.result = { content: part.content, isError: part.is_error };
+        const ticket = tool.name === "ask" && !part.is_error && TICKET.exec(part.content);
+        if (ticket) tool.background = { ticket: Number(ticket[1]) };
+      } else if (part.type === "answer") {
+        // Its ask may be above messages read since.
+        const tool = lastOpen(t, part.call_id);
+        if (tool) tool.background!.answer = { content: part.content, isError: part.is_error };
       }
     }
     if (meanwhile.length) {
@@ -173,8 +196,26 @@ export function fromHistory(bot: string, history: Message[]): Transcript {
       turn = null;
     }
   }
+  for (const item of t.items) if (item.kind === "turn") settle(item);
   return t;
 }
+
+// The result of a background `ask` (crates/veloce-core/src/agent.rs).
+const TICKET = /^#(\d+) sent to /;
+
+/** The last background ask of this id still without answer. */
+function lastOpen(t: Transcript, callId: string): ToolBlock | undefined {
+  for (let i = t.items.length - 1; i >= 0; i--) {
+    const item = t.items[i];
+    if (item.kind !== "turn") continue;
+    const tool = findTool(item, callId);
+    if (tool) return isOpen(tool) ? tool : undefined;
+  }
+}
+
+/** A background ask whose answer is still to come. */
+const isOpen = (block: ToolBlock) =>
+  !!block.background && !block.background.answer && !block.background.over;
 
 function findTool(turn: Turn, callId: string): ToolBlock | undefined {
   return turn.blocks.findLast((b): b is ToolBlock => b.kind === "tool" && b.callId === callId);
@@ -189,14 +230,47 @@ function append(turn: Turn, kind: "text" | "reasoning", text: string) {
 /** Nothing can be waited for once a turn is over. */
 function end(turn: Turn, status: Turn["status"]) {
   turn.status = status;
+  settle(turn);
+}
+
+/** `goingOn`: the turn goes on below, so do its background asks. */
+function settle(turn: Turn, status = turn.status, goingOn = false) {
   for (const block of turn.blocks) {
     if (block.kind === "tool") {
+      if (goingOn && isOpen(block)) continue;
+      if (isOpen(block)) block.background!.over = true;
       if (block.permission) block.permission.waiting = false;
       if (block.delegated?.status === "running") end(block.delegated, status);
     } else if (block.kind === "delegated" && block.turn.status === "running") {
       end(block.turn, status);
     }
   }
+}
+
+/** The parts of the turn of `last` above it, left by the messages it read. */
+function above(t: Transcript, last: Turn): Turn[] {
+  const found: Turn[] = [];
+  for (let i = t.items.indexOf(last) - 1; i >= 0; i--) {
+    const item = t.items[i];
+    if (item.kind !== "turn") continue;
+    // Ids come back in later turns: only the parts that lead to this one.
+    if (!item.split || item.id !== last.id) break;
+    found.push(item);
+  }
+  return found;
+}
+
+/** The bots whose answer the running turn still expects. */
+export function awaited(t: Transcript): string[] {
+  const turn = running(t);
+  if (!turn) return [];
+  const open = [...above(t, turn).reverse(), turn].flatMap((part) =>
+    part.blocks.filter((b): b is ToolBlock => b.kind === "tool" && isOpen(b)),
+  );
+  const bots = open.map(({ args }) =>
+    args && typeof args === "object" && !Array.isArray(args) ? String(args.bot ?? "?") : "?",
+  );
+  return [...new Set(bots)];
 }
 
 /** An event inside one turn, delegated or not. */
@@ -213,6 +287,8 @@ function applyToTurn(t: Transcript, turn: Turn, event: Event) {
       append(turn, "reasoning", event.text);
       break;
     case "tool_call_requested":
+      // Given again to a window that reopens during the turn.
+      if (findTool(turn, event.call.id)) break;
       turn.blocks.push({
         kind: "tool",
         callId: event.call.id,
@@ -247,6 +323,22 @@ function applyToTurn(t: Transcript, turn: Turn, event: Event) {
       if (!tool) break;
       tool.result = { content: event.content, isError: event.is_error };
       if (tool.permission) tool.permission.waiting = false;
+      break;
+    }
+    case "ask_sent": {
+      const tool = findTool(turn, event.call_id);
+      if (tool) tool.background ??= { ticket: event.ticket };
+      break;
+    }
+    case "ask_answered": {
+      const tool = findTool(turn, event.call_id);
+      if (!tool) break;
+      tool.background ??= { ticket: event.ticket };
+      tool.background.answer = { content: event.content, isError: event.is_error };
+      // A bot stopped midway never says it is done.
+      if (tool.delegated?.status === "running") {
+        end(tool.delegated, event.is_error ? "cancelled" : "done");
+      }
       break;
     }
     case "delegated": {
@@ -311,8 +403,9 @@ function absorb(t: Transcript, id: number, count: number) {
   let to = from;
   while (to - from < count && t.items[to]?.kind === "user") to++;
   if (to === from) return;
-  end(turn, "done");
+  turn.status = "done";
   turn.split = true;
+  settle(turn, turn.status, true);
   t.items.splice(to, 0, { ...newTurn(t, turn.bot, id), live: true });
 }
 
@@ -331,6 +424,8 @@ export function lastReply(t: Transcript): Turn | undefined {
   while (turns.at(-1)?.split) blocks = [...turns.pop()!.blocks, ...blocks];
   return { ...last, blocks };
 }
+
+const callOf = (event: Event) => ("call_id" in event ? event.call_id : undefined);
 
 export function apply(t: Transcript, event: Event) {
   switch (event.type) {
@@ -354,8 +449,10 @@ export function apply(t: Transcript, event: Event) {
     case "warning":
     case "error": {
       const turn = running(t);
-      if (turn) applyToTurn(t, turn, event);
-      else t.items.push({ kind: event.type, key: key(t), message: event.message });
+      if (turn) {
+        applyToTurn(t, turn, event);
+        if (turn.status !== "running") above(t, turn).forEach((part) => settle(part, turn.status));
+      } else t.items.push({ kind: event.type, key: key(t), message: event.message });
       if (event.type === "error") t.running = queued(t);
       return;
     }
@@ -373,8 +470,17 @@ export function apply(t: Transcript, event: Event) {
     t.items.push({ ...newTurn(t, t.bot, event.id), live: true });
     turn = t.items.at(-1) as Turn;
   }
-  applyToTurn(t, turn, event);
-  if (event.type === "passed" && turn.blocks.length === 0) t.items.splice(t.items.indexOf(turn), 1);
+  const earlier = above(t, turn);
+  // What concerns a call goes where the call is, maybe above a message read since.
+  const callId = event.type === "tool_call_requested" ? event.call.id : callOf(event);
+  const home = callId ? [turn, ...earlier].find((part) => findTool(part, callId)) : undefined;
+  applyToTurn(t, home ?? turn, event);
+  if (turn.status !== "running") earlier.forEach((part) => settle(part, turn.status));
+  if (event.type === "passed" && turn.blocks.length === 0) {
+    t.items.splice(t.items.indexOf(turn), 1);
+    // The part above is the last one now.
+    if (earlier.length) earlier[0].split = false;
+  }
   t.running =
     waiting ||
     (!["message_end", "cancelled", "passed"].includes(event.type) && turn.status !== "error");

@@ -9,8 +9,9 @@
   import ToolTrace from "./ToolTrace.svelte";
   import Self from "./TurnView.svelte";
 
-  /** `nested`: what a consulted bot did. */
-  let { turn, nested = false }: { turn: Turn; nested?: boolean } = $props();
+  /** `nested`: what a consulted bot did. `awaited`: bots at work in the background. */
+  let { turn, nested = false, awaited = [] }: { turn: Turn; nested?: boolean; awaited?: string[] } =
+    $props();
 
   const running = $derived(turn.status === "running");
   const waiting = $derived(turn.blocks.some((b) => b.kind === "tool" && b.permission?.waiting));
@@ -63,7 +64,11 @@
         </p>
       {/if}
     {/each}
-    {#if running && turn.blocks.length === 0}
+    {#if running && awaited.length}
+      <p class="muted row" role="status">
+        <Spinner size={12} />{t("awaited", { bots: visible(awaited.join(", ")) })}
+      </p>
+    {:else if running && turn.blocks.length === 0}
       <p class="muted row"><Spinner size={12} />{t("thinking_wait", { bot: turn.bot })}</p>
     {/if}
   </div>

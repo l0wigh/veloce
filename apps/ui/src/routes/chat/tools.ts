@@ -53,9 +53,26 @@ export function title(d: Described): string {
   return t(`tool_${d.tool}`);
 }
 
-export type ToolStatus = "running" | "waiting" | "done" | "failed" | "refused" | "stopped";
+export type ToolStatus =
+  | "running"
+  | "background"
+  | "waiting"
+  | "done"
+  | "failed"
+  | "refused"
+  | "stopped";
+
+// The answer the server writes for a bot it stopped.
+const STOPPED = "stopped before answering";
 
 export function status(block: ToolBlock, turnRunning: boolean): ToolStatus {
+  // Its result is only the ticket, and it outlives the part of the turn it is in.
+  if (block.background) {
+    const { answer, over } = block.background;
+    if (!answer) return over ? "stopped" : "background";
+    if (!answer.isError) return "done";
+    return answer.content === STOPPED ? "stopped" : "failed";
+  }
   if (block.result) {
     if (!block.result.isError) return "done";
     return /^refused by (the user|policy)/.test(block.result.content) ? "refused" : "failed";

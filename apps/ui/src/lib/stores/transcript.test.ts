@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { Event } from "../proto/Event";
 import type { Message } from "../proto/Message";
+import { status } from "../../routes/chat/tools";
 import {
   answered,
   apply,
+  awaited,
   carryOver,
   empty,
   fromHistory,
@@ -314,5 +316,204 @@ describe("attached files", () => {
       attachments: [{ id, name: "shot.png", media_type: "image/png", size: 5 }],
     });
     expect(users(t)).toEqual([{ text: "", files: [{ id, name: "shot.png", size: 5, image: true }] }]);
+  });
+});
+
+describe("background asks", () => {
+  const launch = (id: number, callId: string, ticket: number, bot: string): Event[] => [
+    {
+      type: "tool_call_requested",
+      id,
+      call: { id: callId, name: "ask", arguments: { bot, question: "q", wait: false } },
+    },
+    { type: "ask_sent", id, call_id: callId, ticket, bot },
+    {
+      type: "tool_result",
+      id,
+      call_id: callId,
+      content: `#${ticket} sent to ${bot}; its answer will come to you`,
+      is_error: false,
+    },
+  ];
+  const answer = (id: number, callId: string, ticket: number, content: string, bad = false) =>
+    ({
+      type: "ask_answered",
+      id,
+      call_id: callId,
+      ticket,
+      bot: "x",
+      content,
+      is_error: bad,
+    }) as Event;
+  const inside = (id: number, callId: string, event: Event): Event => ({
+    type: "delegated",
+    id,
+    call_id: callId,
+    bot: "x",
+    event,
+  });
+  const start: Event[] = [
+    { type: "user_message", text: "go" },
+    { type: "message_start", id: 1, bot: "lead" },
+    ...launch(1, "a", 1, "x"),
+    ...launch(1, "b", 2, "y"),
+    inside(1, "a", { type: "message_start", id: 1, bot: "x" }),
+    inside(1, "a", { type: "delta", id: 1, text: "look" }),
+  ];
+  const meanwhile: Event[] = [
+    { type: "user_message", text: "also" },
+    { type: "absorbed", id: 1, count: 1 },
+  ];
+  const tool = (t: { items: unknown[] }, piece: number, i = 0) =>
+    turn(t, piece).blocks[i] as ToolBlock;
+
+  it("stays in the background on its ticket, then has its answer", () => {
+    const t = play(start);
+    expect(tool(t, 1)).toMatchObject({ background: { ticket: 1 } });
+    expect(status(tool(t, 1), true)).toBe("background");
+    expect(awaited(t)).toEqual(["x", "y"]);
+    apply(t, answer(1, "a", 1, "found"));
+    expect(status(tool(t, 1), true)).toBe("done");
+    expect(tool(t, 1).delegated?.status).toBe("done");
+    expect(awaited(t)).toEqual(["y"]);
+    apply(t, answer(1, "b", 2, "broke", true));
+    expect(status(tool(t, 1, 1), true)).toBe("failed");
+    expect(t.items.map((i) => i.kind)).toEqual(["user", "turn"]);
+  });
+
+  it("goes on above a message read while the bots work", () => {
+    const t = play([...start, ...meanwhile]);
+    expect(t.items.map((i) => i.kind)).toEqual(["user", "turn", "user", "turn"]);
+    expect(tool(t, 1).delegated?.status).toBe("running");
+    expect(status(tool(t, 1), false)).toBe("background");
+    play(
+      [
+        inside(1, "a", { type: "delta", id: 1, text: "ing" }),
+        inside(1, "a", call(1, "n", "write")),
+        inside(1, "a", ask(1, "n")),
+      ],
+      t,
+    );
+    expect(turn(t).blocks).toEqual([]);
+    expect(tool(t, 1).delegated?.blocks[0]).toMatchObject({ text: "looking" });
+    expect(pendingPermissions(t)).toMatchObject([{ callId: "n", bot: "x" }]);
+    expect(awaited(t)).toEqual(["x", "y"]);
+    apply(t, answer(1, "a", 1, "found"));
+    expect(tool(t, 1).background?.answer?.content).toBe("found");
+    expect(turn(t).blocks).toEqual([]);
+    expect(pendingPermissions(t)).toEqual([]);
+  });
+
+  it("ends every part of the turn with it", () => {
+    const ends: Event[] = [
+      end(1),
+      { type: "cancelled", id: 1 },
+      { type: "error", message: "boom" },
+      { type: "passed", id: 1 },
+    ];
+    for (const last of ends) {
+      const t = play([...start, inside(1, "a", ask(1, "n")), ...meanwhile, last]);
+      expect(pendingPermissions(t)).toEqual([]);
+      expect(tool(t, 1).delegated?.status).not.toBe("running");
+      expect(status(tool(t, 1), false)).toBe("stopped");
+      expect(awaited(t)).toEqual([]);
+    }
+  });
+
+  it("shows a stopped bot as stopped, not failed", () => {
+    const t = play([...start, answer(1, "a", 1, "stopped before answering", true)]);
+    expect(status(tool(t, 1), true)).toBe("stopped");
+    expect(tool(t, 1).delegated?.status).toBe("cancelled");
+  });
+
+  it("leaves finished turns alone when ids come back", () => {
+    const t = play([...start, ...meanwhile, answer(1, "a", 1, "old"), end(1)]);
+    const before = JSON.stringify(t.items);
+    play(
+      [
+        { type: "user_message", text: "again" },
+        { type: "message_start", id: 1, bot: "lead" },
+        ...launch(1, "a", 1, "z"),
+        answer(1, "a", 1, "new"),
+        end(1),
+      ],
+      t,
+    );
+    expect(JSON.stringify(t.items.slice(0, 4))).toBe(before);
+  });
+
+  it("duplicates nothing replayed to a view that reopens", () => {
+    const nested = [inside(1, "a", call(1, "n", "write")), inside(1, "a", ask(1, "n"))];
+    const previous = play([...start, ...nested, ...meanwhile]);
+    const fresh = fromHistory("lead", []);
+    carryOver(previous, fresh);
+    const before = fresh.items.length;
+    play(
+      [
+        ...launch(1, "a", 1, "x"),
+        ...launch(1, "b", 2, "y"),
+        ...nested.map((e) => e),
+        { type: "delta", id: 1, text: "Waiting." },
+      ],
+      fresh,
+    );
+    expect(fresh.items).toHaveLength(before);
+    expect(turn(fresh, 1).blocks).toHaveLength(2);
+    expect(tool(fresh, 1).delegated?.blocks).toHaveLength(2);
+    expect(turn(fresh).blocks).toMatchObject([{ kind: "text" }]);
+    expect(pendingPermissions(fresh)).toHaveLength(1);
+  });
+
+  it("is built from the replay alone by a new window", () => {
+    const t = play([...launch(1, "a", 1, "x")], empty("lead"));
+    expect(status(tool(t, 0), true)).toBe("background");
+    expect(t.running).toBe(true);
+  });
+
+  it("puts an answer of the history on its ask, even read later", () => {
+    const asked = (id: string, bot: string): Message["content"][number] => ({
+      type: "tool_call",
+      id,
+      name: "ask",
+      arguments: { bot, question: "q", wait: false },
+    });
+    const sent = (id: string, n: number): Message["content"][number] => ({
+      type: "tool_result",
+      call_id: id,
+      content: `#${n} sent to x; its answer will come to you`,
+      is_error: false,
+    });
+    const answered = (id: string, n: number, content: string): Message["content"][number] => ({
+      type: "answer",
+      call_id: id,
+      ticket: n,
+      bot: "x",
+      content,
+      is_error: false,
+    });
+    const t = fromHistory("lead", [
+      { role: "user", content: [{ type: "text", text: "go" }] },
+      { role: "assistant", content: [asked("a", "x"), asked("b", "y"), asked("c", "z")] },
+      {
+        role: "tool",
+        content: [sent("a", 1), sent("b", 2), sent("c", 3), { type: "text", text: "also" }],
+      },
+      { role: "assistant", content: [{ type: "text", text: "ok" }] },
+      { role: "tool", content: [answered("a", 1, "one")] },
+      { role: "assistant", content: [{ type: "text", text: "got one" }] },
+      { role: "user", content: [{ type: "text", text: "next" }] },
+    ]);
+    expect(t.items.map((i) => i.kind)).toEqual(["user", "turn", "user", "turn", "user"]);
+    expect(status(tool(t, 1), false)).toBe("done");
+    expect(status(tool(t, 1, 1), false)).toBe("stopped");
+    expect(turn(t, 3).blocks.map((b) => b.kind)).toEqual(["text", "text"]);
+    // Answers stored after a message add no empty reply.
+    const late = fromHistory("lead", [
+      { role: "assistant", content: [asked("a", "x")] },
+      { role: "tool", content: [sent("a", 1), { type: "text", text: "stop" }] },
+      { role: "tool", content: [answered("a", 1, "one")] },
+    ]);
+    expect(late.items.map((i) => i.kind)).toEqual(["turn", "user"]);
+    expect(status(tool(late, 0), false)).toBe("done");
   });
 });

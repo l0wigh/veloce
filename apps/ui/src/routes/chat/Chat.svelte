@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { chats, client, conversations, session } from "../../lib/stores";
-  import { lastReply } from "../../lib/stores/transcript";
+  import { awaited, lastReply } from "../../lib/stores/transcript";
   import {
     Avatar,
     Button,
@@ -41,6 +41,7 @@
   );
   const folder = $derived(conversation?.folder ?? session.info?.default_folder ?? "");
   const lastItem = $derived(view?.items.at(-1));
+  const expected = $derived(view ? awaited(view) : []);
   const answering = $derived(
     view?.items.some((i) => i.kind === "turn" && i.status === "running") ?? false,
   );
@@ -198,7 +199,7 @@
             {#if item.files}<UserFiles files={item.files} />{/if}
             {#if item.text}<div class="user">{item.text}</div>{/if}
           {:else if item.kind === "turn"}
-            <TurnView turn={item} />
+            <TurnView turn={item} awaited={item.status === "running" ? expected : []} />
           {:else}
             <p class="notice" class:error={item.kind === "error"} role="status">
               {item.kind === "error" ? t("failed_turn") : t("warning")} : {visible(item.message)}
