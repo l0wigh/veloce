@@ -22,6 +22,9 @@ function serviceWorker(): Plugin {
         .replace("__VERSION__", hash.digest("hex").slice(0, 12))
         .replace("__PRECACHE__", JSON.stringify(files));
       this.emitFile({ type: "asset", fileName: "sw.js", source });
+      // Notifications have a worker of their own, which caches nothing.
+      const push = readFileSync("src/pwa/push-sw.js", "utf8");
+      this.emitFile({ type: "asset", fileName: "push-sw.js", source: push });
     },
   };
 }

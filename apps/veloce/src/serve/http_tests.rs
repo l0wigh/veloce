@@ -40,6 +40,7 @@ async fn start(name: &str) -> Running {
         public_url: Some(PUBLIC.to_owned()),
         address: Some(address),
         notices: broadcast::channel(16).0,
+        push: super::super::push::Push::idle(),
         updates: super::super::updates::Updates::new(None, broadcast::channel(16).0),
     });
     tokio::spawn(accept(listener, server.clone()));

@@ -56,6 +56,7 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
             let id = p.number("id")?;
             let revoked = store.revoke_device(id).map_err(anyhow::Error::msg)?;
             if revoked {
+                server.push.forget(id);
                 // Nobody listening is not an error.
                 let _ = server.notices.send(Notice::DeviceRevoked(id));
             }

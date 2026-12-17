@@ -6,6 +6,7 @@
   import { Avatar, Button, Card, Icon, Page, Select, showError } from "../../lib/ui";
   import { install } from "./install.svelte";
   import { t } from "./messages";
+  import Notifications from "./Notifications.svelte";
   import Providers from "./Providers.svelte";
   import Spending from "./Spending.svelte";
   import Usage from "./Usage.svelte";
@@ -46,6 +47,8 @@
     </span>
     <Icon name="chevron" />
   </a>
+
+  <Notifications />
 
   <Providers />
   <Usage />

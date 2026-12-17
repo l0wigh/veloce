@@ -1,5 +1,7 @@
 // The application's stores, wired to the server that serves the page.
 import { reloadForNewVersion } from "../pwa";
+import { watchPush } from "../push";
+import { router } from "../router/router.svelte";
 import { RpcClient } from "../rpc/client";
 import { BotStore } from "./bots.svelte";
 import { ChatStore } from "./chats.svelte";
@@ -12,6 +14,11 @@ import { UpdateStore } from "./update.svelte";
 export const client = new RpcClient({
   url: () => `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/ws`,
 });
+watchPush(
+  client,
+  () => router.path,
+  (path) => router.navigate(path),
+);
 export const chats = new ChatStore(client);
 export const drafts = new DraftStore();
 export const conversations = new ConversationStore(client, chats, (id) => drafts.discard(id));

@@ -1,0 +1,9 @@
+[push]
+permission = "A permission is asked"
+finished = "The turn is over"
+failed = "The turn failed"
+address = "this notification address is not accepted"
+keys = "the keys of this subscription are invalid"
+unreadable = "the notification settings cannot be read: {path}"
+unwritable = "the notification settings cannot be written: {path}"
+not_paired = "notifications are only for a paired device"

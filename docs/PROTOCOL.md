@@ -86,6 +86,25 @@ A conversation's `provider` and `model` override the bot's. The provider must be
 
 A message sent during a turn is read by that turn after its current tool step, stored as a `text` part of the `tool` message holding the results. Its `reasoning` then does not apply. Messages the turn did not read, cancelled turn included, make a single next turn: joined by a blank line, with the `reasoning` of the last one. In both cases an `absorbed` event (`id`, `count`) tells that `count` messages will not have a turn of their own; for merged messages it comes before the `message_start` of turn `id`. Rooms and consulted bots are not affected.
 
+## Web Push
+
+| Method | Params | Result |
+|---|---|---|
+| `push.status` | `endpoint?` (this browser's subscription), `lang` | `{available, key, subscribed}` of the calling device only; `key` is the VAPID public key |
+| `push.subscribe` | `endpoint`, `p256dh`, `auth`, `lang` | `null`; replaces the subscription of the calling device |
+| `push.unsubscribe` | none | `null` |
+| `push.seen` | `ask` | `null`; answer to `presence_asked` |
+
+Without a paired device (token, `--stdio`), `available` is `false` and the two changes are refused. No method returns an address, the private key or another device's state.
+
+`endpoint` must be `https`, without credentials, at most 2048 bytes, and lead to a public address: numbers are checked when given, names by the resolver of the connection itself. No proxy, no redirection, 10 s, the body of the answer is not read. A 404 or 410 removes the subscription; so does the revocation of its device (checked again before each send).
+
+A push is sent when a permission is asked (consulted bots and subagents included), and when a turn ends (`message_end`) or fails (`error`); none for `cancelled`. First, each connection receives `{"method":"presence_asked","params":{"conversation","ask"}}`: a page that is visible and shows that conversation calls `push.seen` within 2 s, and then nothing is sent. The encrypted message (RFC 8291) is `{"title": bot, "body": fixed text in the device's language, "conversation": id}`: the title of a conversation comes from its first message and is not sent. Headers: `Topic` `conversation-<id>`, `TTL` 600 (permission) or 86400, `Urgency` `high` or `normal`.
+
+Key and subscriptions are in `push.json` (mode 600) in the Veloce directory, in no export or backup; `veloce clean` and `uninstall --purge` remove it.
+
+The worker of the notifications is `/push-sw.js`, registered with the scope `/push/`: it controls no page, handles no request and caches nothing.
+
 ## Attachments
 
 `id` is the SHA-256 of the content. `media_type` is told by the first bytes: `image/png`, `image/jpeg`, `image/gif`, `image/webp`, else `application/octet-stream`. The name is reduced to its last component, without control characters, 180 bytes at most; the same content sent again takes the latest name.

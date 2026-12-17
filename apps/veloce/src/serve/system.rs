@@ -12,7 +12,7 @@ use veloce_memory::UsageFilter;
 use veloce_proto::{FsEntry, FsListing, ServerInfo};
 
 use super::rpc::{Client, Outcome, Params, reply, unknown};
-use super::{bots, conv, devices, processes, updates};
+use super::{bots, conv, devices, processes, push, updates};
 use crate::usage;
 
 /// Version of the protocol described in `docs/PROTOCOL.md`.
@@ -51,6 +51,7 @@ fn hello(hub: &Hub) -> Result<ServerInfo> {
         devices::METHODS,
         updates::METHODS,
         processes::METHODS,
+        push::METHODS,
     ];
     Ok(ServerInfo {
         version: env!("CARGO_PKG_VERSION").to_owned(),

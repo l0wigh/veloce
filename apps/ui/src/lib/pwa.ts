@@ -11,6 +11,20 @@ let reloading = false;
 /** A new worker that does not install must not keep the old page. */
 const WORKER_TIMEOUT = 10_000;
 
+let policy: ReturnType<TrustedTypesFactory["createPolicy"]> | undefined;
+
+/** The address of one of our workers, as `register` accepts it. */
+export function workerURL(path: "/sw.js" | "/push-sw.js"): string {
+  // Created once: a second policy of the same name is refused.
+  policy ??= (window as { trustedTypes?: TrustedTypesFactory }).trustedTypes?.createPolicy("veloce", {
+    createScriptURL: (url) => {
+      if (url !== "/sw.js" && url !== "/push-sw.js") throw new TypeError("unexpected script");
+      return url;
+    },
+  });
+  return (policy ? policy.createScriptURL(path) : path) as string;
+}
+
 function reload() {
   if (reloading) return;
   reloading = true;
@@ -25,14 +39,7 @@ export function registerServiceWorker() {
   navigator.serviceWorker.addEventListener("controllerchange", () => {
     if (hadController) reload();
   });
-  const trusted = (window as { trustedTypes?: TrustedTypesFactory }).trustedTypes;
-  const policy = trusted?.createPolicy("veloce", {
-    createScriptURL: (url) => {
-      if (url !== "/sw.js") throw new TypeError("unexpected script");
-      return url;
-    },
-  });
-  const url = policy ? policy.createScriptURL("/sw.js") : "/sw.js";
+  const url = workerURL("/sw.js");
   // Without HTTPS (except on localhost) this fails: the page works without it.
   navigator.serviceWorker
     .register(url)

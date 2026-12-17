@@ -24,8 +24,27 @@ const ANSWER_TIMEOUT: Duration = Duration::from_secs(600);
 /// Longest title, in characters.
 const MAX_TITLE: usize = 200;
 
+/// What may be worth telling someone who is away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Notable {
+    /// A permission is asked, by the bot or one that works for it.
+    Permission,
+    /// The turn is over; one stopped by the user is not told.
+    Finished,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notice {
+    pub conversation: i64,
+    pub bot: String,
+    pub what: Notable,
+}
+
 struct Live {
     id: i64,
+    bot: String,
+    notices: broadcast::Sender<Notice>,
     /// Folder of the conversation; it is closed when the folder changes.
     folder: Option<String>,
     commands: mpsc::Sender<Command>,
@@ -81,6 +100,7 @@ pub struct Hub {
     open: Mutex<HashMap<i64, Arc<Live>>>,
     /// Never blocks: a subscriber too slow loses the oldest changes.
     activity: broadcast::Sender<Activity>,
+    notices: broadcast::Sender<Notice>,
     /// Held while a turn starts and while one is undone: never both at once.
     /// `true` while new turns are refused, see [`Hub::close`].
     folders: Mutex<bool>,
@@ -159,6 +179,20 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
         if asking.is_some() {
             let now = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
             event = dated(event, (now + ANSWER_TIMEOUT).as_secs());
+        }
+        let what = match &event {
+            _ if asking.is_some() => Some(Notable::Permission),
+            Event::MessageEnd { .. } => Some(Notable::Finished),
+            Event::Error { .. } => Some(Notable::Failed),
+            _ => None,
+        };
+        if let Some(what) = what {
+            // Never waits: a slow reader loses the oldest. Nobody reading is fine.
+            let _ = live.notices.send(Notice {
+                conversation: live.id,
+                bot: live.bot.clone(),
+                what,
+            });
         }
         if let Some(call_id) = asking.clone() {
             let live = Arc::downgrade(&live);
@@ -261,6 +295,7 @@ impl Hub {
             team,
             open: Mutex::default(),
             activity: broadcast::channel(256).0,
+            notices: broadcast::channel(64).0,
             folders: Mutex::default(),
             deleting: Mutex::default(),
         }
@@ -394,6 +429,11 @@ impl Hub {
     /// Changes of state of the open conversations.
     pub fn watch(&self) -> broadcast::Receiver<Activity> {
         self.activity.subscribe()
+    }
+
+    /// Permissions asked and turns ended, in any conversation.
+    pub fn notices(&self) -> broadcast::Receiver<Notice> {
+        self.notices.subscribe()
     }
 
     /// State of every open conversation.
@@ -540,6 +580,8 @@ impl Hub {
         let Handle { commands, events } = session.spawn();
         let live = Arc::new(Live {
             id,
+            bot: conversation.bot.clone(),
+            notices: self.notices.clone(),
             folder: conversation.folder.clone(),
             commands,
             events: broadcast::channel(1024).0,

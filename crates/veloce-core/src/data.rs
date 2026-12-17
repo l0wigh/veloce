@@ -501,6 +501,13 @@ pub fn clean(global: &Path, store: &Store, attachments: &Attachments) -> Result<
             _ => {}
         }
     }
+    // The devices are gone, their subscriptions with them.
+    match std::fs::remove_file(global.join("push.json")) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(path_error(Path::new("push.json"), &e));
+        }
+        _ => {}
+    }
     // No conversation is left to refer to an attached file.
     attachments
         .purge()

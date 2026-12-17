@@ -108,6 +108,14 @@ export interface Methods {
   /** `busy` not empty: refused, nothing was done. */
   "update.install": M<{ when: "now" | "idle" }, { status: UpdateStatus; busy: Activity[] }>;
   "update.cancel": M<None, UpdateStatus>;
+  /** `endpoint`: this browser's subscription; `subscribed` is about it only. */
+  "push.status": M<
+    { endpoint?: string; lang: string },
+    { available: boolean; key: string | null; subscribed: boolean }
+  >;
+  "push.subscribe": M<{ endpoint: string; p256dh: string; auth: string; lang: string }, null>;
+  "push.unsubscribe": M<None, null>;
+  "push.seen": M<{ ask: number }, null>;
   "process.list": M<None, ProcessInfo[]>;
   "process.output": M<{ process: number }, string>;
   "process.stop": M<{ process: number }, null>;
@@ -126,4 +134,5 @@ export type Notification =
   | { method: "update"; params: UpdateStatus }
   | { method: "processes"; params: { processes: ProcessInfo[] } }
   | { method: "device_paired"; params: { device: Device } }
+  | { method: "presence_asked"; params: { conversation: number; ask: number } }
   | { method: "device_revoked"; params: { id: number } };

@@ -12,6 +12,7 @@ mod conv;
 pub mod devices;
 mod http;
 mod processes;
+mod push;
 mod rpc;
 mod system;
 mod updates;
@@ -42,6 +43,11 @@ pub enum Notice {
     Update(UpdateStatus),
     /// The list of the kept processes, at each change.
     Processes(serde_json::Value),
+    /// Is a window showing this conversation? It answers `push.seen`.
+    Presence {
+        conversation: i64,
+        ask: u64,
+    },
 }
 
 /// State shared by all the connections.
@@ -55,6 +61,7 @@ pub struct Server {
     pub address: Option<SocketAddr>,
     pub notices: broadcast::Sender<Notice>,
     pub updates: Arc<Updates>,
+    pub push: Arc<push::Push>,
 }
 
 impl Server {
@@ -68,7 +75,16 @@ impl Server {
         let public_url = hub.team().config()?.web.public_url;
         let notices = broadcast::channel(16).0;
         let updates = Updates::new(system, notices.clone());
+        let team = hub.team();
+        let push = push::Push::new(
+            team.global.clone(),
+            team.store.clone(),
+            public_url.clone(),
+            notices.clone(),
+            Arc::new(push::Internet::new()?),
+        );
         Ok(Arc::new(Self {
+            push,
             hub,
             token,
             public_url,
@@ -104,6 +120,7 @@ pub async fn listen(hub: Arc<Hub>, address: SocketAddr, token: String) -> Result
     let server = Server::new(hub, token, Some(address), Some(system))?;
     server.updates.start();
     processes::watch(&server.hub, server.notices.clone());
+    server.push.clone().watch(server.hub.notices());
     let hub = server.hub.clone();
     // Kept processes are in groups of their own: no signal reaches them.
     let stopped = stop_signal()?;

@@ -16,6 +16,7 @@ veloce-tools = { path = "crates/veloce-tools" }
 veloce-memory = { path = "crates/veloce-memory" }
 anyhow = "1"
 getrandom = "0.3"
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
 minisign = "0.7"
 minisign-verify = "0.2"
 self-replace = "1"

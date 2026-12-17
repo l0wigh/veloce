@@ -1,0 +1,9 @@
+[push]
+permission = "Une permission est demandée"
+finished = "Le tour est terminé"
+failed = "Le tour a échoué"
+address = "cette adresse de notification n'est pas acceptée"
+keys = "les clés de cet abonnement sont invalides"
+unreadable = "les réglages des notifications sont illisibles : {path}"
+unwritable = "les réglages des notifications ne peuvent pas être écrits : {path}"
+not_paired = "les notifications sont réservées à un appareil appairé"

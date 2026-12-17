@@ -485,3 +485,10 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Verified:** `tests/subagent.rs`, one test in `tests/rooms.rs`, interface unit tests.
 - **Not verified:** no real model or `claude`; no real phone or browser, no e2e; `veloce chat`.
 - **Limits:** a copy has no pruning or summary: a long task can exceed the context window. A bot allowed to run `shell` can start programs, `veloce` included, that these bounds do not reach. After a reload, a waited copy shows its task and report, not its steps, as for `ask`.
+
+## 2026-12-17 — Notifications
+- **Done:** Web Push, off by default, turned on per paired device in Settings, for a permission asked and a turn ended or failed (`serve/push.rs`). Encryption (RFC 8291) and VAPID with `aws-lc-rs`, already linked by TLS: no crate added to `Cargo.lock`. The hub publishes what may be told in a bounded channel that no turn waits on (`Hub::notices`). Key and subscriptions in `push.json`.
+- **Choices:** the notification carries the name of the bot and a fixed sentence, not the title of the conversation (it is taken from the first message). Silence is asked for at each event (`presence_asked` / `push.seen`, 2 s) rather than remembered, so that a hidden tab or a locked phone never counts. The notifications have a worker of their own (`push-sw.js`, scope `/push/`): `sw.js` and its cache of the application are unchanged. A window of any device showing the conversation silences all.
+- **Verified:** vector of RFC 8291, VAPID signature, events and silences, expired subscription, revoked device, refused addresses (fake transport); `tests/notices.rs`; interface unit tests; once in headless Chromium with a simulated push service: both workers registered, turned on and off.
+- **Not verified:** no real push service, browser push, phone or iPhone; no notification seen on a screen.
+- **Limits:** where a proxy is the only way out, nothing is sent. A notification that cannot be delivered is not tried again. A browser that replaces its subscription by itself turns them off until they are turned on again.

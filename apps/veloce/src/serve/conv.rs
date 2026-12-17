@@ -235,6 +235,7 @@ mod tests {
             public_url: None,
             address: None,
             notices: broadcast::channel(1).0,
+            push: super::super::push::Push::idle(),
             updates: super::super::updates::Updates::new(None, broadcast::channel(1).0),
         };
         let mut client = Client::new(Arc::new(server), mpsc::channel(1).0, None);
