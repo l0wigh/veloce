@@ -100,7 +100,13 @@ for (const [name, size] of [
     // Half a message, then the server comes back as another version.
     await page.goto(chat);
     const box = page.getByRole("textbox", { name: "Message coder" });
+    // The request still waits: its window covers the message box.
+    const asked = page.getByRole("dialog", { name: "Your permission is needed" });
+    await expect(asked).toBeVisible();
+    await asked.getByRole("button", { name: "Close" }).click();
+    await expect(asked).toBeHidden();
     await box.fill("half a sentence");
+    await expect(box).toHaveValue("half a sentence");
     let loads = 0;
     page.on("load", () => loads++);
     server.version = "9.0.0";
