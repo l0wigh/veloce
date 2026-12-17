@@ -8,7 +8,6 @@
     Chip,
     confirm,
     EmptyState,
-    Markdown,
     Modal,
     PageHeader,
     showError,
@@ -18,14 +17,14 @@
   import type { Conversation } from "../../lib/proto/Conversation";
   import type { Undone } from "../../lib/proto/Undone";
   import { visible } from "../permissions/visible";
+  import CallsBar from "./CallsBar.svelte";
   import Composer from "./Composer.svelte";
   import { carriesFiles } from "./files";
   import { t } from "./messages";
   import { follows } from "./scroll";
   import { lastChange } from "./tools";
-  import TurnView from "./TurnView.svelte";
+  import Thread from "./Thread.svelte";
   import { undone } from "./undone.svelte";
-  import UserFiles from "./UserFiles.svelte";
 
   let { params }: { params: { id: string } } = $props();
   const id = $derived(Number(params.id));
@@ -40,11 +39,7 @@
     conversations.get(id)?.title || conversation?.title || t("untitled"),
   );
   const folder = $derived(conversation?.folder ?? session.info?.default_folder ?? "");
-  const lastItem = $derived(view?.items.at(-1));
   const expected = $derived(view ? awaited(view) : []);
-  const answering = $derived(
-    view?.items.some((i) => i.kind === "turn" && i.status === "running") ?? false,
-  );
 
   // Only the last reply can be undone, and only if it changed files.
   const change = $derived.by(() => {
@@ -187,35 +182,16 @@
           <a href="/" onclick={router.follow}>{t("back_list")}</a>
         </EmptyState>
       {:else}
-        {#if bot}<p class="where muted mono">{bot} · {folder}</p>{/if}
-        {#if view.summary}
-          <details class="summary">
-            <summary>{t("summarized")}</summary>
-            <Markdown source={view.summary} />
-          </details>
-        {/if}
-        {#each view.items as item (item.key)}
-          {#if item.kind === "user"}
-            {#if item.files}<UserFiles files={item.files} />{/if}
-            {#if item.text}<div class="user">{item.text}</div>{/if}
-          {:else if item.kind === "turn"}
-            <TurnView turn={item} awaited={item.status === "running" ? expected : []} />
-          {:else}
-            <p class="notice" class:error={item.kind === "error"} role="status">
-              {item.kind === "error" ? t("failed_turn") : t("warning")} : {visible(item.message)}
-            </p>
-          {/if}
-        {:else}
-          <EmptyState title={t("ready")} message={t("ready_folder", { bot, folder })}>
-            <Avatar {bot} size={56} />
-          </EmptyState>
-        {/each}
-        {#if running && lastItem?.kind === "user" && !answering}
-          <p class="muted row"><Spinner size={12} />{t("thinking_wait", { bot })}</p>
-        {/if}
-        {#if undoable}
-          <div><Button small busy={undoing} onclick={undo}>{t("undo")}</Button></div>
-        {/if}
+        <Thread
+          {view}
+          {bot}
+          {folder}
+          {running}
+          expected={expected}
+          {undoable}
+          {undoing}
+          onundo={undo}
+        />
       {/if}
     </div>
   </div>
@@ -231,6 +207,9 @@
           <span>{t("offline")}</span>
           <Button small onclick={() => client.wake()}>{t("retry_now")}</Button>
         </div>
+      {/if}
+      {#if view && !view.error}
+        {#key id}<CallsBar items={view.items} />{/key}
       {/if}
       {#if conversation && !view.error && session.can("message.send")}
         <Composer
@@ -276,14 +255,14 @@
   }
   .drop {
     position: absolute;
-    inset: var(--v-space-2);
+    inset: var(--space-2);
     z-index: 1;
     display: grid;
     place-items: center;
     border: 2px dashed var(--accent);
-    border-radius: var(--v-radius-lg);
+    border-radius: var(--radius-lg);
     background: var(--accent-soft);
-    font-size: var(--v-text-lg);
+    font-size: var(--text-lg);
     pointer-events: none;
   }
   .scroll {
@@ -291,22 +270,33 @@
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding: var(--v-space-4);
+    padding: var(--space-4);
   }
   .column {
     display: flex;
     flex-direction: column;
-    gap: var(--v-space-4);
+    gap: var(--space-4);
     width: 100%;
-    max-width: 780px;
+    max-width: var(--column-width);
     margin: 0 auto;
   }
+  /* The prompt floats: the thread fades out behind it. */
   .footer {
+    position: relative;
+    isolation: isolate;
     flex-shrink: 0;
-    padding: var(--v-space-2) var(--v-space-4) max(var(--v-space-3), env(safe-area-inset-bottom));
+    padding: var(--space-2) var(--space-4) max(var(--space-3), env(safe-area-inset-bottom));
+  }
+  .footer::before {
+    content: "";
+    position: absolute;
+    inset: calc(-1 * var(--fade-height)) 0 0;
+    z-index: -1;
+    background: var(--fade-bottom);
+    pointer-events: none;
   }
   .footer .column {
-    gap: var(--v-space-2);
+    gap: var(--space-2);
   }
   .latest {
     display: flex;
@@ -315,9 +305,9 @@
   .offline {
     display: flex;
     align-items: center;
-    gap: var(--v-space-2);
-    font-size: var(--v-text-sm);
-    color: var(--v-danger);
+    gap: var(--space-2);
+    font-size: var(--text-sm);
+    color: var(--danger);
   }
   .offline span {
     flex: 1;
@@ -325,49 +315,15 @@
   .center {
     display: flex;
     justify-content: center;
-    padding: var(--v-space-6);
-  }
-  .where {
-    font-size: var(--v-text-xs);
-    overflow-wrap: anywhere;
-    text-align: center;
-  }
-  .summary summary {
-    min-height: var(--v-touch);
-    cursor: pointer;
-    color: var(--v-subtle);
-    font-size: var(--v-text-xs);
-    text-align: center;
-  }
-  .user {
-    align-self: flex-end;
-    width: fit-content;
-    max-width: 94%;
-    padding: calc(var(--v-space-2) + 2px) calc(var(--v-space-3) + 2px);
-    border-radius: var(--v-radius-bubble);
-    border-bottom-right-radius: var(--v-radius-tail);
-    background: var(--v-surface-2);
-    font-size: var(--v-text);
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
-  .notice {
-    padding: var(--v-space-3);
-    border-radius: var(--v-radius-sm);
-    background: var(--accent-soft);
-    overflow-wrap: anywhere;
-  }
-  .error {
-    background: var(--v-danger-soft);
-    color: var(--v-danger);
+    padding: var(--space-6);
   }
   .report h3 {
-    font-size: var(--v-text-sm);
+    font-size: var(--text-sm);
   }
   .report ul {
     margin: 0;
-    padding-left: var(--v-space-5);
-    font-size: var(--v-text-sm);
+    padding-left: var(--space-5);
+    font-size: var(--text-sm);
     overflow-wrap: anywhere;
   }
 </style>

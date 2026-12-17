@@ -164,7 +164,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    min-height: 46px;
+    min-height: var(--sidebar-head);
     padding: 0 var(--space-1);
   }
   .brand {
@@ -265,7 +265,7 @@
     align-items: center;
     justify-content: center;
     gap: var(--space-2);
-    min-height: 36px;
+    min-height: var(--banner-height);
     margin: 0;
     padding: env(safe-area-inset-top) var(--space-4) 0;
     border: 0;
@@ -338,7 +338,7 @@
     .collapsed nav li a {
       flex-direction: column;
       justify-content: center;
-      gap: 2px;
+      gap: var(--space-hair);
       width: auto;
       min-height: calc(var(--dock-height) - 2 * var(--space-1));
       padding: 0;

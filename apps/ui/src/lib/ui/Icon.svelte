@@ -24,6 +24,8 @@
     trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13",
     edit: "M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4",
     sidebar: "M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM9.5 4v16",
+    expand: "M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7",
+    collapse: "M20 10h-6V4M4 14h6v6M14 10l7-7M3 21l7-7",
     phone: "M8 3h8a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM11 18h2",
   };
   export type IconName = keyof typeof paths;

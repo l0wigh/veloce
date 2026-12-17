@@ -1,20 +1,14 @@
 <script lang="ts">
   import type { Effort } from "../../lib/proto/Effort";
-  import { attachmentUrl, MAX_FILES } from "../../lib/files/upload";
-  import { bots, chats, conversations, drafts as draftFiles, session } from "../../lib/stores";
-  import {
-    EffortSelect,
-    Icon,
-    ModelSelect,
-    showError,
-    Spinner,
-    toasts,
-    type ModelChoice,
-  } from "../../lib/ui";
-  import { fileSize } from "./format";
+  import { MAX_FILES } from "../../lib/files/upload";
+  import { bots, chats, drafts as draftFiles, session } from "../../lib/stores";
+  import { Icon, showError, Spinner, toasts, Button, type ModelChoice } from "../../lib/ui";
+  import AddMenu from "./AddMenu.svelte";
+  import AttachmentList from "./AttachmentList.svelte";
   import { pasted } from "./files";
   import { sends } from "./keys";
   import { t } from "./messages";
+  import PromptCapsule from "./PromptCapsule.svelte";
 
   let {
     id,
@@ -37,6 +31,9 @@
   const text = $derived(draftFiles.text(id));
   let sending = $state(false);
   let stopping = $state(false);
+  /** The floating card that is open above the prompt. */
+  let menu = $state<string | null>(null);
+  let expanded = $state(false);
   const connected = $derived(session.status === "open");
   const files = $derived(draftFiles.of(id));
   // Sending waits for the uploads; a failed one is removed by hand, never dropped unsaid.
@@ -94,6 +91,7 @@
         id,
         sent.map((f) => f.key),
       );
+      menu = null;
       onsent();
     } catch (e) {
       showError(e);
@@ -129,52 +127,14 @@
 <svelte:window onpaste={paste} />
 
 <form
+  class:expanded
   onsubmit={(e) => {
     e.preventDefault();
     void send();
   }}
 >
   {#if files.length}
-    <ul class="files" aria-label={t("attached")}>
-      {#each files as file (file.key)}
-        <li class:failed={file.error}>
-          {#if file.image && file.id}
-            <img src={attachmentUrl(file.id)} alt="" />
-          {:else if !file.id && !file.error}
-            <Spinner size={16} />
-          {:else}
-            <Icon name="file" />
-          {/if}
-          <span class="meta">
-            <span class="name">{file.name}</span>
-            {#if file.error}
-              <small role="alert">{t(`upload_${file.error}`)}</small>
-            {:else if file.id}
-              <small>{fileSize(file.size)}</small>
-            {:else}
-              <progress
-                max="1"
-                value={file.progress}
-                aria-label={t("uploading", {
-                  name: file.name,
-                  percent: Math.round(file.progress * 100),
-                })}
-              ></progress>
-            {/if}
-          </span>
-          <button
-            type="button"
-            class="remove"
-            aria-label={t("remove_file", { name: file.name })}
-            title={t("remove_file", { name: file.name })}
-            disabled={sending}
-            onclick={() => draftFiles.remove(id, [file.key])}
-          >
-            <Icon name="close" size={14} />
-          </button>
-        </li>
-      {/each}
-    </ul>
+    <AttachmentList {id} {files} {sending} />
   {/if}
   <textarea
     bind:value={() => text, (v) => draftFiles.setText(id, v)}
@@ -190,22 +150,6 @@
       void send();
     }}></textarea>
   <div class="bar">
-    {#if session.can("conversation.set_model")}
-      <ModelSelect
-        value={model}
-        inherited={botModel}
-        disabled={!connected || running}
-        onchange={(v) => conversations.setModel(id, v).catch(showError)}
-      />
-    {/if}
-    {#if session.can("conversation.set_reasoning")}
-      <EffortSelect
-        value={reasoning}
-        inherited={botReasoning}
-        disabled={!connected}
-        onchange={(v) => conversations.setReasoning(id, v ?? null).catch(showError)}
-      />
-    {/if}
     <input
       bind:this={picker}
       type="file"
@@ -217,15 +161,39 @@
         e.currentTarget.value = "";
       }}
     />
-    <button
-      type="button"
-      class="attach"
-      aria-label={t("attach")}
-      title={t("attach")}
-      onclick={() => picker.click()}
+    <Button
+      square
+      aria-label={t("add")}
+      title={t("add")}
+      data-popup-key
+      aria-haspopup="dialog"
+      aria-expanded={menu === "add"}
+      onclick={() => (menu = menu === "add" ? null : "add")}
     >
-      <Icon name="paperclip" />
-    </button>
+      <Icon name="plus" />
+    </Button>
+    <PromptCapsule
+      {id}
+      {model}
+      {botModel}
+      {reasoning}
+      {botReasoning}
+      {connected}
+      {running}
+      {menu}
+      onmenu={(m) => (menu = m)}
+    />
+    <span class="gap"></span>
+    <Button
+      square
+      variant="ghost"
+      aria-label={expanded ? t("collapse") : t("expand")}
+      title={expanded ? t("collapse") : t("expand")}
+      aria-pressed={expanded}
+      onclick={() => (expanded = !expanded)}
+    >
+      <Icon name={expanded ? "collapse" : "expand"} />
+    </Button>
     <button
       class="action"
       class:stoppable
@@ -245,137 +213,83 @@
       {/if}
     </button>
   </div>
+  {#if menu === "add"}
+    <AddMenu
+      onclose={() => (menu = null)}
+      onattach={() => {
+        menu = null;
+        picker.click();
+      }}
+    />
+  {/if}
 </form>
 
 <style>
+  /* An island, away from the edges: the focus is shown by its border. */
   form {
+    position: relative;
     display: flex;
     flex-direction: column;
-    gap: var(--v-space-3);
-    padding: var(--v-space-4);
-    border: 1px solid var(--v-border);
-    border-radius: var(--v-radius-xl);
-    background: var(--v-surface);
-    box-shadow: var(--v-shadow-soft);
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface-2);
+    box-shadow: var(--float-shadow);
   }
-  /* The card shows the focus of its borderless field. */
-  form:has(textarea:focus-visible) {
+  form:focus-within {
     border-color: var(--accent);
   }
   textarea {
     width: 100%;
-    min-height: 64px;
-    max-height: 120px;
+    min-height: var(--prompt-min);
+    max-height: var(--prompt-max);
     padding: 0;
     border: 0;
     outline: none;
     background: none;
+    color: var(--text-1);
     resize: none;
     /* Below 16px, iOS zooms into the field. */
-    font-size: var(--v-text-lg);
+    font-size: var(--text-field);
+  }
+  .expanded textarea {
+    min-height: var(--expanded-height);
+    max-height: var(--popup-max-height);
   }
   .bar {
     display: flex;
     align-items: center;
-    gap: var(--v-space-2);
+    gap: var(--space-2);
+    min-width: 0;
   }
-  /* The model's name gives way, so that the level stays whole and Send on its line. */
-  .bar :global(.picker) {
-    flex: 0 0 auto;
-  }
-  .bar :global(.picker:first-child) {
-    flex-shrink: 1;
-  }
-  /* The word stays for screen readers: the icon stands for it. */
-  .bar :global(.caption) {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+  .gap {
+    flex: 1;
   }
   .action {
     display: grid;
     place-items: center;
     flex-shrink: 0;
-    width: 36px;
-    height: 36px;
+    width: var(--key-square);
+    height: var(--key-square);
     padding: 0;
-    border: 0;
-    border-radius: var(--v-radius-control);
-    background: var(--accent);
+    border: 1px solid var(--key-primary-border);
+    border-radius: var(--radius-pill);
+    background: var(--key-primary-bg);
+    box-shadow: var(--key-primary-shadow);
     color: var(--on-accent);
     cursor: pointer;
+    transition:
+      background-color var(--dur-fast) ease,
+      transform var(--dur-press) ease-out,
+      box-shadow var(--dur-press) ease-out;
   }
-  .attach,
-  .remove {
-    display: grid;
-    place-items: center;
-    flex-shrink: 0;
-    padding: 0;
-    border: 0;
-    border-radius: var(--v-radius-control);
-    background: none;
-    color: var(--v-muted);
-    cursor: pointer;
+  .action:hover:not(:disabled) {
+    background: var(--key-primary-bg-hover);
   }
-  .attach {
-    width: 36px;
-    height: 36px;
-    margin-left: auto;
-  }
-  .remove {
-    width: 28px;
-    height: 28px;
-  }
-  .files {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--v-space-2);
-    max-height: 132px;
-    overflow-y: auto;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .files li {
-    display: flex;
-    align-items: center;
-    gap: var(--v-space-2);
-    max-width: 100%;
-    padding: var(--v-space-1);
-    padding-left: var(--v-space-2);
-    border: 1px solid var(--v-border);
-    border-radius: var(--v-radius-sm);
-    background: var(--v-surface-2);
-    font-size: var(--v-text-sm);
-  }
-  .files img {
-    width: 40px;
-    height: 40px;
-    border-radius: var(--v-radius-sm);
-    object-fit: cover;
-  }
-  .files .failed {
-    background: var(--v-danger-soft);
-    color: var(--v-danger);
-  }
-  .meta {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-  }
-  .name {
-    max-width: 180px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  progress {
-    width: 100%;
-    height: 4px;
-    accent-color: var(--accent);
+  .action:active:not(:disabled) {
+    transform: translateY(var(--press-depth));
+    box-shadow: var(--key-primary-shadow-pressed);
   }
   .action:disabled {
     opacity: 0.5;
@@ -385,8 +299,8 @@
     display: flex;
     grid-area: 1 / 1;
     transition:
-      opacity 200ms,
-      transform 200ms;
+      opacity var(--dur-panel),
+      transform var(--dur-panel);
   }
   .halt :global(svg) {
     fill: currentColor;
@@ -399,26 +313,5 @@
   .stoppable .halt {
     opacity: 1;
     transform: none;
-  }
-  /* On a phone, the bar shrinks: a smaller select and send button still fit. */
-  @media (max-width: 799px) {
-    form {
-      gap: var(--v-space-2);
-      padding: var(--v-space-3);
-    }
-    .action,
-    .attach {
-      width: 32px;
-      height: 32px;
-    }
-    .action :global(svg) {
-      width: 16px;
-      height: 16px;
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .glyph {
-      transition: none;
-    }
   }
 </style>

@@ -7,6 +7,7 @@
     variant = "standard",
     small = false,
     block = false,
+    square = false,
     busy = false,
     type = "button",
     disabled = false,
@@ -18,6 +19,8 @@
     variant?: "primary" | "standard" | "secondary" | "selected" | "success" | "danger" | "ghost";
     small?: boolean;
     block?: boolean;
+    /** A square key for one icon: give it an aria-label. */
+    square?: boolean;
     /** Shows a spinner and refuses clicks. */
     busy?: boolean;
     children: Snippet;
@@ -29,6 +32,7 @@
   class="key {variant === 'secondary' ? 'standard' : variant} {extra}"
   class:small
   class:block
+  class:square
   disabled={disabled || busy}
   {...rest}
 >
@@ -126,6 +130,14 @@
     min-height: var(--touch-sm);
     padding: 0 var(--space-3);
     border-radius: var(--radius-xs);
+  }
+  .square {
+    width: var(--key-square);
+    min-width: 0;
+    padding: 0;
+  }
+  .square.small {
+    width: var(--key-square-sm);
   }
   .block {
     width: 100%;

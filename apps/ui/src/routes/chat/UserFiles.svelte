@@ -68,10 +68,10 @@
     flex-wrap: wrap;
     justify-content: flex-end;
     align-self: flex-end;
-    gap: var(--v-space-2);
-    max-width: 94%;
+    gap: var(--space-2);
+    max-width: var(--message-max);
     /* Stays with the text below. */
-    margin: 0 0 calc(-1 * var(--v-space-2));
+    margin: 0 0 calc(-1 * var(--space-2));
     padding: 0;
     list-style: none;
   }
@@ -81,8 +81,8 @@
   }
   button {
     padding: 0;
-    border: 1px solid var(--v-border);
-    border-radius: var(--v-radius-sm);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
     background: none;
     overflow: hidden;
     cursor: zoom-in;
@@ -98,11 +98,11 @@
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: var(--v-space-2);
-    padding: var(--v-space-2) var(--v-space-3);
-    border-radius: var(--v-radius-sm);
-    background: var(--v-surface-2);
-    font-size: var(--v-text-sm);
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-sm);
+    background: var(--recessed);
+    font-size: var(--text-sm);
   }
   a.chip {
     color: inherit;
@@ -115,8 +115,8 @@
     overflow-wrap: anywhere;
   }
   .missing {
-    background: var(--v-danger-soft);
-    color: var(--v-danger);
+    background: var(--danger-soft);
+    color: var(--danger);
   }
   .full {
     display: block;

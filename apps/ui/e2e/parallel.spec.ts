@@ -93,7 +93,7 @@ test("two consulted bots, each under its call, asking one after the other", asyn
 
   await expect(page.getByText("lead is finished.")).toBeVisible();
   for (const [step, bot] of asking.entries()) {
-    const consulted = page.locator("article.nested", { hasText: `${bot} was consulted` });
+    const consulted = page.locator("details.archived", { hasText: `${bot} was consulted` });
     await expect(consulted).toContainText(`${bot}.txt`);
     await expect(consulted).toContainText(`${bot} is finished.`);
     await expect(consulted.getByText("Not allowed", { exact: true })).toHaveCount(step ? 0 : 1);

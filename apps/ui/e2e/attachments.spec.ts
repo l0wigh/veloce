@@ -96,6 +96,7 @@ test("drop and choose files, remove one, lose them", async ({ browsers, veloce }
   await page.getByRole("button", { name: "Remove huge.bin" }).click();
 
   const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
   await page.getByRole("button", { name: "Attach files" }).click();
   await (await chooser).setFiles({
     name: "data.csv",
@@ -135,7 +136,7 @@ test("a file sent while the bot works", async ({ browsers }) => {
   // On a phone, a long name stays inside the card and the buttons on one line.
   await bring(page, "drop", `${"a-very-long-report-name-".repeat(6)}.txt`, 2000);
   const long = page.getByRole("button", { name: /^Remove a-very-long/ });
-  const attach = (await page.getByRole("button", { name: "Attach files" }).boundingBox())!;
+  const attach = (await page.getByRole("button", { name: "Add", exact: true }).boundingBox())!;
   const send = (await page.getByRole("button", { name: "Send" }).boundingBox())!;
   const remove = (await long.boundingBox())!;
   for (const box of [attach, send, remove]) expect(box.x + box.width).toBeLessThanOrEqual(390);
@@ -235,6 +236,7 @@ async function photo(page: Page, type: "image/jpeg" | "image/png" | "image/webp"
 
 const choose = async (page: Page, name: string, mimeType: string, buffer: Buffer) => {
   const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
   await page.getByRole("button", { name: "Attach files" }).click();
   await (await chooser).setFiles({ name, mimeType, buffer });
 };

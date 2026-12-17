@@ -32,50 +32,48 @@
   summary {
     display: flex;
     align-items: center;
-    gap: var(--v-space-2);
+    gap: var(--space-2);
     width: fit-content;
     max-width: 100%;
-    min-height: 32px;
-    padding: 0 var(--v-space-3);
-    border: 1px solid var(--v-border);
-    border-radius: var(--v-radius-pill);
-    background: var(--v-surface);
+    min-height: var(--touch-sm);
+    padding: 0 var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    background: var(--surface-1);
     cursor: pointer;
-    color: var(--v-muted);
-    font-size: var(--v-text-sm);
+    color: var(--text-2);
+    font-size: var(--text-sm);
     list-style: none;
   }
   summary::-webkit-details-marker {
     display: none;
   }
+  summary:hover {
+    background: var(--surface-2);
+  }
   .alert {
-    border-color: var(--v-danger);
+    border-color: var(--danger);
   }
   .chevron {
     display: flex;
     flex-shrink: 0;
-    transition: transform 200ms;
+    transition: transform var(--dur-panel);
   }
   details[open] .chevron {
     transform: rotate(90deg);
   }
   .timeline {
     min-width: 0;
-    margin: var(--v-space-2) 0 0 var(--v-space-3);
-    padding-left: var(--v-space-3);
-    border-left: 1px solid var(--v-border-strong);
-    color: var(--v-muted);
+    margin: var(--space-2) 0 0 var(--space-3);
+    padding-left: var(--space-3);
+    border-left: 1px solid var(--border-strong);
+    color: var(--text-2);
   }
   @media (max-width: 799px), (pointer: coarse) {
     summary {
-      min-height: var(--v-touch);
+      min-height: var(--touch);
       /* Still round when a summary takes two lines. */
-      border-radius: var(--v-radius-lg);
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .chevron {
-      transition: none;
+      border-radius: var(--radius-lg);
     }
   }
 </style>

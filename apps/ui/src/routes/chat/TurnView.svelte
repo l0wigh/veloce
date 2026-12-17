@@ -1,18 +1,27 @@
 <script lang="ts">
   import type { AvatarState } from "../../lib/avatar/identity";
   import { copyOf, type Awaited, type Turn } from "../../lib/stores/transcript";
-  import { Avatar, Chip, Icon, Markdown, Spinner } from "../../lib/ui";
+  import { Avatar, BotFrame, Chip, Markdown, Spinner } from "../../lib/ui";
   import { visible } from "../permissions/visible";
-  import Disclosure from "./Disclosure.svelte";
+  import ArchivedCall from "./ArchivedCall.svelte";
   import { cost, tokens, truncated } from "./format";
+  import MessageActions from "./MessageActions.svelte";
   import { t } from "./messages";
+  import Reasoning from "./Reasoning.svelte";
   import ToolTrace from "./ToolTrace.svelte";
   import Self from "./TurnView.svelte";
   import { awaitedLabel, botLabel } from "./tools";
 
-  /** `nested`: what a consulted bot did. `awaited`: what works in the background. */
-  let { turn, nested = false, awaited = [] }: { turn: Turn; nested?: boolean; awaited?: Awaited[] } =
-    $props();
+  /**
+   * `nested`: what a consulted bot did; once over, it is folded on one line.
+   * `awaited`: what works in the background. `whole`: the folded call, opened.
+   */
+  let {
+    turn,
+    nested = false,
+    awaited = [],
+    whole = false,
+  }: { turn: Turn; nested?: boolean; awaited?: Awaited[]; whole?: boolean } = $props();
 
   const running = $derived(turn.status === "running");
   const waiting = $derived(turn.blocks.some((b) => b.kind === "tool" && b.permission?.waiting));
@@ -20,11 +29,25 @@
     turn.status === "error" ? "error" : !running ? "idle" : waiting ? "permission" : "stream",
   );
   const used = $derived(turn.usage && tokens(turn.usage));
+  const written = $derived(
+    turn.blocks
+      .filter((b) => b.kind === "text")
+      .map((b) => b.text)
+      .join("\n\n")
+      .trim(),
+  );
 </script>
 
+{#if nested && !running && !whole}
+  <ArchivedCall {turn}><Self {turn} nested whole /></ArchivedCall>
+{:else}
 <article class:nested>
+  <!-- Opened from its folded line, the call is already named. -->
+  {#if !whole || running}
   <header>
-    <Avatar bot={copyOf(turn.bot)?.bot ?? turn.bot} state={avatar} size={nested ? 18 : 24} />
+    <BotFrame size={nested ? "xs" : "sm"}>
+      <Avatar bot={copyOf(turn.bot)?.bot ?? turn.bot} state={avatar} size={nested ? 14 : 18} />
+    </BotFrame>
     <strong>
       {#if !nested}{turn.bot}{:else if copyOf(turn.bot)}{botLabel(turn.bot)}{:else}
         {t("consulted", { bot: turn.bot })}
@@ -32,6 +55,7 @@
     </strong>
     {#if nested && running}<Chip tone="ok">{t("status_running")}</Chip>{/if}
   </header>
+  {/if}
 
   <div class="blocks">
     {#each turn.blocks as block, i (i)}
@@ -41,17 +65,7 @@
           <span class="caret" aria-hidden="true"></span>
         {/if}
       {:else if block.kind === "reasoning"}
-        <Disclosure>
-          {#snippet summary()}
-            <Icon name="sparkles" size={14} />
-            {#if running && i === turn.blocks.length - 1}
-              <span class="live">{t("thinking_live")}</span>
-            {:else}
-              {t("thinking")}
-            {/if}
-          {/snippet}
-          <Markdown source={block.text} />
-        </Disclosure>
+        <Reasoning text={block.text} live={running && i === turn.blocks.length - 1} />
       {:else if block.kind === "tool"}
         <ToolTrace {block} {running} />
         {#if block.delegated}<Self turn={block.delegated} nested />{/if}
@@ -78,6 +92,9 @@
     {/if}
   </div>
 
+  {#if !nested && !running && written}
+    <MessageActions text={written} />
+  {/if}
   {#if turn.status === "cancelled"}
     <div><Chip>{t("stopped")}</Chip></div>
   {/if}
@@ -91,60 +108,40 @@
     </footer>
   {/if}
 </article>
+{/if}
 
 <style>
   article {
     display: flex;
     flex-direction: column;
-    gap: var(--v-space-2);
+    gap: var(--space-2);
     min-width: 0;
   }
   /* Narrow indent: consulted bots can consult others, on a phone too. */
   .nested {
-    padding-left: var(--v-space-2);
-    border-left: 2px solid var(--v-ok);
+    padding-left: var(--space-2);
+    border-left: var(--space-hair) solid var(--accent);
   }
   header,
   footer {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: var(--v-space-2);
+    gap: var(--space-2);
   }
   footer {
-    column-gap: var(--v-space-4);
-    font-size: var(--v-text-xs);
+    column-gap: var(--space-4);
+    font-size: var(--text-xs);
   }
   .blocks {
     display: flex;
     flex-direction: column;
-    gap: var(--v-space-3);
+    gap: var(--space-3);
     min-width: 0;
   }
   @media (prefers-reduced-motion: no-preference) {
-    .live {
-      background: linear-gradient(
-          90deg,
-          var(--v-muted) 30%,
-          var(--v-ink) 50%,
-          var(--v-muted) 70%
-        )
-        0 0 / 200% 100%;
-      background-clip: text;
-      -webkit-background-clip: text;
-      color: transparent;
-      animation: shimmer 1.8s linear infinite;
-    }
-    .caret {
+    :root:not([data-motion="reduced"]) .caret {
       animation: pulse 1s ease-in-out infinite alternate;
-    }
-  }
-  @keyframes shimmer {
-    from {
-      background-position: 100% 0;
-    }
-    to {
-      background-position: -100% 0;
     }
   }
   @keyframes pulse {
@@ -153,26 +150,26 @@
     }
   }
   .caret {
-    width: 3px;
+    width: var(--space-1);
     height: 1em;
-    margin-top: calc(-1 * var(--v-space-2));
-    border-radius: var(--v-radius-pill);
+    margin-top: calc(-1 * var(--space-2));
+    border-radius: var(--radius-pill);
     background: var(--accent);
   }
   .divider {
-    color: var(--v-subtle);
-    font-size: var(--v-text-xs);
+    color: var(--text-3);
+    font-size: var(--text-xs);
     text-align: center;
   }
   .notice {
-    padding: var(--v-space-3);
-    border-radius: var(--v-radius-sm);
+    padding: var(--space-3);
+    border-radius: var(--radius-sm);
     background: var(--accent-soft);
     overflow-wrap: anywhere;
     white-space: pre-wrap;
   }
   .error {
-    background: var(--v-danger-soft);
-    color: var(--v-danger);
+    background: var(--danger-soft);
+    color: var(--danger);
   }
 </style>
