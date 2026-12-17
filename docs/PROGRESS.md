@@ -551,3 +551,7 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Done:** `/rights`, reached from the Bots page: one row per tool, one column per bot, an "All" column (asks first), and "can create other bots" apart. A click is saved at once, after reading the bot again; only that right changes. The interface has one list of tools (`bots/form.ts`).
 - **Choices:** one queue for all changes, not one per bot: the server rewrites bot files in place and reads them all at each `bot.get`. "All" asks in both directions, and ignores project bots.
 - **Limits:** a bot file that cannot be read makes every `bot.get` fail, so every column shows as unreadable. Saving a bot rewrites its file, without its comments, as the editor does.
+
+## 2026-12-17 — Version 0.5.0
+- **Done:** version 0.5.0 in `Cargo.toml` and `Cargo.lock`.
+- **Next:** full test run, push, then `scripts/release.sh` by the holder of the signing key.
