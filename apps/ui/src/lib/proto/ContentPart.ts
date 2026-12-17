@@ -3,7 +3,15 @@ import type { Attachment } from "./Attachment";
 import type { Reasoning } from "./Reasoning";
 import type { ToolCall } from "./ToolCall";
 
-export type ContentPart = { "type": "text", text: string, } | { "type": "tool_call" } & ToolCall | { "type": "reasoning" } & Reasoning | { "type": "tool_result", call_id: string, content: string, is_error: boolean, } | { "type": "image", media_type: string, 
+export type ContentPart = { "type": "text", text: string, } | { "type": "tool_call" } & ToolCall | { "type": "reasoning" } & Reasoning | { "type": "tool_result", call_id: string, content: string, is_error: boolean, } | { "type": "answer", 
+/**
+ * The `ask` call.
+ */
+call_id: string, 
+/**
+ * Its number in the turn, as told to the model.
+ */
+ticket: number, bot: string, content: string, is_error: boolean, } | { "type": "image", media_type: string, 
 /**
  * SHA-256 of the content.
  */

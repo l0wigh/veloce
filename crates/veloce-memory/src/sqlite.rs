@@ -219,6 +219,11 @@ pub(crate) fn searchable(message: &Message) -> String {
                 .flatten()
                 .filter(|p| p["type"] != "reasoning")
                 .filter_map(|p| {
+                    // Found again with its author: it is not the user's.
+                    if p["type"] == "answer" {
+                        let (bot, content) = (p["bot"].as_str()?, p["content"].as_str()?);
+                        return Some(format!("answer of bot {bot}: {content}"));
+                    }
                     p["text"]
                         .as_str()
                         .or(p["content"].as_str())

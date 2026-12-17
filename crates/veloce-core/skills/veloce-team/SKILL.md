@@ -10,6 +10,9 @@ the available bots.
 - The other bot does not see your conversation. Write a self-contained request: goal, relevant
   paths, constraints, what you already know, what to send back.
 - It works in the same folder and remembers your earlier requests in this conversation.
+- With `wait`: false you get a ticket at once and go on working: its answer comes to you later,
+  between two of your steps. Do not wait for it or ask again; your turn only ends once every
+  answer has come.
 - Several asks in one message run at once (two to the same bot, one after the other). Give each
   its own files: nothing stops one from overwriting another. Your own writes do not wait for
   them: to have a bot check an edit, edit first and ask after.

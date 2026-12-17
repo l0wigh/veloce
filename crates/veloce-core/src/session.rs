@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 use veloce_memory::chat_key;
 use veloce_policy::Policy;
 use veloce_proto::{BotSpec, Command, Conversation, Effort, Event};
@@ -82,11 +82,20 @@ impl Incoming {
 /// Messages sent during a turn: the turn reads them between two tool steps,
 /// and what it leaves makes the next one.
 #[derive(Default)]
-pub(crate) struct Inbox(Mutex<Vec<Incoming>>);
+pub(crate) struct Inbox {
+    messages: Mutex<Vec<Incoming>>,
+    /// Keeps a wake up for a turn that was not yet waiting.
+    pushed: Notify,
+}
 
 impl Inbox {
     fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Incoming>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.messages.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Ends once a message has been pushed, maybe before the call.
+    pub(crate) async fn arrived(&self) {
+        self.pushed.notified().await;
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -101,6 +110,7 @@ impl Inbox {
     fn push(&self, command: Command) {
         if let Some(message) = Incoming::from(command) {
             self.lock().push(message);
+            self.pushed.notify_one();
         }
     }
 }
@@ -267,7 +277,11 @@ impl Session {
                 return;
             };
             // A partial answer stays in the history; a turn with nothing leaves it.
-            if let Some(message) = self.agent.finish().warning {
+            let outcome = self.agent.finish();
+            for answered in outcome.answered {
+                let _ = events.send(answered).await;
+            }
+            if let Some(message) = outcome.warning {
                 let _ = events.send(Event::Warning { message }).await;
             }
             // Sent before the end of the turn, not read yet.

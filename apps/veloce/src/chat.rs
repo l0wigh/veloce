@@ -109,7 +109,36 @@ fn render(event: &Event, conversation: Option<i64>, json: bool) -> Result<()> {
     } else {
         match event {
             Event::MessageStart { bot, .. } => write!(out, "{bot}> ")?,
-            Event::Delta { text, .. } => write!(out, "{}", sanitize(text))?,
+            Event::Delta { text, .. } => {
+                // Bots in the background write meanwhile: start apart from them.
+                let mut speaking = SPEAKING.lock().unwrap_or_else(|e| e.into_inner());
+                if speaking.take().is_some() {
+                    writeln!(out)?;
+                }
+                write!(out, "{}", sanitize(text))?
+            }
+            Event::AskSent { ticket, bot, .. } => {
+                let bot = sanitize(bot);
+                writeln!(
+                    out,
+                    "  ↗ {}",
+                    t!("app.chat.ask_sent", ticket = ticket, bot = bot)
+                )?
+            }
+            Event::AskAnswered {
+                ticket,
+                bot,
+                is_error,
+                ..
+            } => {
+                let mark = if *is_error { "✗" } else { "↙" };
+                let bot = sanitize(bot);
+                writeln!(
+                    out,
+                    "\n  {mark} {}",
+                    t!("app.chat.ask_answered", ticket = ticket, bot = bot)
+                )?
+            }
             Event::ToolCallRequested { call, .. } => {
                 let args: String = call.arguments.to_string().chars().take(120).collect();
                 writeln!(out, "\n  · {} {}", sanitize(&call.name), sanitize(&args))?;
@@ -206,13 +235,21 @@ fn render(event: &Event, conversation: Option<i64>, json: bool) -> Result<()> {
                         writeln!(out, "    {bot} ✗ {}", sanitize(first))?;
                     }
                     Event::Error { message } => writeln!(out, "    {bot} ✗ {}", sanitize(message))?,
+                    Event::AskSent {
+                        ticket, bot: to, ..
+                    } => {
+                        let sent = t!("app.chat.ask_sent", ticket = ticket, bot = sanitize(to));
+                        writeln!(out, "    {bot} ↗ {sent}")?
+                    }
                     _ => {}
                 }
                 let silent = matches!(
                     event.as_ref(),
                     Event::ReasoningDelta { .. } | Event::ToolResult { .. }
                 );
-                if !silent {
+                if matches!(event.as_ref(), Event::MessageEnd { .. }) {
+                    *speaking = None;
+                } else if !silent {
                     speaking.clone_from(call_id);
                 }
             }

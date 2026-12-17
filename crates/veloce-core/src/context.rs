@@ -91,7 +91,8 @@ impl Archive {
         };
         for (message, id) in history[..recent].iter_mut().zip(&self.ids) {
             for part in &mut message.content {
-                if let ContentPart::ToolResult { content, .. } = part
+                if let ContentPart::ToolResult { content, .. } | ContentPart::Answer { content, .. } =
+                    part
                     && content.len() > BIG_RESULT
                 {
                     *content = format!(
@@ -117,7 +118,8 @@ impl Archive {
     pub fn needs_recall(&self, history: &[Message]) -> bool {
         self.summary.is_some()
             || history.iter().flat_map(|m| &m.content).any(
-                |p| matches!(p, ContentPart::ToolResult { content, .. } if content.starts_with("[tool_result #")),
+                |p| matches!(p, ContentPart::ToolResult { content, .. } | ContentPart::Answer { content, .. }
+                    if content.starts_with("[tool_result #")),
             )
     }
 
@@ -184,13 +186,23 @@ impl Archive {
                         format!("call {} {}", c.name, clip(&c.arguments.to_string()))
                     }
                     ContentPart::ToolResult { content, .. } => format!("result {}", clip(content)),
+                    ContentPart::Answer { bot, content, .. } => {
+                        format!("answer of bot {bot}: {}", clip(content))
+                    }
                     ContentPart::Reasoning(_) | ContentPart::File(_) => continue,
                 };
                 let role = match message.role {
                     Role::User => "user",
                     Role::Assistant => "you",
                     // Text beside tool results was written by the user.
-                    Role::Tool if !matches!(part, ContentPart::ToolResult { .. }) => "user",
+                    Role::Tool
+                        if !matches!(
+                            part,
+                            ContentPart::ToolResult { .. } | ContentPart::Answer { .. }
+                        ) =>
+                    {
+                        "user"
+                    }
                     Role::Tool => "tool",
                 };
                 text.push_str(&format!("#{id} {role}: {line}\n"));

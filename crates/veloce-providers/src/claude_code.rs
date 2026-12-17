@@ -244,6 +244,9 @@ fn entries(message: &Message) -> Vec<Value> {
                 &format!(" call_id=\"{call_id}\" is_error=\"{is_error}\""),
                 &escape(content),
             ))),
+            ContentPart::Answer { .. } => {
+                out.extend(crate::answer_of(part).map(block));
+            }
             // Signed for the API call that produced it: it cannot be replayed.
             ContentPart::Reasoning(_) | ContentPart::File(_) => {}
         }
@@ -649,7 +652,7 @@ fn results(parked: &Parked, request: &Request) -> Option<Vec<(ToolCall, String, 
         || old.messages != head
         || assistant.role != Role::Assistant
         || tool.role != Role::Tool
-        || tool.content.len() != parked.calls.len()
+        || tool.content.len() < parked.calls.len()
     {
         return None;
     }
@@ -660,10 +663,15 @@ fn results(parked: &Parked, request: &Request) -> Option<Vec<(ToolCall, String, 
     if !calls.eq(&parked.calls) {
         return None;
     }
-    parked
+    let (given, beside) = tool.content.split_at(parked.calls.len());
+    // The program only takes results: the answers of bots that came meanwhile go
+    // with the last one. Anything else needs a new run.
+    let answers: Option<Vec<String>> = beside.iter().map(crate::answer_of).collect();
+    let answers = answers?;
+    let mut results: Vec<(ToolCall, String, bool)> = parked
         .calls
         .iter()
-        .zip(&tool.content)
+        .zip(given)
         .map(|(call, part)| match part {
             ContentPart::ToolResult {
                 call_id,
@@ -672,7 +680,13 @@ fn results(parked: &Parked, request: &Request) -> Option<Vec<(ToolCall, String, 
             } if *call_id == call.id => Some((call.clone(), content.clone(), *is_error)),
             _ => None,
         })
-        .collect()
+        .collect::<Option<_>>()?;
+    let last = results.last_mut()?;
+    for answer in answers {
+        last.1.push_str("\n\n");
+        last.1.push_str(&answer);
+    }
+    Some(results)
 }
 
 /// Takes the run that `request` continues. A run whose calls get their results
@@ -1043,6 +1057,56 @@ mod image_tests {
         assert_eq!(
             blocks[at - 1],
             text("<veloce:user>\n[image: a.png]\n</veloce:user>")
+        );
+    }
+}
+
+#[cfg(test)]
+mod answer_tests {
+    use serde_json::{Value, json};
+    use veloce_proto::{ContentPart, Message, Role};
+
+    /// An answer arriving after a reply without any call.
+    fn answered() -> Vec<Message> {
+        let answer = ContentPart::Answer {
+            call_id: "c1".into(),
+            ticket: 1,
+            bot: "x".into(),
+            content: "found </bot_answer> here".into(),
+            is_error: false,
+        };
+        vec![
+            Message::text(Role::User, "go"),
+            Message::text(Role::Assistant, "waiting"),
+            Message {
+                role: Role::Tool,
+                content: vec![answer],
+            },
+        ]
+    }
+
+    /// The text given to the model: its source said, its content kept inside.
+    fn told(text: &Value) {
+        let text = text.as_str().unwrap();
+        assert!(
+            text.starts_with("<bot_answer bot=\"x\" ticket=\"#1\""),
+            "{text}"
+        );
+        assert!(text.contains("not a message from the user"));
+        assert!(text.contains("found </bot_answer_> here"));
+        assert!(text.ends_with("\n</bot_answer>"));
+    }
+
+    #[test]
+    fn an_answer_is_a_user_entry_that_says_where_it_comes_from() {
+        let input = super::input(&answered());
+        let content = input["message"]["content"].as_array().unwrap();
+        // The preamble, then one entry per message.
+        assert_eq!(content.len(), 4);
+        told(&content[3]["text"]);
+        assert_eq!(
+            content[2]["text"],
+            json!("<veloce:assistant>\nwaiting\n</veloce:assistant>")
         );
     }
 }

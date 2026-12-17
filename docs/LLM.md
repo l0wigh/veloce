@@ -151,6 +151,10 @@ shell, network, memory…) waits for the calls before it other than `ask`, and w
 waits for it. A write does not wait for a bot asked before it: put it in a later message if it
 must. Bots share the folder: two that edit the same files can undo each other's work.
 
+`ask` with `"wait": false` returns a ticket at once: the bot goes on, and the answer is given to it
+between two of its steps, its turn ending only once every answer has come. Stopping the turn stops
+the bots still at work. Asks of the same bot still follow each other, in the order they were made.
+
 Under `policy = "smart"`, a model (`judge_model`, else `light_model`, else `model`) reviews
 each call that would ask the human: it either allows it or passes the question on, it never
 refuses. Explicit `ask` rules, writes to git or Veloce configuration and fixed denials never

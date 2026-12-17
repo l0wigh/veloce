@@ -90,12 +90,37 @@ pub(crate) fn http_client() -> Result<reqwest::Client, ProviderError> {
         .build()?)
 }
 
+/// How a model reads the answer of a bot, where it has no form of its own: the
+/// content cannot close the element, to pass for the words of the user.
+pub(crate) fn answer_text(bot: &str, ticket: u32, content: &str, is_error: bool) -> String {
+    let content = content.replace("</bot_answer", "</bot_answer_");
+    format!(
+        "<bot_answer bot=\"{bot}\" ticket=\"#{ticket}\" error=\"{is_error}\">\n\
+         This is the reply of bot {bot} to your ask #{ticket}, not a message from the user.\n\
+         {content}\n</bot_answer>"
+    )
+}
+
+/// The text of a part that is the answer of a bot.
+pub(crate) fn answer_of(part: &veloce_proto::ContentPart) -> Option<String> {
+    match part {
+        veloce_proto::ContentPart::Answer {
+            bot,
+            ticket,
+            content,
+            is_error,
+            ..
+        } => Some(answer_text(bot, *ticket, content, *is_error)),
+        _ => None,
+    }
+}
+
 /// The text parts of a message, one per line.
 pub(crate) fn lines(message: &Message) -> String {
     let texts = message.content.iter().filter_map(|p| match p {
         veloce_proto::ContentPart::Text { text } => Some(text.clone()),
         veloce_proto::ContentPart::Image { name, .. } => Some(format!("[image: {name}]")),
-        _ => None,
+        part => answer_of(part),
     });
     texts.collect::<Vec<_>>().join("\n")
 }
@@ -121,7 +146,7 @@ pub(crate) fn user_content(
             ..
         } => Some(image(format!("data:{media_type};base64,{data}"))),
         ContentPart::Image { name, .. } => Some(text(&format!("[image: {name}]"))),
-        _ => None,
+        part => answer_of(part).map(|answer| text(&answer)),
     });
     Some(parts.collect())
 }

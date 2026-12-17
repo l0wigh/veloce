@@ -4,7 +4,6 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::StreamExt;
-use futures::future::{BoxFuture, FutureExt};
 use futures::stream::FuturesUnordered;
 use tokio::sync::mpsc;
 use veloce_memory::{Store, UsageRow};
@@ -18,6 +17,7 @@ use crate::pricing::{self, Pricing};
 
 use crate::context::{Archive, RECALL, recall_def, session_of};
 use crate::judge::{Case, judge};
+use crate::later::{Asks, Consultation, Place};
 use crate::session::Inbox;
 use crate::team::{ASK, Delegate};
 
@@ -78,6 +78,8 @@ pub(crate) type Desk = Arc<tokio::sync::Mutex<Permissions>>;
 enum Lane {
     /// Of the named bot.
     Ask(String),
+    /// An ask that does not wait: its rank at the bot is already taken.
+    Later,
     Read,
     /// Whatever may change something.
     Ordered,
@@ -98,11 +100,11 @@ impl Lane {
 /// What the turn consumed beyond the replies of this bot, filled by calls that
 /// may run at the same time.
 #[derive(Default)]
-struct Tally {
+pub(crate) struct Tally {
     /// Cost of the turn, consulted bots included.
-    spent: Spent,
+    pub spent: Spent,
     /// Tokens consumed by the bots called on, and by the judge.
-    delegated: Usage,
+    pub delegated: Usage,
 }
 
 pub struct Agent {
@@ -127,7 +129,7 @@ pub struct Agent {
     pub(crate) attachments: Option<Attachments>,
     /// Turn of the requesting bot: `undo` then reverts all the work at once.
     checkpoint: Option<String>,
-    tally: Mutex<Tally>,
+    tally: Arc<Mutex<Tally>>,
     state: Turn,
     passed: bool,
     /// Ids of the tool calls so far, shared with the bots called on: an answer
@@ -146,14 +148,14 @@ pub(crate) struct Origin {
 
 /// Cost of model calls, and how many of them have one.
 #[derive(Clone, Copy, Default)]
-struct Spent {
+pub(crate) struct Spent {
     microusd: i64,
     priced: u32,
     unpriced: u32,
 }
 
 impl Spent {
-    fn add(&mut self, other: Spent) {
+    pub fn add(&mut self, other: Spent) {
         self.microusd = self.microusd.saturating_add(other.microusd);
         self.priced += other.priced;
         self.unpriced += other.unpriced;
@@ -172,6 +174,8 @@ impl Spent {
 pub struct Outcome {
     pub text: String,
     pub passed: bool,
+    /// Answers that came too late for the model, kept in the history.
+    pub(crate) answered: Vec<Event>,
     /// Archiving failed.
     pub warning: Option<String>,
 }
@@ -229,7 +233,7 @@ impl Agent {
             origin: Origin::default(),
             attachments: None,
             checkpoint: None,
-            tally: Mutex::default(),
+            tally: Arc::default(),
             state: Turn::default(),
             passed: false,
             issued: Arc::default(),
@@ -297,10 +301,10 @@ impl Agent {
         });
         self.state = Turn::default();
         self.passed = false;
-        *self.tally() = Tally::default();
+        self.tally = Arc::default();
     }
 
-    fn tally(&self) -> std::sync::MutexGuard<'_, Tally> {
+    pub(crate) fn tally(&self) -> std::sync::MutexGuard<'_, Tally> {
         self.tally.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -319,6 +323,13 @@ impl Agent {
     /// message is removed, unless the bot chose to pass: it did read it then.
     pub(crate) fn finish(&mut self) -> Outcome {
         self.state.close();
+        self.state.asks.collect();
+        let late = std::mem::take(&mut self.state.asks.ready);
+        let id = self.state.id;
+        let mut answered: Vec<Event> = late.iter().filter_map(|a| answer_event(id, a)).collect();
+        if !late.is_empty() && !self.state.done.is_empty() {
+            self.state.beside(late);
+        }
         let done = std::mem::take(&mut self.state.done);
         // A provider may still wait for results, after an interruption.
         let calls: Vec<String> = done
@@ -341,6 +352,8 @@ impl Agent {
             self.history.pop();
         } else if !self.passed || !text.is_empty() {
             self.history.extend(done);
+        } else {
+            answered.clear();
         }
         let warning = self
             .archive
@@ -349,13 +362,32 @@ impl Agent {
         Outcome {
             text,
             passed: self.passed,
+            answered,
             warning,
         }
     }
 
-    /// Agentic loop: model, tools, model… until an answer without any call.
-    /// Cancellable at any time; `finish` must follow in every case.
+    /// Cancellable at any time; `finish` must follow in every case. The asks
+    /// still running when it returns or is dropped are dropped with it.
     pub(crate) async fn respond(
+        &mut self,
+        id: u64,
+        events: &mpsc::Sender<Event>,
+        desk: Desk,
+        inbox: Option<&Inbox>,
+    ) -> Event {
+        self.state.id = id;
+        let background = self.state.asks.start();
+        tokio::select! {
+            biased;
+            end = self.steps(id, events, desk, inbox) => end,
+            never = background => match never {},
+        }
+    }
+
+    /// Agentic loop: model, tools, model… until an answer without any call,
+    /// with no ask left unanswered.
+    async fn steps(
         &mut self,
         id: u64,
         events: &mpsc::Sender<Event>,
@@ -454,7 +486,7 @@ impl Agent {
                 self.state.parts.clear();
                 self.passed = true;
             }
-            if calls.is_empty() || self.passed {
+            if self.passed || (calls.is_empty() && !self.state.asks.unanswered()) {
                 if !self.passed {
                     self.reflect(id, &checkpoint, &mut total, events, &desk)
                         .await;
@@ -477,13 +509,21 @@ impl Agent {
                     cost_partial: spent.partial(),
                 };
             }
-            self.run_calls(id, &calls, &checkpoint, events, &desk).await;
-            self.state.close();
+            let last = step + 1 == MAX_STEPS;
+            if !calls.is_empty() {
+                self.run_calls(id, &calls, &checkpoint, events, &desk).await;
+                self.state.close();
+            } else if !last {
+                // Nothing left to do but to read what is still to come.
+                self.state.close();
+                self.news(inbox).await;
+            }
             // After the last step, no model call would read them.
-            if let Some(inbox) = inbox
-                && step + 1 < MAX_STEPS
-            {
-                self.absorb(id, inbox, events).await;
+            if !last {
+                self.deliver(id, events).await;
+                if let Some(inbox) = inbox {
+                    self.absorb(id, inbox, events).await;
+                }
             }
         }
         Event::Error {
@@ -507,6 +547,13 @@ impl Agent {
             let _ = events.send(Event::ToolCallRequested { id, call }).await;
         }
         let lanes: Vec<Lane> = calls.iter().map(|call| self.lane(call)).collect();
+        let mut places: Vec<Option<Place>> = calls
+            .iter()
+            .map(|call| {
+                let bot = call.arguments["bot"].as_str().unwrap_or_default();
+                (call.name == ASK && self.delegate.is_some()).then(|| self.state.asks.place(bot))
+            })
+            .collect();
         let mut waiting: Vec<usize> = (0..calls.len()).collect();
         let mut over = vec![false; calls.len()];
         let mut running = FuturesUnordered::new();
@@ -515,8 +562,9 @@ impl Agent {
                 let ready = (0..i).all(|j| over[j] || !lanes[i].waits_for(&lanes[j]));
                 if ready {
                     let call = &calls[i];
+                    let place = places[i].take();
                     running.push(async move {
-                        self.serve(id, call, checkpoint, events, desk).await;
+                        self.serve(id, call, checkpoint, events, desk, place).await;
                         i
                     });
                 }
@@ -534,6 +582,9 @@ impl Agent {
             return Lane::Read;
         }
         if call.name == ASK && self.delegate.is_some() {
+            if call.arguments["wait"] == false {
+                return Lane::Later;
+            }
             let bot = call.arguments["bot"].as_str().unwrap_or_default();
             return Lane::Ask(bot.to_owned());
         }
@@ -555,9 +606,10 @@ impl Agent {
         checkpoint: &str,
         events: &mpsc::Sender<Event>,
         desk: &Desk,
+        place: Option<Place>,
     ) {
         let outcome = self
-            .call(id, call, checkpoint, events, desk, &mut false)
+            .call(id, call, checkpoint, events, desk, &mut false, place)
             .await;
         let is_error = outcome.is_err();
         let content = truncate(outcome.unwrap_or_else(|e| e));
@@ -573,6 +625,45 @@ impl Agent {
             is_error,
         });
         let _ = events.send(result).await;
+    }
+
+    /// Waits for an answer to a background ask, or a message of the user.
+    async fn news(&mut self, inbox: Option<&Inbox>) {
+        loop {
+            self.state.asks.collect();
+            if !self.state.asks.ready.is_empty() || inbox.is_some_and(|i| !i.is_empty()) {
+                return;
+            }
+            let message = async {
+                match inbox {
+                    Some(inbox) => inbox.arrived().await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                () = self.state.asks.next() => {}
+                () = message => {}
+            }
+        }
+    }
+
+    /// Adds the answers of the background asks to the last step.
+    async fn deliver(&mut self, id: u64, events: &mpsc::Sender<Event>) {
+        self.state.asks.collect();
+        while !self.state.asks.ready.is_empty() {
+            // Room for the event first: a cancellation must not separate the two.
+            let Ok(permit) = events.reserve().await else {
+                return;
+            };
+            let Some(answer) = self.state.asks.ready.pop_front() else {
+                return;
+            };
+            self.state.asks.delivered += 1;
+            if let Some(event) = answer_event(id, &answer) {
+                self.state.beside([answer]);
+                permit.send(event);
+            }
+        }
     }
 
     /// Adds the messages sent meanwhile to the results of the last step.
@@ -593,9 +684,7 @@ impl Agent {
             .into_iter()
             .flat_map(|m| self.parts(m.text, &m.attachments))
             .collect();
-        if let Some(results) = self.state.done.last_mut() {
-            results.content.extend(parts);
-        }
+        self.state.beside(parts);
         permit.send(Event::Absorbed { id, count });
     }
 
@@ -757,7 +846,7 @@ impl Agent {
             call.id = self.unique(format!("reflect-{id}-{i}"));
             let mut shown = false;
             let outcome = self
-                .call(id, &call, checkpoint, events, desk, &mut shown)
+                .call(id, &call, checkpoint, events, desk, &mut shown, None)
                 .await;
             if shown {
                 let result = Event::ToolResult {
@@ -810,6 +899,7 @@ impl Agent {
     }
 
     /// A tool call, subject to the policy.
+    #[allow(clippy::too_many_arguments)]
     async fn call(
         &self,
         id: u64,
@@ -818,6 +908,7 @@ impl Agent {
         events: &mpsc::Sender<Event>,
         desk: &Desk,
         shown: &mut bool,
+        place: Option<Place>,
     ) -> Result<String, String> {
         let unknown = || format!("unknown tool: {}", call.name);
         // Reading its own conversation: no permission to ask.
@@ -892,7 +983,7 @@ impl Agent {
             }
         }
         if call.name == ASK {
-            return self.ask(id, call, checkpoint, events, desk).await;
+            return self.ask(id, call, checkpoint, events, desk, place).await;
         }
         let call = Call {
             args: call.arguments.clone(),
@@ -959,74 +1050,80 @@ impl Agent {
         verdict.allow
     }
 
-    /// Calls on another bot. What it does is shown to the interface, and its
-    /// permission requests reach the human. `BoxFuture`: recursive.
-    fn ask<'a>(
-        &'a self,
+    /// Calls on another bot: waits for its answer, or with `wait: false` lets
+    /// it work on and gives a ticket at once.
+    async fn ask(
+        &self,
         id: u64,
-        call: &'a ToolCall,
-        checkpoint: &'a str,
-        events: &'a mpsc::Sender<Event>,
-        desk: &'a Desk,
-    ) -> BoxFuture<'a, Result<String, String>> {
-        async move {
-            let delegate = self.delegate.clone().ok_or("ask is not available")?;
-            let (name, question) = delegate.parse(&call.arguments)?;
-            let mut other = delegate.agent(&name)?;
-            other.checkpoint = Some(checkpoint.to_owned());
-            other.issued = self.issued.clone();
-            // Set even if the conversation could not be attached.
-            other.origin = Origin {
-                caller: Some(self.bot.name.clone()),
-                ..self.origin.clone()
-            };
-            // It remembers the earlier requests of this conversation.
-            if let (Some(store), Some(archive)) = (&delegate.team.store, &self.archive) {
-                let key = format!("{}/{name}", archive.key());
-                // Already open higher up in the chain: it starts from scratch.
-                let _ = other.attach(store.clone(), key);
-            }
-            other.begin(format!("{}: {question}", self.bot.name), &[]);
-
-            let (sender, mut receiver) = mpsc::channel::<Event>(64);
-            let wrap = |event| Event::Delegated {
-                id,
-                call_id: Some(call.id.clone()),
-                bot: name.clone(),
-                event: Box::new(event),
-            };
-            let end = {
-                let turn = other.respond(id, &sender, desk.clone(), None);
-                tokio::pin!(turn);
-                loop {
-                    tokio::select! {
-                        biased;
-                        Some(event) = receiver.recv() => {
-                            let _ = events.send(wrap(event)).await;
-                        }
-                        end = &mut turn => break end,
-                    }
-                }
-            };
-            while let Ok(event) = receiver.try_recv() {
-                let _ = events.send(wrap(event)).await;
-            }
-            let _ = events.send(wrap(end.clone())).await;
-            let outcome = other.finish();
-            // Spent even if the consulted bot failed.
-            let spent = other.tally().spent;
-            self.tally().spent.add(spent);
-            match end {
-                Event::MessageEnd { usage, .. } => {
-                    add_usage(&mut self.tally().delegated, usage);
-                    Ok(outcome.text)
-                }
-                Event::Error { message } => Err(message),
-                _ => Err("no answer".into()),
-            }
+        call: &ToolCall,
+        checkpoint: &str,
+        events: &mpsc::Sender<Event>,
+        desk: &Desk,
+        place: Option<Place>,
+    ) -> Result<String, String> {
+        let delegate = self.delegate.clone().ok_or("ask is not available")?;
+        let (name, question, wait) = delegate.parse(&call.arguments)?;
+        let mut other = delegate.agent(&name)?;
+        other.checkpoint = Some(checkpoint.to_owned());
+        other.issued = self.issued.clone();
+        // Set even if the conversation could not be attached.
+        other.origin = Origin {
+            caller: Some(self.bot.name.clone()),
+            ..self.origin.clone()
+        };
+        let memory = delegate.team.store.clone().zip(self.archive.as_ref());
+        let consultation = Consultation {
+            agent: other,
+            memory: memory.map(|(store, archive)| (store, format!("{}/{name}", archive.key()))),
+            input: format!("{}: {question}", self.bot.name),
+            id,
+            call_id: call.id.clone(),
+            bot: name.clone(),
+            events: events.clone(),
+            desk: desk.clone(),
+            asking: self.tally.clone(),
+            place,
         }
-        .boxed()
+        .run();
+        if wait {
+            return consultation.await;
+        }
+        let ticket = self.state.asks.ticket();
+        let sent = Event::AskSent {
+            id,
+            call_id: call.id.clone(),
+            ticket,
+            bot: name.clone(),
+        };
+        let _ = events.send(sent).await;
+        let asks = &self.state.asks;
+        asks.launch(consultation, call.id.clone(), ticket, name.clone())?;
+        Ok(format!(
+            "#{ticket} sent to {name}; its answer will come to you, do not wait or ask again"
+        ))
     }
+}
+
+/// The event telling that an answer is given to the bot.
+fn answer_event(id: u64, part: &ContentPart) -> Option<Event> {
+    let ContentPart::Answer {
+        call_id,
+        ticket,
+        bot,
+        content,
+        is_error,
+    } = part
+    else {
+        return None;
+    };
+    Some(Event::AskAnswered {
+        id,
+        call_id: call_id.clone(),
+        ticket: *ticket,
+        bot: bot.clone(),
+        content: content.clone(),
+        is_error: *is_error,
+    })
 }
 
 /// What a turn produced, kept even if it is interrupted.
@@ -1036,9 +1133,24 @@ struct Turn {
     parts: Vec<ContentPart>,
     /// In the order the calls ended.
     results: Mutex<Vec<ContentPart>>,
+    asks: Asks,
+    /// Id of the events of this turn.
+    id: u64,
 }
 
 impl Turn {
+    /// Adds what came meanwhile after the results of the last step; after an
+    /// answer without any call, in a message of its own.
+    fn beside(&mut self, parts: impl IntoIterator<Item = ContentPart>) {
+        match self.done.last_mut() {
+            Some(last) if last.role == Role::Tool => last.content.extend(parts),
+            _ => self.done.push(Message {
+                role: Role::Tool,
+                content: parts.into_iter().collect(),
+            }),
+        }
+    }
+
     fn results(&self) -> std::sync::MutexGuard<'_, Vec<ContentPart>> {
         self.results.lock().unwrap_or_else(PoisonError::into_inner)
     }

@@ -209,6 +209,62 @@ async fn two_calls_get_their_results_from_the_next_request() {
     assert!(!args.contains("--safe-mode"));
 }
 
+fn answer() -> ContentPart {
+    ContentPart::Answer {
+        call_id: "earlier".into(),
+        ticket: 1,
+        bot: "orion".into(),
+        content: "found".into(),
+        is_error: false,
+    }
+}
+
+#[tokio::test]
+async fn an_answer_of_a_bot_goes_to_the_waiting_run_with_the_last_result() {
+    let fake = Fake::new("answer");
+    let provider = fake.provider();
+    let asked = calls(&run(&provider, hello()).await);
+    let mut history = answered(hello(), &asked, "result");
+    history.last_mut().unwrap().content.push(answer());
+    let second = run(&provider, history).await;
+    assert_eq!(second[0], Chunk::Text("finished".into()));
+    // Same program: it was only given what is new.
+    assert_eq!(fake.pids().len(), 1);
+    let answers = fake.answers(&fake.pids()[0]);
+    let text = |id: u64| {
+        let answer = answers.iter().find(|a| a["id"] == id).unwrap();
+        answer["result"]["content"][0]["text"].clone()
+    };
+    assert_eq!(text(3), "result 0");
+    let last = text(4);
+    let last = last.as_str().unwrap();
+    assert!(
+        last.starts_with("result 1\n\n<bot_answer bot=\"orion\""),
+        "{last}"
+    );
+}
+
+#[tokio::test]
+async fn an_answer_after_a_reply_starts_a_run_from_the_history() {
+    let fake = Fake::new("late-answer");
+    let provider = fake.provider();
+    let asked = calls(&run(&provider, hello()).await);
+    let mut history = answered(hello(), &asked, "result");
+    run(&provider, history.clone()).await;
+    history.push(Message::text(Role::Assistant, "finished"));
+    history.push(Message {
+        role: Role::Tool,
+        content: vec![answer()],
+    });
+    let third = run(&provider, history).await;
+    assert_eq!(third[0], Chunk::Text("from history".into()));
+    let pids = fake.pids();
+    assert_eq!(pids.len(), 2);
+    let stdin = fake.read("stdin", &pids[1]);
+    assert!(stdin.contains("veloce:tool_result"));
+    assert!(stdin.contains("<bot_answer bot=\\\"orion"), "{stdin}");
+}
+
 #[tokio::test]
 async fn a_lost_run_is_replaced_from_the_history() {
     let fake = Fake::new("lost");

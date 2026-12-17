@@ -305,6 +305,9 @@ impl Room {
             let outcome = agent.finish();
             let cancelled = matches!(end, Event::Cancelled { .. });
             let errored = matches!(end, Event::Error { .. });
+            for answered in outcome.answered {
+                let _ = events.send(answered).await;
+            }
             if let Some(message) = outcome.warning.clone() {
                 let _ = events.send(Event::Warning { message }).await;
             }

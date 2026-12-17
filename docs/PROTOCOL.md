@@ -93,9 +93,24 @@ In `usage.summary`, `since` in the result is a Unix time in seconds. `total` and
 
 ## Notifications
 
-`{"method":"event","params":{"conversation":1,"type":…}}`, with the `Event` types of `crates/veloce-proto/src/lib.rs`: `user_message`, `message_start`, `delta`, `reasoning_delta` (the model's reasoning, not kept), `tool_call_requested`, `judged` (the judge's verdict under the `smart` profile: `call_id`, `allowed`, `reason`), `permission_asked` (`expires_at` in Unix seconds), `tool_result`, `delegated` (what a consulted bot is doing, in `event`; `call_id` names the `ask` call it serves), `absorbed`, `learned`, `compacted`, `warning`, then `message_end`, `cancelled` or `error` at the end of a turn.
+`{"method":"event","params":{"conversation":1,"type":…}}`, with the `Event` types of `crates/veloce-proto/src/lib.rs`: `user_message`, `message_start`, `delta`, `reasoning_delta` (the model's reasoning, not kept), `tool_call_requested`, `judged` (the judge's verdict under the `smart` profile: `call_id`, `allowed`, `reason`), `permission_asked` (`expires_at` in Unix seconds), `tool_result`, `delegated` (what a consulted bot is doing, in `event`; `call_id` names the `ask` call it serves), `ask_sent`, `ask_answered`, `absorbed`, `learned`, `compacted`, `warning`, then `message_end`, `cancelled` or `error` at the end of a turn.
 
 Several calls of one step may run at once. Their `tool_call_requested` are all sent first, in the order of the calls; each `tool_result` follows when its call ends, in any order, so match them by `call_id` (the history keeps the order of the calls). Events of consulted bots may interleave. Only one permission request waits at a time in a conversation, consulted bots included: the next `permission_asked` is sent once the previous one is answered, and its `expires_at` counts from then.
+
+### Background asks
+
+An `ask` with `"wait": false` in its arguments does not wait for the bot. Once allowed, it sends, in this order:
+
+1. `ask_sent`: `{"id", "call_id", "ticket", "bot"}`. `ticket` numbers the background asks of the turn from 1.
+2. `tool_result` of `call_id`: only the text giving the ticket to the model.
+3. `delegated` events of `call_id`, at any time until the bot is done, also while the asking bot writes, runs tools or waits.
+4. `ask_answered`: `{"id", "call_id", "ticket", "bot", "content", "is_error"}`, when the answer enters the history of turn `id`: between two steps, or just before `cancelled` or `error` for an answer the model never read.
+
+A turn does not reach `message_end` with an ask unanswered: after a reply without any call, it waits for an answer or a message of the user (`absorbed`), then calls the model again, and `delta` goes on under the same `id`. When the turn is stopped, fails or passes, the bots still at work are stopped and get no `ask_answered`; an interface takes the asks of an ended turn without one as interrupted. A consulted bot has its own background asks, their events inside its `delegated`.
+
+In the history, an answer is a part `{"type": "answer", "call_id", "ticket", "bot", "content", "is_error"}` of a `tool` message: after the results of the last step (beside the messages of the user), or in a `tool` message of its own after an assistant message without any call. It is never something the user wrote, and does not start a turn. A background ask is known there by `wait: false` in the arguments of its `tool_call` and by its `answer`, which may come several messages later.
+
+`conversation.open` during a turn gives, in the events that follow the history, for each background ask not answered yet: its `tool_call_requested`, `ask_sent` and `tool_result` (inside `delegated` for the ask of a consulted bot), then the permission request if one waits. What the bot had already done is not replayed.
 
 `{"method":"closed","params":{"conversation":1}}`: the conversation was closed (deleted, or one of its bots was); reopen it if it still exists.
 

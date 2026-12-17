@@ -111,6 +111,17 @@ pub enum ContentPart {
         content: String,
         is_error: bool,
     },
+    /// Answer of a bot to an `ask` that did not wait, given to the asking bot
+    /// between two steps. Never something the user wrote.
+    Answer {
+        /// The `ask` call.
+        call_id: String,
+        /// Its number in the turn, as told to the model.
+        ticket: u32,
+        bot: String,
+        content: String,
+        is_error: bool,
+    },
     /// Reference to an uploaded image: its content is never kept.
     Image {
         media_type: String,
@@ -394,6 +405,25 @@ pub enum Event {
         call_id: Option<String>,
         bot: String,
         event: Box<Event>,
+    },
+    /// The `ask` call `call_id` goes on in the background: its result, which
+    /// follows, is only a ticket. Its `delegated` events go on after it.
+    AskSent {
+        #[cfg_attr(test, ts(type = "number"))]
+        id: u64,
+        call_id: String,
+        ticket: u32,
+        bot: String,
+    },
+    /// The answer to a background ask is now part of the history of turn `id`.
+    AskAnswered {
+        #[cfg_attr(test, ts(type = "number"))]
+        id: u64,
+        call_id: String,
+        ticket: u32,
+        bot: String,
+        content: String,
+        is_error: bool,
     },
     /// Message sent by another window of the same conversation.
     UserMessage {

@@ -683,13 +683,18 @@ pub(crate) struct Delegate {
 }
 
 impl Delegate {
-    /// The requested `(bot, question)`.
-    pub fn parse(&self, args: &Value) -> Result<(String, String), String> {
+    /// The requested `(bot, question, wait)`.
+    pub fn parse(&self, args: &Value) -> Result<(String, String, bool), String> {
         let name = arg(args, "bot")?;
         if name == self.from {
             return Err("you cannot ask yourself".into());
         }
-        Ok((name, arg(args, "question")?))
+        let wait = match args.get("wait") {
+            None => true,
+            Some(Value::Bool(wait)) => *wait,
+            Some(_) => return Err("argument `wait` must be true or false".into()),
+        };
+        Ok((name, arg(args, "question")?, wait))
     }
 
     pub fn agent(&self, name: &str) -> Result<Agent, String> {
@@ -715,10 +720,12 @@ impl Tool for Ask {
             &format!(
                 "Ask another bot to do or answer something and wait. Several asks in one \
                  message run at once. It works in the same folder (give each its own files) and \
-                 remembers your earlier requests, not your conversation. Bots:\n{}",
+                 remembers your earlier requests, not your conversation. With `wait`: false, \
+                 you get a ticket at once and the answer later. Bots:\n{}",
                 self.peers
             ),
-            json!({"bot": {"type": "string"}, "question": {"type": "string"}}),
+            json!({"bot": {"type": "string"}, "question": {"type": "string"},
+                   "wait": {"type": "boolean"}}),
             &["bot", "question"],
         )
     }

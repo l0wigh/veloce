@@ -40,6 +40,8 @@ struct Status {
     pending: Option<(String, Event)>,
     /// Tool calls asked by the models and without result, delegations included.
     calls: Vec<Event>,
+    /// Background asks not answered yet: what shows each one, its call first.
+    asks: Vec<(String, Vec<Event>)>,
     /// Last state published.
     told: Option<ConversationState>,
 }
@@ -67,7 +69,8 @@ pub struct Opened {
     pub summary: Option<String>,
     pub history: Vec<Message>,
     pub events: broadcast::Receiver<Event>,
-    /// The waiting permission request, preceded by the call it is about:
+    /// The background asks not answered yet (call, `ask_sent`, ticket), then
+    /// the waiting permission request, preceded by the call it is about:
     /// without it, a window arriving now could not show what it approves.
     pub pending: Vec<Event>,
 }
@@ -136,6 +139,65 @@ fn ended(event: &Event) -> Option<&str> {
     }
 }
 
+/// The innermost event, out of its delegations.
+fn inner(event: &Event) -> &Event {
+    match event {
+        Event::Delegated { event, .. } => inner(event),
+        _ => event,
+    }
+}
+
+/// Whether the event comes from the bot called on by `call`, or one below it.
+fn under(event: &Event, call: &str) -> bool {
+    match event {
+        Event::Delegated { call_id, event, .. } => {
+            call_id.as_deref() == Some(call) || under(event, call)
+        }
+        _ => false,
+    }
+}
+
+/// The call served by a consulted bot whose turn the event ends.
+fn over(event: &Event) -> Option<&str> {
+    let Event::Delegated { call_id, event, .. } = event else {
+        return None;
+    };
+    if event.ends_turn() || matches!(**event, Event::Passed { .. }) {
+        call_id.as_deref()
+    } else {
+        over(event)
+    }
+}
+
+impl Status {
+    /// Keeps what a window arriving now needs to show the background asks.
+    fn follow(&mut self, event: &Event) {
+        match inner(event) {
+            Event::AskSent { call_id, .. } => {
+                let call = self
+                    .calls
+                    .iter()
+                    .find(|c| requested(c) == Some(call_id.as_str()));
+                let shown = call.into_iter().chain([event]).cloned().collect();
+                self.asks.push((call_id.clone(), shown));
+            }
+            // The ticket.
+            Event::ToolResult { call_id, .. } => {
+                if let Some((_, shown)) = self.asks.iter_mut().find(|(c, _)| c == call_id) {
+                    shown.push(event.clone());
+                }
+            }
+            Event::AskAnswered { call_id, .. } => self.asks.retain(|(c, _)| c != call_id),
+            _ => {}
+        }
+        // A bot that is done leaves none of its own asks.
+        if let Some(call) = over(event) {
+            self.asks
+                .retain(|(_, shown)| !shown.iter().any(|e| under(e, call)));
+        }
+    }
+}
+
 fn not_found(id: i64) -> String {
     veloce_i18n::t!("core.hub.conversation_not_found", id = id)
 }
@@ -159,6 +221,7 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
         let Some(live) = live.upgrade() else {
             return;
         };
+        live.update(|s| s.follow(&event));
         if requested(&event).is_some() {
             live.update(|s| s.calls.push(event.clone()));
         }
@@ -187,6 +250,7 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
                 s.turns = s.turns.saturating_sub(1);
                 s.pending = None;
                 s.calls.clear();
+                s.asks.clear();
             });
         }
         // Nobody listening is not an error.
@@ -516,7 +580,9 @@ impl Hub {
             let asked = status.pending.as_ref();
             let call =
                 asked.and_then(|(id, _)| status.calls.iter().find(|c| requested(c) == Some(id)));
-            call.into_iter()
+            let background = status.asks.iter().flat_map(|(_, shown)| shown);
+            background
+                .chain(call)
                 .chain(asked.map(|(_, event)| event))
                 .cloned()
                 .collect()
