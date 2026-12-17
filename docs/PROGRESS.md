@@ -512,3 +512,10 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Verified:** `tests/long_turn.rs`, `tests/core.rs`, `tests/usage.rs`, `tests/builtin.rs`, clippy.
 - **Not verified:** no real model or `claude`, no real prompt cache; no consulted bot or subagent in a long turn.
 - **Limits:** arguments of tool calls and the model's texts are not reduced, nor are the last two steps: a turn made of those can still exceed the window. `reflect` is unchanged.
+
+## 2026-12-17 — A forgotten screen no longer silences the phone
+- **Done:** a page only answers `presence_asked` if it was used less than 2 minutes ago, besides being visible on the conversation. Server and protocol unchanged.
+- **Choices:** the `scroll` event does not count, as a conversation scrolls by itself while an answer arrives: scrolling is seen through `wheel`, `touchmove` and the pointer.
+- **Verified:** `push.test.ts`, `bun run check`.
+- **Not verified:** no real browser or phone.
+- **Limits:** someone reading for over 2 minutes without touching anything also gets the notification.

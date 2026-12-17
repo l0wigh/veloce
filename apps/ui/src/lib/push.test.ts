@@ -57,18 +57,35 @@ describe("notification worker", () => {
 });
 
 describe("push in the page", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
 
-  it("answers only for the conversation a visible window shows", () => {
+  /** A page showing conversation 4, and what it can be told. */
+  function watching() {
     let hear!: Listener;
     const call = vi.fn(async () => null);
     const client = { onNotification: (fn: Listener) => (hear = fn), call };
+    const listeners: Record<string, () => void> = {};
+    const addEventListener = (name: string, fn: () => void) => (listeners[name] = fn);
+    const page = { visibilityState: "visible", addEventListener };
     vi.stubGlobal("navigator", {});
-    const page = { visibilityState: "visible" };
     vi.stubGlobal("document", page);
+    vi.stubGlobal("window", { addEventListener });
     watchPush(client as never, () => "/c/4", () => {});
-    const ask = (conversation: number) =>
+    const ask = (conversation = 4) =>
       hear({ method: "presence_asked", params: { conversation, ask: 9 } });
+    const answers = () => {
+      call.mockClear();
+      ask();
+      return call.mock.calls.length === 1;
+    };
+    return { page, listeners, call, ask, answers };
+  }
+
+  it("answers only for the conversation a visible window shows", () => {
+    const { page, call, ask } = watching();
     ask(5);
     page.visibilityState = "hidden";
     ask(4);
@@ -76,6 +93,23 @@ describe("push in the page", () => {
     page.visibilityState = "visible";
     ask(4);
     expect(call).toHaveBeenCalledWith("push.seen", { ask: 9 });
+  });
+
+  it("stays silent once left for two minutes, until used again", () => {
+    vi.useFakeTimers();
+    const { listeners, answers } = watching();
+    vi.advanceTimersByTime(119_000);
+    expect(answers()).toBe(true);
+    vi.advanceTimersByTime(1_000);
+    expect(answers()).toBe(false);
+    for (const event of ["pointerdown", "pointermove", "keydown", "wheel", "touchmove", "visibilitychange", "focus"]) {
+      vi.advanceTimersByTime(120_000);
+      expect(answers(), event).toBe(false);
+      listeners[event]!();
+      expect(answers(), event).toBe(true);
+    }
+    // The page scrolls by itself while an answer arrives.
+    expect(listeners.scroll).toBeUndefined();
   });
 
   it("says why it cannot work", () => {

@@ -82,12 +82,32 @@ export async function disable(client: RpcClient) {
   await (await subscription())?.unsubscribe();
 }
 
+/** A window left longer than this no longer counts as looked at. */
+const IDLE = 2 * 60 * 1000;
+
+/** When the user last did something in this window, loading it included. */
+function lastUse(): () => number {
+  let used = Date.now();
+  const note = () => {
+    if (document.visibilityState === "visible") used = Date.now();
+  };
+  // Not `scroll`: a conversation scrolls by itself as an answer arrives.
+  const events = ["pointerdown", "pointermove", "keydown", "wheel", "touchmove", "visibilitychange"];
+  for (const name of events) document.addEventListener(name, note, { capture: true, passive: true });
+  // Without capture: the window itself, not the focus of a field.
+  window.addEventListener("focus", note, { passive: true });
+  return () => used;
+}
+
 /** Tells the server what this window shows when it asks, and follows clicks. */
 export function watchPush(client: RpcClient, path: () => string, open: (path: string) => void) {
+  const used = lastUse();
   client.onNotification((n) => {
     if (n.method !== "presence_asked") return;
     // Asked at each event: a hidden or suspended page stays silent.
     if (document.visibilityState !== "visible" || path() !== `/c/${n.params.conversation}`) return;
+    // A screen left on must not keep the phone silent.
+    if (Date.now() - used() >= IDLE) return;
     client.call("push.seen", { ask: n.params.ask }).catch(() => {});
   });
   if (typeof navigator === "undefined" || !navigator.serviceWorker) return;
