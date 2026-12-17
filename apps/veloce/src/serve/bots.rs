@@ -38,15 +38,16 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
         "bot.update" => reply(update(team, spec(p.0)?, p.optional_text("persona_text")?)?),
         "bot.delete" => {
             let data = p.flag("data")?;
-            let ids = || -> Vec<i64> {
-                let all = hub.conversations().unwrap_or_default();
-                all.into_iter().map(|c| c.id).collect()
+            let ids = || {
+                hub.conversations()
+                    .ok()
+                    .map(|all| all.into_iter().map(|c| c.id).collect())
             };
             let before = ids();
             let deleted = hub.delete_bot(p.text("bot")?, data).await;
             // Told even after a failure: the data goes first.
             let after = ids();
-            let gone: Vec<i64> = before.into_iter().filter(|i| !after.contains(i)).collect();
+            let gone = gone(before, after);
             if !gone.is_empty() {
                 let _ = client
                     .server
@@ -75,6 +76,14 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
         }
         _ => unknown(method),
     }
+}
+
+/// Conversation ids lost between two readings; nothing when either failed.
+fn gone(before: Option<Vec<i64>>, after: Option<Vec<i64>>) -> Vec<i64> {
+    let (Some(before), Some(after)) = (before, after) else {
+        return Vec::new();
+    };
+    before.into_iter().filter(|i| !after.contains(i)).collect()
 }
 
 fn spec(params: &Value) -> Result<BotSpec> {
@@ -564,5 +573,13 @@ mod tests {
         assert_eq!(added["key_env"], Value::Null);
         assert!(ask(c, "provider.add", good).await.is_err());
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn only_conversations_gone_when_both_readings_succeed() {
+        assert!(gone(Some(vec![1, 2, 3]), None).is_empty());
+        assert!(gone(None, Some(vec![1, 2, 3])).is_empty());
+        assert_eq!(gone(Some(vec![1, 2, 3]), Some(vec![1, 3])), vec![2]);
+        assert!(gone(Some(vec![1, 2]), Some(vec![1, 2])).is_empty());
     }
 }
