@@ -60,6 +60,10 @@ Errors: `-32601` unknown method (also a method of this document that this versio
 | `turn.cancel` | `conversation` | `null` |
 | `turn.undo` | `conversation` | `Undone` `{restored, skipped}`: reverts `write`/`edit` of the last turn of this conversation that wrote (files changed since are skipped); refused while a turn runs in its folder |
 | `permission.answer` | `conversation`, `call_id`, `allow` | `false` if the request is no longer waiting |
+| `update.status` | | `UpdateStatus` `{state, current, offered, error, how}` |
+| `update.check` | | `UpdateStatus`, after asking the release source now |
+| `update.install` | `when`: `"now"` or `"idle"` | `{status, busy}`, see below; refused when `how` is `manual` |
+| `update.cancel` | | `UpdateStatus`; only a `waiting` installation is cancelled |
 | `pairing.create` | | `Pairing` `{url, code, qr_svg, expires_at}`; single use, 5 minutes |
 | `device.list` | | `[Device]` `{id, name, created_at, last_seen_at, current}` |
 | `device.rename` | `id`, `name` | `Device` |
@@ -122,6 +126,8 @@ In the history, an answer is a part `{"type": "answer", "call_id", "ticket", "bo
 
 `{"method":"activity","params":{"conversation":1,"state":"idle"|"running"|"permission"}}`: after `activity.subscribe`.
 
+`{"method":"update","params":UpdateStatus}`: sent to every connection at each change.
+
 `{"method":"device_paired","params":{"device":Device}}` and `{"method":"device_revoked","params":{"id":2}}`: sent to every connection. A revoked device's own connection is closed instead.
 
 `{"method":"conversations_deleted","params":{"conversations":[1]}}`: sent to every connection after `conversation.delete` or `bot.delete` with its data (not after a command of the CLI). Their numbers will be given again: drop what was kept under them (drafts, unsent files).
@@ -129,6 +135,14 @@ In the history, an answer is a part `{"type": "answer", "call_id", "ticket", "bo
 `message_end` may carry `cost_usd`: the US dollars spent by the turn, consulted bots included. It is absent if no call has a known price; `cost_partial: true` (absent otherwise) says that some calls are left out of it.
 
 A permission request with no answer is refused after 10 minutes.
+
+## Update
+
+`state` is `idle` (nothing newer known), `available`, `waiting`, `installing`, `restarting` or `failed` (with `error`). The server looks for a version 10 seconds after it starts, then every 6 hours, silently; never with `--stdio`. `how` is `service` only when the process is the installed user service; else it is `manual`, and the user runs `veloce update`.
+
+With `"now"`, `install` is refused while a conversation is not `idle`: `busy` lists them (`[Activity]`) and nothing is done. With `"idle"`, the version is downloaded and verified, then installed once every conversation is idle; messages are taken meanwhile. The wait is lost if the server restarts. A second `install` while one is under way changes nothing.
+
+While the binary is being replaced, `message.send` and `turn.undo` are refused. A helper outside the service (`systemd-run --user`, a copy of the old binary) puts the new one in place, restarts the service and waits 30 seconds for `GET /health` to give the new version; else it puts the old one back, and the server that starts says `failed`. An interface that reconnects to another `version` loads its page again.
 
 # Publishing an update
 

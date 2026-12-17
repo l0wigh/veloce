@@ -9,6 +9,7 @@
   import { toasts } from "../ui/toast.svelte";
   import { t } from "./messages";
   import { resolve } from "./routes";
+  import UpdateButton from "./UpdateButton.svelte";
 
   const found = $derived(resolve(router.path));
   const tabs = [
@@ -69,6 +70,7 @@
         </a>
       {/each}
     </div>
+    <UpdateButton place="sidebar" />
   </nav>
 
   <main>

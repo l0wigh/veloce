@@ -12,6 +12,7 @@ import type { Pairing } from "../proto/Pairing";
 import type { ProviderInfo } from "../proto/ProviderInfo";
 import type { ServerInfo } from "../proto/ServerInfo";
 import type { Undone } from "../proto/Undone";
+import type { UpdateStatus } from "../proto/UpdateStatus";
 
 export interface UsageTotals {
   calls: number;
@@ -85,6 +86,11 @@ export interface Methods {
   "device.list": M<None, Device[]>;
   "device.rename": M<{ id: number; name: string }, Device>;
   "device.revoke": M<{ id: number }, boolean>;
+  "update.status": M<None, UpdateStatus>;
+  "update.check": M<None, UpdateStatus>;
+  /** `busy` not empty: refused, nothing was done. */
+  "update.install": M<{ when: "now" | "idle" }, { status: UpdateStatus; busy: Activity[] }>;
+  "update.cancel": M<None, UpdateStatus>;
 }
 
 export type MethodName = keyof Methods;
@@ -95,5 +101,6 @@ export type Notification =
   | { method: "conversations_deleted"; params: { conversations: number[] } }
   | { method: "lagged"; params: { conversation: number } }
   | { method: "activity"; params: Activity }
+  | { method: "update"; params: UpdateStatus }
   | { method: "device_paired"; params: { device: Device } }
   | { method: "device_revoked"; params: { id: number } };

@@ -2,7 +2,10 @@ import { mount } from "svelte";
 import App from "./App.svelte";
 import "./app.css";
 import { registerServiceWorker, checkForUpdate } from "./lib/pwa";
-import { client, session } from "./lib/stores";
+import { client, drafts, session } from "./lib/stores";
+
+// A page loaded again, by an update or by hand, gets back what was written.
+addEventListener("pagehide", () => drafts.save());
 
 mount(App, { target: document.getElementById("app")! });
 void session.start();

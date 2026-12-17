@@ -71,4 +71,32 @@ describe("service worker", () => {
     expect(() => pwa.registerServiceWorker()).not.toThrow();
     expect(() => pwa.checkForUpdate()).not.toThrow();
   });
+
+  it("loads the new interface once when the server changed version", async () => {
+    const sw = fakeWorker();
+    const worker = { update: sw.update, installing: null as object | null, waiting: null };
+    sw.register.mockImplementation(async () => worker);
+    const pwa = await load();
+    pwa.registerServiceWorker();
+    await sw.register.mock.results[0]!.value;
+
+    // A new worker is installing: it reloads when it takes over, not before.
+    vi.useFakeTimers();
+    worker.installing = {};
+    pwa.reloadForNewVersion();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(sw.reload).not.toHaveBeenCalled();
+    sw.change();
+    vi.runAllTimers();
+    expect(sw.reload).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+
+  it("loads it at once without a worker", async () => {
+    noWorker();
+    const pwa = await load();
+    pwa.reloadForNewVersion();
+    expect(location.reload).toHaveBeenCalledTimes(1);
+  });
 });

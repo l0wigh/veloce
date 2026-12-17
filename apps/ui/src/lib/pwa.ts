@@ -8,6 +8,14 @@ interface TrustedTypesFactory {
 
 let registration: ServiceWorkerRegistration | null = null;
 let reloading = false;
+/** A new worker that does not install must not keep the old page. */
+const WORKER_TIMEOUT = 10_000;
+
+function reload() {
+  if (reloading) return;
+  reloading = true;
+  location.reload();
+}
 
 export function registerServiceWorker() {
   if (!("serviceWorker" in navigator)) return;
@@ -15,9 +23,7 @@ export function registerServiceWorker() {
   // runs the old JS, so reload it once. Not on the very first install.
   const hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (!hadController || reloading) return;
-    reloading = true;
-    location.reload();
+    if (hadController) reload();
   });
   const trusted = (window as { trustedTypes?: TrustedTypesFactory }).trustedTypes;
   const policy = trusted?.createPolicy("veloce", {
@@ -44,4 +50,16 @@ export function checkForUpdate() {
   Promise.resolve(known)
     .then((r) => r?.update())
     .catch(() => {});
+}
+
+/** The server changed version: load its interface, once. */
+export function reloadForNewVersion() {
+  const worker = registration;
+  if (!worker || !navigator.serviceWorker.controller) return reload();
+  // A new worker reloads the page as it takes over: reloading before would load
+  // it twice.
+  setTimeout(reload, WORKER_TIMEOUT);
+  worker.update().then(() => {
+    if (!worker.installing && !worker.waiting) reload();
+  }, reload);
 }

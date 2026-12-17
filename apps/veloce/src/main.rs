@@ -1,3 +1,4 @@
+mod apply;
 mod chat;
 mod doctor;
 mod envfile;
@@ -176,6 +177,10 @@ enum Cmd {
     /// Manages translations.
     #[command(subcommand)]
     Lang(LangCmd),
+    // Started by `veloce serve`, outside its service, to restart it on a new
+    // binary.
+    #[command(hide = true)]
+    ApplyUpdate(apply::Job),
     // Started by `claude`, for the bots of the `claude-code` provider.
     #[command(hide = true)]
     McpBridge {
@@ -1065,8 +1070,10 @@ fn initialise(
 }
 
 fn main() -> Result<()> {
-    // The bridge only copies bytes: it needs neither the keys nor the language.
-    if std::env::args_os().nth(1).is_none_or(|a| a != "mcp-bridge") {
+    // The bridge only copies bytes, and the update only moves files: neither
+    // needs the keys or the language.
+    let internal = |a: std::ffi::OsString| a == "mcp-bridge" || a == "apply-update";
+    if !std::env::args_os().nth(1).is_some_and(internal) {
         // Before any thread exists: it sets environment variables.
         if let Some(global) = config::global_dir() {
             envfile::load(&global)?;
@@ -1108,6 +1115,10 @@ fn main() -> Result<()> {
         }
         Cmd::Lang(command) => lang(command),
         Cmd::McpBridge { socket } => mcp_bridge::run(&socket),
+        Cmd::ApplyUpdate(job) => {
+            apply::apply(&job, &mut apply::Systemd::new(job.listen));
+            Ok(())
+        }
         Cmd::Room(command) => room(command),
         Cmd::Memory(command) => memory(command),
         Cmd::Skill(command) => skill(command),

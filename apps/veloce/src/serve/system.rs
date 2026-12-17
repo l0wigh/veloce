@@ -10,7 +10,7 @@ use veloce_memory::UsageFilter;
 use veloce_proto::{FsEntry, FsListing, ServerInfo};
 
 use super::rpc::{Client, Outcome, Params, reply, unknown};
-use super::{bots, conv, devices};
+use super::{bots, conv, devices, updates};
 use crate::usage;
 
 /// Version of the protocol described in `docs/PROTOCOL.md`.
@@ -34,7 +34,13 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
 }
 
 fn hello(hub: &Hub) -> Result<ServerInfo> {
-    let methods = [METHODS, conv::METHODS, bots::METHODS, devices::METHODS];
+    let methods = [
+        METHODS,
+        conv::METHODS,
+        bots::METHODS,
+        devices::METHODS,
+        updates::METHODS,
+    ];
     Ok(ServerInfo {
         version: env!("CARGO_PKG_VERSION").to_owned(),
         protocol: PROTOCOL,

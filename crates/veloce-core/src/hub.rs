@@ -81,9 +81,19 @@ pub struct Hub {
     /// Never blocks: a subscriber too slow loses the oldest changes.
     activity: broadcast::Sender<Activity>,
     /// Held while a turn starts and while one is undone: never both at once.
-    folders: Mutex<()>,
+    /// `true` while new turns are refused, see [`Hub::close`].
+    folders: Mutex<bool>,
     /// Being deleted: not to be opened again meanwhile.
     deleting: Mutex<HashSet<i64>>,
+}
+
+/// New turns are refused while this lives: see [`Hub::close`].
+pub struct Closed(Arc<Hub>);
+
+impl Drop for Closed {
+    fn drop(&mut self) {
+        *lock(&self.0.folders) = false;
+    }
 }
 
 /// Keeps conversations closed until their deletion is over.
@@ -386,6 +396,20 @@ impl Hub {
         all
     }
 
+    /// Refuses new turns from now on if nothing is working, else says what is.
+    /// Looking and closing are one step: [`Self::send_with`] takes the same
+    /// lock. For a restart of the server.
+    pub fn close(self: &Arc<Self>) -> Result<Closed, Vec<Activity>> {
+        let mut closed = lock(&self.folders);
+        let mut busy = self.activity();
+        busy.retain(|a| a.state != ConversationState::Idle);
+        if !busy.is_empty() {
+            return Err(busy);
+        }
+        *closed = true;
+        Ok(Closed(self.clone()))
+    }
+
     /// Where the tools of a conversation in `folder` work.
     fn workspace(&self, folder: Option<&str>) -> Result<PathBuf, ConfigError> {
         let team = self.team.in_folder(folder)?;
@@ -401,7 +425,10 @@ impl Hub {
     pub fn undo(&self, id: i64) -> Result<Undone, ConfigError> {
         let conversation = self.conversation(id)?;
         let workspace = self.workspace(conversation.folder.as_deref())?;
-        let _gate = lock(&self.folders);
+        let closed = lock(&self.folders);
+        if *closed {
+            return Err(Self::memory(veloce_i18n::t!("core.hub.updating")));
+        }
         let busy: Vec<Option<String>> = lock(&self.open)
             .values()
             .filter(|live| live.state() != ConversationState::Idle)
@@ -566,7 +593,11 @@ impl Hub {
             text: text.clone(),
             attachments: files,
         };
-        let _gate = lock(&self.folders);
+        let closed = lock(&self.folders);
+        // Refused before the turn is counted, kept or shown.
+        if *closed {
+            return Err(Self::memory(veloce_i18n::t!("core.hub.updating")));
+        }
         // Sent under the lock: the journal keeps the messages in their order.
         live.update(|s| {
             s.turns += 1;

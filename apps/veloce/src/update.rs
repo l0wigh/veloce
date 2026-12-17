@@ -1,6 +1,7 @@
 //! `veloce update`: signed binary (minisign), replaced in place.
 
 use std::io::Write;
+use std::path::Path;
 
 use anyhow::{Context, Result, bail, ensure};
 use minisign_verify::{PublicKey, Signature};
@@ -91,7 +92,10 @@ async fn announced(config: &UpdateConfig, current: &str) -> Result<Option<Announ
 }
 
 /// Returns the available version and the verified binary, if it is newer.
-async fn fetch(config: &UpdateConfig, current: &str) -> Result<Option<(String, Vec<u8>)>> {
+pub(crate) async fn fetch(
+    config: &UpdateConfig,
+    current: &str,
+) -> Result<Option<(String, Vec<u8>)>> {
     let Some(found) = announced(config, current).await? else {
         return Ok(None);
     };
@@ -101,6 +105,30 @@ async fn fetch(config: &UpdateConfig, current: &str) -> Result<Option<(String, V
         .verify(&binary, &found.signature, false)
         .context(t!("app.update.bad_signature"))?;
     Ok(Some((found.version, binary)))
+}
+
+/// Writes a verified binary next to the one it will replace, and tries it.
+pub(crate) fn stage(binary: &[u8], staged: &Path) -> Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o755);
+    let mut file = options.open(staged)?;
+    file.write_all(binary)?;
+    // Whole on the disk before it takes a place.
+    file.sync_all()?;
+    drop(file);
+    // Signed, but maybe built for a newer system: a binary that does not start
+    // could not even repair itself.
+    let starts = std::process::Command::new(staged)
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success());
+    if !starts {
+        std::fs::remove_file(staged)?;
+        anyhow::bail!(t!("app.update.does_not_start"));
+    }
+    Ok(())
 }
 
 pub async fn run(config: Option<UpdateConfig>, check: bool) -> Result<()> {
@@ -119,21 +147,7 @@ pub async fn run(config: Option<UpdateConfig>, check: bool) -> Result<()> {
     }
     let exe = std::env::current_exe()?;
     let staged = exe.with_extension("new");
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o755);
-    options.open(&staged)?.write_all(&binary)?;
-    // Signed, but maybe built for a newer system: a binary that does not start
-    // could not even repair itself.
-    let starts = std::process::Command::new(&staged)
-        .arg("--version")
-        .output()
-        .is_ok_and(|output| output.status.success());
-    if !starts {
-        std::fs::remove_file(&staged)?;
-        anyhow::bail!(t!("app.update.does_not_start"));
-    }
+    stage(&binary, &staged)?;
     let replaced = self_replace::self_replace(&staged);
     std::fs::remove_file(&staged)?;
     replaced?;

@@ -16,11 +16,50 @@ export interface DraftFile {
   error?: UploadFailure;
 }
 
+/** Where the drafts wait while the page is loaded again. */
+const KEPT = "veloce.drafts";
+
+interface Kept {
+  texts: Record<number, string>;
+  files: Record<number, DraftFile[]>;
+}
+
 export class DraftStore {
   files = $state<Record<number, DraftFile[]>>({});
   private texts = $state<Record<number, string>>({});
   private aborts = new Map<number, () => void>();
   private next = 0;
+
+  constructor() {
+    try {
+      const kept = JSON.parse(sessionStorage.getItem(KEPT) ?? "null") as Kept | null;
+      if (!kept) return;
+      sessionStorage.removeItem(KEPT);
+      this.texts = kept.texts;
+      this.files = kept.files;
+      const keys = Object.values(kept.files).flatMap((list) => list.map((f) => f.key));
+      this.next = Math.max(-1, ...keys) + 1;
+    } catch {
+      // No storage, or something else in it: nothing to bring back.
+    }
+  }
+
+  /** Before the page goes: what is written, and the files already uploaded. */
+  save() {
+    const texts = Object.fromEntries(Object.entries(this.texts).filter(([, text]) => text));
+    const files = Object.fromEntries(
+      Object.entries(this.files)
+        .map(([id, list]) => [id, list.filter((f) => f.id)] as const)
+        .filter(([, list]) => list.length),
+    );
+    try {
+      if (Object.keys(texts).length || Object.keys(files).length) {
+        sessionStorage.setItem(KEPT, JSON.stringify({ texts, files }));
+      } else sessionStorage.removeItem(KEPT);
+    } catch {
+      // Refused or full: the page reloads without them.
+    }
+  }
 
   of(conversation: number): DraftFile[] {
     return this.files[conversation] ?? [];

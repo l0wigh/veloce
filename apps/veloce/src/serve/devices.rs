@@ -119,7 +119,7 @@ mod tests {
         team.attachments = veloce_core::Attachments::new(cache);
         team.open_store().unwrap();
         let address = port.map(|port| ([127, 0, 0, 1], port).into());
-        Server::new(Arc::new(Hub::new(team)), "t".into(), address).unwrap()
+        Server::new(Arc::new(Hub::new(team)), "t".into(), address, None).unwrap()
     }
 
     async fn ask(client: &mut Client, method: &str, params: Value) -> Result<Value, String> {

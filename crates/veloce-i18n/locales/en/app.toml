@@ -112,6 +112,13 @@ session_stopped = "the session has stopped"
 turn_failed = "at least one turn failed"
 
 [app.update]
+manual = "this server cannot update itself: run `veloce update`"
+nothing = "no update available"
+helper_failed = "the update could not be started, nothing was changed: {error}"
+rolled_back = "version {version} did not start, the previous one is back: {reason}"
+not_rolled_back = "version {version} did not start and the previous one could not be put back (it is in {path}): {error}"
+no_answer = "the service did not answer with version {version}"
+timed_out = "the restart did not happen: the previous version is kept"
 does_not_start = "the downloaded binary does not start on this system: nothing was changed"
 unexpected_comment = "unexpected signed comment: {comment}"
 wrong_target = "binary built for {target}"

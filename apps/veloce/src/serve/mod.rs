@@ -13,6 +13,7 @@ pub mod devices;
 mod http;
 mod rpc;
 mod system;
+mod updates;
 
 use std::io::{BufRead, Write};
 use std::net::SocketAddr;
@@ -22,9 +23,10 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use tokio::sync::{broadcast, mpsc};
 use veloce_core::hub::Hub;
-use veloce_proto::Device;
+use veloce_proto::{Device, UpdateStatus};
 
 use rpc::Client;
+use updates::{Installed, System, Updates};
 
 pub const MAX_REQUEST: usize = 1_000_000;
 
@@ -35,6 +37,8 @@ pub enum Notice {
     DeviceRevoked(i64),
     /// Their numbers will be given again: nothing may be kept under them.
     ConversationsDeleted(Vec<i64>),
+    /// Where the update stands, at each change.
+    Update(UpdateStatus),
 }
 
 /// State shared by all the connections.
@@ -47,17 +51,27 @@ pub struct Server {
     /// Where the server listens; `None` over stdin/stdout.
     pub address: Option<SocketAddr>,
     pub notices: broadcast::Sender<Notice>,
+    pub updates: Arc<Updates>,
 }
 
 impl Server {
-    fn new(hub: Arc<Hub>, token: String, address: Option<SocketAddr>) -> Result<Arc<Self>> {
+    /// Without `system`, updates are never looked for.
+    fn new(
+        hub: Arc<Hub>,
+        token: String,
+        address: Option<SocketAddr>,
+        system: Option<Arc<dyn System>>,
+    ) -> Result<Arc<Self>> {
         let public_url = hub.team().config()?.web.public_url;
+        let notices = broadcast::channel(16).0;
+        let updates = Updates::new(system, notices.clone());
         Ok(Arc::new(Self {
             hub,
             token,
             public_url,
             address,
-            notices: broadcast::channel(16).0,
+            notices,
+            updates,
         }))
     }
 }
@@ -83,13 +97,16 @@ pub fn token(global: &Path) -> Result<String> {
 }
 
 pub async fn listen(hub: Arc<Hub>, address: SocketAddr, token: String) -> Result<()> {
-    http::listen(Server::new(hub, token, Some(address))?, address).await
+    let system = Arc::new(Installed::new(hub.clone(), address));
+    let server = Server::new(hub, token, Some(address), Some(system))?;
+    server.updates.start();
+    http::listen(server, address).await
 }
 
 /// For an application that runs Veloce as a subprocess: one line per message,
 /// without a token, the parent already having all the user's rights.
 pub async fn stdio(hub: Arc<Hub>) -> Result<()> {
-    let server = Server::new(hub, String::new(), None)?;
+    let server = Server::new(hub, String::new(), None, None)?;
     let (input, mut requests) = mpsc::channel::<std::io::Result<String>>(16);
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {

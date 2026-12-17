@@ -383,6 +383,10 @@ mod tests {
             public_url: None,
             address: None,
             notices: tokio::sync::broadcast::channel(1).0,
+            updates: super::super::updates::Updates::new(
+                None,
+                tokio::sync::broadcast::channel(1).0,
+            ),
         };
         let out = tokio::sync::mpsc::channel(1).0;
         (Client::new(Arc::new(server), out, None), home)

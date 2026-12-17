@@ -259,6 +259,22 @@ pub(crate) fn restart() -> Result<()> {
     systemctl(&["try-restart", UNIT])
 }
 
+/// The process systemd holds for the service.
+pub(crate) fn main_pid() -> Option<u32> {
+    let output = run(&["show", "-p", "MainPID", "--value", UNIT]).ok()?;
+    String::from_utf8_lossy(&output.stdout).trim().parse().ok()
+}
+
+/// Restarts it whatever its state, after [`reset_failed`] too.
+pub(crate) fn force_restart() -> Result<()> {
+    systemctl(&["restart", UNIT])
+}
+
+/// A service that failed too often refuses to start until this is called.
+pub(crate) fn reset_failed() {
+    let _ = run(&["reset-failed", UNIT]);
+}
+
 /// Restarts the service if it is running, after an update.
 pub fn restart_if_running() -> Result<()> {
     if state() == State::Running {

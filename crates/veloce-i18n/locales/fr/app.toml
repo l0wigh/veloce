@@ -112,6 +112,13 @@ session_stopped = "la session s'est arrêtée"
 turn_failed = "au moins un tour a échoué"
 
 [app.update]
+manual = "ce serveur ne peut pas se mettre à jour seul : lancez `veloce update`"
+nothing = "aucune mise à jour disponible"
+helper_failed = "la mise à jour n'a pas pu démarrer, rien n'a été changé : {error}"
+rolled_back = "la version {version} n'a pas démarré, la précédente est revenue : {reason}"
+not_rolled_back = "la version {version} n'a pas démarré et la précédente n'a pas pu être remise (elle est dans {path}) : {error}"
+no_answer = "le service n'a pas répondu avec la version {version}"
+timed_out = "le redémarrage n'a pas eu lieu : la version précédente est conservée"
 does_not_start = "le binaire téléchargé ne démarre pas sur ce système : rien n'a été modifié"
 unexpected_comment = "commentaire signé inattendu : {comment}"
 wrong_target = "binaire destiné à {target}"

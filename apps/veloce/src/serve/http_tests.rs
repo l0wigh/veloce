@@ -40,6 +40,7 @@ async fn start(name: &str) -> Running {
         public_url: Some(PUBLIC.to_owned()),
         address: Some(address),
         notices: broadcast::channel(16).0,
+        updates: super::super::updates::Updates::new(None, broadcast::channel(16).0),
     });
     tokio::spawn(accept(listener, server.clone()));
     Running {
@@ -199,6 +200,18 @@ fn names_and_cookies() {
     assert!(cookie("t", true).ends_with("; Secure"));
     assert!(!cookie("t", false).contains("Secure"));
     assert!(cookie("t", false).contains("HttpOnly; SameSite=Strict; Path=/"));
+}
+
+/// What the update helper asks, of the real server.
+#[tokio::test]
+async fn health_gives_the_version_to_the_update_helper() {
+    let running = start("helper").await;
+    let address = ([127, 0, 0, 1], running.port).into();
+    let found = tokio::task::spawn_blocking(move || crate::apply::health(address));
+    assert_eq!(
+        found.await.unwrap().as_deref(),
+        Some(env!("CARGO_PKG_VERSION"))
+    );
 }
 
 #[tokio::test]

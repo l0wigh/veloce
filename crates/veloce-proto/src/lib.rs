@@ -180,6 +180,49 @@ impl Message {
     }
 }
 
+/// Where the update of the server stands.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
+#[serde(rename_all = "lowercase")]
+pub enum UpdatePhase {
+    /// Nothing newer is known.
+    #[default]
+    Idle,
+    Available,
+    /// Will install once no bot is working.
+    Waiting,
+    Installing,
+    Restarting,
+    Failed,
+}
+
+/// Who can install it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateHow {
+    /// The server itself: it is the installed service.
+    Service,
+    /// The user, with `veloce update`.
+    #[default]
+    Manual,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
+pub struct UpdateStatus {
+    pub state: UpdatePhase,
+    /// Version of the server.
+    pub current: String,
+    pub offered: Option<String>,
+    /// Why the last installation failed.
+    pub error: Option<String>,
+    pub how: UpdateHow,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[cfg_attr(test, ts(export))]

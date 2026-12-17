@@ -1,6 +1,7 @@
 <script lang="ts">
   import Avatar from "../../lib/avatar/Avatar.svelte";
   import { router } from "../../lib/router/router.svelte";
+  import UpdateButton from "../../lib/shell/UpdateButton.svelte";
   import { bots, conversations, session } from "../../lib/stores";
   import { Button, Chip, confirm, EmptyState, Page, showError, Spinner } from "../../lib/ui";
   import type { Conversation } from "../../lib/proto/Conversation";
@@ -41,6 +42,7 @@
 
 <Page title={t("title")}>
   {#snippet actions()}
+    <UpdateButton place="topbar" />
     {#if canCreate && conversations.list.length > 0}
       <Button variant="primary" onclick={() => router.navigate("/new")}>+ {t("new")}</Button>
     {/if}
