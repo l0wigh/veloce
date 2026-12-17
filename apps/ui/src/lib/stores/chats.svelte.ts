@@ -146,6 +146,9 @@ export class ChatStore {
     } else if (n.method === "lagged" || n.method === "closed") {
       // Reopen; a deleted conversation then ends with an error.
       if (this.views[n.params.conversation]) void this.load(n.params.conversation);
+    } else if (n.method === "conversations_deleted") {
+      // It may have been reopened before its data was gone.
+      for (const id of n.params.conversations) if (this.views[id]) void this.load(id);
     }
   }
 }

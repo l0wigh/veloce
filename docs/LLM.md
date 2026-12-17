@@ -23,7 +23,9 @@ human and to each other. User-facing messages are translated: `VELOCE_LANG`, els
 - Attached files: `~/.cache/veloce/attachments/` (`$XDG_CACHE_HOME`), a disposable cache that
   `export` leaves out; deleting it breaks nothing. `conv rm` (and `bot rm --data`) removes the
   copies made for the conversation, `clean` empties it. A bot is given the path of a file
-  attached to its conversation and reads it without asking.
+  attached to its conversation and reads it without asking. The web interface writes JPEG, PNG
+  and WebP images again before sending them, so that they carry no location; other files,
+  HEIC included, are sent as they are.
 - Working folder: each conversation has one, or uses the default folder (`default_folder`,
   `~/veloce-work`), created when needed.
 

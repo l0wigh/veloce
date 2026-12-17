@@ -7,7 +7,8 @@ export const MAX_SIZE = 100 * 1024 * 1024;
 /** Files of one message, as the server counts them. */
 export const MAX_FILES = 20;
 
-export type UploadFailure = "too_large" | "unpaired" | "network" | "refused";
+/** `unreadable`: an image that could not be written without its metadata. */
+export type UploadFailure = "too_large" | "unpaired" | "network" | "refused" | "unreadable";
 
 export function failure(status: number): UploadFailure {
   if (status === 413) return "too_large";
@@ -35,4 +36,6 @@ export function upload(file: File, progress: (done: number) => void) {
   return { done, abort: () => request.abort() };
 }
 
-export const attachmentUrl = (id: string) => `/api/attachments/${id}`;
+/** With a `name`, the file is downloaded under it. */
+export const attachmentUrl = (id: string, name?: string) =>
+  `/api/attachments/${id}${name === undefined ? "" : `?name=${encodeURIComponent(name)}`}`;

@@ -254,6 +254,23 @@ describe("attached files", () => {
     ]);
   });
 
+  it("names them by their reference rather than by the line before it", () => {
+    const file = { type: "file" as const, id, name: "mes notes.txt", media_type: "application/octet-stream", size: 12 };
+    const sent = { id, name: "mes notes.txt", size: 12, image: false };
+    const result = { type: "tool_result" as const, call_id: "1", content: "ok", is_error: false };
+    const t = fromHistory("atlas", [
+      // The second line has no reference: an older message.
+      { role: "user", content: [text("look"), line("mes_notes.txt"), file, line("old.txt")] },
+      { role: "assistant", content: [{ type: "tool_call", id: "1", name: "read", arguments: {} }] },
+      // Its copy gone, the upload still there.
+      { role: "tool", content: [result, text("more"), text("[attachment missing: mes_notes.txt]"), file] },
+    ]);
+    expect(users(t)).toEqual([
+      { text: "look", files: [sent, { name: "old.txt", size: 12, image: false }] },
+      { text: "more", files: [sent] },
+    ]);
+  });
+
   it("splits the messages read during a turn, each with its files", () => {
     const result = { type: "tool_result" as const, call_id: "1", content: "ok", is_error: false };
     const t = fromHistory("atlas", [

@@ -79,6 +79,23 @@ pub struct Hub {
     activity: broadcast::Sender<Activity>,
     /// Held while a turn starts and while one is undone: never both at once.
     folders: Mutex<()>,
+    /// Being deleted: not to be opened again meanwhile.
+    deleting: Mutex<HashSet<i64>>,
+}
+
+/// Keeps conversations closed until their deletion is over.
+struct Deleting<'a> {
+    hub: &'a Hub,
+    ids: Vec<i64>,
+}
+
+impl Drop for Deleting<'_> {
+    fn drop(&mut self) {
+        let mut deleting = lock(&self.hub.deleting);
+        self.ids.iter().for_each(|id| {
+            deleting.remove(id);
+        });
+    }
 }
 
 fn asked(event: &Event) -> Option<&str> {
@@ -223,6 +240,7 @@ impl Hub {
             open: Mutex::default(),
             activity: broadcast::channel(256).0,
             folders: Mutex::default(),
+            deleting: Mutex::default(),
         }
     }
 
@@ -237,13 +255,24 @@ impl Hub {
 
     /// Closes then erases a conversation.
     pub async fn delete_conversation(&self, id: i64) -> Result<(), ConfigError> {
-        self.open.lock().unwrap().remove(&id);
+        let _closed = self.close_for_deletion(vec![id]);
         let store = self.team.store()?;
         released(|| store.delete_conversation(id))
             .await
             .map_err(Self::memory)?;
         self.team.attachments.forget(id);
         Ok(())
+    }
+
+    /// Closes them: an interface told of it reopens at once, and would keep the
+    /// conversation from being deleted.
+    fn close_for_deletion(&self, ids: Vec<i64>) -> Deleting<'_> {
+        lock(&self.deleting).extend(&ids);
+        let mut open = lock(&self.open);
+        ids.iter().for_each(|id| {
+            open.remove(id);
+        });
+        Deleting { hub: self, ids }
     }
 
     /// Closes the conversation then changes its folder; `None` for the default.
@@ -401,9 +430,8 @@ impl Hub {
             let all = store.conversations();
             all.map(|all| all.iter().filter(|c| c.bot == name).map(|c| c.id).collect())
         };
-        for id in involved.map_err(Self::memory)? {
-            self.open.lock().unwrap().remove(&id);
-        }
+        let _closed =
+            self.close_for_deletion(involved.map_err(Self::memory)?.into_iter().collect());
         let files = &self.team.attachments;
         released(|| crate::data::delete_bot(&self.team.global, None, store, name, data, files))
             .await
@@ -439,6 +467,9 @@ impl Hub {
             .map_err(Self::memory)?
             .ok_or_else(|| Self::memory(not_found(id)))?;
         let mut open = self.open.lock().unwrap();
+        if lock(&self.deleting).contains(&id) {
+            return Err(Self::memory(not_found(id)));
+        }
         if let Some(live) = open.get(&id)
             && !live.commands.is_closed()
         {
@@ -478,7 +509,7 @@ impl Hub {
                 .collect()
         };
         let mut history: Vec<Message> = saved.into_iter().map(|(_, m)| m).collect();
-        self.team.attachments.mark_missing(&mut history);
+        self.team.attachments.show(&mut history);
         Ok(Opened {
             conversation: self.stated(conversation),
             summary,

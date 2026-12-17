@@ -122,6 +122,9 @@ pub enum ContentPart {
         #[cfg_attr(test, ts(skip))]
         data: Option<String>,
     },
+    /// Reference to another uploaded file, right after the `text` line that
+    /// gives its copy to the model. Only interfaces read it.
+    File(Attachment),
 }
 
 /// A file uploaded by an interface, to be given by its id to `message.send`.

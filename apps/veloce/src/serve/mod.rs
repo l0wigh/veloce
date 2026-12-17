@@ -33,6 +33,8 @@ pub const MAX_REQUEST: usize = 1_000_000;
 pub enum Notice {
     DevicePaired(Device),
     DeviceRevoked(i64),
+    /// Their numbers will be given again: nothing may be kept under them.
+    ConversationsDeleted(Vec<i64>),
 }
 
 /// State shared by all the connections.

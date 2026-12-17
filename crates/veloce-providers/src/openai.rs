@@ -156,7 +156,7 @@ fn push_message(out: &mut Vec<Value>, message: &Message) {
             ContentPart::ToolResult {
                 call_id, content, ..
             } => out.push(json!({"role": "tool", "tool_call_id": call_id, "content": content})),
-            ContentPart::Text { .. } | ContentPart::Image { .. } => {}
+            ContentPart::Text { .. } | ContentPart::Image { .. } | ContentPart::File(_) => {}
         }
     }
     let typed = || {
@@ -336,6 +336,13 @@ mod image_tests {
                         is_error: false,
                     },
                     text("and this"),
+                    // Changes nothing to what the model is sent.
+                    ContentPart::File(veloce_proto::Attachment {
+                        id: "f".repeat(64),
+                        name: "only for interfaces.txt".into(),
+                        media_type: "application/octet-stream".into(),
+                        size: 1,
+                    }),
                     image(Some("REVG")),
                 ],
             },

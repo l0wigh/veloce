@@ -245,7 +245,7 @@ fn entries(message: &Message) -> Vec<Value> {
                 &escape(content),
             ))),
             // Signed for the API call that produced it: it cannot be replayed.
-            ContentPart::Reasoning(_) => {}
+            ContentPart::Reasoning(_) | ContentPart::File(_) => {}
         }
     }
     if !assistant.is_empty() {
@@ -1004,6 +1004,13 @@ mod image_tests {
                         is_error: false,
                     },
                     text("and this"),
+                    // Changes nothing to what the model is sent.
+                    ContentPart::File(veloce_proto::Attachment {
+                        id: "f".repeat(64),
+                        name: "only for interfaces.txt".into(),
+                        media_type: "application/octet-stream".into(),
+                        size: 1,
+                    }),
                     image(Some("REVG")),
                 ],
             },

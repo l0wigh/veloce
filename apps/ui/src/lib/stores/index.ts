@@ -10,9 +10,9 @@ export const client = new RpcClient({
   url: () => `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/ws`,
 });
 export const chats = new ChatStore(client);
-export const conversations = new ConversationStore(client, chats);
-export const bots = new BotStore(client);
 export const drafts = new DraftStore();
+export const conversations = new ConversationStore(client, chats, (id) => drafts.discard(id));
+export const bots = new BotStore(client);
 export const session = new SessionStore(client, undefined, () => {
   chats.clear();
   conversations.clear();

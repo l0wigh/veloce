@@ -36,7 +36,13 @@
           <img src={attachmentUrl(file.id)} alt={file.name} onerror={() => gone.push(file.id!)} />
         </button>
       {:else}
-        <span class="chip" class:missing>
+        <svelte:element
+          this={file.id && !missing ? "a" : "span"}
+          class="chip"
+          class:missing
+          href={file.id && !missing ? attachmentUrl(file.id, file.name) : undefined}
+          download={file.id && !missing ? file.name : undefined}
+        >
           <Icon name="file" size={16} />
           <span class="name">{file.name}</span>
           {#if missing}
@@ -44,7 +50,7 @@
           {:else if file.size !== undefined}
             <small class="muted">{fileSize(file.size)}</small>
           {/if}
-        </span>
+        </svelte:element>
       {/if}
     </li>
   {/each}
@@ -97,6 +103,13 @@
     border-radius: var(--v-radius-sm);
     background: var(--v-surface-2);
     font-size: var(--v-text-sm);
+  }
+  a.chip {
+    color: inherit;
+    text-decoration: none;
+  }
+  a.chip .name {
+    text-decoration: underline;
   }
   .name {
     overflow-wrap: anywhere;

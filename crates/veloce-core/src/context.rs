@@ -45,7 +45,9 @@ fn turn_starts(history: &[Message]) -> Vec<usize> {
 fn tokens(messages: &[Message]) -> u64 {
     messages
         .iter()
-        .map(|m| serde_json::to_string(&m.content).map_or(0, |s| s.len() as u64 / 4))
+        .flat_map(|m| &m.content)
+        .filter(|p| !matches!(p, ContentPart::File(_)))
+        .map(|p| serde_json::to_string(p).map_or(0, |s| s.len() as u64 / 4))
         .sum()
 }
 
@@ -182,7 +184,7 @@ impl Archive {
                         format!("call {} {}", c.name, clip(&c.arguments.to_string()))
                     }
                     ContentPart::ToolResult { content, .. } => format!("result {}", clip(content)),
-                    ContentPart::Reasoning(_) => continue,
+                    ContentPart::Reasoning(_) | ContentPart::File(_) => continue,
                 };
                 let role = match message.role {
                     Role::User => "user",

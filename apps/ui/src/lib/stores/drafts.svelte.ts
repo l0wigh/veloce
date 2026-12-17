@@ -1,5 +1,6 @@
 // The files attached to the message being written, per conversation. They are
-// uploaded at once, and survive a visit to another screen like the typed text.
+// uploaded at once, and survive a visit to another screen like the typed text,
+// which is kept here too.
 import { shrink } from "../files/shrink";
 import { MAX_FILES, MAX_SIZE, upload, type UploadFailure } from "../files/upload";
 
@@ -17,11 +18,30 @@ export interface DraftFile {
 
 export class DraftStore {
   files = $state<Record<number, DraftFile[]>>({});
+  private texts = $state<Record<number, string>>({});
   private aborts = new Map<number, () => void>();
   private next = 0;
 
   of(conversation: number): DraftFile[] {
     return this.files[conversation] ?? [];
+  }
+
+  text(conversation: number): string {
+    return this.texts[conversation] ?? "";
+  }
+
+  setText(conversation: number, text: string) {
+    this.texts[conversation] = text;
+  }
+
+  /** The conversation is deleted: its number will be given to another one. */
+  discard(conversation: number) {
+    this.remove(
+      conversation,
+      this.of(conversation).map((f) => f.key),
+    );
+    delete this.files[conversation];
+    delete this.texts[conversation];
   }
 
   /** `false`: some were left out, a message takes no more. */
@@ -44,7 +64,14 @@ export class DraftStore {
   }
 
   private async send(conversation: number, key: number, original: File) {
-    const file = await shrink(original);
+    let file: File;
+    try {
+      file = await shrink(original);
+    } catch {
+      const failed = this.find(conversation, key);
+      if (failed) failed.error = "unreadable";
+      return;
+    }
     const draft = this.find(conversation, key);
     if (!draft) return;
     draft.name = file.name;
@@ -84,5 +111,6 @@ export class DraftStore {
     this.aborts.forEach((abort) => abort());
     this.aborts.clear();
     this.files = {};
+    this.texts = {};
   }
 }

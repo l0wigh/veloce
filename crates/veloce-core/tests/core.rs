@@ -682,6 +682,7 @@ async fn attached_files_are_read_without_asking_and_stay_with_injected_messages(
     let asked = &requests[0].messages[0].content;
     assert!(matches!(&asked[1], ContentPart::Text { text }
         if *text == format!("Attached file: {} (12 bytes)", copied.display())));
+    assert!(matches!(&asked[2], ContentPart::File(f) if f.name == "my notes.txt"));
     // The second message joined the running turn, its image loaded.
     let results = requests[1].messages.last().unwrap();
     assert!(results.content.iter().any(

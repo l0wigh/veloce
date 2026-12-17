@@ -51,6 +51,7 @@ fn contents(messages: &[Message]) -> Vec<Value> {
         let mut parts = Vec::new();
         for part in &message.content {
             let mut value = match part {
+                ContentPart::File(_) => continue,
                 ContentPart::Text { text } if text.is_empty() => continue,
                 ContentPart::Text { text } => json!({"text": text}),
                 ContentPart::Image {
@@ -295,6 +296,13 @@ mod image_tests {
                         is_error: false,
                     },
                     text("and this"),
+                    // Changes nothing to what the model is sent.
+                    ContentPart::File(veloce_proto::Attachment {
+                        id: "f".repeat(64),
+                        name: "only for interfaces.txt".into(),
+                        media_type: "application/octet-stream".into(),
+                        size: 1,
+                    }),
                     image(Some("REVG")),
                 ],
             },

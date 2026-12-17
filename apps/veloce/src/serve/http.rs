@@ -34,7 +34,7 @@ use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role, WebSocketConfig};
 use tokio_tungstenite::tungstenite::{Message as Frame, Utf8Bytes};
-use veloce_core::attachments::{MAX_SIZE, UploadError};
+use veloce_core::attachments::{MAX_SIZE, UploadError, clean_name};
 use veloce_memory::{PairError, Store};
 use veloce_proto::Device;
 
@@ -658,6 +658,14 @@ fn percent_encode(text: &str) -> String {
         .collect()
 }
 
+/// The `name` of a query, decoded.
+fn query_name(query: Option<&str>) -> Option<String> {
+    query?
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("name="))
+        .map(percent_decode)
+}
+
 /// `POST /api/attachments?name=…`, the body being the file; the caller has
 /// checked the `Origin`. Written to disk as it arrives.
 async fn upload<B>(context: &Context, request: Request<B>, long: &AtomicBool) -> Answer
@@ -673,14 +681,7 @@ where
     if request.body().size_hint().lower() > MAX_SIZE {
         return too_large();
     }
-    let name = request
-        .uri()
-        .query()
-        .into_iter()
-        .flat_map(|q| q.split('&'))
-        .find_map(|pair| pair.strip_prefix("name="))
-        .map(percent_decode)
-        .unwrap_or_default();
+    let name = query_name(request.uri().query()).unwrap_or_default();
     let failed = |e: UploadError| match e {
         UploadError::TooLarge => too_large(),
         UploadError::Io(e) => {
@@ -736,8 +737,15 @@ fn stream(file: std::fs::File, size: u64) -> Payload {
     StreamBody::new(Box::pin(chunks)).boxed_unsync()
 }
 
-/// `GET /api/attachments/<id>`. Only images are shown by the browser.
-async fn download(context: &Context, headers: &HeaderMap, id: &str, long: &AtomicBool) -> Answer {
+/// `GET /api/attachments/<id>?name=…`. Only images are shown by the browser.
+/// `name` is the one of the message: the same content may have had others.
+async fn download(
+    context: &Context,
+    headers: &HeaderMap,
+    id: &str,
+    name: Option<String>,
+    long: &AtomicBool,
+) -> Answer {
     if context.device(headers).is_none() {
         return refusal(StatusCode::UNAUTHORIZED, "not paired");
     }
@@ -761,7 +769,7 @@ async fn download(context: &Context, headers: &HeaderMap, id: &str, long: &Atomi
     let mut response = typed(StatusCode::OK, content_type, stream(file, size));
     let disposition = format!(
         "{shown}; filename*=UTF-8''{}",
-        percent_encode(&attachment.name)
+        percent_encode(&name.map_or(attachment.name, |n| clean_name(&n)))
     );
     let headers = response.headers_mut();
     headers.insert(header::CONTENT_LENGTH, HeaderValue::from(size));
@@ -813,7 +821,8 @@ where
         "/api/session" => session(context, request.headers()),
         path if path.starts_with("/api/attachments/") => {
             let id = &path["/api/attachments/".len()..];
-            download(context, request.headers(), id, long).await
+            let name = query_name(request.uri().query());
+            download(context, request.headers(), id, name, long).await
         }
         path => file(path),
     };

@@ -10,6 +10,7 @@ use veloce_core::{Config, Team};
 use veloce_i18n::t;
 use veloce_proto::{BotDetails, BotSpec, ProviderInfo};
 
+use super::Notice;
 use super::rpc::{Client, Outcome, Params, reply, unknown};
 use crate::setup;
 
@@ -37,7 +38,22 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
         "bot.update" => reply(update(team, spec(p.0)?, p.optional_text("persona_text")?)?),
         "bot.delete" => {
             let data = p.flag("data")?;
-            reply(hub.delete_bot(p.text("bot")?, data).await?)
+            let ids = || -> Vec<i64> {
+                let all = hub.conversations().unwrap_or_default();
+                all.into_iter().map(|c| c.id).collect()
+            };
+            let before = ids();
+            let deleted = hub.delete_bot(p.text("bot")?, data).await;
+            // Told even after a failure: the data goes first.
+            let after = ids();
+            let gone: Vec<i64> = before.into_iter().filter(|i| !after.contains(i)).collect();
+            if !gone.is_empty() {
+                let _ = client
+                    .server
+                    .notices
+                    .send(Notice::ConversationsDeleted(gone));
+            }
+            reply(deleted?)
         }
         "provider.list" => reply(setup::provider_infos(&team.config()?)),
         "provider.models" => reply(models(&team.config()?, p.text("provider")?).await?),

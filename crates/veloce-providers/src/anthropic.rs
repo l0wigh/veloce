@@ -249,6 +249,8 @@ fn body(request: &Request) -> Value {
 fn block(part: &ContentPart) -> Option<Value> {
     Some(match part {
         ContentPart::Text { text } if text.is_empty() => return None,
+        // For interfaces: the line before it is what the model reads.
+        ContentPart::File(_) => return None,
         ContentPart::Text { text } => json!({"type": "text", "text": text}),
         ContentPart::Image {
             media_type,
@@ -420,6 +422,13 @@ mod image_tests {
                         is_error: false,
                     },
                     text("and this"),
+                    // Changes nothing to what the model is sent.
+                    ContentPart::File(veloce_proto::Attachment {
+                        id: "f".repeat(64),
+                        name: "only for interfaces.txt".into(),
+                        media_type: "application/octet-stream".into(),
+                        size: 1,
+                    }),
                     image(Some("REVG")),
                 ],
             },

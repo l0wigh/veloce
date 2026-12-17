@@ -183,6 +183,10 @@ impl Client {
             Notice::DevicePaired(device) => {
                 Heard::Send(notification("device_paired", json!({"device": device})))
             }
+            Notice::ConversationsDeleted(ids) => Heard::Send(notification(
+                "conversations_deleted",
+                json!({"conversations": ids}),
+            )),
         }
     }
 

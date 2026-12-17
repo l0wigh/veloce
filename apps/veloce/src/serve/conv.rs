@@ -9,8 +9,8 @@ use veloce_core::attachments::is_id;
 use veloce_core::hub::Hub;
 use veloce_proto::{Activity, ConversationState, Effort};
 
-use super::bots;
 use super::rpc::{Client, Outcome, Params, Reply, event, notification, relay, reply, unknown};
+use super::{Notice, bots};
 
 /// Files of one message.
 const MAX_ATTACHMENTS: usize = 20;
@@ -72,7 +72,11 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
             reply(hub.set_reasoning(p.conversation()?, p.parsed("reasoning")?)?)
         }
         "conversation.delete" => {
-            hub.delete_conversation(p.conversation()?).await?;
+            let id = p.conversation()?;
+            hub.delete_conversation(id).await?;
+            let notice = Notice::ConversationsDeleted(vec![id]);
+            // Nobody may be listening.
+            let _ = client.server.notices.send(notice);
             reply(Value::Null)
         }
         "message.send" => {

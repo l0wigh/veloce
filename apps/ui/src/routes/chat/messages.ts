@@ -89,6 +89,7 @@ export const t = messages(
     upload_unpaired: "This browser is no longer paired",
     upload_network: "Network error",
     upload_refused: "The server refused the file",
+    upload_unreadable: "Image unreadable, not sent: it may hold a location",
   },
   {
     title: "Discussion",
@@ -178,5 +179,6 @@ export const t = messages(
     upload_unpaired: "Ce navigateur n'est plus appairé",
     upload_network: "Erreur réseau",
     upload_refused: "Le serveur a refusé le fichier",
+    upload_unreadable: "Image illisible, non envoyée : elle peut contenir une position",
   },
 );

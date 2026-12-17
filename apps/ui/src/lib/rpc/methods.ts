@@ -92,6 +92,7 @@ export type MethodName = keyof Methods;
 export type Notification =
   | { method: "event"; params: { conversation: number } & Event }
   | { method: "closed"; params: { conversation: number } }
+  | { method: "conversations_deleted"; params: { conversations: number[] } }
   | { method: "lagged"; params: { conversation: number } }
   | { method: "activity"; params: Activity }
   | { method: "device_paired"; params: { device: Device } }

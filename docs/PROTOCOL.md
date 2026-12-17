@@ -20,7 +20,7 @@ The same port serves the web interface.
 | `GET /api/session` | `200 {"device": Device}` with a valid cookie, else `401` |
 | `POST /api/pair` | body `{"secret": "<secret or code>", "name"?: "…"}`, `Content-Type: application/json`. `200 {"device": Device}` and sets the cookie; `403` invalid, used or expired; `429` too many wrong codes |
 | `POST /api/attachments?name=<percent-encoded>` | body: the file itself, at most 100 MiB. Device cookie and allowed `Origin` required (no token). `200 Attachment` `{id, name, media_type, size}`; `401`, `403`, `408`, `413` |
-| `GET /api/attachments/<id>` | device cookie. Images (`inline`) with their type, anything else as `application/octet-stream` and `attachment`; `404` if gone |
+| `GET /api/attachments/<id>?name=<percent-encoded>` | device cookie. `name` (optional) is the file name of the answer, cleaned as at upload, in `filename*`. Images (`inline`) with their type, anything else as `application/octet-stream` and `attachment`; `404` if gone |
 
 Every request and every upgrade is checked against the allowed hosts: `127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>` and the host of `public_url`. A `Host` or `Origin` outside this list gives `403`. A WebSocket upgrade or a `POST` without `Origin` is not trusted as a browser: an upgrade needs the token (the cookie is ignored), `POST /api/pair` is refused. A `GET` needs no `Origin` (browsers send none on same-origin reads). Being on the loopback interface grants nothing.
 
@@ -85,7 +85,7 @@ Files live in `$XDG_CACHE_HOME/veloce/attachments/` (else `~/.cache/veloce/attac
 
 `conversation.delete`, `bot.delete` with its data and the same commands of the CLI remove `conv-<conversation>/`; the uploads themselves stay, as other conversations may share them, until `veloce clean` empties the cache (only the names above, never through a link).
 
-In a message, an image is a part `{"type": "image", "media_type", "id", "name"}`, never its content. Only the images of the latest 3 user turns are sent to the model, older ones as `[image: name]`; summaries, reflection and the judge only see that text. Another file is copied to `conv-<conversation>/` there, under a name a shell takes unquoted, and becomes a `text` part `Attached file: <path> (<size> bytes)` after the typed text. The tools of that conversation read this folder without asking; `deny` and `ask` rules and the refusal of secret files still apply.
+In a message, an image is a part `{"type": "image", "media_type", "id", "name"}`, never its content. Only the images of the latest 3 user turns are sent to the model, older ones as `[image: name]`; summaries, reflection and the judge only see that text. Another file is copied to `conv-<conversation>/` there, under a name a shell takes unquoted, and becomes a `text` part `Attached file: <path> (<size> bytes)` after the typed text, followed by a part `{"type": "file", "id", "name", "media_type", "size"}` with its original name. The latter is for interfaces only: no model is sent it. Histories written before it only hold the line. In `history`, once the upload is gone, the part is removed and its line becomes `[attachment missing: <original name>]`. An interface treats a `file` part as standing for the line just before it. The tools of that conversation read this folder without asking; `deny` and `ask` rules and the refusal of secret files still apply.
 
 Without `folder`, the bot works in the default folder (`default_folder` of the global config, else `~/veloce-work`).
 
@@ -102,6 +102,8 @@ In `usage.summary`, `since` in the result is a Unix time in seconds. `total` and
 `{"method":"activity","params":{"conversation":1,"state":"idle"|"running"|"permission"}}`: after `activity.subscribe`.
 
 `{"method":"device_paired","params":{"device":Device}}` and `{"method":"device_revoked","params":{"id":2}}`: sent to every connection. A revoked device's own connection is closed instead.
+
+`{"method":"conversations_deleted","params":{"conversations":[1]}}`: sent to every connection after `conversation.delete` or `bot.delete` with its data (not after a command of the CLI). Their numbers will be given again: drop what was kept under them (drafts, unsent files).
 
 `message_end` may carry `cost_usd`: the US dollars spent by the turn, consulted bots included. It is absent if no call has a known price; `cost_partial: true` (absent otherwise) says that some calls are left out of it.
 

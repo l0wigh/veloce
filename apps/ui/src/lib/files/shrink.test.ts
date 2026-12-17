@@ -1,8 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { MAX_SIDE, shrink, SMALL, type Picture } from "./shrink";
 
-const file = (type: string, size: number, name = "shot.png") =>
-  new File([new Uint8Array(size)], name, { type });
+const HEADS: Record<string, string> = {
+  "image/png": "\x89PNG\r\n\x1a\n",
+  "image/jpeg": "\xff\xd8\xff",
+  "image/webp": "RIFF....WEBP",
+  "image/gif": "GIF89a",
+};
+
+/** A file that starts as `type` does. */
+function file(type: string, size: number, name = "shot.png") {
+  const bytes = new Uint8Array(size);
+  bytes.set([...(HEADS[type] ?? "")].map((c) => c.charCodeAt(0)));
+  return new File([bytes], name, { type });
+}
 
 /** A decoder whose outputs weigh what `sizes` says, by type. */
 function fake(width: number, height: number, sizes: Record<string, number>, webp = true) {
@@ -22,11 +33,29 @@ function fake(width: number, height: number, sizes: Record<string, number>, webp
 }
 
 describe("shrink", () => {
-  it("leaves a small image that fits, a GIF and other files", async () => {
+  it("leaves a GIF and other files", async () => {
     const picture = fake(800, 600, {});
-    for (const f of [file("image/png", 100), file("image/gif", 5e6), file("text/plain", 5e6)])
+    for (const f of [file("image/gif", 5e6), file("text/plain", 5e6)])
       expect(await shrink(f, picture.open)).toBe(f);
     expect(picture.asked).toEqual([]);
+  });
+
+  it("writes again an image that fits, even heavier than before", async () => {
+    for (const type of ["image/jpeg", "image/png", "image/webp"]) {
+      const original = file(type, 100, "a");
+      const picture = fake(800, 600, { [type]: 3000 });
+      const out = await shrink(original, picture.open);
+      expect([out.type, out.size]).toEqual([type, 3000]);
+      expect(picture.asked[0]).toEqual([800, 600, type]);
+    }
+  });
+
+  it("goes by the content, not by the type told", async () => {
+    const hidden = new File([await file("image/jpeg", 100).arrayBuffer()], "a.txt", {
+      type: "text/plain",
+    });
+    const out = await shrink(hidden, fake(10, 10, { "image/jpeg": 20 }).open);
+    expect([out.type, out.name, out.size]).toEqual(["image/jpeg", "a.jpg", 20]);
   });
 
   it("scales a screenshot down and keeps it a PNG while light", async () => {
@@ -45,9 +74,17 @@ describe("shrink", () => {
     expect([out.type, out.name]).toEqual(["image/jpeg", "shot.jpg"]);
   });
 
-  it("sends the original when the result is not smaller or cannot be made", async () => {
-    const photo = file("image/jpeg", 2000, "a.jpg");
-    expect(await shrink(photo, fake(4000, 3000, { "image/jpeg": 3000 }).open)).toBe(photo);
-    expect(await shrink(photo, () => Promise.reject(new Error("not an image")))).toBe(photo);
+  it("never sends the original of an image it cannot write again", async () => {
+    for (const type of ["image/jpeg", "image/png", "image/webp"]) {
+      const photo = file(type, 2000);
+      await expect(shrink(photo, () => Promise.reject(new Error("broken")))).rejects.toThrow();
+      const picture = fake(10, 10, {});
+      const failing = async () => ({
+        ...(await picture.open()),
+        encode: () => Promise.reject(new Error("encoding")),
+      });
+      await expect(shrink(photo, failing)).rejects.toThrow("encoding");
+      expect(picture.closed()).toBe(1);
+    }
   });
 });

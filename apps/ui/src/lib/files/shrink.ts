@@ -3,7 +3,7 @@
 
 /** Longest side of an image sent. */
 export const MAX_SIDE = 1568;
-/** Up to this, an image that already fits is left alone, and a PNG stays a PNG. */
+/** Up to this, a PNG stays a PNG. */
 export const SMALL = 1024 * 1024;
 const QUALITY = 0.85;
 
@@ -23,7 +23,8 @@ const EXTENSIONS: Record<string, string> = {
 };
 
 async function decode(file: Blob): Promise<Picture> {
-  const bitmap = await createImageBitmap(file);
+  // Turned as its metadata says, which will not survive.
+  const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
   return {
     width: bitmap.width,
     height: bitmap.height,
@@ -47,36 +48,52 @@ async function decode(file: Blob): Promise<Picture> {
   };
 }
 
+/** From the first bytes, as the server tells them: neither name nor type is believed. */
+async function kind(file: Blob): Promise<string | undefined> {
+  const head = String.fromCharCode(...new Uint8Array(await file.slice(0, 12).arrayBuffer()));
+  if (head.startsWith("\x89PNG\r\n\x1a\n")) return "image/png";
+  if (head.startsWith("\xff\xd8\xff")) return "image/jpeg";
+  if (head.startsWith("RIFF") && head.slice(8) === "WEBP") return "image/webp";
+}
+
 /**
- * The file to upload: smaller if it can be, else the original. A GIF, which may
- * move, and anything that is not an image are never touched.
+ * The file to upload. A JPEG, PNG or WebP is always written again, upright and
+ * reduced if need be: a camera leaves its position in them. Rejects if that
+ * cannot be done, so that the original is never sent unsaid. A GIF, which may
+ * move, and what is not one of these images are never touched.
  */
 export async function shrink(file: File, open = decode): Promise<File> {
-  if (!(file.type in EXTENSIONS)) return file;
-  let picture: Picture | undefined;
+  const type = await kind(file);
+  if (!type) return file;
+  const picture = await open(file);
   try {
-    picture = await open(file);
     const scale = Math.min(1, MAX_SIDE / Math.max(picture.width, picture.height));
-    if (scale === 1 && file.size <= SMALL) return file;
     const width = Math.max(1, Math.round(picture.width * scale));
     const height = Math.max(1, Math.round(picture.height * scale));
-    const encode = (type: string) => picture!.encode(width, height, type, QUALITY);
+    const encode = (type: string) => picture.encode(width, height, type, QUALITY);
 
-    // A screenshot stays sharp as long as it is light.
-    let blob = file.type === "image/png" && scale < 1 ? await encode("image/png") : null;
-    if (!blob || blob.size > SMALL) {
-      blob = await encode(file.type === "image/jpeg" ? "image/jpeg" : "image/webp");
-      // Not every browser writes WebP.
-      if (blob.type !== "image/webp") blob = await encode("image/jpeg");
+    let blob: Blob;
+    if (type === "image/jpeg") blob = await encode("image/jpeg");
+    else {
+      // A screenshot stays sharp as long as it is light.
+      const exact =
+        type === "image/png" && (scale < 1 || file.size <= SMALL)
+          ? await encode("image/png")
+          : null;
+      if (exact && exact.size <= SMALL) blob = exact;
+      else {
+        blob = await encode("image/webp");
+        // Not every browser writes WebP.
+        if (blob.type !== "image/webp") blob = await encode("image/jpeg");
+        if (exact && exact.size <= blob.size) blob = exact;
+      }
     }
     const extension = EXTENSIONS[blob.type];
-    if (!extension || blob.size >= file.size) return file;
+    if (!extension) throw new Error("encoding");
     const name =
       blob.type === file.type ? file.name : `${file.name.replace(/\.[^.]*$/, "")}.${extension}`;
     return new File([blob], name, { type: blob.type });
-  } catch {
-    return file;
   } finally {
-    picture?.close();
+    picture.close();
   }
 }

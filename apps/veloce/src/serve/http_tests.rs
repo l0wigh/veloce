@@ -442,6 +442,25 @@ async fn files_go_in_and_out_for_paired_devices_only() {
         assert!(got.contains(header), "{header}: {got}");
     }
 
+    // The name of the message, which cannot forge headers.
+    let evil = "r%C3%A9sum%C3%A9%22%3B%0D%0AX-Evil%3A%201%0A..%2F%E2%80%AEa%27.html";
+    let got = server.get(&format!("{path}?name={evil}"), &cookie).await;
+    let got = got.to_ascii_lowercase();
+    assert_eq!(status(&got), 200, "{got}");
+    assert!(!got.contains("\nx-evil"), "{got}");
+    let line = got.lines().find(|l| l.starts_with("content-disposition"));
+    assert_eq!(
+        line.unwrap(),
+        "content-disposition: attachment; filename*=utf-8''a%27.html"
+    );
+    let plain = format!("{path}?name=r%C3%A9sum%C3%A9%3B%22.txt");
+    let got = server.get(&plain, &cookie);
+    let got = got.await.to_ascii_lowercase();
+    assert!(
+        got.contains("filename*=utf-8''r%c3%a9sum%c3%a9%3b%22.txt\r\n"),
+        "{got}"
+    );
+
     let png = post(&both, "p", "GIF89a", 6).await;
     let body: Value = serde_json::from_str(png.split("\r\n\r\n").nth(1).unwrap()).unwrap();
     let path = format!("/api/attachments/{}", body["id"].as_str().unwrap());
@@ -502,4 +521,45 @@ async fn a_large_file_is_sent_in_pieces() {
     assert_eq!(sizes.iter().sum::<u64>(), file.size);
     // Shorter than announced, the body does not end as if it were whole.
     assert!(stream(open(), file.size + 1).collect().await.is_err());
+}
+
+#[tokio::test]
+async fn every_connection_hears_of_deleted_conversations() {
+    let server = start("deleted").await;
+    let team = server.server.hub.team();
+    std::fs::write(
+        server.folder.join("config.toml"),
+        "[providers.mock]\nkind = \"mock\"\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(server.folder.join("bots")).unwrap();
+    std::fs::write(
+        server.folder.join("bots/a.toml"),
+        "name='a'\nprovider='mock'\nmodel='m'\n",
+    )
+    .unwrap();
+    let one = team.conversation("a", true).unwrap().id;
+    let two = team.conversation("a", true).unwrap().id;
+
+    let mut sockets = Vec::new();
+    for _ in 0..2 {
+        let mut socket = server.socket("/ws", &[]).await.unwrap();
+        let auth = json!({"jsonrpc": "2.0", "id": 0, "method": "auth", "params": {"token": TOKEN}});
+        socket.send(Frame::text(auth.to_string())).await.unwrap();
+        assert_eq!(json_of(&mut socket).await["result"], true);
+        sockets.push(socket);
+    }
+    let [asking, other] = sockets.as_mut_slice() else {
+        unreachable!()
+    };
+    for (method, params, gone) in [
+        ("conversation.delete", json!({"conversation": one}), one),
+        ("bot.delete", json!({"bot": "a", "data": true}), two),
+    ] {
+        let call = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+        asking.send(Frame::text(call.to_string())).await.unwrap();
+        let heard = json_of(other).await;
+        assert_eq!(heard["method"], "conversations_deleted", "{heard}");
+        assert_eq!(heard["params"]["conversations"], json!([gone]));
+    }
 }

@@ -134,7 +134,10 @@ fn push_items(out: &mut Vec<Value>, message: &Message) {
                 call_id, content, ..
             } => out.push(json!({"type": "function_call_output", "call_id": call_id,
                                  "output": content})),
-            ContentPart::Text { .. } | ContentPart::Image { .. } | ContentPart::Reasoning(_) => {}
+            ContentPart::Text { .. }
+            | ContentPart::Image { .. }
+            | ContentPart::File(_)
+            | ContentPart::Reasoning(_) => {}
         }
     }
     // Sent by the user while the tools ran: after their results.
@@ -296,6 +299,13 @@ mod image_tests {
                         is_error: false,
                     },
                     text("and this"),
+                    // Changes nothing to what the model is sent.
+                    ContentPart::File(veloce_proto::Attachment {
+                        id: "f".repeat(64),
+                        name: "only for interfaces.txt".into(),
+                        media_type: "application/octet-stream".into(),
+                        size: 1,
+                    }),
                     image(Some("REVG")),
                 ],
             },

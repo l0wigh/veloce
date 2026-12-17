@@ -1,10 +1,4 @@
-<script module lang="ts">
-  // What was typed survives a visit to another screen.
-  const drafts = new Map<number, string>();
-</script>
-
 <script lang="ts">
-  import { untrack } from "svelte";
   import type { Effort } from "../../lib/proto/Effort";
   import { attachmentUrl, MAX_FILES } from "../../lib/files/upload";
   import { bots, chats, conversations, drafts as draftFiles, session } from "../../lib/stores";
@@ -39,7 +33,8 @@
     onsent: () => void;
   } = $props();
 
-  let text = $state(untrack(() => drafts.get(id) ?? ""));
+  // Kept in the store: it survives a visit to another screen.
+  const text = $derived(draftFiles.text(id));
   let sending = $state(false);
   let stopping = $state(false);
   const connected = $derived(session.status === "open");
@@ -76,9 +71,6 @@
   });
 
   $effect(() => {
-    drafts.set(id, text);
-  });
-  $effect(() => {
     if (!running) stopping = false;
   });
 
@@ -97,8 +89,7 @@
     try {
       const ids = sent.length ? sent.map((f) => f.id!) : undefined;
       await chats.send(id, text.trim(), undefined, ids);
-      text = "";
-      drafts.delete(id);
+      draftFiles.setText(id, "");
       draftFiles.remove(
         id,
         sent.map((f) => f.key),
@@ -186,7 +177,7 @@
     </ul>
   {/if}
   <textarea
-    bind:value={text}
+    bind:value={() => text, (v) => draftFiles.setText(id, v)}
     {@attach grow}
     rows="1"
     readonly={sending}

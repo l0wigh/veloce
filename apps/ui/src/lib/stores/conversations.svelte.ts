@@ -17,6 +17,8 @@ export class ConversationStore {
   constructor(
     private readonly client: RpcClient,
     private readonly chats: ChatStore,
+    /** What was kept for a deleted conversation is dropped. */
+    private readonly deleted: (id: number) => void = () => {},
   ) {
     client.onNotification((n) => this.hear(n));
     client.onReady(() => void this.sync());
@@ -31,8 +33,12 @@ export class ConversationStore {
   }
 
   async refresh() {
-    this.list = await this.client.call("conversation.list");
+    const list = await this.client.call("conversation.list");
+    // Deleted unheard of: from the command line, or while disconnected.
+    const gone = this.list.filter((c) => !list.some((l) => l.id === c.id));
+    this.list = list;
     this.loaded = true;
+    gone.forEach((c) => this.deleted(c.id));
   }
 
   async create(bot: string, folder?: string, model?: ModelChoice) {
@@ -67,8 +73,13 @@ export class ConversationStore {
     // Forgotten first, so that `closed` does not reopen it.
     this.chats.forget(id);
     await this.client.call("conversation.delete", { conversation: id });
+    this.drop(id);
+  }
+
+  private drop(id: number) {
     delete this.states[id];
     this.list = this.list.filter((c) => c.id !== id);
+    this.deleted(id);
   }
 
   clear() {
@@ -104,7 +115,9 @@ export class ConversationStore {
   }
 
   private hear(n: Notification) {
-    if (n.method === "activity") {
+    if (n.method === "conversations_deleted") {
+      n.params.conversations.forEach((id) => this.drop(id));
+    } else if (n.method === "activity") {
       this.set(n.params.conversation, n.params.state);
       if (n.params.state === "idle" || !this.get(n.params.conversation)) this.soon();
     } else if (n.method === "closed") {

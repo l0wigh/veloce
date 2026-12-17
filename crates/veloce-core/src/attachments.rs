@@ -159,35 +159,36 @@ impl Attachments {
 
     /// The parts that the ids of a message add to it.
     pub(crate) fn parts(&self, conversation: Option<i64>, ids: &[String]) -> Vec<ContentPart> {
-        ids.iter().map(|id| self.part(conversation, id)).collect()
+        ids.iter()
+            .flat_map(|id| self.part(conversation, id))
+            .collect()
     }
 
-    fn part(&self, conversation: Option<i64>, id: &str) -> ContentPart {
+    fn part(&self, conversation: Option<i64>, id: &str) -> Vec<ContentPart> {
         // Its name is gone with it.
         let short = id.get(..8).unwrap_or(id);
         let Some((attachment, blob)) = self.get(id) else {
-            return text(missing(short));
+            return vec![text(missing(short))];
         };
         if attachment.media_type.starts_with("image/") {
-            return ContentPart::Image {
+            return vec![ContentPart::Image {
                 media_type: attachment.media_type,
                 id: attachment.id,
                 name: attachment.name,
                 data: None,
-            };
+            }];
         }
         let copied = conversation
             .ok_or_else(|| io::Error::from(io::ErrorKind::Unsupported))
             .and_then(|c| self.copy(c, &attachment, &blob));
         match copied {
-            Ok(path) => text(format!(
-                "{ATTACHED}{} ({} bytes)",
-                path.display(),
-                attachment.size
-            )),
+            Ok(path) => {
+                let line = format!("{ATTACHED}{} ({} bytes)", path.display(), attachment.size);
+                vec![text(line), ContentPart::File(attachment)]
+            }
             Err(e) => {
                 eprintln!("attachment {short}: {e}");
-                text(missing(&attachment.name))
+                vec![text(missing(&attachment.name))]
             }
         }
     }
@@ -233,6 +234,28 @@ impl Attachments {
     }
 
     /// History as shown to an interface: what is gone is said so.
+    pub(crate) fn show(&self, messages: &mut [Message]) {
+        for message in messages.iter_mut() {
+            let mut i = 0;
+            while i < message.content.len() {
+                if let ContentPart::File(file) = &message.content[i]
+                    && self.get(&file.id).is_none()
+                {
+                    // Takes the place of its line, under the original name.
+                    let gone = text(missing(&file.name));
+                    message.content.remove(i);
+                    match i.checked_sub(1) {
+                        Some(line) => message.content[line] = gone,
+                        None => message.content.insert(0, gone),
+                    }
+                }
+                i += 1;
+            }
+        }
+        self.mark_missing(messages);
+    }
+
+    /// What is gone is said so, to the model as to the interfaces.
     pub(crate) fn mark_missing(&self, messages: &mut [Message]) {
         for message in messages.iter_mut().filter(|m| m.role != Role::Assistant) {
             for part in &mut message.content {

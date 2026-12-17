@@ -60,7 +60,7 @@ export interface Turn {
 export interface SentFile {
   name: string;
   image: boolean;
-  /** To load it: only images are kept by reference in the history. */
+  /** To load it: absent from the histories that only hold the line of a file. */
   id?: string;
   size?: number;
   /** Deleted from the server's cache since. */
@@ -94,6 +94,19 @@ function newTurn(t: Transcript, bot: string, id?: number): Turn {
 const ATTACHED = /^Attached file: (?:\/|[A-Za-z]:\\|\\\\)(.*) \((\d+) bytes\)$/;
 const MISSING = /^\[attachment missing: (.*)\]$/;
 
+/** Adds the file of a part of a user message to `files`; `false` for typed text. */
+function addFile(files: SentFile[], part: ContentPart, previous?: ContentPart): boolean {
+  if (part.type === "file") {
+    // The reference stands for the line before it.
+    if (previous?.type === "text" && sentFile(previous)) files.pop();
+    files.push({ id: part.id, name: part.name, size: part.size, image: false });
+    return true;
+  }
+  const file = sentFile(part);
+  if (file) files.push(file);
+  return file !== null;
+}
+
 /** The file a part of a user message stands for, `null` for typed text. */
 function sentFile(part: ContentPart): SentFile | null {
   if (part.type === "image") return { id: part.id, name: part.name, image: true };
@@ -122,11 +135,9 @@ export function fromHistory(bot: string, history: Message[]): Transcript {
     if (message.role === "user") {
       let text = "";
       const files: SentFile[] = [];
-      for (const part of message.content) {
-        const file = sentFile(part);
-        if (file) files.push(file);
-        else if (part.type === "text") text += part.text;
-      }
+      message.content.forEach((part, i) => {
+        if (!addFile(files, part, message.content[i - 1]) && part.type === "text") text += part.text;
+      });
       t.items.push(userItem(t, text, files));
       turn = null;
       continue;
@@ -136,13 +147,14 @@ export function fromHistory(bot: string, history: Message[]): Transcript {
       turn.status = "done";
       t.items.push(turn);
     }
-    for (const part of message.content) {
-      if (message.role === "tool" && (part.type === "text" || part.type === "image")) {
-        const file = sentFile(part);
-        if (!file) meanwhile.push({ text: (part as { text: string }).text, files: [] });
-        else {
+    for (const [i, part] of message.content.entries()) {
+      const sent = part.type === "text" || part.type === "image" || part.type === "file";
+      if (message.role === "tool" && sent) {
+        if (part.type === "text" && !sentFile(part)) {
+          meanwhile.push({ text: part.text, files: [] });
+        } else {
           if (!meanwhile.length) meanwhile.push({ text: "", files: [] });
-          meanwhile.at(-1)!.files.push(file);
+          addFile(meanwhile.at(-1)!.files, part, message.content[i - 1]);
         }
       } else if (part.type === "text" && part.text) {
         turn.blocks.push({ kind: "text", text: part.text });

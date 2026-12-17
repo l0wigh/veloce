@@ -64,9 +64,10 @@ shared: do not edit it from a screen.
   `running`, `loading`, `error`), `send`, `cancel`, `undo`, `answer`, `pending`
   (every waiting permission request, all conversations).
 - `bots`: `names`, `loaded`, `get`, `create`, `update`, `remove`.
-- `drafts`: files attached to the message being written (`of(id)`, `add`,
-  `remove`), reduced (`lib/files/shrink.ts`) and uploaded at once
-  (`lib/files/upload.ts`).
+- `drafts`: what is not sent yet: the typed text (`text(id)`, `setText`) and
+  the files (`of(id)`, `add`, `remove`), images written again without metadata
+  (`lib/files/shrink.ts`) and uploaded at once (`lib/files/upload.ts`).
+  `discard(id)` when the conversation is deleted.
 - `prefs`: `locale`, `theme` (`nocturne`, `daylight`, `system`), `avatarPack`.
 - `ui.permissionsOpen`.
 - `client`: `call(method, params)` for the rest (`usage.summary`, `fs.list`,

@@ -129,7 +129,9 @@ fn only_the_images_of_the_last_three_messages_are_sent_and_the_gone_are_said() {
         messages[3].content,
         [
             text("[attachment missing: p.png]".into()),
-            text("[attachment missing: n.txt]".into())
+            text("[attachment missing: n.txt]".into()),
+            // Never sent to a model.
+            ContentPart::File(file.clone())
         ]
     );
     assert_eq!(
@@ -183,4 +185,45 @@ fn removal_stays_in_the_cache_and_follows_no_link() {
     // Without a root, nothing: not the current folder.
     Attachments::new(PathBuf::new()).purge().unwrap();
     self::store("purge-absent").0.purge().unwrap();
+}
+
+#[test]
+fn a_file_keeps_its_name_beside_the_line_the_model_reads() {
+    let store = store("reference");
+    let file = put(&store.0, "mes notes é.txt", b"notes");
+    let parts = store.0.parts(Some(7), std::slice::from_ref(&file.id));
+    let copy = store.0.conversation_dir(7).join("mes_notes_é.txt");
+    let line = text(format!("Attached file: {} (5 bytes)", copy.display()));
+    assert_eq!(parts, [line.clone(), ContentPart::File(file.clone())]);
+
+    let history = vec![Message {
+        role: Role::User,
+        content: parts,
+    }];
+    // The copy gone, the upload is still there to download.
+    fs::remove_file(&copy).unwrap();
+    let mut shown = history.clone();
+    store.0.show(&mut shown);
+    assert_eq!(
+        shown[0].content,
+        [
+            text("[attachment missing: mes_notes_é.txt]".into()),
+            ContentPart::File(file.clone())
+        ]
+    );
+    // The upload gone, the line takes the original name and no reference stays.
+    fs::remove_dir_all(&store.1).unwrap();
+    let mut shown = history.clone();
+    store.0.show(&mut shown);
+    assert_eq!(
+        shown[0].content,
+        [text("[attachment missing: mes notes é.txt]".into())]
+    );
+    // To the model, as before references: named after its copy.
+    let mut sent = history;
+    store.0.load(&mut sent);
+    assert_eq!(
+        sent[0].content[0],
+        text("[attachment missing: mes_notes_é.txt]".into())
+    );
 }
