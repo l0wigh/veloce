@@ -89,6 +89,7 @@ pub(crate) fn save(global: &Path, provider: &str, url: &str, models: &BTreeMap<S
 }
 
 /// Prices a provider publishes in its model list.
+#[derive(Clone)]
 pub(crate) struct Published {
     file: PathBuf,
     url: String,
@@ -129,6 +130,7 @@ impl Published {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Pricing {
     /// From the config, by model.
     prices: BTreeMap<String, Price>,

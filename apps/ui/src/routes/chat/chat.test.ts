@@ -5,7 +5,7 @@ import { cost, tokens, truncated } from "./format";
 import { pasted } from "./files";
 import { sends } from "./keys";
 import { follows } from "./scroll";
-import { describe, lastChange, status, title } from "./tools";
+import { botLabel, describe, lastChange, status, title } from "./tools";
 
 suite("tools", () => {
   it("says what a call does", () => {
@@ -15,6 +15,14 @@ suite("tools", () => {
     expect(title(describe("ask", { bot: "reviewer", question: "?" }))).toBe("Ask reviewer");
     expect(title(describe("mcp__x", null))).toBe("Use the tool mcp__x");
     expect(title(describe("constructor", null))).toBe("Use the tool constructor");
+  });
+
+  it("tells a subagent by its number", () => {
+    prefs.locale = "en";
+    expect(botLabel("dev")).toBe("dev");
+    expect(botLabel("dev#2")).toBe("Subagent 2");
+    expect(title(describe("subagent", { task: "look" }))).toBe("Subagent");
+    expect(describe("subagent", { task: "look" }).target).toBe("look");
   });
 
   it("gives the state of a call", () => {

@@ -140,6 +140,7 @@ Tool names accepted in `tools`, and what each gives the model:
 | `read`, `write`, `edit`, `glob`, `grep`, `http_fetch` | same names |
 | `shell` | `shell`, and `job` (read or stop a background command or a kept process) |
 | `ask` | `ask` (consult another bot) |
+| `subagent` | `subagent` (run copies of the bot, 4 at once per turn); Veloce 0.4.0 does not know it |
 | `memory` | `memory_save`, `memory_search`, `memory_forget` |
 | `skills` | `skill_write`, and `skill_load` for all skills |
 

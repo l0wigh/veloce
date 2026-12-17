@@ -352,3 +352,33 @@ async fn bot_configure_is_limited_to_children_and_own_rights() {
     config.remove_bot("other").unwrap();
     assert!(home.join("personas/shared.md").exists());
 }
+
+#[tokio::test]
+async fn a_subagent_of_a_room_hears_nothing_of_the_room() {
+    let bots = [("a", "tools=['subagent']\n"), ("b", "")];
+    let (team, script, _) = team("subagent", &bots);
+    script.plan(
+        "a",
+        [
+            Step::Call("subagent", json!({"task": "look"})),
+            Step::Say("found"),
+            pass(),
+        ],
+    );
+    script.plan("b", [pass()]);
+    let mut handle = room(team, &["a", "b"], RoomMode::RoundRobin, None);
+    send(&handle, "go").await;
+    until_idle(&mut handle).await;
+    let requests = script.requests("a");
+    let (main, copy) = (&requests[0], &requests[1]);
+    assert!(copy.system.contains("You are a subagent"));
+    let tools: Vec<&str> = copy.tools.iter().map(|t| t.name.as_str()).collect();
+    assert!(
+        !tools.contains(&"send") && !tools.contains(&"pass"),
+        "{tools:?}"
+    );
+    // All the copy has of the prompt of its bot comes before the room.
+    let own = copy.system.split("\nYou are a subagent").next().unwrap();
+    assert!(main.system.starts_with(own) && main.system.len() > own.len());
+    assert_eq!(copy.messages.len(), 1);
+}

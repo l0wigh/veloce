@@ -116,6 +116,7 @@ impl Room {
 
     fn build(&self, name: &str) -> Result<Agent, ConfigError> {
         let mut agent = self.team.build(name, &self.link, None, 0)?;
+        agent.own_system = Some(agent.system.len());
         agent.system.push_str(&briefing(&self.spec, name));
         Ok(agent)
     }

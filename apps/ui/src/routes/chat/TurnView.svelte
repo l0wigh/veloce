@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { AvatarState } from "../../lib/avatar/identity";
-  import type { Turn } from "../../lib/stores/transcript";
+  import { copyOf, type Turn } from "../../lib/stores/transcript";
   import { Avatar, Chip, Icon, Markdown, Spinner } from "../../lib/ui";
   import { visible } from "../permissions/visible";
   import Disclosure from "./Disclosure.svelte";
@@ -8,6 +8,7 @@
   import { t } from "./messages";
   import ToolTrace from "./ToolTrace.svelte";
   import Self from "./TurnView.svelte";
+  import { botLabel } from "./tools";
 
   /** `nested`: what a consulted bot did. `awaited`: bots at work in the background. */
   let { turn, nested = false, awaited = [] }: { turn: Turn; nested?: boolean; awaited?: string[] } =
@@ -23,8 +24,12 @@
 
 <article class:nested>
   <header>
-    <Avatar bot={turn.bot} state={avatar} size={nested ? 18 : 24} />
-    <strong>{nested ? t("consulted", { bot: turn.bot }) : turn.bot}</strong>
+    <Avatar bot={copyOf(turn.bot)?.bot ?? turn.bot} state={avatar} size={nested ? 18 : 24} />
+    <strong>
+      {#if !nested}{turn.bot}{:else if copyOf(turn.bot)}{botLabel(turn.bot)}{:else}
+        {t("consulted", { bot: turn.bot })}
+      {/if}
+    </strong>
     {#if nested && running}<Chip tone="ok">{t("status_running")}</Chip>{/if}
   </header>
 
@@ -66,10 +71,10 @@
     {/each}
     {#if running && awaited.length}
       <p class="muted row" role="status">
-        <Spinner size={12} />{t("awaited", { bots: visible(awaited.join(", ")) })}
+        <Spinner size={12} />{t("awaited", { bots: visible(awaited.map(botLabel).join(", ")) })}
       </p>
     {:else if running && turn.blocks.length === 0}
-      <p class="muted row"><Spinner size={12} />{t("thinking_wait", { bot: turn.bot })}</p>
+      <p class="muted row"><Spinner size={12} />{t("thinking_wait", { bot: botLabel(turn.bot) })}</p>
     {/if}
   </div>
 

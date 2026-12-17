@@ -24,7 +24,11 @@ use crate::judge::{Case, deny, judge};
 use crate::later::{Asks, Consultation, JOB, Job, Place, Source};
 use crate::limits;
 use crate::session::Inbox;
-use crate::team::{ASK, Delegate};
+use crate::team::{ASK, Delegate, Team};
+
+mod subagent;
+use subagent::Crew;
+pub(crate) use subagent::{SUBAGENT, Subagent};
 
 /// Safeguard against a model that calls tools endlessly.
 const MAX_STEPS: usize = 50;
@@ -85,8 +89,8 @@ pub(crate) type Desk = Arc<tokio::sync::Mutex<Permissions>>;
 enum Lane {
     /// Of the named bot.
     Ask(String),
-    /// An ask or command that is not waited for: the rank of an ask at its
-    /// bot is already taken.
+    /// Runs beside the others: an ask or command that is not waited for (the
+    /// rank of an ask at its bot is already taken), or a subagent.
     Later,
     Read,
     /// Whatever may change something.
@@ -128,6 +132,14 @@ pub struct Agent {
     pub(crate) archive: Option<Archive>,
     /// Present if the bot can call on others.
     pub(crate) delegate: Option<Delegate>,
+    /// Length of `system` before what a room adds, which a copy does not get.
+    pub(crate) own_system: Option<usize>,
+    /// Present if the bot can run copies of itself.
+    pub(crate) spawn: Option<Team>,
+    /// Shared with the bots called on, like `turn_spent`.
+    crew: Arc<Crew>,
+    /// Set on a copy: what the human asked of the turn that started it.
+    copy_of: Option<String>,
     /// Where consumption is recorded; absent, it is not.
     pub(crate) ledger: Option<Arc<Store>>,
     /// Absent, the calls have no cost.
@@ -244,6 +256,10 @@ impl Agent {
             history: Vec::new(),
             archive: None,
             delegate: None,
+            own_system: None,
+            spawn: None,
+            crew: Arc::default(),
+            copy_of: None,
             ledger: None,
             pricing: None,
             limits: None,
@@ -332,6 +348,7 @@ impl Agent {
         // A bot called on goes on with the count of the turn that asked.
         if self.checkpoint.is_none() {
             self.turn_spent = Arc::default();
+            self.crew = Arc::default();
         }
     }
 
@@ -629,6 +646,9 @@ impl Agent {
         if call.name == SHELL && call.arguments["wait"] == false {
             return Lane::Later;
         }
+        if call.name == SUBAGENT && self.spawn.is_some() {
+            return Lane::Later;
+        }
         if call.name == ASK && self.delegate.is_some() {
             if call.arguments["wait"] == false {
                 return Lane::Later;
@@ -761,7 +781,10 @@ impl Agent {
             bot: self.bot.name.clone(),
             provider: self.bot.provider.clone(),
             model: model.to_owned(),
-            purpose: purpose.to_owned(),
+            purpose: match purpose {
+                "reply" if self.copy_of.is_some() => SUBAGENT.to_owned(),
+                _ => purpose.to_owned(),
+            },
             conversation: self.origin.conversation,
             room: self.origin.room.clone(),
             caller: self.origin.caller.clone(),
@@ -1012,6 +1035,9 @@ impl Agent {
             .ok_or_else(unknown)?;
         let access = tool.access(&call.arguments, context)?;
         // Refused before anyone is asked.
+        if matches!(access, Access::Keep(_)) && self.copy_of.is_some() {
+            return Err("`keep` is not available to a subagent".into());
+        }
         if matches!(access, Access::Keep(_)) && self.processes.is_none() {
             return Err(
                 "`keep` needs `veloce serve`: nothing here could show or stop the process".into(),
@@ -1079,6 +1105,9 @@ impl Agent {
         }
         if call.name == ASK {
             return self.ask(id, call, checkpoint, events, desk, place).await;
+        }
+        if call.name == SUBAGENT {
+            return self.subagent(id, call, checkpoint, events, desk).await;
         }
         if call.name == JOB {
             return match process_number(&call.arguments)? {
@@ -1150,6 +1179,9 @@ impl Agent {
 
     /// What the user asked for in this turn, later messages included.
     fn request(&self) -> String {
+        if let Some(asked) = &self.copy_of {
+            return asked.clone();
+        }
         let start = self.history.iter().rposition(|m| m.role == Role::User);
         self.history[start.unwrap_or(self.history.len())..]
             .iter()
@@ -1224,14 +1256,8 @@ impl Agent {
         let delegate = self.delegate.clone().ok_or("ask is not available")?;
         let (name, question, wait) = delegate.parse(&call.arguments)?;
         let mut other = delegate.agent(&name)?;
-        other.checkpoint = Some(checkpoint.to_owned());
-        other.issued = self.issued.clone();
-        other.turn_spent = self.turn_spent.clone();
         // Set even if the conversation could not be attached.
-        other.origin = Origin {
-            caller: Some(self.bot.name.clone()),
-            ..self.origin.clone()
-        };
+        self.lend(&mut other, checkpoint);
         let memory = delegate.team.store.clone().zip(self.archive.as_ref());
         let consultation = Consultation {
             agent: other,
@@ -1244,26 +1270,11 @@ impl Agent {
             desk: desk.clone(),
             asking: self.tally.clone(),
             place,
+            slot: None,
         }
         .run();
-        if wait {
-            return consultation.await;
-        }
-        let ticket = self.state.asks.ticket();
-        let sent = Event::AskSent {
-            id,
-            call_id: call.id.clone(),
-            ticket,
-            bot: name.clone(),
-            command: None,
-        };
-        let _ = events.send(sent).await;
-        let asks = &self.state.asks;
-        let source = Source::Bot(name.clone());
-        asks.launch(consultation, call.id.clone(), ticket, source)?;
-        Ok(format!(
-            "#{ticket} sent to {name}; its answer will come to you, do not wait or ask again"
-        ))
+        self.hand_over(id, call, name, wait, consultation, events)
+            .await
     }
 
     /// Starts a command allowed to run in the background and gives its ticket.

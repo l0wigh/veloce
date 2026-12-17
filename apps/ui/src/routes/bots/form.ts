@@ -6,7 +6,7 @@ import type { ProviderInfo } from "../../lib/proto/ProviderInfo";
 
 export const TOOLS = [
   "read", "glob", "grep", "write", "edit", "shell",
-  "http_fetch", "ask", "memory", "skills",
+  "http_fetch", "ask", "subagent", "memory", "skills",
 ] as const;
 export type Tool = (typeof TOOLS)[number];
 

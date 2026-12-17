@@ -5,9 +5,9 @@
   import { untrack } from "svelte";
   import { isOne } from "../../lib/i18n";
   import { chats, conversations, session, ui } from "../../lib/stores";
-  import type { Turn } from "../../lib/stores/transcript";
+  import { copyOf, type Turn } from "../../lib/stores/transcript";
   import { Avatar, Button, Chip, Modal, showError, toasts } from "../../lib/ui";
-  import { describe, title } from "../chat/tools";
+  import { botLabel, describe, title } from "../chat/tools";
   import { missing } from "./input";
   import { t } from "./messages";
   import { judgeOf, keyOf, pick, remaining } from "./queue";
@@ -113,9 +113,9 @@
   <Modal title={t("title")} onclose={() => (ui.permissionsOpen = false)}>
     {#key currentKey}
       <div class="who">
-        <Avatar bot={current.bot} state="permission" size={34} />
+        <Avatar bot={copyOf(current.bot)?.bot ?? current.bot} state="permission" size={34} />
         <div class="names">
-          <strong>{t("wants", { bot: current.bot })}</strong>
+          <strong>{t("wants", { bot: botLabel(current.bot) })}</strong>
           <span class="action">{visible(title(describe(current.name, current.args)), true)}</span>
           <span class="muted small">{t("in_conversation", { title: visible(conversationTitle) })}</span>
         </div>

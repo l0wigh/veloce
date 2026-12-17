@@ -14,7 +14,7 @@ use futures::StreamExt;
 use futures::future::{BoxFuture, FutureExt, Shared};
 use futures::stream::FuturesUnordered;
 use serde_json::{Value, json};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Semaphore, mpsc, oneshot};
 use veloce_memory::Store;
 use veloce_policy::Access;
 use veloce_proto::{ContentPart, Event, ToolDef};
@@ -310,6 +310,9 @@ pub(crate) struct Consultation {
     pub desk: Desk,
     pub asking: Arc<Mutex<Tally>>,
     pub place: Option<Place>,
+    /// Waited for before starting, and held until the end: how many subagents
+    /// run at once.
+    pub slot: Option<Arc<Semaphore>>,
 }
 
 impl Consultation {
@@ -328,10 +331,16 @@ impl Consultation {
                 desk,
                 asking,
                 mut place,
+                slot,
             } = self;
             if let Some(before) = place.as_mut().and_then(|p| p.before.take()) {
                 before.await;
             }
+            // Never closed. Given back however this future ends, dropped too.
+            let _slot = match slot {
+                Some(slots) => slots.acquire_owned().await.ok(),
+                None => None,
+            };
             // Declared after `place`: its memory is free before its rank is.
             let mut other = Consulted { agent, asking };
             // It remembers the earlier requests of this conversation.
@@ -348,6 +357,14 @@ impl Consultation {
                 bot: bot.clone(),
                 event: Box::new(event),
             };
+            // A subagent goes by its number, not by the name of the bot.
+            let label = |event| match event {
+                Event::MessageStart { id, .. } => Event::MessageStart {
+                    id,
+                    bot: bot.clone(),
+                },
+                event => event,
+            };
             let end = {
                 let turn = other.agent.respond(id, &sender, desk, None);
                 tokio::pin!(turn);
@@ -355,14 +372,14 @@ impl Consultation {
                     tokio::select! {
                         biased;
                         Some(event) = receiver.recv() => {
-                            let _ = events.send(wrap(event)).await;
+                            let _ = events.send(wrap(label(event))).await;
                         }
                         end = &mut turn => break end,
                     }
                 }
             };
             while let Ok(event) = receiver.try_recv() {
-                let _ = events.send(wrap(event)).await;
+                let _ = events.send(wrap(label(event))).await;
             }
             let outcome = other.agent.finish();
             for event in outcome.answered {

@@ -378,6 +378,25 @@ describe("background asks", () => {
     expect(t.items.map((i) => i.kind)).toEqual(["user", "turn"]);
   });
 
+  it("expects a subagent by its own name", () => {
+    const t = play([
+      {
+        type: "tool_call_requested",
+        id: 1,
+        call: { id: "s", name: "subagent", arguments: { task: "look", wait: false } },
+      },
+      { type: "ask_sent", id: 1, call_id: "s", ticket: 1, bot: "dev#1" },
+      {
+        type: "tool_result",
+        id: 1,
+        call_id: "s",
+        content: "#1 sent to dev#1; its answer will come to you",
+        is_error: false,
+      },
+    ]);
+    expect(awaited(t)).toEqual(["dev#1"]);
+  });
+
   it("goes on above a message read while the bots work", () => {
     const t = play([...start, ...meanwhile]);
     expect(t.items.map((i) => i.kind)).toEqual(["user", "turn", "user", "turn"]);

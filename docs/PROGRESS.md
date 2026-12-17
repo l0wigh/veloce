@@ -477,3 +477,11 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Verified:** tests of `limits.rs`, `tests/limits.rs`, the day total, `spending.set`, the form, `e2e/settings.spec.ts`.
 - **Not verified:** no real model, price list or `claude`; no real phone, screenshots not looked at; no real change of day or daylight saving time.
 - **Limits:** a limit can be passed by one call per branch at work. Replies cut by Stop or an error are not counted. A turn refused at its first call keeps nothing of the message. An older version ignores `spending.json`, and refuses a backup that contains it.
+
+## 2026-12-17 — Subagents
+- **Done:** `subagent(task, wait?)`, turned on per bot by `subagent` in `tools`: copies of the calling bot through `Consultation` and the tickets of `later.rs` (`agent/subagent.rs`). A copy takes what the bot has at that moment (conversation model and effort, policy and ceiling, folder, rules, system prompt without what a room adds), a provider of its own, no history, no archive, no reflection. 4 at once per turn, consulted bots included; same `undo` point, spending count and permission queue as the turn. Interfaces show "Subagent n".
+- **Choices:** its tools are those of the bot among `read`, `glob`, `grep`, `write`, `edit`, `shell`, `http_fetch`, `job`, `memory_search`, `doc_read`, `skill_load`; `keep` is refused. The judge of its calls is given what the user asked, not the task written by the model. No bound on how many a turn may start in all.
+- **Going back:** an older version does not know the tool: a bot with `subagent` in `tools` cannot be used until it is removed from its file (other bots are not concerned). Its conversations stay readable.
+- **Verified:** `tests/subagent.rs`, one test in `tests/rooms.rs`, interface unit tests.
+- **Not verified:** no real model or `claude`; no real phone or browser, no e2e; `veloce chat`.
+- **Limits:** a copy has no pruning or summary: a long task can exceed the context window. A bot allowed to run `shell` can start programs, `veloce` included, that these bounds do not reach. After a reload, a waited copy shows its task and report, not its steps, as for `ask`.

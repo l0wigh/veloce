@@ -1,6 +1,6 @@
 // Tool calls in plain words.
 import type { JsonValue } from "../../lib/proto/serde_json/JsonValue";
-import type { ToolBlock, Turn } from "../../lib/stores/transcript";
+import { copyOf, type ToolBlock, type Turn } from "../../lib/stores/transcript";
 import { t } from "./messages";
 
 /** The tool, and the argument that says what it works on. */
@@ -14,6 +14,7 @@ const TOOLS = {
   job: "",
   http_fetch: "url",
   ask: "question",
+  subagent: "task",
   doc_read: "name",
   memory_save: "text",
   memory_search: "query",
@@ -46,6 +47,12 @@ export function describe(name: string, args: JsonValue): Described {
     return typeof value === "string" ? value : "";
   };
   return { tool, name, target: tool ? string(TOOLS[tool]) : "", bot: string("bot") };
+}
+
+/** The name shown for a bot or one of its subagents. */
+export function botLabel(bot: string): string {
+  const copy = copyOf(bot);
+  return copy ? t("subagent", { n: copy.n }) : bot;
 }
 
 export function title(d: Described): string {

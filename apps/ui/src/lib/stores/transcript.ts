@@ -202,13 +202,20 @@ export function fromHistory(bot: string, history: Message[]): Transcript {
 
 // The results of a background `ask` and `shell` (crates/veloce-core/src/agent.rs).
 const ASKED = /^#(\d+) sent to /;
+const SENT_TO = /^#\d+ sent to ([^;]+);/;
 const STARTED = /^#(\d+) started in the background/;
+
+/** A subagent goes by `<bot>#<number>`: no bot name holds a `#`. */
+export function copyOf(bot: string): { bot: string; n: string } | null {
+  const found = /^(.*)#(\d+)$/.exec(bot);
+  return found && { bot: found[1]!, n: found[2]! };
+}
 
 const argument = ({ args }: ToolBlock, name: string) =>
   args && typeof args === "object" && !Array.isArray(args) ? args[name] : undefined;
 
 function ticketOf(tool: ToolBlock, result: string) {
-  if (tool.name === "ask") return ASKED.exec(result);
+  if (tool.name === "ask" || tool.name === "subagent") return ASKED.exec(result);
   // A command that was waited for may have written anything.
   if (tool.name === "shell" && argument(tool, "wait") === false) return STARTED.exec(result);
   return null;
@@ -281,7 +288,9 @@ export function awaited(t: Transcript): string[] {
   const bots = open.map((block) =>
     block.name === "shell"
       ? `shell #${block.background!.ticket}`
-      : String(argument(block, "bot") ?? "?"),
+      : block.name === "subagent"
+        ? (SENT_TO.exec(block.result?.content ?? "")?.[1] ?? "?")
+        : String(argument(block, "bot") ?? "?"),
   );
   return [...new Set(bots)];
 }

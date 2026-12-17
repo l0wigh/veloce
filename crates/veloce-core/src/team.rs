@@ -13,7 +13,7 @@ use veloce_proto::{BotSpec, Conversation, Profile, ToolDef};
 use veloce_providers::Provider;
 use veloce_tools::{Call, Context, Doomed, Limits, Processes, Tool, builtins};
 
-use crate::agent::{Agent, PASS};
+use crate::agent::{Agent, PASS, SUBAGENT, Subagent};
 use crate::attachments::Attachments;
 use crate::config::{self, Config, ConfigError};
 use crate::docs;
@@ -246,7 +246,7 @@ impl Team {
         let (social, plain): (Vec<String>, Vec<String>) = names
             .iter()
             .cloned()
-            .partition(|n| matches!(n.as_str(), "ask" | "memory" | "skills"));
+            .partition(|n| matches!(n.as_str(), "ask" | SUBAGENT | "memory" | "skills"));
         let mut tools = builtins(&plain).map_err(ConfigError::Tool)?;
         let mut agent = Agent::new(bot.clone(), &persona, provider);
         agent.ledger = self.store.clone();
@@ -316,6 +316,10 @@ impl Team {
                 depth,
             });
         }
+        if social.iter().any(|n| n == SUBAGENT) {
+            tools.push(Arc::new(Subagent));
+            agent.spawn = Some(self.clone());
+        }
         if bot.can_create_bots {
             for kind in [
                 Manage::Create,
@@ -358,7 +362,7 @@ fn limits(configured: Option<u64>) -> Limits {
 }
 
 fn uses_files(tool: &str) -> bool {
-    !matches!(tool, "http_fetch" | "ask" | "memory" | "skills")
+    !matches!(tool, "http_fetch" | "ask" | SUBAGENT | "memory" | "skills")
 }
 
 struct DocTool {

@@ -1,0 +1,206 @@
+//! `subagent`: copies of the calling bot, as it runs now, on a task of their
+//! own. They go through the same [`Consultation`] as another bot.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use futures::future::{BoxFuture, FutureExt};
+use serde_json::{Value, json};
+use tokio::sync::{Semaphore, mpsc};
+use veloce_policy::Access;
+use veloce_proto::{Event, ToolCall, ToolDef};
+use veloce_tools::{Call, Context, Tool};
+
+use super::{Agent, Desk, Origin};
+use crate::later::Consultation;
+use crate::team::Team;
+
+pub(crate) const SUBAGENT: &str = "subagent";
+
+/// At once in one turn, consulted bots included.
+const AT_ONCE: usize = 4;
+
+/// All a copy may use, among the tools of the bot: a tool added later is not
+/// given unless listed here.
+const TOOLS: &[&str] = &[
+    "read",
+    "glob",
+    "grep",
+    "write",
+    "edit",
+    "shell",
+    "http_fetch",
+    "job",
+    "memory_search",
+    "doc_read",
+    "skill_load",
+];
+
+/// Read by the model.
+const ROLE: &str = "\nYou are a subagent: do the task you are given. Only your last message \
+                    comes back to the one who asked.";
+
+/// What the copies of one turn share.
+pub(crate) struct Crew {
+    slots: Arc<Semaphore>,
+    started: AtomicU32,
+}
+
+impl Default for Crew {
+    fn default() -> Self {
+        Self {
+            slots: Arc::new(Semaphore::new(AT_ONCE)),
+            started: AtomicU32::new(0),
+        }
+    }
+}
+
+/// Declaration of `subagent`; the agent runs it itself.
+pub(crate) struct Subagent;
+
+impl Tool for Subagent {
+    fn def(&self) -> ToolDef {
+        ToolDef {
+            name: SUBAGENT.into(),
+            description: "Run a copy of yourself on a task: same model, none of this \
+                          conversation, so put all it needs in `task`. Calls made in one \
+                          message run at once (4 at most). Prefer reading and searching; if \
+                          they write, give each its own files. With `wait`: false, you get a \
+                          ticket at once and the answer later."
+                .into(),
+            schema: json!({
+                "type": "object",
+                "properties": {"task": {"type": "string"}, "wait": {"type": "boolean"}},
+                "required": ["task"],
+            }),
+        }
+    }
+
+    fn access(&self, _: &Value, _: &Context) -> Result<Access, String> {
+        Ok(Access::Talk(SUBAGENT.into()))
+    }
+
+    fn run(&self, _: Call, _: Context) -> BoxFuture<'static, Result<String, String>> {
+        async { Err("subagent is run by the agent".into()) }.boxed()
+    }
+}
+
+impl Agent {
+    /// A copy with nothing of the conversation and no more rights than this
+    /// bot has at this moment: its policy, folder and tools, not a new reading
+    /// of the configuration.
+    fn copy(&self, team: &Team) -> Result<Agent, String> {
+        // A provider of its own, as two at once must not share one.
+        let provider = veloce_i18n::in_english(|| {
+            team.config()
+                .and_then(|config| (team.providers)(&config, &self.bot.provider))
+                .map_err(|e| e.to_string())
+        })?;
+        let mut bot = self.bot.clone();
+        bot.can_create_bots = false;
+        bot.reflect_every = Some(0);
+        let mut copy = Agent::new(bot, "", provider);
+        let own = self.own_system.unwrap_or(self.system.len());
+        copy.system = format!("{}{ROLE}", &self.system[..own]);
+        copy.turn_reasoning = self.turn_reasoning;
+        copy.guard = self.guard.clone();
+        copy.tools = self
+            .tools
+            .iter()
+            .filter(|t| TOOLS.contains(&t.def().name.as_str()))
+            .cloned()
+            .collect();
+        copy.ledger = self.ledger.clone();
+        copy.pricing = self.pricing.clone();
+        copy.limits = self.limits.clone();
+        copy.attachments = self.attachments.clone();
+        // The judge goes by what the human asked, not by the words of a model.
+        copy.copy_of = Some(self.request());
+        Ok(copy)
+    }
+
+    /// Gives `other`, about to work for this turn, what the turn shares.
+    pub(super) fn lend(&self, other: &mut Agent, checkpoint: &str) {
+        // The same point for `undo`.
+        other.checkpoint = Some(checkpoint.to_owned());
+        other.issued = self.issued.clone();
+        other.turn_spent = self.turn_spent.clone();
+        other.crew = self.crew.clone();
+        other.origin = Origin {
+            caller: Some(self.bot.name.clone()),
+            ..self.origin.clone()
+        };
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn subagent(
+        &self,
+        id: u64,
+        call: &ToolCall,
+        checkpoint: &str,
+        events: &mpsc::Sender<Event>,
+        desk: &Desk,
+    ) -> Result<String, String> {
+        let team = self.spawn.as_ref().ok_or("subagent is not available")?;
+        let task = call.arguments["task"]
+            .as_str()
+            .filter(|t| !t.trim().is_empty())
+            .ok_or("argument `task` (text) required")?;
+        let wait = match call.arguments.get("wait") {
+            None => true,
+            Some(Value::Bool(wait)) => *wait,
+            Some(_) => return Err("argument `wait` must be true or false".into()),
+        };
+        let mut copy = self.copy(team)?;
+        self.lend(&mut copy, checkpoint);
+        let number = self.crew.started.fetch_add(1, Ordering::Relaxed) + 1;
+        // `#` is in no bot name: interfaces tell a copy by it.
+        let name = format!("{}#{number}", self.bot.name);
+        let consultation = Consultation {
+            agent: copy,
+            memory: None,
+            input: task.to_owned(),
+            id,
+            call_id: call.id.clone(),
+            bot: name.clone(),
+            events: events.clone(),
+            desk: desk.clone(),
+            asking: self.tally.clone(),
+            place: None,
+            slot: Some(self.crew.slots.clone()),
+        }
+        .run();
+        self.hand_over(id, call, name, wait, consultation, events)
+            .await
+    }
+
+    /// Waits for a consultation, or lets it work on and gives a ticket.
+    pub(super) async fn hand_over(
+        &self,
+        id: u64,
+        call: &ToolCall,
+        name: String,
+        wait: bool,
+        consultation: BoxFuture<'static, Result<String, String>>,
+        events: &mpsc::Sender<Event>,
+    ) -> Result<String, String> {
+        if wait {
+            return consultation.await;
+        }
+        let asks = &self.state.asks;
+        let ticket = asks.ticket();
+        let sent = Event::AskSent {
+            id,
+            call_id: call.id.clone(),
+            ticket,
+            bot: name.clone(),
+            command: None,
+        };
+        let _ = events.send(sent).await;
+        let source = crate::later::Source::Bot(name.clone());
+        asks.launch(consultation, call.id.clone(), ticket, source)?;
+        Ok(format!(
+            "#{ticket} sent to {name}; its answer will come to you, do not wait or ask again"
+        ))
+    }
+}

@@ -149,6 +149,10 @@ A permission request with no answer is refused after 10 minutes.
 
 `processes` (`{"processes": [ProcessInfo]}`, the whole list) is sent to every WebSocket connection when a kept process starts or ends; not over `--stdio`, where `process.list` is to be asked again. Kept processes are stopped when the server receives SIGTERM or SIGINT, or its standard input closes with `--stdio`.
 
+### Subagents
+
+`subagent(task, wait?)`, given to a bot by `subagent` in its `tools`, runs a copy of it: no new method or event. A copy is shown like a consulted bot, under the name `<bot>#<n>` (`n` counts the copies of the turn; `#` is in no bot name): in `delegated.bot`, in the `message_start` inside it, and with `wait: false` in `ask_sent`, `ask_answered` and the `answer` part. Its permission requests come inside its `delegated`. 4 run at once per turn; one that waits sends nothing until it starts. Its replies are recorded in `usage` with the purpose `subagent`, `bot` and `caller` being the bot.
+
 ## Update
 
 `state` is `idle` (nothing newer known), `available`, `waiting`, `installing`, `restarting` or `failed` (with `error`). The server looks for a version 10 seconds after it starts, then every 6 hours, silently; never with `--stdio`. `how` is `service` only when the process is the installed user service; else it is `manual`, and the user runs `veloce update`.

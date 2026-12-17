@@ -64,6 +64,7 @@ export const t = messages(
     tool_shell: "Run commands on the computer",
     tool_http_fetch: "Open web pages",
     tool_ask: "Ask other bots for help",
+    tool_subagent: "Run copies of itself on subtasks",
     tool_memory: "Remember things",
     tool_skills: "Learn new skills",
 
@@ -173,6 +174,7 @@ export const t = messages(
     tool_shell: "Lancer des commandes sur l'ordinateur",
     tool_http_fetch: "Ouvrir des pages web",
     tool_ask: "Demander de l'aide à d'autres bots",
+    tool_subagent: "Lancer des copies de lui-même sur des sous-tâches",
     tool_memory: "Retenir des informations",
     tool_skills: "Apprendre de nouveaux savoir-faire",
 
