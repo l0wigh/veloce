@@ -388,6 +388,10 @@ pub enum Event {
     Delegated {
         #[cfg_attr(test, ts(type = "number"))]
         id: u64,
+        /// The `ask` call being served: several may run at the same time.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        call_id: Option<String>,
         bot: String,
         event: Box<Event>,
     },

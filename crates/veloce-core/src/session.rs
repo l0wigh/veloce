@@ -127,7 +127,8 @@ pub(crate) async fn drive(
         Pending::Inbox(inbox) => Some(*inbox),
         Pending::Queue(_) => None,
     };
-    let turn = agent.respond(id, events, permission_rx, inbox);
+    let desk = Arc::new(tokio::sync::Mutex::new(permission_rx));
+    let turn = agent.respond(id, events, desk, inbox);
     tokio::pin!(turn);
     loop {
         tokio::select! {

@@ -10,6 +10,9 @@ the available bots.
 - The other bot does not see your conversation. Write a self-contained request: goal, relevant
   paths, constraints, what you already know, what to send back.
 - It works in the same folder and remembers your earlier requests in this conversation.
+- Several asks in one message run at once (two to the same bot, one after the other). Give each
+  its own files: nothing stops one from overwriting another. Your own writes do not wait for
+  them: to have a bot check an edit, edit first and ask after.
 - It only gets the tools that you also have: if you cannot write files, neither can it.
   It cannot create bots. Requests can be nested three deep at most.
 - Its answer is a claim, not a proof: check what matters before reporting it as done.

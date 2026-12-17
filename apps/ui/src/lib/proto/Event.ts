@@ -19,7 +19,11 @@ cost_usd?: number | null,
 /**
  * Some calls have no known price and are left out of `cost_usd`.
  */
-cost_partial?: boolean, } | { "type": "cancelled", id: number, } | { "type": "passed", id: number, } | { "type": "idle" } | { "type": "compacted", id: number, messages: number, } | { "type": "delegated", id: number, bot: string, event: Event, } | { "type": "user_message", text: string, 
+cost_partial?: boolean, } | { "type": "cancelled", id: number, } | { "type": "passed", id: number, } | { "type": "idle" } | { "type": "compacted", id: number, messages: number, } | { "type": "delegated", id: number, 
+/**
+ * The `ask` call being served: several may run at the same time.
+ */
+call_id?: string, bot: string, event: Event, } | { "type": "user_message", text: string, 
 /**
  * The uploaded files that came with it.
  */

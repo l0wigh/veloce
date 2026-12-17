@@ -93,7 +93,9 @@ In `usage.summary`, `since` in the result is a Unix time in seconds. `total` and
 
 ## Notifications
 
-`{"method":"event","params":{"conversation":1,"type":…}}`, with the `Event` types of `crates/veloce-proto/src/lib.rs`: `user_message`, `message_start`, `delta`, `reasoning_delta` (the model's reasoning, not kept), `tool_call_requested`, `judged` (the judge's verdict under the `smart` profile: `call_id`, `allowed`, `reason`), `permission_asked` (`expires_at` in Unix seconds), `tool_result`, `delegated` (what a consulted bot is doing, in `event`), `absorbed`, `learned`, `compacted`, `warning`, then `message_end`, `cancelled` or `error` at the end of a turn.
+`{"method":"event","params":{"conversation":1,"type":…}}`, with the `Event` types of `crates/veloce-proto/src/lib.rs`: `user_message`, `message_start`, `delta`, `reasoning_delta` (the model's reasoning, not kept), `tool_call_requested`, `judged` (the judge's verdict under the `smart` profile: `call_id`, `allowed`, `reason`), `permission_asked` (`expires_at` in Unix seconds), `tool_result`, `delegated` (what a consulted bot is doing, in `event`; `call_id` names the `ask` call it serves), `absorbed`, `learned`, `compacted`, `warning`, then `message_end`, `cancelled` or `error` at the end of a turn.
+
+Several calls of one step may run at once. Their `tool_call_requested` are all sent first, in the order of the calls; each `tool_result` follows when its call ends, in any order, so match them by `call_id` (the history keeps the order of the calls). Events of consulted bots may interleave. Only one permission request waits at a time in a conversation, consulted bots included: the next `permission_asked` is sent once the previous one is answered, and its `expires_at` counts from then.
 
 `{"method":"closed","params":{"conversation":1}}`: the conversation was closed (deleted, or one of its bots was); reopen it if it still exists.
 

@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::StreamExt;
 use futures::future::{BoxFuture, FutureExt};
+use futures::stream::FuturesUnordered;
 use tokio::sync::mpsc;
 use veloce_memory::{Store, UsageRow};
 use veloce_policy::{Access, Decision, Policy, turn_id};
@@ -68,6 +69,42 @@ pub const PASS: &str = "pass";
 
 pub type Permissions = mpsc::UnboundedReceiver<(String, bool)>;
 
+/// The answers of the human, shared with the bots called on. Whoever holds the
+/// lock has the only request shown: from asking until its answer.
+pub(crate) type Desk = Arc<tokio::sync::Mutex<Permissions>>;
+
+/// How a tool call of a step is ordered with the others.
+#[derive(PartialEq)]
+enum Lane {
+    /// Of the named bot.
+    Ask(String),
+    Read,
+    /// Whatever may change something.
+    Ordered,
+}
+
+impl Lane {
+    /// Whether this call starts only once `earlier`, asked before it, is over.
+    fn waits_for(&self, earlier: &Lane) -> bool {
+        match (self, earlier) {
+            (_, Lane::Ordered) | (Lane::Ordered, Lane::Read) => true,
+            // Two at once would not share the bot's memory.
+            (Lane::Ask(a), Lane::Ask(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+/// What the turn consumed beyond the replies of this bot, filled by calls that
+/// may run at the same time.
+#[derive(Default)]
+struct Tally {
+    /// Cost of the turn, consulted bots included.
+    spent: Spent,
+    /// Tokens consumed by the bots called on, and by the judge.
+    delegated: Usage,
+}
+
 pub struct Agent {
     pub bot: BotSpec,
     /// Level asked for the current turn, over the bot's.
@@ -90,17 +127,12 @@ pub struct Agent {
     pub(crate) attachments: Option<Attachments>,
     /// Turn of the requesting bot: `undo` then reverts all the work at once.
     checkpoint: Option<String>,
-    /// Tokens consumed by the bots called on during the turn.
-    delegated: Usage,
-    /// Cost of the turn, consulted bots included.
-    spent: Spent,
+    tally: Mutex<Tally>,
     state: Turn,
     passed: bool,
     /// Ids of the tool calls so far, shared with the bots called on: an answer
     /// to a permission request names a call, and must never fit a later one.
     issued: Arc<Mutex<HashSet<String>>>,
-    /// The call of a reflection was shown, for its permission request.
-    shown: bool,
 }
 
 /// Where the calls of a bot come from, for the consumption figures.
@@ -197,12 +229,10 @@ impl Agent {
             origin: Origin::default(),
             attachments: None,
             checkpoint: None,
-            delegated: Usage::default(),
-            spent: Spent::default(),
+            tally: Mutex::default(),
             state: Turn::default(),
             passed: false,
             issued: Arc::default(),
-            shown: false,
         }
     }
 
@@ -267,7 +297,11 @@ impl Agent {
         });
         self.state = Turn::default();
         self.passed = false;
-        self.spent = Spent::default();
+        *self.tally() = Tally::default();
+    }
+
+    fn tally(&self) -> std::sync::MutexGuard<'_, Tally> {
+        self.tally.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The content of a user message.
@@ -325,7 +359,7 @@ impl Agent {
         &mut self,
         id: u64,
         events: &mpsc::Sender<Event>,
-        mut permissions: Permissions,
+        desk: Desk,
         inbox: Option<&Inbox>,
     ) -> Event {
         let start = Event::MessageStart {
@@ -391,7 +425,7 @@ impl Agent {
                         let spent = self
                             .record(&checkpoint, "reply", &self.bot.model, usage, events)
                             .await;
-                        self.spent.add(spent);
+                        self.tally().spent.add(spent);
                         add_usage(&mut total, usage);
                         break stop_reason;
                     }
@@ -422,10 +456,15 @@ impl Agent {
             }
             if calls.is_empty() || self.passed {
                 if !self.passed {
-                    self.reflect(id, &checkpoint, &mut total, events, &mut permissions)
+                    self.reflect(id, &checkpoint, &mut total, events, &desk)
                         .await;
                 }
-                add_usage(&mut total, std::mem::take(&mut self.delegated));
+                // The cost stays: the asking bot reads it once this turn is over.
+                let (spent, delegated) = {
+                    let mut tally = self.tally();
+                    (tally.spent, std::mem::take(&mut tally.delegated))
+                };
+                add_usage(&mut total, delegated);
                 if self.passed {
                     // The other calls of the same message are not run.
                     return Event::Passed { id };
@@ -434,34 +473,11 @@ impl Agent {
                     id,
                     usage: total,
                     stop_reason,
-                    cost_usd: self.spent.dollars(),
-                    cost_partial: self.spent.partial(),
+                    cost_usd: spent.dollars(),
+                    cost_partial: spent.partial(),
                 };
             }
-            for call in calls {
-                let requested = Event::ToolCallRequested {
-                    id,
-                    call: call.clone(),
-                };
-                let _ = events.send(requested).await;
-                let outcome = self
-                    .call(id, &call, &checkpoint, events, &mut permissions)
-                    .await;
-                let is_error = outcome.is_err();
-                let content = truncate(outcome.unwrap_or_else(|e| e));
-                let result = Event::ToolResult {
-                    id,
-                    call_id: call.id.clone(),
-                    content: content.clone(),
-                    is_error,
-                };
-                self.state.results.push(ContentPart::ToolResult {
-                    call_id: call.id,
-                    content,
-                    is_error,
-                });
-                let _ = events.send(result).await;
-            }
+            self.run_calls(id, &calls, &checkpoint, events, &desk).await;
             self.state.close();
             // After the last step, no model call would read them.
             if let Some(inbox) = inbox
@@ -473,6 +489,90 @@ impl Agent {
         Event::Error {
             message: format!("stopped after {MAX_STEPS} tool steps"),
         }
+    }
+
+    /// Runs the calls of one step, at the same time where their order cannot
+    /// matter. Each result is kept as soon as it is known.
+    async fn run_calls(
+        &self,
+        id: u64,
+        calls: &[ToolCall],
+        checkpoint: &str,
+        events: &mpsc::Sender<Event>,
+        desk: &Desk,
+    ) {
+        // All announced first: interfaces list them in the order of the history.
+        for call in calls {
+            let call = call.clone();
+            let _ = events.send(Event::ToolCallRequested { id, call }).await;
+        }
+        let lanes: Vec<Lane> = calls.iter().map(|call| self.lane(call)).collect();
+        let mut waiting: Vec<usize> = (0..calls.len()).collect();
+        let mut over = vec![false; calls.len()];
+        let mut running = FuturesUnordered::new();
+        loop {
+            waiting.retain(|&i| {
+                let ready = (0..i).all(|j| over[j] || !lanes[i].waits_for(&lanes[j]));
+                if ready {
+                    let call = &calls[i];
+                    running.push(async move {
+                        self.serve(id, call, checkpoint, events, desk).await;
+                        i
+                    });
+                }
+                !ready
+            });
+            match running.next().await {
+                Some(i) => over[i] = true,
+                None => return,
+            }
+        }
+    }
+
+    fn lane(&self, call: &ToolCall) -> Lane {
+        if call.name == RECALL && self.archive.is_some() {
+            return Lane::Read;
+        }
+        if call.name == ASK && self.delegate.is_some() {
+            let bot = call.arguments["bot"].as_str().unwrap_or_default();
+            return Lane::Ask(bot.to_owned());
+        }
+        let access = self.guard.as_ref().and_then(|(_, context)| {
+            let tool = self.tools.iter().find(|t| t.def().name == call.name)?;
+            tool.access(&call.arguments, context).ok()
+        });
+        match access {
+            Some(Access::Read(_)) => Lane::Read,
+            _ => Lane::Ordered,
+        }
+    }
+
+    /// Runs one call of a step and records its result.
+    async fn serve(
+        &self,
+        id: u64,
+        call: &ToolCall,
+        checkpoint: &str,
+        events: &mpsc::Sender<Event>,
+        desk: &Desk,
+    ) {
+        let outcome = self
+            .call(id, call, checkpoint, events, desk, &mut false)
+            .await;
+        let is_error = outcome.is_err();
+        let content = truncate(outcome.unwrap_or_else(|e| e));
+        let result = Event::ToolResult {
+            id,
+            call_id: call.id.clone(),
+            content: content.clone(),
+            is_error,
+        };
+        self.state.results().push(ContentPart::ToolResult {
+            call_id: call.id.clone(),
+            content,
+            is_error,
+        });
+        let _ = events.send(result).await;
     }
 
     /// Adds the messages sent meanwhile to the results of the last step.
@@ -570,7 +670,7 @@ impl Agent {
         match compacted {
             Ok(Some((messages, usage))) => {
                 let spent = self.record(turn, "compact", &model, usage, events).await;
-                self.spent.add(spent);
+                self.tally().spent.add(spent);
                 add_usage(total, usage);
                 let _ = events.send(Event::Compacted { id, messages }).await;
             }
@@ -586,12 +686,12 @@ impl Agent {
     /// Every N messages, the light model rereads the latest exchanges and may
     /// write a skill or a memory, under the same policy as the bot.
     async fn reflect(
-        &mut self,
+        &self,
         id: u64,
         checkpoint: &str,
         total: &mut Usage,
         events: &mpsc::Sender<Event>,
-        permissions: &mut Permissions,
+        desk: &Desk,
     ) {
         let every = u64::from(self.bot.reflect_every.unwrap_or(REFLECT_EVERY));
         let tools: Vec<_> = self
@@ -638,7 +738,7 @@ impl Agent {
                     let spent = self
                         .record(checkpoint, "reflect", &model, usage, events)
                         .await;
-                    self.spent.add(spent);
+                    self.tally().spent.add(spent);
                     add_usage(total, usage);
                 }
                 Ok(_) => {}
@@ -653,9 +753,13 @@ impl Agent {
         let ids: Vec<String> = calls.iter().map(|c| c.id.clone()).collect();
         self.provider.end_turn(&ids);
         for (i, mut call) in calls.into_iter().take(3).enumerate() {
-            call.id = format!("reflect-{id}-{i}");
-            let outcome = self.call(id, &call, checkpoint, events, permissions).await;
-            if std::mem::take(&mut self.shown) {
+            // Bots called on at the same time reflect with the same `id`.
+            call.id = self.unique(format!("reflect-{id}-{i}"));
+            let mut shown = false;
+            let outcome = self
+                .call(id, &call, checkpoint, events, desk, &mut shown)
+                .await;
+            if shown {
                 let result = Event::ToolResult {
                     id,
                     call_id: call.id.clone(),
@@ -707,12 +811,13 @@ impl Agent {
 
     /// A tool call, subject to the policy.
     async fn call(
-        &mut self,
+        &self,
         id: u64,
         call: &ToolCall,
         checkpoint: &str,
         events: &mpsc::Sender<Event>,
-        permissions: &mut Permissions,
+        desk: &Desk,
+        shown: &mut bool,
     ) -> Result<String, String> {
         let unknown = || format!("unknown tool: {}", call.name);
         // Reading its own conversation: no permission to ask.
@@ -757,10 +862,13 @@ impl Agent {
                 // A reflection does not announce its calls: without this, what
                 // would be written could not be read before allowing it.
                 if call.id.starts_with("reflect-") {
-                    self.shown = true;
+                    *shown = true;
                     let call = call.clone();
                     let _ = events.send(Event::ToolCallRequested { id, call }).await;
                 }
+                // One request at a time: the next one is shown once this one
+                // is answered.
+                let mut answers = desk.lock().await;
                 let asked = Event::PermissionAsked {
                     id,
                     call_id: call.id.clone(),
@@ -770,7 +878,7 @@ impl Agent {
                 };
                 let _ = events.send(asked).await;
                 loop {
-                    match permissions.recv().await {
+                    match answers.recv().await {
                         Some((answered, allow)) if answered == call.id => {
                             if allow {
                                 break;
@@ -784,9 +892,7 @@ impl Agent {
             }
         }
         if call.name == ASK {
-            return self
-                .ask(id, &call.arguments, checkpoint, events, permissions)
-                .await;
+            return self.ask(id, call, checkpoint, events, desk).await;
         }
         let call = Call {
             args: call.arguments.clone(),
@@ -814,7 +920,7 @@ impl Agent {
 
     /// Submits the call to the judge and shows its opinion; `true` if it allows.
     async fn judge(
-        &mut self,
+        &self,
         id: u64,
         call: &ToolCall,
         context: &Context,
@@ -839,8 +945,9 @@ impl Agent {
         // Nothing spent: the judge was not asked, or did not answer.
         if spent != Usage::default() {
             let cost = self.record(turn, "judge", &model, spent, events).await;
-            self.spent.add(cost);
-            add_usage(&mut self.delegated, spent);
+            let mut tally = self.tally();
+            tally.spent.add(cost);
+            add_usage(&mut tally.delegated, spent);
         }
         let judged = Event::Judged {
             id,
@@ -855,16 +962,16 @@ impl Agent {
     /// Calls on another bot. What it does is shown to the interface, and its
     /// permission requests reach the human. `BoxFuture`: recursive.
     fn ask<'a>(
-        &'a mut self,
+        &'a self,
         id: u64,
-        args: &'a serde_json::Value,
+        call: &'a ToolCall,
         checkpoint: &'a str,
         events: &'a mpsc::Sender<Event>,
-        permissions: &'a mut Permissions,
+        desk: &'a Desk,
     ) -> BoxFuture<'a, Result<String, String>> {
         async move {
             let delegate = self.delegate.clone().ok_or("ask is not available")?;
-            let (name, question) = delegate.parse(args)?;
+            let (name, question) = delegate.parse(&call.arguments)?;
             let mut other = delegate.agent(&name)?;
             other.checkpoint = Some(checkpoint.to_owned());
             other.issued = self.issued.clone();
@@ -882,23 +989,20 @@ impl Agent {
             other.begin(format!("{}: {question}", self.bot.name), &[]);
 
             let (sender, mut receiver) = mpsc::channel::<Event>(64);
-            let (answers, other_permissions) = mpsc::unbounded_channel();
             let wrap = |event| Event::Delegated {
                 id,
+                call_id: Some(call.id.clone()),
                 bot: name.clone(),
                 event: Box::new(event),
             };
             let end = {
-                let turn = other.respond(id, &sender, other_permissions, None);
+                let turn = other.respond(id, &sender, desk.clone(), None);
                 tokio::pin!(turn);
                 loop {
                     tokio::select! {
                         biased;
                         Some(event) = receiver.recv() => {
                             let _ = events.send(wrap(event)).await;
-                        }
-                        Some(answer) = permissions.recv() => {
-                            let _ = answers.send(answer);
                         }
                         end = &mut turn => break end,
                     }
@@ -910,10 +1014,11 @@ impl Agent {
             let _ = events.send(wrap(end.clone())).await;
             let outcome = other.finish();
             // Spent even if the consulted bot failed.
-            self.spent.add(other.spent);
+            let spent = other.tally().spent;
+            self.tally().spent.add(spent);
             match end {
                 Event::MessageEnd { usage, .. } => {
-                    add_usage(&mut self.delegated, usage);
+                    add_usage(&mut self.tally().delegated, usage);
                     Ok(outcome.text)
                 }
                 Event::Error { message } => Err(message),
@@ -929,10 +1034,15 @@ impl Agent {
 struct Turn {
     done: Vec<Message>,
     parts: Vec<ContentPart>,
-    results: Vec<ContentPart>,
+    /// In the order the calls ended.
+    results: Mutex<Vec<ContentPart>>,
 }
 
 impl Turn {
+    fn results(&self) -> std::sync::MutexGuard<'_, Vec<ContentPart>> {
+        self.results.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Text of the current step.
     fn text(&self) -> String {
         self.parts
@@ -955,24 +1065,31 @@ impl Turn {
     /// reject a history where one is missing.
     fn close(&mut self) {
         let mut parts = std::mem::take(&mut self.parts);
-        let mut results = std::mem::take(&mut self.results);
+        let mut done = std::mem::take(&mut *self.results());
         if parts.iter().all(|p| matches!(p, ContentPart::Reasoning(_))) {
             parts.clear();
         }
-        let missing: Vec<ContentPart> = parts
+        // In the order of the calls, whatever the order they ended in.
+        let results: Vec<ContentPart> = parts
             .iter()
             .filter_map(|p| match p {
                 ContentPart::ToolCall(c) => Some(&c.id),
                 _ => None,
             })
-            .skip(results.len())
-            .map(|id| ContentPart::ToolResult {
-                call_id: id.clone(),
-                content: "interrupted".into(),
-                is_error: true,
+            .map(|id| {
+                let of_call = |r: &ContentPart| {
+                    matches!(r, ContentPart::ToolResult { call_id, .. } if call_id == id)
+                };
+                match done.iter().position(of_call) {
+                    Some(i) => done.swap_remove(i),
+                    None => ContentPart::ToolResult {
+                        call_id: id.clone(),
+                        content: "interrupted".into(),
+                        is_error: true,
+                    },
+                }
             })
             .collect();
-        results.extend(missing);
         if !parts.is_empty() {
             self.done.push(Message {
                 role: Role::Assistant,

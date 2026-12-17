@@ -15,6 +15,9 @@ use crate::setup::{Level, level_name, parse_reasoning};
 /// or `/set` reopen the chat.
 static REASONING: Mutex<Option<Effort>> = Mutex::new(None);
 
+/// The `ask` call of the consulted bot that wrote last.
+static SPEAKING: Mutex<Option<String>> = Mutex::new(None);
+
 /// `/reasoning [level]`; `false` if the level does not exist.
 fn reasoning(level: &str) -> bool {
     let mut chosen = REASONING.lock().unwrap_or_else(|e| e.into_inner());
@@ -156,8 +159,14 @@ fn render(event: &Event, conversation: Option<i64>, json: bool) -> Result<()> {
             Event::Passed { .. } => writeln!(out, " {}", t!("app.chat.passed"))?,
             // What was typed is already on screen.
             Event::Idle | Event::Absorbed { .. } => {}
-            Event::Delegated { bot, event, .. } => {
+            Event::Delegated {
+                call_id,
+                bot,
+                event,
+                ..
+            } => {
                 let bot = sanitize(bot);
+                let mut speaking = SPEAKING.lock().unwrap_or_else(|e| e.into_inner());
                 match event.as_ref() {
                     Event::ToolCallRequested { call, .. } => {
                         let args: String = call.arguments.to_string().chars().take(120).collect();
@@ -171,7 +180,13 @@ fn render(event: &Event, conversation: Option<i64>, json: bool) -> Result<()> {
                     Event::PermissionAsked {
                         summary, reason, ..
                     } => writeln!(out, "    {bot} ? {} [{reason}]", sanitize(summary))?,
-                    Event::Delta { text, .. } => write!(out, "{}", sanitize(text))?,
+                    Event::Delta { text, .. } => {
+                        // Bots answering at once: say who goes on.
+                        if speaking.is_some() && *speaking != *call_id {
+                            write!(out, "\n    {bot}: ")?;
+                        }
+                        write!(out, "{}", sanitize(text))?
+                    }
                     Event::Judged {
                         allowed, reason, ..
                     } => {
@@ -192,6 +207,13 @@ fn render(event: &Event, conversation: Option<i64>, json: bool) -> Result<()> {
                     }
                     Event::Error { message } => writeln!(out, "    {bot} ✗ {}", sanitize(message))?,
                     _ => {}
+                }
+                let silent = matches!(
+                    event.as_ref(),
+                    Event::ReasoningDelta { .. } | Event::ToolResult { .. }
+                );
+                if !silent {
+                    speaking.clone_from(call_id);
                 }
             }
             Event::Compacted { messages, .. } => {

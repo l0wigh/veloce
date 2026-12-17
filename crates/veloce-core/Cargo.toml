@@ -22,4 +22,4 @@ toml.workspace = true
 [dev-dependencies]
 futures.workspace = true
 rusqlite.workspace = true
-tokio = { workspace = true, features = ["macros", "rt", "process"] }
+tokio = { workspace = true, features = ["macros", "rt", "process", "test-util"] }

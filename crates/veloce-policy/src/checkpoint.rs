@@ -3,6 +3,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -98,6 +99,10 @@ impl Checkpoints {
 
     /// Writes `content` after keeping the previous state.
     pub fn write(&self, turn: &str, path: &Path, content: &[u8]) -> io::Result<()> {
+        // The bots of a turn record under the same one: never two entries with
+        // the same number.
+        static RECORDING: Mutex<()> = Mutex::new(());
+        let _recording = RECORDING.lock().unwrap_or_else(PoisonError::into_inner);
         let dir = self.dir.join(turn);
         let new_turn = !dir.exists();
         private_dir(&dir)?;

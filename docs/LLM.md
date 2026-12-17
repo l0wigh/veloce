@@ -144,6 +144,13 @@ reads the shared documents). When relevant: `recall`
 `bot_retire` (`can_create_bots = true`). A bot consulted through `ask` gets the intersection of its tools
 and the caller's.
 
+Calls a model makes in one message run at the same time where their order cannot matter: `ask`
+calls run together and beside the other tools (two to the same bot one after the other, so that
+it remembers), and reads (`read`, `glob`, `grep`, `recall`) run together. Anything else (write,
+shell, network, memory…) waits for the calls before it other than `ask`, and what follows it
+waits for it. A write does not wait for a bot asked before it: put it in a later message if it
+must. Bots share the folder: two that edit the same files can undo each other's work.
+
 Under `policy = "smart"`, a model (`judge_model`, else `light_model`, else `model`) reviews
 each call that would ask the human: it either allows it or passes the question on, it never
 refuses. Explicit `ask` rules, writes to git or Veloce configuration and fixed denials never

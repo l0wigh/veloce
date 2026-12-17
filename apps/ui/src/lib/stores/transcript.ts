@@ -250,10 +250,11 @@ function applyToTurn(t: Transcript, turn: Turn, event: Event) {
       break;
     }
     case "delegated": {
-      // The call being served is the one still without result.
-      const tool = turn.blocks.findLast(
-        (b): b is ToolBlock => b.kind === "tool" && !b.result,
-      );
+      // By its id; without one, the call being served is the one still without result.
+      const id = event.call_id;
+      const tool = id
+        ? findTool(turn, id)
+        : turn.blocks.findLast((b): b is ToolBlock => b.kind === "tool" && !b.result);
       let child: Turn | undefined;
       if (tool) {
         if (!tool.delegated) tool.delegated = newTurn(t, event.bot);

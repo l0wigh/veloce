@@ -91,6 +91,29 @@ describe("live events", () => {
     expect(t.running).toBe(true);
   });
 
+  it("tells apart bots consulted at the same time by their call", () => {
+    const wrap = (call_id: string, bot: string, event: Event): Event => ({
+      type: "delegated",
+      id: 1,
+      call_id,
+      bot,
+      event,
+    });
+    const t = play([
+      call(1, "a", "ask"),
+      call(1, "b", "ask"),
+      wrap("a", "x", { type: "delta", id: 1, text: "from x" }),
+      wrap("b", "y", { type: "delta", id: 1, text: "from y" }),
+      wrap("a", "x", ask(1, "c")),
+    ]);
+    const [first, second] = turn(t).blocks as ToolBlock[];
+    expect(first.delegated).toMatchObject({ bot: "x" });
+    expect(second.delegated).toMatchObject({ bot: "y" });
+    expect(first.delegated?.blocks[0]).toMatchObject({ text: "from x" });
+    expect(second.delegated?.blocks).toMatchObject([{ text: "from y" }]);
+    expect(pendingPermissions(t)).toMatchObject([{ callId: "c", bot: "x" }]);
+  });
+
   it("keeps a consulted bot whose call was missed", () => {
     const delegated: Event = {
       type: "delegated",

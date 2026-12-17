@@ -62,11 +62,19 @@ for arguments in '{"path":"a.txt"}' '{"path":"b.txt","content":"new"}'; do
 done
 end tool_use
 
-# One after the other, as Claude Code does.
-send "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"read\",\"arguments\":{\"path\":\"a.txt\"},\"_meta\":{\"claudecode/toolUseId\":\"toolu_$$_1\"}}}"
-receive || exit 1
-send "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"write\",\"arguments\":{\"path\":\"b.txt\",\"content\":\"new\"},\"_meta\":{\"claudecode/toolUseId\":\"toolu_$$_2\"}}}"
-receive || exit 1
+if [ -f "$dir/reverse" ]; then
+    # Both at once, the second first.
+    send "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"write\",\"arguments\":{\"path\":\"b.txt\",\"content\":\"new\"},\"_meta\":{\"claudecode/toolUseId\":\"toolu_$$_2\"}}}"
+    send "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"read\",\"arguments\":{\"path\":\"a.txt\"},\"_meta\":{\"claudecode/toolUseId\":\"toolu_$$_1\"}}}"
+    receive || exit 1
+    receive || exit 1
+else
+    # One after the other, as Claude Code does.
+    send "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"read\",\"arguments\":{\"path\":\"a.txt\"},\"_meta\":{\"claudecode/toolUseId\":\"toolu_$$_1\"}}}"
+    receive || exit 1
+    send "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"write\",\"arguments\":{\"path\":\"b.txt\",\"content\":\"new\"},\"_meta\":{\"claudecode/toolUseId\":\"toolu_$$_2\"}}}"
+    receive || exit 1
+fi
 
 start; text "finished"; end end_turn
 result 20 10

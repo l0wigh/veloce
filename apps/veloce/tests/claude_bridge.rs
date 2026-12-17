@@ -141,6 +141,21 @@ fn running(pid: &str) -> bool {
 }
 
 #[tokio::test]
+async fn calls_sent_at_once_and_backwards_get_their_own_result() {
+    let fake = Fake::new("reverse");
+    std::fs::write(fake.0.join("reverse"), "").unwrap();
+    let provider = fake.provider();
+    let asked = calls(&run(&provider, hello()).await);
+    let second = run(&provider, answered(hello(), &asked, "result")).await;
+    assert_eq!(second[0], Chunk::Text("finished".into()));
+    let answers = fake.answers(&fake.pids()[0]);
+    for (request, expected) in [(3, "result 0"), (4, "result 1")] {
+        let answer = answers.iter().find(|a| a["id"] == request).unwrap();
+        assert_eq!(answer["result"]["content"][0]["text"], expected);
+    }
+}
+
+#[tokio::test]
 async fn two_calls_get_their_results_from_the_next_request() {
     let fake = Fake::new("two");
     let provider = fake.provider();

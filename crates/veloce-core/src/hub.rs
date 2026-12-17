@@ -38,8 +38,8 @@ struct Status {
     turns: usize,
     /// Pending request, given again to an interface that arrives.
     pending: Option<(String, Event)>,
-    /// Latest tool call asked by the model, delegations included.
-    call: Option<Event>,
+    /// Tool calls asked by the models and without result, delegations included.
+    calls: Vec<Event>,
     /// Last state published.
     told: Option<ConversationState>,
 }
@@ -127,6 +127,15 @@ fn requested(event: &Event) -> Option<&str> {
     }
 }
 
+/// The id of the tool call an event gives the result of, delegations included.
+fn ended(event: &Event) -> Option<&str> {
+    match event {
+        Event::ToolResult { call_id, .. } => Some(call_id),
+        Event::Delegated { event, .. } => ended(event),
+        _ => None,
+    }
+}
+
 fn not_found(id: i64) -> String {
     veloce_i18n::t!("core.hub.conversation_not_found", id = id)
 }
@@ -151,7 +160,10 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
             return;
         };
         if requested(&event).is_some() {
-            live.update(|s| s.call = Some(event.clone()));
+            live.update(|s| s.calls.push(event.clone()));
+        }
+        if let Some(call_id) = ended(&event) {
+            live.update(|s| s.calls.retain(|c| requested(c) != Some(call_id)));
         }
         if let Some(call_id) = asked(&event) {
             let call_id = call_id.to_owned();
@@ -174,6 +186,7 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
             live.update(|s| {
                 s.turns = s.turns.saturating_sub(1);
                 s.pending = None;
+                s.calls.clear();
             });
         }
         // Nobody listening is not an error.
@@ -502,7 +515,7 @@ impl Hub {
             let status = lock(&live.status);
             let asked = status.pending.as_ref();
             let call =
-                asked.and_then(|(id, _)| status.call.as_ref().filter(|c| requested(c) == Some(id)));
+                asked.and_then(|(id, _)| status.calls.iter().find(|c| requested(c) == Some(id)));
             call.into_iter()
                 .chain(asked.map(|(_, event)| event))
                 .cloned()

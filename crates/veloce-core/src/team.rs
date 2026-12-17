@@ -713,8 +713,9 @@ impl Tool for Ask {
         def(
             ASK,
             &format!(
-                "Ask another bot to do or answer something and wait. It works in the same \
-                 folder and remembers your earlier requests, not your conversation. Bots:\n{}",
+                "Ask another bot to do or answer something and wait. Several asks in one \
+                 message run at once. It works in the same folder (give each its own files) and \
+                 remembers your earlier requests, not your conversation. Bots:\n{}",
                 self.peers
             ),
             json!({"bot": {"type": "string"}, "question": {"type": "string"}}),
