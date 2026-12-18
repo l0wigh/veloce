@@ -870,6 +870,9 @@ impl Agent {
             .unwrap_or_else(|| self.bot.model.clone());
         let overhead = self.system.len() as u64 / 4;
         let window = self.bot.context_window;
+        if archive.needs_compaction(&self.history, window, overhead) {
+            let _ = events.send(Event::Compacting { id }).await;
+        }
         let compacted = archive
             .compact(
                 &mut self.history,

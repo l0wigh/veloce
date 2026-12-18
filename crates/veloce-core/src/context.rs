@@ -156,21 +156,23 @@ impl Archive {
         })
     }
 
-    /// Beyond 70% of the window, summarises the old turns by merging them
-    /// into the existing summary. Returns the number of messages that left the window.
-    /// If interrupted midway, the history stays intact.
-    pub async fn compact(
-        &mut self,
-        history: &mut Vec<Message>,
-        provider: &dyn Provider,
-        model: String,
+    /// Whether `compact` would summarise something now.
+    pub fn needs_compaction(
+        &self,
+        history: &[Message],
         window: Option<u64>,
         overhead: u64,
-    ) -> Result<Option<(usize, Usage)>, String> {
+    ) -> bool {
+        self.cut(history, window, overhead).is_some()
+    }
+
+    /// Where the history is cut: the messages before leave the window. None if
+    /// the window is not full enough or nothing archived can leave.
+    fn cut(&self, history: &[Message], window: Option<u64>, overhead: u64) -> Option<usize> {
         let limit = window.unwrap_or(DEFAULT_WINDOW) * 7 / 10;
         let summary = self.summary.as_ref().map_or(0, |s| s.len() as u64 / 4);
         if overhead + summary + tokens(history) <= limit {
-            return Ok(None);
+            return None;
         }
         let starts = turn_starts(history);
         // Fewer turns are kept if the latest ones are enough to fill the window.
@@ -182,9 +184,23 @@ impl Archive {
             .unwrap_or(0);
         // Only already archived messages can leave the window.
         let cut = cut.min(self.ids.len());
-        if cut == 0 {
+        (cut > 0).then_some(cut)
+    }
+
+    /// Beyond 70% of the window, summarises the old turns by merging them
+    /// into the existing summary. Returns the number of messages that left the window.
+    /// If interrupted midway, the history stays intact.
+    pub async fn compact(
+        &mut self,
+        history: &mut Vec<Message>,
+        provider: &dyn Provider,
+        model: String,
+        window: Option<u64>,
+        overhead: u64,
+    ) -> Result<Option<(usize, Usage)>, String> {
+        let Some(cut) = self.cut(history, window, overhead) else {
             return Ok(None);
-        }
+        };
 
         let mut text = format!(
             "Previous summary:\n{}\n\nMessages:\n",

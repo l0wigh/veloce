@@ -113,7 +113,10 @@ fn cut(event: &mut Event, size: usize, excess: usize) -> Option<usize> {
             text.drain(..at);
             Some(size.saturating_sub(at))
         }
-        Event::Warning { .. } | Event::Learned { .. } | Event::Compacted { .. } => None,
+        Event::Warning { .. }
+        | Event::Learned { .. }
+        | Event::Compacting { .. }
+        | Event::Compacted { .. } => None,
         _ => Some(size),
     }
 }

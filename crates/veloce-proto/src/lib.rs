@@ -509,6 +509,11 @@ pub enum Event {
     },
     /// The room is waiting for a new message.
     Idle,
+    /// Old messages are being summarized.
+    Compacting {
+        #[cfg_attr(test, ts(type = "number"))]
+        id: u64,
+    },
     /// Old messages have been summarized.
     Compacted {
         #[cfg_attr(test, ts(type = "number"))]

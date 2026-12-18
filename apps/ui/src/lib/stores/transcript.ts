@@ -54,6 +54,8 @@ export interface Turn {
   id?: number;
   bot: string;
   status: "running" | "done" | "cancelled" | "error";
+  /** Old messages are being summarized: nothing else came since. */
+  compacting?: boolean;
   blocks: Block[];
   usage?: Usage;
   stopReason?: string;
@@ -370,7 +372,11 @@ export function awaited(t: Transcript): Awaited[] {
 
 /** An event inside one turn, delegated or not. */
 function applyToTurn(t: Transcript, turn: Turn, event: Event) {
+  // Any other event ends the wait (the compaction itself ends with "compacted").
+  turn.compacting = event.type === "compacting";
   switch (event.type) {
+    case "compacting":
+      break;
     case "message_start":
       turn.id = event.id;
       turn.bot = event.bot;

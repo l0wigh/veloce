@@ -273,6 +273,7 @@ fn render(event: &Event, conversation: Option<i64>, json: bool) -> Result<()> {
                     speaking.clone_from(call_id);
                 }
             }
+            Event::Compacting { .. } => {}
             Event::Compacted { messages, .. } => {
                 writeln!(out, "{}", t!("app.chat.compacted", messages = messages))?
             }

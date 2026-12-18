@@ -106,6 +106,8 @@
       <p class="muted row" role="status">
         <Spinner size={12} />{t("awaited", { bots: visible(awaited.map(awaitedLabel).join(", ")) })}
       </p>
+    {:else if running && turn.compacting}
+      <p class="muted row" role="status"><Spinner size={12} />{t("compacting")}</p>
     {:else if running && turn.blocks.length === 0}
       <p class="muted row"><Spinner size={12} />{t("thinking_wait", { bot: botLabel(turn.bot) })}</p>
     {/if}
