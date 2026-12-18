@@ -11,6 +11,8 @@
   import MessageActions from "./MessageActions.svelte";
   import { t } from "./messages";
   import Reasoning from "./Reasoning.svelte";
+  import { shownImage } from "./shown";
+  import ShownImage from "./ShownImage.svelte";
   import ToolTrace from "./ToolTrace.svelte";
   import Self from "./TurnView.svelte";
   import { baseName, cleanText, lookOf } from "./toolkit";
@@ -89,7 +91,12 @@
       {:else if block.kind === "reasoning"}
         <Reasoning text={block.text} bot={turn.bot} look={turn.look} live={running && i === turn.blocks.length - 1} />
       {:else if block.kind === "tool"}
-        <ToolTrace {block} {running} delegated={!!block.delegated} />
+        {@const image = shownImage(block)}
+        {#if image}
+          <ShownImage {image} />
+        {:else}
+          <ToolTrace {block} {running} delegated={!!block.delegated} />
+        {/if}
         {#if block.delegated}
           <Self turn={block.delegated} nested call={block} ask={{ from: turn.bot, question: questionOf(block.args) }} />
         {/if}

@@ -79,6 +79,17 @@ impl<'a> Params<'a> {
             .with_context(|| format!("`{key}` is required"))
     }
 
+    /// Absent or `null`: `None`; another type is refused.
+    pub fn optional_number(&self, key: &str) -> anyhow::Result<Option<i64>> {
+        match &self.0[key] {
+            Value::Null => Ok(None),
+            value => value
+                .as_i64()
+                .map(Some)
+                .with_context(|| format!("`{key}`: integer or null")),
+        }
+    }
+
     pub fn flag(&self, key: &str) -> anyhow::Result<bool> {
         self.0[key]
             .as_bool()

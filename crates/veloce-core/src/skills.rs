@@ -64,6 +64,29 @@ pub fn core_index() -> String {
         .collect()
 }
 
+/// The built-in skills alone.
+pub fn core_list() -> Vec<Skill> {
+    CORE.iter()
+        .map(|(name, text)| Skill {
+            name: (*name).to_owned(),
+            description: description(text),
+            path: PathBuf::new(),
+            project: false,
+            core: true,
+        })
+        .collect()
+}
+
+/// The line the model is given when a message starts with `/name` and `name`
+/// is one of `names`. Written for the model, so not translated; any other
+/// `/word` gives nothing.
+pub fn invoked(text: &str, names: &[String]) -> Option<String> {
+    let word = text.strip_prefix('/')?.split_whitespace().next()?;
+    names.iter().any(|n| n == word).then(|| {
+        format!("The user asks you to follow the skill `{word}`: load it with skill_load first.")
+    })
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Skill {
     pub name: String,
@@ -142,16 +165,7 @@ impl Skills {
             }
         }
         // Built-ins first: the index limit never cuts them.
-        CORE.iter()
-            .map(|(name, text)| Skill {
-                name: (*name).to_owned(),
-                description: description(text),
-                path: PathBuf::new(),
-                project: false,
-                core: true,
-            })
-            .chain(found.into_values())
-            .collect()
+        core_list().into_iter().chain(found.into_values()).collect()
     }
 
     pub fn find(&self, name: &str) -> Result<Skill, String> {

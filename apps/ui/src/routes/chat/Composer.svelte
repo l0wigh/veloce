@@ -1,14 +1,26 @@
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import type { Effort } from "../../lib/proto/Effort";
+  import type { SkillInfo } from "../../lib/proto/SkillInfo";
   import { MAX_FILES } from "../../lib/files/upload";
-  import { bots, chats, drafts as draftFiles, session } from "../../lib/stores";
+  import { bots, chats, client, drafts as draftFiles, session } from "../../lib/stores";
   import { PixelIcon, showError, Spinner, toasts, Button, type ModelChoice } from "../../lib/ui";
   import AddMenu from "./AddMenu.svelte";
   import AttachmentList from "./AttachmentList.svelte";
   import { pasted } from "./files";
   import { floating } from "./floating.svelte";
   import { sends } from "./keys";
+  import MentionList from "./MentionList.svelte";
+  import {
+    botEntries,
+    fileEntries,
+    insert,
+    Latest,
+    listKey,
+    skillEntries,
+    trigger,
+    type Entry,
+  } from "./mentions";
   import { t } from "./messages";
   import PromptCapsule from "./PromptCapsule.svelte";
 
@@ -87,6 +99,101 @@
     if (!running) stopping = false;
   });
 
+  // `@` and `/`: a list that inserts text. The card is "mention" of the prompt's.
+  let area: HTMLTextAreaElement;
+  let caret = $state(0);
+  /** The sign whose list was closed by Escape stays closed until another one. */
+  let dismissed = $state<number | null>(null);
+  let found = $state<Entry[]>([]);
+  let skills = $state<SkillInfo[]>([]);
+  let active = $state(0);
+  const at = $derived(menu === "mention" ? trigger(text, caret) : null);
+  const entries = $derived.by((): Entry[] => {
+    if (!at) return [];
+    if (at.kind === "slash") return session.can("skill.list") ? skillEntries(skills, at.query) : [];
+    // A server without a method has no such section, and no error.
+    return [
+      ...(session.can("bot.list") ? botEntries(bots.names, bot, at.query) : []),
+      ...(session.can("fs.complete") ? found : []),
+    ];
+  });
+  const open = $derived(entries.length > 0);
+  const current = $derived(Math.min(active, entries.length - 1));
+  const listId = $derived(`mention-${id}`);
+
+  const completer = new Latest(
+    (query: string) => client.call("fs.complete", { conversation: id, query }),
+    (answer) => (found = fileEntries(answer)),
+  );
+  // Plain values, so that a keystroke that changes neither asks nothing.
+  const fileQuery = $derived(at?.kind === "at" ? at.query : null);
+  const slashing = $derived(at?.kind === "slash");
+  $effect(() => {
+    const query = fileQuery;
+    const asks = query !== null && connected && session.can("fs.complete");
+    untrack(() => {
+      if (asks) completer.ask(query);
+      else {
+        completer.cancel();
+        found = [];
+      }
+    });
+  });
+  $effect(() => () => completer.cancel());
+  // The skills are asked each time the list opens: they may have changed.
+  $effect(() => {
+    const asks = slashing && connected && session.can("skill.list");
+    const name = bot;
+    if (!asks) return;
+    let live = true;
+    client
+      .call("skill.list", { bot: name, conversation: id })
+      .then((list) => {
+        if (live) skills = list;
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  });
+
+  /** After every key or tap that may have moved the caret or the text. */
+  function track() {
+    const here = trigger(area.value, area.selectionStart);
+    if (!here) dismissed = null;
+    if (here && here.start !== dismissed) {
+      if (menu !== "mention") active = 0;
+      menu = "mention";
+      caret = area.selectionStart;
+    } else if (menu === "mention") {
+      menu = null;
+    }
+  }
+
+  async function pick(entry: Entry) {
+    if (!at) return;
+    const done = insert(area.value, area.selectionStart, at, entry);
+    draftFiles.setText(id, done.text);
+    active = 0;
+    await tick();
+    area.focus();
+    area.setSelectionRange(done.caret, done.caret);
+    track();
+  }
+
+  /** The keys of the open list; true if one was used. */
+  function onlist(e: KeyboardEvent): boolean {
+    const move = open ? listKey(e, entries.length, current) : null;
+    if (!move) return false;
+    if (move === "pick") void pick(entries[current]);
+    else if (move === "close") {
+      dismissed = at!.start;
+      menu = null;
+    } else active = move.to;
+    e.preventDefault();
+    return true;
+  }
+
   /** As tall as its text, up to the CSS limit. */
   const grow = (area: HTMLTextAreaElement) => {
     void text;
@@ -153,14 +260,25 @@
     <div class="files"><AttachmentList {id} {files} {sending} /></div>
   {/if}
   <textarea
+    bind:this={area}
     bind:value={() => text, (v) => draftFiles.setText(id, v)}
     {@attach grow}
     rows="1"
     readonly={sending}
     aria-label={t("reply", { bot })}
+    aria-controls={open ? listId : undefined}
+    aria-activedescendant={open ? `${listId}-${current}` : undefined}
     placeholder={t("reply_hint")}
     enterkeyhint={touch ? "enter" : "send"}
+    oninput={track}
+    onkeyup={track}
+    onclick={track}
+    onblur={() => {
+      if (menu === "mention") menu = null;
+    }}
     onkeydown={(e) => {
+      // The open list takes Enter: it does not send.
+      if (onlist(e)) return;
       if (!sends(e, touch)) return;
       e.preventDefault();
       void send();
@@ -232,6 +350,9 @@
       </button>
     </div>
   </div>
+  {#if open}
+    <MentionList id={listId} {entries} active={current} onpick={(e) => void pick(e)} />
+  {/if}
   {#if menu === "add"}
     <AddMenu
       onclose={() => (menu = null)}

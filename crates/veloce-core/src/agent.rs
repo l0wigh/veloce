@@ -24,9 +24,11 @@ use crate::judge::{Case, deny, judge};
 use crate::later::{Asks, Consultation, JOB, Job, Place, Source};
 use crate::limits;
 use crate::session::Inbox;
+use crate::skills;
 use crate::team::{ASK, Delegate, Team};
 
 mod subagent;
+use crate::images::SHOW_IMAGE;
 use subagent::Crew;
 pub(crate) use subagent::{SUBAGENT, Subagent};
 
@@ -154,6 +156,9 @@ pub struct Agent {
     pub(crate) attachments: Option<Attachments>,
     /// Where `keep` commands go.
     pub(crate) processes: Option<Arc<Processes>>,
+    /// Skills the bot can load: a message starting with `/name` of one of them
+    /// is given a line for the model.
+    pub(crate) skills: Vec<String>,
     /// Turn of the requesting bot: `undo` then reverts all the work at once.
     checkpoint: Option<String>,
     tally: Arc<Mutex<Tally>>,
@@ -268,6 +273,7 @@ impl Agent {
             origin: Origin::default(),
             attachments: None,
             processes: None,
+            skills: Vec::new(),
             checkpoint: None,
             tally: Arc::default(),
             state: Turn::default(),
@@ -472,6 +478,17 @@ impl Agent {
                 self.archive.iter().filter_map(Archive::preamble).collect();
             let head = messages.len();
             messages.extend_from_slice(&self.history);
+            // Only in what is sent: the history, and so what the human reads,
+            // is untouched, and each send gives the same text.
+            for message in messages[head..].iter_mut().filter(|m| m.role == Role::User) {
+                let line = match message.content.first() {
+                    Some(ContentPart::Text { text }) => skills::invoked(text, &self.skills),
+                    _ => None,
+                };
+                if let Some(text) = line {
+                    message.content.push(ContentPart::Text { text });
+                }
+            }
             if let Some(text) = processes.clone()
                 && let Some(last) = messages.last_mut().filter(|m| m.role == Role::User)
             {
@@ -1077,8 +1094,14 @@ impl Agent {
         }
         let keep = matches!(access, Access::Keep(_));
         let (tool, context) = (tool.clone(), context.clone());
-        let decision = policy.evaluate(&call.name, &access);
-        let judged = policy.profile() == Profile::Smart && !policy.needs_human(&call.name, &access);
+        // Showing an image is reading it: the rules of `read` apply, no others.
+        let rules = if call.name == SHOW_IMAGE {
+            "read"
+        } else {
+            &call.name
+        };
+        let decision = policy.evaluate(rules, &access);
+        let judged = policy.profile() == Profile::Smart && !policy.needs_human(rules, &access);
         match decision {
             Decision::Allow => {}
             Decision::Deny(reason) => return Err(format!("refused by policy: {reason}")),

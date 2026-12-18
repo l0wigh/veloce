@@ -285,7 +285,15 @@ async fn without_a_folder_the_default_one_is_used() {
     // An old list: `subagent` came after it.
     assert_eq!(
         tools,
-        ["read", "shell", "doc_read", "skill_load", "subagent", "job"]
+        [
+            "read",
+            "shell",
+            "doc_read",
+            "skill_load",
+            "subagent",
+            "show_image",
+            "job"
+        ]
     );
     let real = default.canonicalize().unwrap();
     assert!(requests[0].system.contains(&real.display().to_string()));

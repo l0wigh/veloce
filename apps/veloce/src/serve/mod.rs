@@ -8,6 +8,7 @@
 //! `devices` or `system`; `http` is the network transport.
 
 mod bots;
+mod complete;
 mod conv;
 pub mod devices;
 mod http;

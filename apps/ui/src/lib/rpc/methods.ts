@@ -2,6 +2,7 @@
 import type { Activity } from "../proto/Activity";
 import type { BotDetails } from "../proto/BotDetails";
 import type { BotSpec } from "../proto/BotSpec";
+import type { Completion } from "../proto/Completion";
 import type { Conversation } from "../proto/Conversation";
 import type { Device } from "../proto/Device";
 import type { Effort } from "../proto/Effort";
@@ -13,6 +14,7 @@ import type { Pairing } from "../proto/Pairing";
 import type { ProviderInfo } from "../proto/ProviderInfo";
 import type { ProcessInfo } from "../proto/ProcessInfo";
 import type { ServerInfo } from "../proto/ServerInfo";
+import type { SkillInfo } from "../proto/SkillInfo";
 import type { Trace } from "../proto/Trace";
 import type { Undone } from "../proto/Undone";
 import type { UpdateStatus } from "../proto/UpdateStatus";
@@ -80,6 +82,8 @@ export interface Methods {
     Spending
   >;
   "fs.list": M<{ path?: string }, FsListing>;
+  "fs.complete": M<{ conversation: number; query: string }, Completion[]>;
+  "skill.list": M<{ bot: string; conversation?: number }, SkillInfo[]>;
   "bot.list": M<None, string[]>;
   "bot.get": M<{ bot: string }, BotDetails>;
   "bot.create": M<{ spec: BotSpec; persona_text?: string }, BotDetails>;
