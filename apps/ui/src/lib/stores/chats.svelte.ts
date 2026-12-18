@@ -90,7 +90,7 @@ export class ChatStore {
       const opened = await this.client.call("conversation.open", { conversation: id });
       // Forgotten meanwhile.
       if (!this.views[id]) return;
-      const fresh = fromHistory(opened.conversation.bot, opened.history);
+      const fresh = fromHistory(opened.conversation.bot, opened.history, opened.traces);
       const state = opened.conversation.state;
       fresh.running = state === "running" || state === "permission";
       this.views[id] = {

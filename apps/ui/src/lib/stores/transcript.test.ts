@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Event } from "../proto/Event";
 import type { Message } from "../proto/Message";
 import { status } from "../../routes/chat/tools";
@@ -14,6 +14,13 @@ import {
   type ToolBlock,
   type Turn,
 } from "./transcript";
+
+// The durations of consulted bots read the clock: it stays still.
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(1_700_000_000_000);
+});
+afterEach(() => vi.useRealTimers());
 
 const usage = { input_tokens: 1, output_tokens: 2, cache_read_tokens: 0, cache_write_tokens: 0 };
 const end = (id: number): Event => ({ type: "message_end", id, usage, stop_reason: null });
@@ -624,5 +631,118 @@ describe("background commands", () => {
       { role: "tool", content: [{ type: "tool_result", call_id: "a", content, is_error: false }] },
     ]);
     expect((turn(t).blocks[0] as ToolBlock).background).toBeUndefined();
+  });
+});
+
+describe("exchanges with other bots after a reload", () => {
+  const under = (id: number, callId: string, bot: string, event: Event): Event => ({
+    type: "delegated",
+    id,
+    call_id: callId,
+    bot,
+    event,
+  });
+  /** What the bot `x` did for the call `c`, with a call of its own to `y` inside. */
+  const exchange = (): Event[] => {
+    const inner = under(1, "d", "y", { type: "delta", id: 1, text: "from y" });
+    return [
+      under(1, "c", "x", { type: "message_start", id: 1, bot: "x" }),
+      under(1, "c", "x", { type: "reasoning_delta", id: 1, text: "think" }),
+      under(1, "c", "x", call(1, "d", "ask")),
+      under(1, "c", "x", inner),
+      under(1, "c", "x", { type: "tool_result", id: 1, call_id: "d", content: "from y", is_error: false }),
+      under(1, "c", "x", { type: "delta", id: 1, text: "answer of x" }),
+      under(1, "c", "x", end(1)),
+    ];
+  };
+  const history = (isError = false, content = "answer of x"): Message[] => [
+    { role: "user", content: [{ type: "text", text: "go" }] },
+    {
+      role: "assistant",
+      content: [{ type: "tool_call", id: "c", name: "ask", arguments: { bot: "x", question: "do it" } }],
+    },
+    { role: "tool", content: [{ type: "tool_result", call_id: "c", content, is_error: isError }] },
+    { role: "assistant", content: [{ type: "text", text: "all done" }] },
+  ];
+  const trace = (events = exchange()) => ({
+    call_id: "c",
+    bot: "x",
+    started_ms: 1000,
+    ended_ms: 13_400,
+    events,
+  });
+  const tool = (t: { items: unknown[] }) =>
+    turn(t).blocks.find((b): b is ToolBlock => b.kind === "tool")!;
+  /** Without what depends on the clock or on the key counter. */
+  const plain = (value: unknown) =>
+    JSON.parse(
+      JSON.stringify(value, (k, v) =>
+        ["key", "startedAt", "endedAt", "look"].includes(k) ? undefined : v,
+      ),
+    );
+
+  it("gives the same turn as the events seen live", () => {
+    const live = play([
+      { type: "user_message", text: "go" },
+      { type: "message_start", id: 1, bot: "coder" },
+      call(1, "c", "ask"),
+      ...exchange(),
+    ]);
+    const back = fromHistory("coder", history(), [trace()]);
+    const [a, b] = [tool(live).delegated!, tool(back).delegated!];
+    expect(b.blocks.map((x) => x.kind)).toEqual(["reasoning", "tool", "text"]);
+    expect(plain(b)).toEqual(plain(a));
+    expect(b.status).toBe("done");
+    expect(b.blocks[1]).toMatchObject({ delegated: { bot: "y", blocks: [{ text: "from y" }] } });
+  });
+
+  it("takes its duration from the server, and measures it live", () => {
+    const back = fromHistory("coder", history(), [trace()]);
+    expect(tool(back).delegated).toMatchObject({ startedAt: 1000, endedAt: 13_400 });
+    const live = play([
+      { type: "user_message", text: "go" },
+      { type: "message_start", id: 1, bot: "coder" },
+      call(1, "c", "ask"),
+      ...exchange().slice(0, 2),
+    ]);
+    const child = tool(live).delegated!;
+    expect(child.startedAt).toBeTypeOf("number");
+    expect(child.endedAt).toBeUndefined();
+    apply(live, exchange().at(-1)!);
+    expect(child.endedAt).toBeGreaterThanOrEqual(child.startedAt!);
+  });
+
+  it("keeps the bot's look of the time and ends a bot that never said it was done", () => {
+    const look = { body: "#111111", accent: "#222222", eyes: "#333333", grid: [] };
+    const cut = exchange().slice(0, 4);
+    const back = fromHistory("coder", history(true, "boom"), [{ ...trace(cut), appearance: look }]);
+    expect(tool(back).delegated).toMatchObject({ look, status: "error" });
+  });
+
+  it("makes a minimal turn for an ask kept without trace", () => {
+    const back = fromHistory("coder", history());
+    expect(tool(back).delegated).toMatchObject({
+      bot: "x",
+      status: "done",
+      blocks: [{ kind: "text", text: "answer of x" }],
+    });
+    expect(tool(back).delegated!.startedAt).toBeUndefined();
+    const failed = fromHistory("coder", history(true, "x failed"));
+    expect(tool(failed).delegated).toMatchObject({ status: "error" });
+  });
+
+  it("leaves a refused call as the tool that it is", () => {
+    const back = fromHistory("coder", history(true, "refused by the user"));
+    expect(tool(back).delegated).toBeUndefined();
+  });
+
+  it("uses the answer of an ask that did not wait", () => {
+    const h = history(false, "#1 sent to x; go on");
+    h.splice(3, 0, {
+      role: "tool",
+      content: [{ type: "answer", call_id: "c", ticket: 1, bot: "x", content: "late", is_error: false }],
+    });
+    const back = fromHistory("coder", h);
+    expect(tool(back).delegated).toMatchObject({ bot: "x", blocks: [{ text: "late" }] });
   });
 });

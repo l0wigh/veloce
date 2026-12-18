@@ -76,7 +76,7 @@
       {:else if block.kind === "reasoning"}
         <Reasoning text={block.text} live={running && i === turn.blocks.length - 1} />
       {:else if block.kind === "tool"}
-        <ToolTrace {block} {running} />
+        <ToolTrace {block} {running} delegated={!!block.delegated} />
         {#if block.delegated}
           <Self turn={block.delegated} nested ask={{ from: turn.bot, question: questionOf(block.args) }} />
         {/if}

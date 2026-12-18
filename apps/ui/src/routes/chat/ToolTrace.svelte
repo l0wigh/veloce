@@ -9,7 +9,15 @@
   import { t } from "./messages";
   import { describe, status, title } from "./tools";
 
-  let { block, running }: { block: ToolBlock; running: boolean } = $props();
+  /**
+   * `delegated`: the call is shown by the exchange that follows it, so only
+   * the key that opens its waiting request is kept.
+   */
+  let {
+    block,
+    running,
+    delegated = false,
+  }: { block: ToolBlock; running: boolean; delegated?: boolean } = $props();
 
   let open = $state(false);
   const described = $derived(describe(block.name, block.args));
@@ -34,6 +42,7 @@
   );
 </script>
 
+{#if !delegated}
 <Disclosure bind:open {alert} plain>
   {#snippet summary()}
     {#if progress === "running" || progress === "background"}
@@ -71,6 +80,7 @@
     </div>
   {/if}
 </Disclosure>
+{/if}
 {#if progress === "waiting"}
   <div>
     <Button small variant="primary" onclick={() => (ui.permissionsOpen = true)}>

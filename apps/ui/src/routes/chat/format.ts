@@ -19,6 +19,13 @@ export function cost(usd: number): string {
   return usd > 0 && usd < 0.0001 ? `< ${format(0.0001, 4)}` : format(usd, usd < 0.1 ? 4 : 2);
 }
 
+/** A duration to the nearest second: `12 s`, `1 min 5 s`. */
+export function lasted(ms: number): string {
+  const total = Math.max(0, Math.round(ms / 1000));
+  const [min, sec] = [Math.floor(total / 60), total % 60];
+  return min ? (sec ? `${min} min ${sec} s` : `${min} min`) : `${sec} s`;
+}
+
 /** `input_tokens` already counts the cached ones. */
 export const tokens = (usage: Usage) => ({
   total: count(usage.input_tokens + usage.output_tokens),

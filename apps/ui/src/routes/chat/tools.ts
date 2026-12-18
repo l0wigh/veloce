@@ -1,6 +1,6 @@
 // Tool calls in plain words.
 import type { JsonValue } from "../../lib/proto/serde_json/JsonValue";
-import { copyOf, type ToolBlock, type Turn, type Awaited } from "../../lib/stores/transcript";
+import { copyOf, REFUSED, type ToolBlock, type Turn, type Awaited } from "../../lib/stores/transcript";
 import { t } from "./messages";
 
 /** The tool, and the argument that says what it works on. */
@@ -89,7 +89,7 @@ export function status(block: ToolBlock, turnRunning: boolean): ToolStatus {
   }
   if (block.result) {
     if (!block.result.isError) return "done";
-    return /^refused by (the user|policy)/.test(block.result.content) ? "refused" : "failed";
+    return REFUSED.test(block.result.content) ? "refused" : "failed";
   }
   if (block.permission?.waiting) return "waiting";
   // The history keeps no result for a call that never finished.

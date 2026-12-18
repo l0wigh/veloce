@@ -1,9 +1,11 @@
 // Turns the history and the events of one conversation into what the chat shows.
 // Plain functions that mutate, so that they work on a `$state` object.
+import type { Appearance } from "../proto/Appearance";
 import type { ContentPart } from "../proto/ContentPart";
 import type { Event } from "../proto/Event";
 import type { JsonValue } from "../proto/serde_json/JsonValue";
 import type { Message } from "../proto/Message";
+import type { Trace } from "../proto/Trace";
 import type { Usage } from "../proto/Usage";
 
 export interface Permission {
@@ -63,6 +65,11 @@ export interface Turn {
   split?: boolean;
   /** A new step began: its text does not go on with the last block. */
   cut?: boolean;
+  /** For a consulted bot: first event and end, in ms since the epoch. */
+  startedAt?: number;
+  endedAt?: number;
+  /** How a consulted bot looked then, for when it no longer exists. */
+  look?: Appearance;
 }
 
 /** A file of a user message. */
@@ -133,8 +140,11 @@ function userItem(t: Transcript, text: string, files: SentFile[]): Item {
   return { kind: "user", key: key(t), text, ...(files.length ? { files } : {}) };
 }
 
-/** Without the running turn: its events are replayed after it. */
-export function fromHistory(bot: string, history: Message[]): Transcript {
+/**
+ * Without the running turn: its events are replayed after it. `traces` give
+ * back what the consulted bots did, through the path the live events take.
+ */
+export function fromHistory(bot: string, history: Message[], traces: Trace[] = []): Transcript {
   const t = empty(bot);
   let turn: Turn | null = null;
   for (const message of history) {
@@ -198,8 +208,57 @@ export function fromHistory(bot: string, history: Message[]): Transcript {
       turn = null;
     }
   }
+  for (const trace of traces) replayTrace(t, trace);
+  for (const item of t.items) if (item.kind === "turn") fabricate(t, item);
   for (const item of t.items) if (item.kind === "turn") settle(item);
   return t;
+}
+
+/** The delegated events of a call, applied to the turn that made it. */
+function replayTrace(t: Transcript, trace: Trace) {
+  const turn = t.items.findLast(
+    (i): i is Turn => i.kind === "turn" && !!findTool(i, trace.call_id),
+  );
+  const tool = turn && findTool(turn, trace.call_id);
+  if (!turn || !tool) return;
+  for (const event of trace.events) applyToTurn(t, turn, event);
+  const child = tool.delegated;
+  if (!child) return;
+  // A bot stopped midway never says it is done.
+  if (child.status === "running") finishAsked(child, tool);
+  child.startedAt = trace.started_ms || undefined;
+  child.endedAt = trace.ended_ms || undefined;
+  child.look = trace.appearance;
+}
+
+/** How a call to a bot ended, when its own events do not tell. */
+function finishAsked(child: Turn, tool: ToolBlock) {
+  const answer = tool.background?.answer;
+  if (answer) end(child, answer.isError ? "cancelled" : "done");
+  else end(child, tool.result?.isError ? "error" : "done");
+}
+
+/**
+ * A call to a bot without a trace (kept before traces existed) gets a minimal
+ * turn, so that it shows like the others: the request, then the answer.
+ */
+function fabricate(t: Transcript, turn: Turn) {
+  for (const block of turn.blocks) {
+    if (block.kind !== "tool" || block.delegated) continue;
+    if (block.name !== "ask" && block.name !== "subagent") continue;
+    const answer = block.background ? block.background.answer : block.result;
+    // A call that was refused never reached the bot.
+    if (!answer || (!block.background && answer.isError && REFUSED.test(answer.content))) continue;
+    const named = String(argument(block, "bot") ?? "");
+    const bot =
+      block.name === "ask" && named
+        ? named
+        : (SENT_TO.exec(block.result?.content ?? "")?.[1] ?? turn.bot);
+    const child = newTurn(t, bot);
+    child.status = answer.isError ? "error" : "done";
+    if (answer.content) child.blocks.push({ kind: "text", text: answer.content });
+    block.delegated = child;
+  }
 }
 
 // The results of a background `ask` and `shell` (crates/veloce-core/src/agent.rs).
@@ -222,6 +281,9 @@ function ticketOf(tool: ToolBlock, result: string) {
   if (tool.name === "shell" && argument(tool, "wait") === false) return STARTED.exec(result);
   return null;
 }
+
+/** What the server writes when the user or the rules refuse a call. */
+export const REFUSED = /^refused by (the user|policy)/;
 
 /** The last background call of this id still without answer. */
 function lastOpen(t: Transcript, callId: string): ToolBlock | undefined {
@@ -253,6 +315,7 @@ function append(turn: Turn, kind: "text" | "reasoning", text: string) {
 /** Nothing can be waited for once a turn is over. */
 function end(turn: Turn, status: Turn["status"]) {
   turn.status = status;
+  if (turn.startedAt !== undefined) turn.endedAt ??= Date.now();
   settle(turn);
 }
 
@@ -390,6 +453,7 @@ function applyToTurn(t: Transcript, turn: Turn, event: Event) {
         if (!found()) turn.blocks.push({ kind: "delegated", turn: newTurn(t, event.bot) });
         child = (found() as { turn: Turn }).turn;
       }
+      child.startedAt ??= Date.now();
       applyToTurn(t, child, event.event);
       break;
     }

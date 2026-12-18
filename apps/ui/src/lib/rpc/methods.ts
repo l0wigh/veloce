@@ -12,6 +12,7 @@ import type { Pairing } from "../proto/Pairing";
 import type { ProviderInfo } from "../proto/ProviderInfo";
 import type { ProcessInfo } from "../proto/ProcessInfo";
 import type { ServerInfo } from "../proto/ServerInfo";
+import type { Trace } from "../proto/Trace";
 import type { Undone } from "../proto/Undone";
 import type { UpdateStatus } from "../proto/UpdateStatus";
 
@@ -39,6 +40,8 @@ export interface Opened {
   conversation: Conversation;
   summary: string | null;
   history: Message[];
+  /** What consulted bots did for the calls of `history`; absent from an older server. */
+  traces?: Trace[];
 }
 
 /** `spending.get`. A limit is `null` when there is none. */

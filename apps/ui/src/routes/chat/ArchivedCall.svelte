@@ -1,8 +1,10 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
+  import { bots } from "../../lib/stores";
   import { copyOf, type Turn } from "../../lib/stores/transcript";
   import { Avatar, Spinner } from "../../lib/ui";
   import { asks, lastAction } from "./calls";
+  import { lasted } from "./format";
   import Disclosure from "./Disclosure.svelte";
   import { t } from "./messages";
   import { botLabel } from "./tools";
@@ -14,6 +16,14 @@
   let { turn, children }: { turn: Turn; children: Snippet } = $props();
 
   const running = $derived(turn.status === "running");
+  /** A bot deleted since is drawn as it was when it was consulted. */
+  const known = $derived(bots.names.includes(copyOf(turn.bot)?.bot ?? turn.bot));
+  /** How long it took, once over and when known. */
+  const took = $derived(
+    !running && turn.startedAt !== undefined && turn.endedAt !== undefined
+      ? lasted(turn.endedAt - turn.startedAt)
+      : "",
+  );
   const state = $derived(
     turn.status === "error" ? "failed" : turn.status === "cancelled" ? "stopped" : "done",
   );
@@ -22,7 +32,7 @@
 <Disclosure alert={turn.status === "error"}>
   {#snippet summary()}
     <span class="mini">
-      <Avatar bot={copyOf(turn.bot)?.bot ?? turn.bot} size={14} />
+      <Avatar bot={copyOf(turn.bot)?.bot ?? turn.bot} look={known ? undefined : turn.look} size={14} />
     </span>
     <strong>{copyOf(turn.bot) ? botLabel(turn.bot) : t("consulted", { bot: turn.bot })}</strong>
     {#if asks(turn)}<span class="dot" aria-hidden="true"></span>{/if}
@@ -33,7 +43,7 @@
       <Spinner size={12} />
       <span>{t("status_running")}</span>
     {:else}
-      <span class="state {state}">{t(`status_${state}`)}</span>
+      <span class="state {state}">{t(`status_${state}`)}{took ? ` · ${took}` : ""}</span>
     {/if}
   {/snippet}
   {@render children()}
