@@ -620,3 +620,9 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Choices:** built by three subagents in parallel (base, chat, shell); the drag-and-drop overlay is above the island; modals are top-layer dialogs.
 - **Verified:** svelte-check 0 errors, 164 unit tests, build.
 - **Not verified:** no e2e (asked by the user; `reconnect.spec.ts` looks for the old banner and will fail), nothing looked at on screen; on a 390 px phone, Chats overflows when Processes and Update show together.
+- **Compaction shown (`44640de`):** a new `Compacting { id }` event is sent when a summary is about to be made (`Archive::needs_compaction`, same rule as `compact`, extracted into `cut`). The UI marks the turn and shows "Compacting the conversation…" (fr/en) instead of "*bot* is thinking…"; any next event of the turn clears it. The journal ignores it (live only). Verified: cargo check, svelte-check, build; no test (asked by the user), not seen on screen.
+
+## 2026-12-18 — Prepare version 0.6.2
+- **Done:** version 0.6.2; `topbar-0.6.2` (floating island, companions at 12 px in the calls bar, compaction shown) fast-forwarded into `master`.
+- **Verified:** cargo check, svelte-check, build on this commit (light validation asked by the user).
+- **Not verified:** no cargo test and no e2e on this version (`reconnect.spec.ts` is known to be obsolete); nothing looked at on screen.
