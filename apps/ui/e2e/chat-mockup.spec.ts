@@ -385,17 +385,18 @@ for (const [device, options] of [["desktop", DESKTOP], ["phone", PHONE]] as cons
       near((await box(page, ".cartouche.files .drawer .head button"))!.h, 30);
       await expect(tool.locator(".drawer .counts")).toHaveText(/^\+3 \u22120$/);
 
-      // A block of code: a compact Copy key on its corner.
+      // A block of code: a compact Copy key in its header.
       await newConversation(page, "coder");
       await say(page, "coder", "show code");
       await expect(page.getByText("const answer = 42;")).toBeVisible();
-      const codeKey = page.locator(".markdown .code .code-copy button");
+      const codeKey = page.locator(".markdown .code .code-head").getByRole("button", { name: /^Cop(y|ied)$/ });
       await expect(codeKey).toBeVisible();
-      near((await box(page, ".markdown .code .code-copy button"))!.h, 30);
-      const pre = (await box(page, ".markdown .code pre"))!;
-      const ck = (await box(page, ".markdown .code .code-copy button"))!;
-      expect(ck.x + ck.w).toBeLessThanOrEqual(pre.x + pre.w);
-      expect(ck.y).toBeGreaterThanOrEqual(pre.y);
+      const block = (await box(page, ".markdown .code"))!;
+      const ck = (await codeKey.boundingBox())!;
+      near(ck.height, 30);
+      expect(ck.x).toBeGreaterThanOrEqual(block.x);
+      expect(ck.x + ck.width).toBeLessThanOrEqual(block.x + block.w);
+      expect(ck.y).toBeGreaterThanOrEqual(block.y);
       await codeKey.click();
       await expect(codeKey).toHaveText("Copied");
     } finally {
