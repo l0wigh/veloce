@@ -1,0 +1,33 @@
+# Veloce: web interface
+
+Part of the Veloce reference (`veloce.md` lists the others).
+
+`veloce serve` serves the interface and the WebSocket on one port (`127.0.0.1:7878`), from the
+same binary: the interface always matches the server. Run it as a service with
+`veloce service install` (`install.sh --service`). On a server, `loginctl enable-linger` keeps it
+running after logout.
+
+- This computer: `veloce open`. Elsewhere: an HTTPS reverse proxy (`veloce web caddy --domain
+  name`, which records `[web] public_url`), then `veloce pair`. Step by step:
+  `docs/VPS.md` in Veloce's repository (not among the shared documents).
+- Every browser is a paired device with its own cookie; no right comes from being on the
+  loopback. A link or code is single use (60 s for `open`, 5 minutes for `pair`). Devices are
+  listed, renamed and revoked in the interface (no command for it); one unused for 90 days
+  expires.
+- Only the hosts `127.0.0.1`, `localhost`, `[::1]` (with the port) and that of `public_url` are
+  accepted. `serve` reads `public_url` when it starts.
+- A paired device can do all that the interface does: approve tool calls, create bots, store API
+  keys. Treat it like a login to the machine.
+- With no bot, the interface starts a first-run assistant (provider, key, model, bot).
+  `install.sh --service` without `--provider` or `--model` creates no example bot.
+- The interface installs on a home screen ("Add to Home screen"); it needs HTTPS, except on
+  this computer.
+
+
+### Notifications
+Each device can turn on notifications in the interface (Settings, Notifications; HTTPS needed,
+except on this computer). One is sent when a permission is asked (consulted bots and subagents
+included), when a turn ends or fails, when a plan is ready for review and when a plan report is
+ready; none if the page shows that conversation and was used in the last 2 minutes. It holds
+the bot's name and a fixed text, never the content of the conversation. Keys and subscriptions
+are in `push.json` in the global directory, in no export.

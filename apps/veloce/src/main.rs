@@ -247,9 +247,6 @@ enum LangCmd {
     },
 }
 
-/// Embedded, so that an agent gets it without the repository.
-const DOCS: &str = include_str!("../../../docs/LLM.md");
-
 #[derive(Subcommand)]
 enum SkillCmd {
     /// Skills visible from this folder.
@@ -1123,7 +1120,7 @@ fn main() -> Result<()> {
         Cmd::Memory(command) => memory(command),
         Cmd::Skill(command) => skill(command),
         Cmd::Docs => {
-            print!("{DOCS}");
+            print!("{}", veloce_core::docs::reference());
             Ok(())
         }
         Cmd::Conv { command: None } => conversations(),
@@ -1219,13 +1216,14 @@ mod tests {
     /// A command added without being documented makes the tests fail.
     #[test]
     fn every_command_is_documented() {
+        let docs = veloce_core::docs::reference();
         let cli = Cli::command();
         for command in cli.get_subcommands().filter(|c| !c.is_hide_set()) {
             let name = format!("veloce {}", command.get_name());
-            assert!(DOCS.contains(&name), "{name}");
+            assert!(docs.contains(&name), "{name}");
             for sub in command.get_subcommands() {
                 let name = format!("{name} {}", sub.get_name());
-                assert!(DOCS.contains(&name), "{name}");
+                assert!(docs.contains(&name), "{name}");
             }
         }
     }

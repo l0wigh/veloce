@@ -125,7 +125,7 @@ async fn every_tool_is_documented() {
         .iter()
         .map(|n| veloce_core::skills::load_core(n).unwrap())
         .collect();
-    let docs = include_str!("../../../docs/LLM.md");
+    let docs = veloce_core::docs::reference();
     let mut names: Vec<String> = mock.requests()[0]
         .tools
         .iter()
@@ -141,7 +141,7 @@ async fn every_tool_is_documented() {
                 .any(|c| text.contains(c.as_str()))
         };
         assert!(cited(&skills), "{name} missing from the built-in skills");
-        assert!(cited(docs), "{name} missing from docs/LLM.md");
+        assert!(cited(&docs), "{name} missing from the bot documents");
     }
 }
 
@@ -157,5 +157,7 @@ async fn documents_are_readable_without_a_folder() {
     let request = first_request(team, &mock).await;
     assert!(request.tools.iter().any(|t| t.name == "doc_read"));
     let reference = std::fs::read_to_string(home.join("docs/veloce.md")).unwrap();
-    assert!(reference.contains("## Commands"));
+    assert!(reference.contains("## The other documents"));
+    let commands = std::fs::read_to_string(home.join("docs/veloce-cli.md")).unwrap();
+    assert!(commands.contains("## Commands"));
 }

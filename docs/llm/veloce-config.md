@@ -1,0 +1,127 @@
+# Veloce: configuration files
+
+Part of the Veloce reference (`veloce.md` lists the others).
+
+`config.toml` (global only):
+```toml
+# default_folder = "~/veloce-work"   # top-level key, before any table; not $HOME or above
+
+[providers.anthropic]
+kind = "anthropic"              # anthropic | openai (any compatible API) | gemini | claude-code | opencode-zen | mock
+api_key_env = "ANTHROPIC_API_KEY"   # name of an environment variable, never the key itself
+# base_url = "..."              # required for kind = "openai"
+# session_header = "x-..."      # openai, opencode-zen: header carrying the conversation id
+# requests_per_minute = 50
+
+[shell]                         # optional
+max_timeout = 7200              # longest `timeout` of a shell command, in seconds
+
+[update]                        # optional
+url = "https://example.org/releases/latest"
+public_key = "RWQ..."           # minisign
+```
+
+Among the built-in providers, `opencode` (OpenCode Zen) and `opencode-go` (OpenCode Go) share
+the key `OPENCODE_API_KEY`. `opencode` has kind `opencode-zen`: `claude-*` models go to
+`/messages`, `gpt-*` to `/responses`, the others to `/chat/completions`. A `[providers.opencode]`
+declared with `kind = "openai"` only reaches the latter.
+
+### Prices
+The cost of each model call is computed when it is recorded, in US dollars. OpenCode publishes
+its prices in `/models` (hourly factors included): they are kept in `~/.veloce/prices/`,
+refreshed in the background after a day and ignored after a week. For another provider, or to
+override them, in `config.toml`:
+```toml
+[prices."openrouter/anthropic/claude-sonnet-5-5"]   # "provider/model"
+input = 3.0          # $ per million tokens
+output = 15.0
+cache_read = 0.3     # optional; without it, a call that reads the cache has no cost
+cache_write = 3.75   # optional; same for writes
+```
+An entry replaces the published price entirely. A call without a known price (or reporting no
+tokens, or through `claude-code`) has no cost: `veloce usage` then marks the total as partial.
+Calls already recorded are never priced again. In a chat or a room, the line ending a turn
+shows its cost when known, consulted bots included (`≥ … (partial)` if some calls have none).
+
+### Claude with a subscription (`claude-code`)
+```toml
+[providers.claude-code]
+kind = "claude-code"            # no API key; runs the installed `claude` program
+# command = "claude"
+```
+- The human signs in once with `veloce login claude`. Veloce never reads or stores a token, and
+  hides `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` from `claude`.
+- Bots use Veloce's tools under Veloce's policy; Claude Code's own tools and settings are off.
+  Settings managed by a machine administrator still apply.
+- Limits: the subscription's quotas, a start-up of a second or two, personal use only (do not
+  share a `serve` signed in to your account). Linux only.
+
+`bots/<name>.toml` (names: letters, digits, `-`, `_`; unknown keys are an error):
+```toml
+name = "dev"
+provider = "anthropic"          # a key of [providers]
+model = "claude-sonnet-5-5"
+persona = "dev"                 # personas/dev.md; its first line describes the bot to others
+tools = ["all", "-http_fetch"] # every tool but these; ["all"]: everything; []: none
+policy = "auto"                 # strict | auto | smart (default) | yolo
+can_create_bots = false
+# max_tokens = 8000
+# context_window = 200000       # compaction starts at 70 %
+# light_model = "..."           # same provider, used for summaries and reflection
+# reflect_every = 10            # 0 disables; needs `skills` or `memory`
+# judge_model = "..."           # same provider; judges calls under `smart`
+# parent = "lead"               # set by bot_create
+# reasoning = "high"            # off | low | medium | high | max; absent: the model's default
+```
+
+`tools` says what is cut, so that a tool a later Veloce brings is on by itself and one that was
+cut stays cut. `["all"]` is every tool, `["all", "-shell"]` all but those (an unknown `-name` is
+ignored), `[]` or nothing is none, later tools included. A `-name` without `all` is an error. A
+list of names, as written before, gives those tools and those that came after that form (today
+`subagent`); the file takes the new form the next time the bot is saved, not before.
+`can_create_bots` stays off unless turned on. An older Veloce (0.4.0) does not know `all`:
+there the bot, and a room it is in, fail to open with `unknown tool: all`, while Veloce and the
+other bots run; `veloce bot set <name> --tools ...` repairs it.
+
+
+Under `policy = "smart"`, a model (`judge_model`, else `light_model`, else `model`) reviews
+each call that would ask the human: it either allows it or passes the question on, it never
+refuses. Explicit `ask` rules, writes to git or Veloce configuration and fixed denials never
+go through it. Its verdict is the `judged` event.
+
+`rooms/<name>.toml`:
+```toml
+bots = ["lead", "dev"]
+mode = "orchestrated"           # free (default) | mention | round_robin | orchestrated
+lead = "lead"                   # required for orchestrated
+```
+
+`policy.toml` (precedence deny, ask, allow; `pattern` is a glob on the command, URL, path
+relative to the folder, or bot name):
+```toml
+[[rules]]
+tool = "shell"
+pattern = "cargo test*"
+action = "allow"                # an allow rule never covers a compound command
+```
+`tool = "keep"` rules are about the commands started with `keep`.
+Secret files and the global directory are always denied to tools (`doc_read` only reaches
+`docs/`).
+
+`SKILL.md`: front matter `name`, `description` (one line, shown in every prompt), then
+markdown. Names starting with `veloce-` are reserved for the built-in skills.
+
+
+### Spending limits
+Set by the human in the web interface (Settings, "Spending limits"), kept in `spending.json` in the
+global directory (no tool can touch it; no command, no `config.toml` key):
+- an amount per turn and one per day, in US dollars, each optional (none: no limit; 0: no billed
+  call). The day starts at midnight in the server's time zone and adds up the calls with a known
+  price. Bots on `claude-code` have no price, so no amount applies to them.
+- `max_steps`: the tool steps a turn may take, 200 by default (1 to 1000), for every bot. The
+  bots consulted through `ask` and the subagents get the same number, each counting its own.
+
+A limit is checked before each model call. A turn stopped by one ends with an error that names
+the limit; its work stays in the history. If `spending.json` cannot be read, billed calls are
+refused until the human sets the limits again. A bot cannot raise a limit: tell the human which
+one stopped you.

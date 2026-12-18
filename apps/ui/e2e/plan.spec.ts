@@ -165,7 +165,7 @@ for (const [device, options] of [
     await idle(page);
     await approve(page).click();
     await expect(key(page)).toHaveAttribute("aria-pressed", "false");
-    await expect(page.getByText(/Plan approuvé : exécute-le \(.*\.veloce\/plans\/.*\.md\)\./).first()).toBeVisible();
+    await expect(page.getByText(/Plan approved: carry it out \(.*\.veloce\/plans\/.*\.md\)\./).first()).toBeVisible();
     await idle(page);
     await expect(approve(page)).toHaveCount(0);
     await expect(card(page, "plan").getByText("Approved", { exact: true })).toBeVisible();

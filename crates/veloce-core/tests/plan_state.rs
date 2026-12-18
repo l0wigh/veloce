@@ -245,7 +245,7 @@ async fn the_life_of_a_plan() {
     );
     let events = over(&mut window).await;
     // Said as the human, whom the windows see write it.
-    let message = format!("Plan approuvé : exécute-le ({}).", first.path);
+    let message = format!("Plan approved: carry it out ({}).", first.path);
     assert!(
         events
             .iter()

@@ -617,7 +617,7 @@ impl Hub {
         live.plan.store(false, Ordering::SeqCst);
         live.tell_plan(Some(approved.clone()));
         // This message is the human's, and the model reads it as such.
-        let text = format!("Plan approuvé : exécute-le ({}).", approved.path);
+        let text = format!("Plan approved: carry it out ({}).", approved.path);
         if let Err(e) = self.send(id, text, None).await {
             // Nothing started: the plan stays to approve.
             let back = PlanState {

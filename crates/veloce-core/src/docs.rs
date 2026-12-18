@@ -5,9 +5,30 @@ use std::path::{Path, PathBuf};
 
 use veloce_policy::{is_secret, resolve};
 
-/// Veloce reference, rewritten to follow the version of the binary.
-const REFERENCE: &str = include_str!("../../../docs/LLM.md");
-const REFERENCE_NAME: &str = "veloce.md";
+/// Veloce reference (name, content), rewritten to follow the version of the binary.
+pub const REFERENCE: &[(&str, &str)] = &[
+    ("veloce.md", include_str!("../../../docs/llm/veloce.md")),
+    (
+        "veloce-config.md",
+        include_str!("../../../docs/llm/veloce-config.md"),
+    ),
+    (
+        "veloce-tools.md",
+        include_str!("../../../docs/llm/veloce-tools.md"),
+    ),
+    (
+        "veloce-cli.md",
+        include_str!("../../../docs/llm/veloce-cli.md"),
+    ),
+    (
+        "veloce-web.md",
+        include_str!("../../../docs/llm/veloce-web.md"),
+    ),
+    (
+        "veloce-protocol.md",
+        include_str!("../../../docs/PROTOCOL.md"),
+    ),
+];
 const MAX_FILES: usize = 200;
 const MAX_DEPTH: usize = 4;
 
@@ -17,12 +38,23 @@ fn folder(global: &Path) -> PathBuf {
 
 pub fn sync(global: &Path) -> std::io::Result<()> {
     let dir = folder(global);
-    let file = dir.join(REFERENCE_NAME);
-    if std::fs::read_to_string(&file).is_ok_and(|text| text == REFERENCE) {
-        return Ok(());
+    for (name, content) in REFERENCE {
+        let file = dir.join(name);
+        if std::fs::read_to_string(&file).is_ok_and(|text| text == *content) {
+            continue;
+        }
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(file, content)?;
     }
-    std::fs::create_dir_all(&dir)?;
-    std::fs::write(file, REFERENCE)
+    Ok(())
+}
+
+/// All the documents, one after the other, each under a line with its name.
+pub fn reference() -> String {
+    REFERENCE
+        .iter()
+        .map(|(name, content)| format!("\n\n---\n<!-- {name} -->\n{content}"))
+        .collect()
 }
 
 /// The real path of `name`, if it stays inside the documents folder.
@@ -97,11 +129,35 @@ mod tests {
         std::fs::write(root.join("docs/.env"), "KEY=1").unwrap();
         std::os::unix::fs::symlink(root.join("config.toml"), root.join("docs/link")).unwrap();
 
-        assert_eq!(read(&root, None, 1, 9).unwrap(), "a.md\nveloce.md");
+        assert_eq!(
+            read(&root, None, 1, 9).unwrap(),
+            "a.md\nveloce-cli.md\nveloce-config.md\nveloce-protocol.md\nveloce-tools.md\nveloce-web.md\nveloce.md"
+        );
         assert_eq!(read(&root, Some("a.md"), 2, 1).unwrap(), "two");
         let outside = root.join("config.toml");
         for name in ["../config.toml", "link", ".env", outside.to_str().unwrap()] {
             assert!(read(&root, Some(name), 1, 9).is_err(), "{name}");
         }
+    }
+
+    #[test]
+    fn sync_rewrites_ours_and_leaves_the_human_files() {
+        let root = std::env::temp_dir().join(format!("veloce-docs-sync-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        sync(&root).unwrap();
+        let config = root.join("docs/veloce-config.md");
+        std::fs::write(&config, "edited by hand").unwrap();
+        std::fs::write(root.join("docs/notes.md"), "mine").unwrap();
+        sync(&root).unwrap();
+        let expected = REFERENCE.iter().find(|(n, _)| *n == "veloce-config.md");
+        assert_eq!(
+            std::fs::read_to_string(&config).unwrap(),
+            expected.unwrap().1
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("docs/notes.md")).unwrap(),
+            "mine"
+        );
+        assert!(reference().contains("<!-- veloce-config.md -->"));
     }
 }
