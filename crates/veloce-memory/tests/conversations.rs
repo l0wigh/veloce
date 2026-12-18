@@ -179,7 +179,9 @@ fn notes_of_an_older_database_are_none_and_kept_ones_come_back_in_order() {
     store
         .add_notes("chat#1", 7, &[learned.clone(), ended.clone()])
         .unwrap();
-    store.add_notes("chat#2", 3, &[ended.clone()]).unwrap();
+    store
+        .add_notes("chat#2", 3, std::slice::from_ref(&ended))
+        .unwrap();
     drop(store);
     let store = Store::open(&path).unwrap();
     assert_eq!(
@@ -203,7 +205,9 @@ fn traces_and_notes_follow_an_export_and_the_message_ids_move_on_import() {
             .unwrap();
     }
     let ended = Event::Passed { id: 1 };
-    source.add_notes(&key, last, &[ended.clone()]).unwrap();
+    source
+        .add_notes(&key, last, std::slice::from_ref(&ended))
+        .unwrap();
     source
         .add_trace(&key, &trace("c1", "x", 1, 2, "one"))
         .unwrap();
@@ -268,8 +272,12 @@ fn a_summary_takes_the_notes_of_the_messages_it_covers() {
     let first = store.append(&key, &Message::text(Role::User, "a")).unwrap();
     let second = store.append(&key, &Message::text(Role::User, "b")).unwrap();
     let ended = Event::Passed { id: 1 };
-    store.add_notes(&key, first, &[ended.clone()]).unwrap();
-    store.add_notes(&key, second, &[ended.clone()]).unwrap();
+    store
+        .add_notes(&key, first, std::slice::from_ref(&ended))
+        .unwrap();
+    store
+        .add_notes(&key, second, std::slice::from_ref(&ended))
+        .unwrap();
     store.summarize(&key, "s", first).unwrap();
     assert_eq!(store.notes(&key).unwrap(), [(second, ended)]);
 }
