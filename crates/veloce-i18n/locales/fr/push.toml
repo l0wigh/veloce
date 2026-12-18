@@ -2,6 +2,8 @@
 permission = "Une permission est demandée"
 finished = "Le tour est terminé"
 failed = "Le tour a échoué"
+plan_ready = "Plan prêt à relire"
+report_ready = "Bilan du plan prêt"
 address = "cette adresse de notification n'est pas acceptée"
 keys = "les clés de cet abonnement sont invalides"
 unreadable = "les réglages des notifications sont illisibles : {path}"

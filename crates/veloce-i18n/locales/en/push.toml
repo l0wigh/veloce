@@ -2,6 +2,8 @@
 permission = "A permission is asked"
 finished = "The turn is over"
 failed = "The turn failed"
+plan_ready = "Plan ready for review"
+report_ready = "Plan report ready"
 address = "this notification address is not accepted"
 keys = "the keys of this subscription are invalid"
 unreadable = "the notification settings cannot be read: {path}"

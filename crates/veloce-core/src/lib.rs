@@ -13,6 +13,7 @@ mod judge;
 mod later;
 pub mod limits;
 mod plan;
+mod plan_file;
 mod pricing;
 pub mod room;
 pub mod session;

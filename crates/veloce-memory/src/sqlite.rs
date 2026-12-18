@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
-use veloce_proto::{ContentPart, Conversation, Effort, Event, Message, Role, Trace};
+use veloce_proto::{ContentPart, Conversation, Effort, Event, Message, PlanState, Role, Trace};
 
 use crate::usage::Sum;
 use crate::{Memory, MemoryStore, Result};
@@ -18,7 +18,9 @@ CREATE TABLE IF NOT EXISTS conversations(
     reasoning TEXT,
     provider TEXT,
     model TEXT,
-    plan INTEGER NOT NULL DEFAULT 0);
+    plan INTEGER NOT NULL DEFAULT 0,
+    -- JSON of a `PlanState`: where the plan stands. NULL without a plan.
+    plan_state TEXT);
 CREATE TABLE IF NOT EXISTS messages(
     id INTEGER PRIMARY KEY,
     conv TEXT NOT NULL,
@@ -137,7 +139,7 @@ const PREVIEW: usize = 100;
 
 /// What [`conversation`] reads; `preview` is the last message that has text.
 const SELECT: &str = "SELECT c.id, c.bot, c.folder, c.title, c.updated, c.reasoning,
-    c.provider, c.model, c.plan,
+    c.provider, c.model, c.plan, c.plan_state,
     (SELECT substr(json_extract(p.value, '$.text'), 1, 400)
      FROM messages m, json_each(m.body, '$.content') p
      WHERE m.conv = 'chat#' || c.id AND m.active = 1
@@ -171,7 +173,11 @@ fn conversation(row: &Row) -> rusqlite::Result<Conversation> {
         provider: row.get(6)?,
         model: row.get(7)?,
         plan: row.get(8)?,
-        preview: row.get::<_, Option<String>>(9)?.and_then(|t| preview(&t)),
+        // A state this version cannot read is no plan.
+        plan_state: row
+            .get::<_, Option<String>>(9)?
+            .and_then(|s| serde_json::from_str(&s).ok()),
+        preview: row.get::<_, Option<String>>(10)?.and_then(|t| preview(&t)),
         state: None,
     })
 }
@@ -183,6 +189,7 @@ fn upgrade(db: &Connection) -> rusqlite::Result<()> {
         ("provider", "TEXT"),
         ("model", "TEXT"),
         ("plan", "INTEGER NOT NULL DEFAULT 0"),
+        ("plan_state", "TEXT"),
     ] {
         let present = || {
             db.query_row(
@@ -394,13 +401,68 @@ impl Store {
         )
     }
 
-    /// Plan mode of the next steps.
+    /// Plan mode of the next steps. Turning it on again erases a plan under
+    /// way; setting it on when it is on changes nothing.
     pub fn set_plan(&self, id: i64, plan: bool) -> Result<()> {
         self.update_conversation(
-            "UPDATE conversations SET plan = ?1 WHERE id = ?2",
+            "UPDATE conversations
+             SET plan_state = CASE WHEN ?1 AND NOT plan THEN NULL ELSE plan_state END,
+                 plan = ?1
+             WHERE id = ?2",
             params![plan, id],
             id,
         )
+    }
+
+    /// Where the plan of a conversation stands, if it has one.
+    pub fn plan_state(&self, id: i64) -> Result<Option<PlanState>> {
+        let body: Option<Option<String>> = self
+            .lock()
+            .query_row(
+                "SELECT plan_state FROM conversations WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(text)?;
+        Ok(body.flatten().and_then(|s| serde_json::from_str(&s).ok()))
+    }
+
+    /// Reads, changes and writes the plan state in one step: nothing else
+    /// changes it meanwhile. `change` refuses with an error, or gives the new
+    /// state. Returns the state kept.
+    pub fn change_plan_state(
+        &self,
+        id: i64,
+        change: impl FnOnce(Option<PlanState>) -> Result<Option<PlanState>>,
+    ) -> Result<Option<PlanState>> {
+        let mut db = self.lock();
+        let tx = db.transaction().map_err(text)?;
+        let current: Option<Option<String>> = tx
+            .query_row(
+                "SELECT plan_state FROM conversations WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(text)?;
+        let Some(current) = current else {
+            return Err(veloce_i18n::t!("memory.conversation_not_found", id = id));
+        };
+        let current = current.and_then(|s| serde_json::from_str(&s).ok());
+        let new = change(current)?;
+        let body = new
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|e| e.to_string())?;
+        tx.execute(
+            "UPDATE conversations SET plan_state = ?1 WHERE id = ?2",
+            params![body, id],
+        )
+        .map_err(text)?;
+        tx.commit().map_err(text)?;
+        Ok(new)
     }
 
     fn update_conversation(

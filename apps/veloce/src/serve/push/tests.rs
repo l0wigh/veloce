@@ -113,6 +113,10 @@ async fn sends_each_event_once_per_device_unless_a_window_answers() {
     assert_eq!(header(1, "topic"), "conversation-4");
     assert_eq!(text("fr", Notable::Finished), "Le tour est terminé");
     assert_eq!(text("de", Notable::Failed), "The turn failed");
+    // A plan to review and a report to close are told on their own.
+    assert_eq!(text("fr", Notable::PlanReady), "Plan prêt à relire");
+    assert_eq!(text("fr", Notable::ReportReady), "Bilan du plan prêt");
+    assert_eq!(text("en", Notable::PlanReady), "Plan ready for review");
 
     // A window that says it shows the conversation: silence.
     let mut asked = setup.notices.subscribe();

@@ -128,7 +128,12 @@ impl Agent {
         other.max_steps = self.max_steps;
         other.crew = self.crew.clone();
         // The mode is lent: whoever is called on works in plan mode too, and
-        // follows a change of the mode as the bot does.
+        // follows a change of the mode as the bot does. It is the same flag
+        // that the human changes: an `ask` with `wait: false` that is still
+        // running when the human approves the plan is no longer in plan mode
+        // from its next step, and may then write with its own rights. The
+        // plan itself (`plan_slot`) is not lent: only the bot of the
+        // conversation proposes, reports, or is told of it.
         other.plan = self.plan.clone();
         other.origin = Origin {
             caller: Some(self.bot.name.clone()),

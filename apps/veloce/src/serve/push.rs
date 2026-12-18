@@ -80,6 +80,8 @@ fn text(lang: &str, what: Notable) -> String {
         Notable::Permission => "push.permission",
         Notable::Finished => "push.finished",
         Notable::Failed => "push.failed",
+        Notable::PlanReady => "push.plan_ready",
+        Notable::ReportReady => "push.report_ready",
     };
     veloce_i18n::embedded(lang)
         .remove(key)

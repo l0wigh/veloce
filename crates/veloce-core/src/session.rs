@@ -206,6 +206,7 @@ impl Session {
         agent.attachments = Some(team.attachments.clone());
         agent.plan.store(conversation.plan, Ordering::SeqCst);
         if let Some(store) = &team.store {
+            agent.plan_slot = Some(crate::plan::Slot::new(store.clone(), conversation.id));
             agent
                 .attach(store.clone(), chat_key(conversation.id))
                 .map_err(|e| {

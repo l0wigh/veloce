@@ -274,6 +274,9 @@ fn render(event: &Event, conversation: Option<i64>, json: bool) -> Result<()> {
                 }
             }
             Event::Compacting { .. } => {}
+            // The plan is the business of the web interface; the result of
+            // `present_plan` is shown as any other.
+            Event::Plan { .. } => {}
             Event::Compacted { messages, .. } => {
                 writeln!(out, "{}", t!("app.chat.compacted", messages = messages))?
             }

@@ -11,7 +11,8 @@ use tokio::sync::mpsc;
 use veloce_memory::{Store, UsageRow};
 use veloce_policy::{Access, Decision, Policy, turn_id};
 use veloce_proto::{
-    BotSpec, ContentPart, Effort, Event, Message, ProcessState, Profile, Role, ToolCall, Usage,
+    BotSpec, ContentPart, Effort, Event, Message, PlanPhase, PlanState, ProcessState, Profile,
+    Role, ToolCall, Usage,
 };
 use veloce_providers::{Chunk, Provider, Request};
 use veloce_tools::{Call, Context, Monitor, Order, Owner, Processes, Tool, run_shell, truncate};
@@ -24,6 +25,7 @@ use crate::judge::{Case, deny, judge};
 use crate::later::{Asks, Consultation, JOB, Job, Place, Source};
 use crate::limits;
 use crate::plan;
+use crate::plan_file;
 use crate::session::Inbox;
 use crate::skills;
 use crate::team::{ASK, Delegate, Team};
@@ -163,6 +165,12 @@ pub struct Agent {
     /// Plan mode, read at each step; shared with the hub, and lent to the bots
     /// called on and to the copies, which then follow it too.
     pub(crate) plan: Arc<AtomicBool>,
+    /// Where the plan of the conversation is kept: only the bot of a
+    /// conversation has it, not the bots called on nor the copies.
+    pub(crate) plan_slot: Option<plan::Slot>,
+    /// `present_plan` or `plan_done` was called: the turn ends after this step,
+    /// and the model is not called again.
+    halt: AtomicBool,
     /// Turn of the requesting bot: `undo` then reverts all the work at once.
     checkpoint: Option<String>,
     tally: Arc<Mutex<Tally>>,
@@ -279,6 +287,8 @@ impl Agent {
             processes: None,
             skills: Vec::new(),
             plan: Arc::default(),
+            plan_slot: None,
+            halt: AtomicBool::new(false),
             checkpoint: None,
             tally: Arc::default(),
             state: Turn::default(),
@@ -337,8 +347,10 @@ impl Agent {
         let origin = std::mem::take(&mut self.origin);
         let attachments = self.attachments.take();
         let plan = self.plan.clone();
+        let slot = self.plan_slot.take();
         *self = fresh;
         self.plan = plan;
+        self.plan_slot = slot;
         self.attachments = attachments;
         self.origin = origin;
         self.history = history;
@@ -358,6 +370,7 @@ impl Agent {
         });
         self.state = Turn::default();
         self.passed = false;
+        self.halt.store(false, Ordering::SeqCst);
         self.tally = Arc::default();
         // A bot called on goes on with the count of the turn that asked.
         if self.checkpoint.is_none() {
@@ -508,6 +521,19 @@ impl Agent {
                     text: plan::NOTE.into(),
                 });
             }
+            // The plan under way, read at each step: the human may close it.
+            let progress = self
+                .plan_slot
+                .as_ref()
+                .and_then(plan::Slot::get)
+                .filter(|p| p.phase != PlanPhase::Proposed);
+            if let Some(p) = &progress
+                && let Some(last) = messages.last_mut().filter(|m| m.role == Role::User)
+            {
+                last.content.push(ContentPart::Text {
+                    text: plan::progress_note(&p.path),
+                });
+            }
             messages.extend_from_slice(&self.state.done);
             if !self.provider.manages_context() {
                 let (preamble, rest) = messages.split_at_mut(head);
@@ -525,6 +551,14 @@ impl Agent {
                 .map(|t| t.def())
                 .filter(|d| !plan || plan::offered(&d.name))
                 .collect();
+            if self.plan_slot.is_some() {
+                if plan {
+                    tools.push(plan::present_def());
+                }
+                if progress.is_some() {
+                    tools.push(plan::done_def());
+                }
+            }
             if self
                 .archive
                 .as_ref()
@@ -623,6 +657,23 @@ impl Agent {
             if !calls.is_empty() {
                 self.run_calls(id, &calls, &checkpoint, events, &desk).await;
                 self.state.close();
+                // A plan or a report was given to the human: the turn ends
+                // here, with the results kept, and the model is not called
+                // again. Nothing starts it again but a message of the human.
+                if self.halt.load(Ordering::SeqCst) {
+                    let (spent, delegated) = {
+                        let mut tally = self.tally();
+                        (tally.spent, std::mem::take(&mut tally.delegated))
+                    };
+                    add_usage(&mut total, delegated);
+                    return Event::MessageEnd {
+                        id,
+                        usage: total,
+                        stop_reason,
+                        cost_usd: spent.dollars(),
+                        cost_partial: spent.partial(),
+                    };
+                }
             } else if !last {
                 // What is still to come could not be read: not worth waiting.
                 if let Some(message) = self.limit_reached() {
@@ -1090,6 +1141,11 @@ impl Agent {
         {
             return veloce_i18n::in_english(|| archive.recall(&call.arguments));
         }
+        // The plan is the human's to approve: no permission is asked for these,
+        // and the server, not the bot, writes the file.
+        if (call.name == plan::PRESENT || call.name == plan::DONE) && self.plan_slot.is_some() {
+            return self.plan_call(call, events).await;
+        }
         let (policy, context) = self.guard.as_ref().ok_or_else(unknown)?;
         // What the user attached to this conversation is theirs to show.
         let mut policy = policy.clone();
@@ -1208,6 +1264,117 @@ impl Agent {
             turn: checkpoint.to_owned(),
         };
         tool.run(call, context).await
+    }
+
+    /// `present_plan` and `plan_done`. Each ends the turn once it succeeds; a
+    /// second one in the turn is refused, and so is one that is not offered.
+    async fn plan_call(
+        &self,
+        call: &ToolCall,
+        events: &mpsc::Sender<Event>,
+    ) -> Result<String, String> {
+        let slot = self.plan_slot.as_ref().ok_or("no plan here")?;
+        let name = call.name.as_str();
+        if self.halt.load(Ordering::SeqCst) {
+            return Err(format!(
+                "`{name}` was already called in this turn: stop here and wait for the user"
+            ));
+        }
+        let text = |key: &str| {
+            call.arguments[key]
+                .as_str()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_owned)
+                .ok_or(format!("argument `{key}` (text) required"))
+        };
+        let (state, result) = if name == plan::PRESENT {
+            if !self.plan.load(Ordering::SeqCst) {
+                return Err("`present_plan` is only available in plan mode".into());
+            }
+            let title: String = text("title")?
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(plan_file::MAX_TITLE)
+                .collect();
+            let body = text("plan")?;
+            if body.chars().count() > plan_file::MAX_PLAN {
+                return Err(format!(
+                    "the plan is too long ({} characters at most): shorten it",
+                    plan_file::MAX_PLAN
+                ));
+            }
+            let (_, context) = self.guard.as_ref().ok_or("no project folder")?;
+            let project = context.workspace.clone();
+            if project.as_os_str().is_empty() {
+                return Err(
+                    "the plan cannot be saved: this conversation has no project folder".into(),
+                );
+            }
+            let before = slot.get();
+            let version = before.as_ref().map_or(1, |p| p.version + 1);
+            let earlier = before.map(|p| p.path);
+            let now = std::time::UNIX_EPOCH
+                .elapsed()
+                .unwrap_or_default()
+                .as_secs();
+            let day = plan_file::date(now);
+            let path = tokio::task::spawn_blocking(move || {
+                plan_file::write(&project, earlier.as_deref(), &day, &title, &body)
+            })
+            .await
+            .map_err(|e| e.to_string())??;
+            let path = path.display().to_string();
+            let state = PlanState {
+                path: path.clone(),
+                version,
+                phase: PlanPhase::Proposed,
+            };
+            let result = format!(
+                "Plan saved to {path} and shown to the user. Stop here and wait for their answer."
+            );
+            (state, result)
+        } else {
+            text("report")?;
+            if call.arguments["report"]
+                .as_str()
+                .map_or(0, |r| r.chars().count())
+                > plan_file::MAX_PLAN
+            {
+                return Err(format!(
+                    "the report is too long ({} characters at most): shorten it",
+                    plan_file::MAX_PLAN
+                ));
+            }
+            let Some(current) = slot.get().filter(|p| p.phase != PlanPhase::Proposed) else {
+                return Err("`plan_done` is only available while a plan is in progress".into());
+            };
+            let state = PlanState {
+                phase: PlanPhase::Reported,
+                ..current
+            };
+            (
+                state,
+                "Report shown to the user. Stop here and wait for their answer.".to_owned(),
+            )
+        };
+        let kept = state.clone();
+        let proposing = name == plan::PRESENT;
+        slot.change(move |current| {
+            // The human may have closed or replaced it since.
+            match current {
+                Some(c) if !proposing && c.phase == PlanPhase::Proposed => {
+                    Err("the plan is not in progress anymore".to_owned())
+                }
+                None if !proposing => Err("the plan is not in progress anymore".to_owned()),
+                _ => Ok(Some(kept)),
+            }
+        })?;
+        self.halt.store(true, Ordering::SeqCst);
+        let _ = events.send(Event::Plan { plan: Some(state) }).await;
+        Ok(result)
     }
 
     /// The registry, and who this bot is there; `None` without `shell`.

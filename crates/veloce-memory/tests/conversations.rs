@@ -300,3 +300,95 @@ fn deleting_a_conversation_deletes_its_traces() {
         1
     );
 }
+
+#[test]
+fn the_plan_state_is_kept_changed_in_one_step_and_exported() {
+    use veloce_memory::Dump;
+    use veloce_proto::{PlanPhase, PlanState};
+    let dir = scratch("plan-state");
+    let path = dir.join("source.db");
+    // A database from before the plan: it gains the column.
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE conversations(id INTEGER PRIMARY KEY, bot TEXT NOT NULL, folder TEXT,
+                 title TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL DEFAULT 0);
+             INSERT INTO conversations(bot, title) VALUES ('a', 'old');",
+        )
+        .unwrap();
+    let source = Store::open(&path).unwrap();
+    let state = |version, phase| PlanState {
+        path: "/p/.veloce/plans/x.md".into(),
+        version,
+        phase,
+    };
+    assert_eq!(source.plan_state(1).unwrap(), None);
+    assert!(source.plan_state(9).unwrap().is_none());
+    assert!(source.change_plan_state(9, Ok).is_err());
+    // The change sees the state it replaces, and a refusal leaves it alone.
+    let first = state(1, PlanPhase::Proposed);
+    let set = source.change_plan_state(1, |old| {
+        assert!(old.is_none());
+        Ok(Some(first.clone()))
+    });
+    assert_eq!(set.unwrap(), Some(first.clone()));
+    assert!(
+        source
+            .change_plan_state(1, |_| Err("no".to_owned()))
+            .is_err()
+    );
+    assert_eq!(source.plan_state(1).unwrap(), Some(first.clone()));
+    assert_eq!(
+        source.conversation(1).unwrap().unwrap().plan_state,
+        Some(first.clone())
+    );
+    assert_eq!(
+        source.conversations().unwrap()[0].plan_state,
+        Some(first.clone())
+    );
+    // Turning the mode on when it was off erases the plan; on again, not.
+    source.set_plan(1, false).unwrap();
+    assert_eq!(source.plan_state(1).unwrap(), Some(first.clone()));
+    source.set_plan(1, true).unwrap();
+    assert_eq!(source.plan_state(1).unwrap(), None);
+    let approved = state(2, PlanPhase::Approved);
+    source
+        .change_plan_state(1, |_| Ok(Some(approved.clone())))
+        .unwrap();
+    source.set_plan(1, true).unwrap();
+    assert_eq!(source.plan_state(1).unwrap(), Some(approved.clone()));
+    // A preview and the other columns are still read right after it.
+    assert_eq!(source.conversation(1).unwrap().unwrap().title, "old");
+    source.create_conversation("b", None).unwrap();
+    source.set_plan(2, true).unwrap();
+    source.set_plan(2, false).unwrap();
+
+    // Export: mode and state, for the conversations that have either.
+    let dump = source.dump().unwrap();
+    assert_eq!(dump.plans.len(), 1);
+    let json = serde_json::to_string(&dump).unwrap();
+    let dump: Dump = serde_json::from_str(&json).unwrap();
+    let restored = Store::open(&dir.join("restored.db")).unwrap();
+    restored.restore(&dump).unwrap();
+    let c = restored.conversation(1).unwrap().unwrap();
+    assert!(c.plan && c.plan_state == Some(approved.clone()));
+    assert!(!restored.conversation(2).unwrap().unwrap().plan);
+    let merged = Store::open(&dir.join("merged.db")).unwrap();
+    merged.create_conversation("z", None).unwrap();
+    merged.merge(&dump).unwrap();
+    let c = merged.conversation(2).unwrap().unwrap();
+    assert!(c.plan && c.plan_state == Some(approved));
+    assert!(
+        merged
+            .conversation(1)
+            .unwrap()
+            .unwrap()
+            .plan_state
+            .is_none()
+    );
+    // An older export has no `plans`.
+    let mut old: serde_json::Value = serde_json::from_str(&json).unwrap();
+    old.as_object_mut().unwrap().remove("plans");
+    let old: Dump = serde_json::from_value(old).unwrap();
+    assert!(old.plans.is_empty());
+}

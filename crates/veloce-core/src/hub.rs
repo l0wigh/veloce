@@ -12,7 +12,7 @@ use veloce_memory::{UsageRow, chat_key};
 use veloce_policy::Checkpoints;
 use veloce_proto::{
     Activity, Command, ContentPart, Conversation, ConversationState, Effort, Event, Message, Note,
-    Trace, Undone,
+    PlanPhase, PlanState, Trace, Undone,
 };
 use veloce_tools::{Doomed, Processes, Removal};
 
@@ -34,6 +34,10 @@ pub enum Notable {
     /// The turn is over; one stopped by the user is not told.
     Finished,
     Failed,
+    /// The bot proposed a plan, which waits for the human.
+    PlanReady,
+    /// The bot reported on the plan, which waits for the human to close it.
+    ReportReady,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +60,8 @@ struct Live {
     marks: Marks,
     /// Plan mode, the one the agent reads at each step.
     plan: Arc<AtomicBool>,
+    /// A plan or a report was announced during the turn under way.
+    plan_told: AtomicBool,
     activity: broadcast::Sender<Activity>,
     /// To keep what consulted bots did and how they look.
     team: Team,
@@ -197,8 +203,24 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
             let now = std::time::UNIX_EPOCH.elapsed().unwrap_or_default();
             event = dated(event, (now + ANSWER_TIMEOUT).as_secs());
         }
+        // A plan or a report is what the human is told of; the end of the turn
+        // that carried it would replace that notification with a lesser one.
+        let planned = if event.ends_turn() {
+            live.plan_told.swap(false, Ordering::SeqCst)
+        } else {
+            false
+        };
         let what = match &event {
             _ if asking.is_some() => Some(Notable::Permission),
+            Event::Plan { plan: Some(p) } if p.phase == PlanPhase::Proposed => {
+                live.plan_told.store(true, Ordering::SeqCst);
+                Some(Notable::PlanReady)
+            }
+            Event::Plan { plan: Some(p) } if p.phase == PlanPhase::Reported => {
+                live.plan_told.store(true, Ordering::SeqCst);
+                Some(Notable::ReportReady)
+            }
+            Event::MessageEnd { .. } if planned => None,
             Event::MessageEnd { .. } => Some(Notable::Finished),
             Event::Error { .. } => Some(Notable::Failed),
             _ => None,
@@ -376,6 +398,15 @@ impl Live {
         lock(&self.status).state()
     }
 
+    /// Tells the windows that the plan changed. Nothing is kept: a window that
+    /// opens reads the state with the conversation.
+    fn tell_plan(&self, plan: Option<PlanState>) {
+        self.update(|_| {
+            // Nobody listening is not an error.
+            let _ = self.events.send(Event::Plan { plan });
+        });
+    }
+
     /// Only forwards the answer to the current request.
     async fn answer(&self, call_id: String, allow: bool) -> bool {
         let matched = self.update(|s| {
@@ -542,14 +573,80 @@ impl Hub {
         self.conversation(id)
     }
 
-    /// Plan mode of the next steps, even of a turn under way.
+    /// Plan mode of the next steps, even of a turn under way. Turning it on
+    /// again erases the plan under way.
     pub fn set_plan(&self, id: i64, plan: bool) -> Result<Conversation, ConfigError> {
-        self.team
-            .store()?
-            .set_plan(id, plan)
+        let store = self.team.store()?;
+        let before = store.plan_state(id).map_err(Self::memory)?;
+        store.set_plan(id, plan).map_err(Self::memory)?;
+        let live = lock(&self.open).get(&id).cloned();
+        if let Some(live) = &live {
+            live.plan.store(plan, Ordering::SeqCst);
+        }
+        if before.is_some() && store.plan_state(id).map_err(Self::memory)?.is_none() {
+            live.iter().for_each(|live| live.tell_plan(None));
+        }
+        self.conversation(id)
+    }
+
+    /// The human approves version `version` of the plan: it is carried out
+    /// from now, with the usual rights, and the bot is told in the place of
+    /// the human. Refused if that version is no longer the one proposed.
+    pub async fn approve_plan(&self, id: i64, version: u32) -> Result<Conversation, ConfigError> {
+        let (live, _) = self.live(id)?;
+        if live.state() != ConversationState::Idle {
+            return Err(Self::memory(veloce_i18n::t!("core.hub.plan_busy")));
+        }
+        let store = self.team.store()?;
+        let approved = store
+            .change_plan_state(id, |state| match state {
+                Some(p) if p.phase == PlanPhase::Proposed && p.version == version => {
+                    Ok(Some(PlanState {
+                        phase: PlanPhase::Approved,
+                        ..p
+                    }))
+                }
+                Some(_) => Err(veloce_i18n::t!("core.hub.plan_stale", version = version)),
+                None => Err(veloce_i18n::t!("core.hub.plan_none")),
+            })
+            .map_err(Self::memory)?;
+        let Some(approved) = approved else {
+            return Err(Self::memory(veloce_i18n::t!("core.hub.plan_none")));
+        };
+        store.set_plan(id, false).map_err(Self::memory)?;
+        live.plan.store(false, Ordering::SeqCst);
+        live.tell_plan(Some(approved.clone()));
+        // This message is the human's, and the model reads it as such.
+        let text = format!("Plan approuvé : exécute-le ({}).", approved.path);
+        if let Err(e) = self.send(id, text, None).await {
+            // Nothing started: the plan stays to approve.
+            let back = PlanState {
+                phase: PlanPhase::Proposed,
+                ..approved
+            };
+            // The mode first: turning it on erases the plan.
+            let _ = store.set_plan(id, true);
+            let _ = store.change_plan_state(id, |_| Ok(Some(back.clone())));
+            live.plan.store(true, Ordering::SeqCst);
+            live.tell_plan(Some(back));
+            return Err(e);
+        }
+        self.conversation(id)
+    }
+
+    /// The human closes the plan the bot reported on: nothing is sent to the
+    /// bot, and the plan is no longer mentioned to it. The file stays.
+    pub fn finish_plan(&self, id: i64) -> Result<Conversation, ConfigError> {
+        let store = self.team.store()?;
+        store
+            .change_plan_state(id, |state| match state {
+                Some(p) if p.phase == PlanPhase::Reported => Ok(None),
+                Some(_) => Err(veloce_i18n::t!("core.hub.plan_not_reported")),
+                None => Err(veloce_i18n::t!("core.hub.plan_none")),
+            })
             .map_err(Self::memory)?;
         if let Some(live) = lock(&self.open).get(&id) {
-            live.plan.store(plan, Ordering::SeqCst);
+            live.tell_plan(None);
         }
         self.conversation(id)
     }
@@ -717,6 +814,7 @@ impl Hub {
             status: Mutex::default(),
             marks,
             plan,
+            plan_told: AtomicBool::new(false),
             activity: self.activity.clone(),
             team: self.team.clone(),
         });
@@ -824,6 +922,23 @@ impl Hub {
         // Refused before the turn is counted, kept or shown.
         if *closed {
             return Err(Self::memory(veloce_i18n::t!("core.hub.updating")));
+        }
+        // The human answers a report: the plan is back under way.
+        if conversation
+            .plan_state
+            .as_ref()
+            .is_some_and(|p| p.phase == PlanPhase::Reported)
+        {
+            let store = self.team.store()?;
+            let back = store.change_plan_state(id, |state| {
+                Ok(state.map(|mut p| {
+                    if p.phase == PlanPhase::Reported {
+                        p.phase = PlanPhase::Approved;
+                    }
+                    p
+                }))
+            });
+            live.tell_plan(back.map_err(Self::memory)?);
         }
         // Sent under the lock: the journal keeps the messages in their order.
         live.update(|s| {

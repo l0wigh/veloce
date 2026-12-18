@@ -31,6 +31,11 @@ pub struct Dump {
     /// (conversation, provider, model), for those that have their own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<(i64, String, String)>,
+    /// (conversation, plan mode on, JSON of the plan state), for those that
+    /// have either. The file of a plan is in the project: it is not exported.
+    /// Absent from older exports.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plans: Vec<(i64, bool, Option<String>)>,
     /// (conversation key, call id, trace, date). Absent from older exports.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub traces: Vec<(String, String, String, i64)>,
@@ -111,6 +116,15 @@ fn put_model(db: &Connection, id: i64, provider: &str, model: &str) -> Result<()
     db.execute(
         "UPDATE conversations SET provider = ?1, model = ?2 WHERE id = ?3",
         params![provider, model, id],
+    )
+    .map(drop)
+    .map_err(text)
+}
+
+fn put_plan(db: &Connection, id: i64, mode: bool, state: &Option<String>) -> Result<()> {
+    db.execute(
+        "UPDATE conversations SET plan = ?1, plan_state = ?2 WHERE id = ?3",
+        params![mode, state, id],
     )
     .map(drop)
     .map_err(text)
@@ -350,6 +364,12 @@ impl Store {
                  WHERE provider IS NOT NULL AND model IS NOT NULL ORDER BY id",
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?,
+            plans: all(
+                &tx,
+                "SELECT id, plan, plan_state FROM conversations
+                 WHERE plan OR plan_state IS NOT NULL ORDER BY id",
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?,
             traces: all(
                 &tx,
                 "SELECT conv, call_id, body, created FROM traces ORDER BY id",
@@ -394,6 +414,9 @@ impl Store {
             }
             if let Some((_, provider, model)) = dump.models.iter().find(|m| m.0 == *old) {
                 put_model(&tx, new, provider, model)?;
+            }
+            if let Some((_, mode, state)) = dump.plans.iter().find(|p| p.0 == *old) {
+                put_plan(&tx, new, *mode, state)?;
             }
         }
         let moved = |key: &str| {
@@ -488,6 +511,9 @@ impl Store {
         }
         for (id, provider, model) in &dump.models {
             put_model(&tx, *id, provider, model)?;
+        }
+        for (id, mode, state) in &dump.plans {
+            put_plan(&tx, *id, *mode, state)?;
         }
         for m in &dump.messages {
             let message: Message = serde_json::from_str(&m.2).map_err(|e| e.to_string())?;

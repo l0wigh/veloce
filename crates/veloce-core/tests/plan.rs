@@ -32,6 +32,8 @@ const OFFERED: &[&str] = &[
     "job",
     "ask",
     "subagent",
+    // For the bot of the conversation only, checked in `plan_state.rs`.
+    "present_plan",
 ];
 
 const ALL: &[&str] = &[
@@ -221,10 +223,11 @@ async fn the_tools_offered_are_the_list_and_the_line_comes_with_the_message_only
         "memory_forget",
         "skill_write",
         "bot_create",
-        "present_plan",
+        "plan_done",
     ] {
         assert!(!offered.contains(&name), "{name}");
     }
+    assert!(offered.contains(&"present_plan"));
     // The line is on the message of the human, and the system prompt is the
     // one of any other conversation.
     assert!(says_plan(&request));

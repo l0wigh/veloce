@@ -24,6 +24,8 @@ pub const METHODS: &[&str] = &[
     "conversation.set_folder",
     "conversation.set_reasoning",
     "conversation.set_plan",
+    "plan.approve",
+    "plan.finish",
     "conversation.set_model",
     "conversation.delete",
     "message.send",
@@ -79,6 +81,12 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
             reply(hub.set_reasoning(p.conversation()?, p.parsed("reasoning")?)?)
         }
         "conversation.set_plan" => reply(hub.set_plan(p.conversation()?, p.flag("plan")?)?),
+        "plan.approve" => {
+            let version = u32::try_from(p.number("version")?)
+                .map_err(|_| anyhow::anyhow!("`version` is invalid"))?;
+            reply(hub.approve_plan(p.conversation()?, version).await?)
+        }
+        "plan.finish" => reply(hub.finish_plan(p.conversation()?)?),
         "conversation.delete" => {
             let id = p.conversation()?;
             hub.delete_conversation(id).await?;

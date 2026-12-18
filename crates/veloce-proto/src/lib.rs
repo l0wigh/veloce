@@ -373,6 +373,32 @@ pub struct Usage {
     pub cache_write_tokens: u64,
 }
 
+/// Where the plan of a conversation stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
+#[serde(rename_all = "lowercase")]
+pub enum PlanPhase {
+    /// Shown to the human, who has not approved it.
+    Proposed,
+    /// Approved: the bot carries it out.
+    Approved,
+    /// The bot reported that it is done; the human has not closed it.
+    Reported,
+}
+
+/// The plan of a conversation: only where it is, never its content.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
+pub struct PlanState {
+    /// The file of the plan, in the folder of the project.
+    pub path: String,
+    /// 1 for the first proposal; each new one rewrites the file.
+    pub version: u32,
+    pub phase: PlanPhase,
+}
+
 /// Conversation thread with a bot.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -401,6 +427,10 @@ pub struct Conversation {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(test, ts(optional, as = "Option<bool>"))]
     pub plan: bool,
+    /// The plan proposed, then carried out, until the human closes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub plan_state: Option<PlanState>,
     /// With `model`, overrides the bot's provider and model for this conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
@@ -605,6 +635,11 @@ pub enum Event {
         /// What the tool answered.
         #[serde(default)]
         result: String,
+    },
+    /// The plan of the conversation changed (`None`: no plan anymore). Sent
+    /// when the bot proposes or reports, and when the human approves or closes.
+    Plan {
+        plan: Option<PlanState>,
     },
     /// Problem that does not interrupt the turn.
     Warning {
