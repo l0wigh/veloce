@@ -3,7 +3,7 @@
   import type { Conversation } from "../../lib/proto/Conversation";
   import type { ConversationState } from "../../lib/proto/ConversationState";
   import { session } from "../../lib/stores";
-  import { BotFrame, Chip, Icon, ListRow } from "../../lib/ui";
+  import { BotFrame, Button, Chip, ListRow, PixelIcon } from "../../lib/ui";
   import { folderName, relativeDate } from "./format";
   import { t } from "./messages";
 
@@ -55,14 +55,14 @@
     {#if onrename || ondelete}
       <span class="actions">
         {#if onrename}
-          <button type="button" onclick={onrename} aria-label={t("named", { action: t("rename"), title })} title={t("rename")}>
-            <Icon name="edit" />
-          </button>
+          <Button icon onclick={onrename} aria-label={t("named", { action: t("rename"), title })} title={t("rename")}>
+            <PixelIcon name="edit" />
+          </Button>
         {/if}
         {#if ondelete}
-          <button type="button" onclick={ondelete} aria-label={t("named", { action: t("delete"), title })} title={t("delete")}>
-            <Icon name="trash" />
-          </button>
+          <Button icon onclick={ondelete} aria-label={t("named", { action: t("delete"), title })} title={t("delete")}>
+            <PixelIcon name="trash" />
+          </Button>
         {/if}
       </span>
     {/if}
@@ -107,21 +107,7 @@
     flex-direction: column;
     justify-content: center;
     padding-right: var(--space-1);
-  }
-  button {
-    display: grid;
-    place-items: center;
-    width: var(--touch);
-    height: var(--touch);
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: none;
-    color: var(--text-3);
-    cursor: pointer;
-  }
-  button:hover {
-    background: var(--surface-2);
-    color: var(--text-1);
+    gap: var(--space-hair);
   }
   @media (min-width: 800px) {
     .actions {

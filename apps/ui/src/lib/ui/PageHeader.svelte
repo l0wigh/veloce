@@ -1,7 +1,9 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { router } from "../router/router.svelte";
-  import Icon from "./Icon.svelte";
+  import Button from "./Button.svelte";
+  import Logo from "./Logo.svelte";
+  import PixelIcon from "./PixelIcon.svelte";
   import { t } from "./messages";
 
   let {
@@ -23,9 +25,13 @@
 
 <header>
   {#if back}
-    <a href={back} onclick={router.follow} aria-label={t("back")}><Icon name="back" /></a>
+    <Button icon href={back} onclick={router.follow} aria-label={t("back")}><PixelIcon name="back" /></Button>
+  {:else if leading}
+    {@render leading()}
+  {:else}
+    <!-- On a phone the root screens carry the logo, as in the mock-up. -->
+    <span class="brand"><Logo size={22} /></span>
   {/if}
-  {@render leading?.()}
   {#if subtitle}
     <div class="titles">
       <h1>{title}</h1>
@@ -34,7 +40,7 @@
   {:else}
     <h1>{title}</h1>
   {/if}
-  {@render actions?.()}
+  {#if actions}<div class="tools">{@render actions()}</div>{/if}
 </header>
 
 <style>
@@ -42,18 +48,18 @@
     display: flex;
     flex-shrink: 0;
     align-items: center;
-    gap: var(--space-2);
+    gap: 10px;
     min-height: 54px;
-    padding: env(safe-area-inset-top) var(--space-4) 0;
+    padding: calc(6px + env(safe-area-inset-top)) var(--space-4) 6px;
     border-bottom: 1px solid var(--border);
   }
-  a {
-    display: grid;
-    place-items: center;
-    width: var(--touch);
-    height: var(--touch);
-    margin-left: calc(-1 * var(--space-3));
-    color: var(--text-2);
+  .brand {
+    display: none;
+  }
+  @media (max-width: 799px) {
+    .brand {
+      display: flex;
+    }
   }
   .titles {
     display: flex;
@@ -80,6 +86,15 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
-    font-size: var(--text-lg);
+    font-size: var(--text-md);
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    line-height: 1.25;
+  }
+  .tools {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 6px;
   }
 </style>

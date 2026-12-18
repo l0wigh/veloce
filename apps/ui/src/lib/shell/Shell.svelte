@@ -4,8 +4,10 @@
   import { isOne } from "../i18n";
   import { router } from "../router/router.svelte";
   import { bots, chats, client, conversations, prefs, session, ui } from "../stores";
+  import Button from "../ui/Button.svelte";
   import EmptyState from "../ui/EmptyState.svelte";
   import Icon from "../ui/Icon.svelte";
+  import PixelIcon from "../ui/PixelIcon.svelte";
   import Logo from "../ui/Logo.svelte";
   import { toasts } from "../ui/toast.svelte";
   import { t } from "./messages";
@@ -15,9 +17,9 @@
 
   const found = $derived(resolve(router.path));
   const tabs = [
-    { id: "chats", href: "/", icon: "chat" },
-    { id: "bots", href: "/bots", icon: "bot" },
-    { id: "settings", href: "/settings", icon: "settings" },
+    { id: "chats", href: "/", icon: "chat", pixel: "discussions" },
+    { id: "bots", href: "/bots", icon: "bot", pixel: "bots" },
+    { id: "settings", href: "/settings", icon: "settings", pixel: "settings" },
   ] as const;
   // The tab bar only floats on the three root screens.
   const root = $derived(tabs.some((tab) => tab.href === router.path));
@@ -51,15 +53,13 @@
   <nav aria-label={t("nav")}>
     <div class="head">
       <div class="brand"><Logo size={22} /><span>veloce</span></div>
-      <button
-        type="button"
-        class="fold"
+      <Button icon title={prefs.sidebarCollapsed ? t("sidebar_show") : t("sidebar_hide")}
         aria-label={prefs.sidebarCollapsed ? t("sidebar_show") : t("sidebar_hide")}
         aria-expanded={!prefs.sidebarCollapsed}
         onclick={() => (prefs.sidebarCollapsed = !prefs.sidebarCollapsed)}
       >
-        <Icon name="sidebar" size={16} />
-      </button>
+        <PixelIcon name="sidebar" />
+      </Button>
     </div>
     <ul>
       {#each tabs as tab (tab.id)}
@@ -70,7 +70,11 @@
             aria-current={found?.route.tab === tab.id}
             aria-label={t(tab.id)}
           >
-            <Icon name={tab.icon} />
+            <span class="line"><Icon name={tab.icon} /></span>
+            <span class="pix">
+              <PixelIcon name={tab.pixel} />
+              {#if tab.id === "chats" && pending > 0}<i class="dot" aria-hidden="true"></i>{/if}
+            </span>
             <span>{t(tab.id)}</span>
           </a>
         </li>
@@ -174,22 +178,6 @@
     font-size: var(--text-lg);
     font-weight: 700;
   }
-  .fold {
-    display: grid;
-    place-items: center;
-    width: var(--touch);
-    height: var(--touch);
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    color: var(--text-2);
-    cursor: pointer;
-    transition: background-color var(--dur-fast) ease;
-  }
-  .fold:hover {
-    background: var(--surface-2);
-    color: var(--text-1);
-  }
   /* Folded: a rail with the logo, the toggle and the three icons. */
   .collapsed .head {
     flex-direction: column;
@@ -238,6 +226,12 @@
   nav a[aria-current="true"] {
     background: var(--surface-2);
     color: var(--text-1);
+  }
+  .pix {
+    display: none;
+  }
+  .line {
+    display: inline-flex;
   }
   .recent {
     flex: 1;
@@ -317,39 +311,86 @@
       bottom: 0;
       width: auto;
       align-items: stretch;
-      padding: var(--space-6) calc(var(--dock-side) + env(safe-area-inset-right)) calc(var(--dock-bottom) + env(safe-area-inset-bottom)) calc(var(--dock-side) + env(safe-area-inset-left));
+      padding: 20px calc(var(--dock-side) + env(safe-area-inset-right)) calc(var(--dock-bottom) + env(safe-area-inset-bottom)) calc(var(--dock-side) + env(safe-area-inset-left));
       /* The fade lets the content go under the bar. */
       background: var(--fade-bottom);
       pointer-events: none;
     }
     ul {
-      flex-direction: row;
-      padding: var(--space-1);
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: var(--dock-pad);
+      padding: var(--dock-pad);
       border: 1px solid var(--border);
       border-radius: var(--radius-lg);
-      background: var(--surface-2);
+      background: var(--dock-bg);
       box-shadow: var(--float-shadow);
       pointer-events: auto;
     }
-    li {
-      flex: 1;
-    }
     nav li a,
     .collapsed nav li a {
+      position: relative;
       flex-direction: column;
       justify-content: center;
-      gap: var(--space-hair);
+      gap: 4px;
       width: auto;
-      min-height: calc(var(--dock-height) - 2 * var(--space-1));
-      padding: 0;
-      font-size: var(--text-xs);
+      min-height: var(--dock-tab);
+      padding: 6px 4px 7px;
+      border: 1px solid transparent;
+      border-radius: var(--radius-tab);
+      color: var(--text-2);
+      font-size: 11px;
+      font-weight: 500;
+      line-height: 1.15;
+      transform: translateY(0);
+      transition:
+        background-color var(--dur-fast) ease,
+        color var(--dur-fast) ease,
+        transform var(--dur-press) ease-out;
+    }
+    nav li a:hover {
+      background: none;
+      color: var(--text-1);
+    }
+    nav li a:active {
+      transform: translateY(var(--press-depth));
     }
     .collapsed nav li span {
       display: inline;
     }
     nav li a[aria-current="true"] {
+      border-color: var(--accent-border);
       background: var(--accent-soft);
+      box-shadow: var(--tab-bevel);
       color: var(--accent-text);
+      font-weight: 600;
+    }
+    nav li a[aria-current="true"]::after {
+      content: "";
+      position: absolute;
+      bottom: 3px;
+      left: 50%;
+      width: 14px;
+      height: 2px;
+      border-radius: 2px;
+      background: var(--accent);
+      transform: translateX(-50%);
+    }
+    .line {
+      display: none !important;
+    }
+    .pix {
+      position: relative;
+      display: inline-flex !important;
+    }
+    .dot {
+      position: absolute;
+      top: -2px;
+      right: -4px;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent-warn);
     }
   }
 </style>

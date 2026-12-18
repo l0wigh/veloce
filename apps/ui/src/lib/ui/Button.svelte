@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import type { HTMLButtonAttributes } from "svelte/elements";
+  import type { HTMLAnchorAttributes, HTMLButtonAttributes } from "svelte/elements";
   import Spinner from "./Spinner.svelte";
 
   let {
@@ -9,6 +9,7 @@
     block = false,
     square = false,
     icon = false,
+    href,
     busy = false,
     type = "button",
     disabled = false,
@@ -16,6 +17,8 @@
     children,
     ...rest
   }: HTMLButtonAttributes & {
+    /** A link that looks like a key. */
+    href?: HTMLAnchorAttributes["href"];
     /** "secondary" is the old name of "standard"; "ghost" is gone: every button is a key. */
     variant?: "primary" | "standard" | "secondary" | "selected" | "success" | "danger" | "ghost";
     small?: boolean;
@@ -30,19 +33,21 @@
   } = $props();
 </script>
 
-<button
-  {type}
+<svelte:element
+  this={href ? "a" : "button"}
+  {href}
+  type={href ? undefined : type}
   class="key {variant === 'secondary' || variant === 'ghost' ? 'standard' : variant} {extra}"
   class:small
   class:block
   class:square
   class:icon
-  disabled={disabled || busy}
+  disabled={href ? undefined : disabled || busy}
   {...rest}
 >
   {#if busy}<Spinner size={14} />{/if}
   {@render children()}
-</button>
+</svelte:element>
 
 <style>
   /* A PBT key: glint on top, lip below. Hover changes the background only;
@@ -54,8 +59,9 @@
     --ink: var(--key-text);
     --lip: var(--key-shadow);
     --lip-pressed: var(--key-shadow-pressed);
-    min-height: var(--touch);
-    padding: 0 var(--space-4);
+    position: relative;
+    min-height: var(--key-height);
+    padding: 6px 12px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -71,12 +77,23 @@
       color var(--dur-fast) ease,
       transform var(--dur-press) ease-out,
       box-shadow var(--dur-press) ease-out;
-    font-size: var(--text-sm);
-    font-weight: 600;
+    font-size: var(--text-key);
+    font-weight: 500;
     line-height: 1.2;
     white-space: nowrap;
+    text-decoration: none;
     user-select: none;
     cursor: pointer;
+  }
+  /* Invisible: the tap area reaches 40px without making the key bigger. */
+  .key::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, var(--touch-target));
+    height: var(--touch-target);
+    transform: translate(-50%, -50%);
   }
   .key:hover:not(:disabled) {
     background-color: var(--bg-hover);
@@ -116,50 +133,31 @@
     --ink: var(--key-selected-text);
   }
   .small {
-    position: relative;
     min-height: var(--touch-sm);
-    padding: 0 9px;
+    padding: 4px 9px;
     border-radius: 7px;
     font-size: var(--text-xs);
   }
-  /* Invisible: the tap area reaches 40px without making the key bigger. */
-  .small::after {
-    content: "";
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    width: max(100%, var(--touch-target));
-    height: var(--touch-target);
-    transform: translate(-50%, -50%);
-  }
   .icon {
-    position: relative;
     width: var(--key-icon);
     min-width: 0;
     height: var(--key-icon);
     min-height: var(--key-icon);
     padding: 0;
   }
-  /* Invisible: the tap area reaches 40px without making the key bigger. */
-  .icon::after {
-    content: "";
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    width: var(--touch-target);
-    height: var(--touch-target);
-    transform: translate(-50%, -50%);
-  }
   .square {
     width: var(--key-square);
+    min-height: var(--key-square);
     min-width: 0;
     padding: 0;
   }
   .square.small {
     width: var(--key-square-sm);
+    min-height: var(--touch-sm);
   }
   .block {
     width: 100%;
+    min-height: var(--touch);
   }
   .key:disabled {
     opacity: 0.45;

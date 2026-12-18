@@ -4,7 +4,7 @@
   import { router } from "../../lib/router/router.svelte";
   import { bots, client, conversations, session } from "../../lib/stores";
   import {
-    Avatar, BotFrame, Button, Card, errorText, Input, Notice, Page, Select, Spinner,
+    Avatar, BotFrame, Button, Card, errorText, Input, Logo, Notice, Page, Select, Spinner,
   } from "../../lib/ui";
   import { defaultModel, isKnown, keyState, label, sortProviders, toName } from "./helpers";
   import { TOOLS } from "../bots/form";
@@ -151,6 +151,7 @@
 </script>
 
 <Page title={t("setup_title")} back={bots.names.length ? "/settings" : undefined}>
+  {#snippet leading()}<Logo size={28} />{/snippet}
   {#if !session.info}
     <div class="row"><Spinner /></div>
   {:else if !supported}

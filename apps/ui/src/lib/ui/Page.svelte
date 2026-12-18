@@ -31,7 +31,14 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    padding: var(--space-4) var(--space-4) calc(var(--space-4) + var(--scroll-end, 0px));
+    padding: var(--page-pad);
+    padding-bottom: var(--scroll-end, 28px);
+  }
+  @media (max-width: 799px) {
+    .scroll {
+      padding: var(--page-pad-phone);
+      padding-bottom: var(--scroll-end, 24px);
+    }
   }
   .column {
     display: flex;

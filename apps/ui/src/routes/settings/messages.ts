@@ -73,6 +73,7 @@ export const t = messages(
 
     // Settings.
     appearance: "Appearance",
+    pwa_icon: "App icon",
     language: "Language",
     theme: "Theme",
     theme_nocturne: "Dark",
@@ -232,6 +233,7 @@ export const t = messages(
       "Ce bot peut lire et modifier des fichiers et lancer des commandes sur l'ordinateur où tourne Veloce. Il vous demande avant tout geste risqué.",
 
     appearance: "Apparence",
+    pwa_icon: "Icône de l’app",
     language: "Langue",
     theme: "Thème",
     theme_nocturne: "Sombre",

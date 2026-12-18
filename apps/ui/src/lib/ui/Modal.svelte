@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import Icon from "./Icon.svelte";
+  import Button from "./Button.svelte";
+  import PixelIcon from "./PixelIcon.svelte";
   import { t } from "./messages";
 
   let {
@@ -37,9 +38,9 @@
   <div class="content">
     <header>
       <h2>{title}</h2>
-      <button type="button" class="close" aria-label={t("close")} onclick={onclose}>
-        <Icon name="close" />
-      </button>
+      <Button icon aria-label={t("close")} title={t("close")} onclick={onclose}>
+        <PixelIcon name="close" />
+      </Button>
     </header>
     <div class="body">{@render children()}</div>
     {#if actions}<footer>{@render actions()}</footer>{/if}
@@ -79,16 +80,6 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
-  }
-  .close {
-    display: grid;
-    place-items: center;
-    width: var(--touch);
-    height: var(--touch);
-    border: 0;
-    background: none;
-    color: var(--text-2);
-    cursor: pointer;
   }
   footer {
     display: flex;

@@ -40,5 +40,7 @@
   }
   .end {
     align-self: flex-end;
+    /* The invisible 40px tap area of the key must not push the column wider. */
+    padding-right: 3px;
   }
 </style>

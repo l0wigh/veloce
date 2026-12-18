@@ -609,3 +609,107 @@ test("every icon key of the chat is a pixel key: 16×16 crisp icon, matte bevel,
     await fake.close();
   }
 });
+
+// ------------------------------------------------- the popups on a short phone (390×600)
+test("phone 390×600: every popup stays off the edges, scrolls inside, and never covers the prompt", async ({
+  veloce,
+  browsers,
+}) => {
+  test.setTimeout(120_000);
+  const fake = await service();
+  try {
+    await veloce.install(BOTS, withService(fake.url));
+    const page = await browsers.paired(PHONE);
+    await page.setViewportSize({ width: 390, height: 600 });
+    await newConversation(page, "lead");
+    await say(page, "lead", "go");
+    await expect(page.getByRole("dialog", { name: "Your permission is needed" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByText("1 approval · 2 running")).toBeVisible();
+
+    const check = async (label: string, why: string) => {
+      const sel = `[role="dialog"][aria-label="${label}"]`;
+      await expect(page.locator(sel)).toBeVisible();
+      for (const name of THEMES) {
+        await theme(page, name);
+        await settle(page);
+        const c = (await box(page, sel))!;
+        const form = (await box(page, "form"))!;
+        // Detached: 8px from the sides at least, below the top bar, above the prompt.
+        expect(c.x, `${why} left`).toBeGreaterThanOrEqual(7.5);
+        expect(c.x + c.w, `${why} right`).toBeLessThanOrEqual(390 - 7.5);
+        expect(c.y, `${why} top`).toBeGreaterThanOrEqual(7.5);
+        expect(c.y + c.h, `${why} bottom`).toBeLessThanOrEqual(form.y);
+        expect(c.h, `${why} height`).toBeLessThanOrEqual(600 * 0.6 + 0.5);
+        const inner = await page.locator(sel).evaluate((el) => {
+          const scrolls = [el, ...el.querySelectorAll("*")].filter((n) => {
+            const s = getComputedStyle(n);
+            return /auto|scroll/.test(s.overflowY) && n.scrollHeight > n.clientHeight;
+          });
+          return { over: el.scrollWidth > el.clientWidth, cut: el.scrollHeight > el.clientHeight && scrolls.length === 0 };
+        });
+        expect(inner.over, `${why} sideways`).toBe(false);
+        expect(inner.cut, `${why} cut without a scroll`).toBe(false);
+        const body = (await box(page, "body"))!;
+        expect(body.scrollW).toBeLessThanOrEqual(body.clientW);
+      }
+    };
+
+    await page.getByRole("button", { name: /1 approval/ }).click();
+    await check("Calls to other bots", "calls list");
+    await page.getByRole("button", { name: /^Open the call to left/ }).click();
+    await check("Calls to other bots", "call detail");
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: /^Thinking:/ }).click();
+    await check("Thinking", "effort");
+    await page.keyboard.press("Escape");
+  } finally {
+    fake.close();
+  }
+});
+
+test("phone 390×600: the Model and Add popups stay off the edges and above the prompt", async ({ veloce, browsers }) => {
+  test.setTimeout(90_000);
+  const fake = await service();
+  try {
+    await veloce.install(BOTS, withService(fake.url));
+    const page = await browsers.paired(PHONE);
+    await page.setViewportSize({ width: 390, height: 600 });
+    await newConversation(page, "coder");
+    const check = async (label: string, why: string) => {
+      const sel = `[role="dialog"][aria-label="${label}"]`;
+      await expect(page.locator(sel)).toBeVisible();
+      for (const name of THEMES) {
+        await theme(page, name);
+        await settle(page);
+        const c = (await box(page, sel))!;
+        const form = (await box(page, "form"))!;
+        // Detached: 8px from the sides at least, below the top bar, above the prompt.
+        expect(c.x, `${why} left`).toBeGreaterThanOrEqual(7.5);
+        expect(c.x + c.w, `${why} right`).toBeLessThanOrEqual(390 - 7.5);
+        expect(c.y, `${why} top`).toBeGreaterThanOrEqual(7.5);
+        expect(c.y + c.h, `${why} bottom`).toBeLessThanOrEqual(form.y);
+        expect(c.h, `${why} height`).toBeLessThanOrEqual(600 * 0.6 + 0.5);
+        const inner = await page.locator(sel).evaluate((el) => {
+          const scrolls = [el, ...el.querySelectorAll("*")].filter((n) => {
+            const s = getComputedStyle(n);
+            return /auto|scroll/.test(s.overflowY) && n.scrollHeight > n.clientHeight;
+          });
+          return { over: el.scrollWidth > el.clientWidth, cut: el.scrollHeight > el.clientHeight && scrolls.length === 0 };
+        });
+        expect(inner.over, `${why} sideways`).toBe(false);
+        expect(inner.cut, `${why} cut without a scroll`).toBe(false);
+        const body = (await box(page, "body"))!;
+        expect(body.scrollW).toBeLessThanOrEqual(body.clientW);
+      }
+    };
+
+    await page.getByRole("button", { name: /^Model:/ }).click();
+    await check("Model", "model");
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await check("Add", "plus");
+  } finally {
+    fake.close();
+  }
+});

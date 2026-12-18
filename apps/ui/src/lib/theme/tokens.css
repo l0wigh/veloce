@@ -15,6 +15,7 @@
   --text-md: 0.875rem;
   --text-body: 0.84375rem;
   --text-ui: 0.78125rem;
+  --text-key: 0.78125rem; /* 12.5px */
   --text-code: 0.71875rem;
   --text-lg: 1.0625rem;
   --text-xl: 1.375rem;
@@ -29,6 +30,14 @@
   --radius-pill: 999px;
   --radius-panel: 16px;
   --radius-float: 14px;
+
+  /* Logo previews and the app icon: the same in both themes. */
+  --tile-dark-bg: #090a0d;
+  --tile-dark-text: #f2f4f8;
+  --tile-dark-line: #252a37;
+  --tile-light-bg: #ffffff;
+  --tile-light-text: #14171f;
+  --tile-light-line: #dce1ea;
 
   --space-1: 4px;
   --space-2: 8px;
@@ -47,9 +56,15 @@
   --dock-bottom: 12px;
   --dock-clearance: 96px;
   --dock-height: 56px;
+  --dock-tab: 46px;
+  --dock-pad: 5px;
+  --radius-tab: 11px;
+  --page-pad: 18px 24px 28px;
+  --page-pad-phone: 14px 16px 24px;
   --sidebar-head: 46px;
   --banner-height: 36px;
   --space-hair: 2px;
+  --key-height: 36px;
   --key-square: 40px;
   --key-square-sm: 30px;
   --bar-height: 38px;
@@ -181,6 +196,8 @@
   --diode-off: #2d3140;
   --float-shadow: 0 10px 28px rgb(0 0 0 / 0.44), 0 2px 6px rgb(0 0 0 / 0.32);
   --overlay: rgb(5 6 9 / 0.68);
+  --dock-bg: #161922;
+  --tab-bevel: inset 0 -2px 0 rgb(0 0 0 / 0.28);
   --fade-bottom: linear-gradient(to top, #13151b 55%, rgb(19 21 27 / 0.88) 78%, rgb(19 21 27 / 0) 100%);
 
   --diff-add-bg: rgb(16 185 129 / 0.13);
@@ -272,6 +289,8 @@
   --diode-off: #cfd4de;
   --float-shadow: 0 8px 24px rgb(15 23 42 / 0.1), 0 2px 6px rgb(15 23 42 / 0.06);
   --overlay: rgb(15 23 42 / 0.36);
+  --dock-bg: #ffffff;
+  --tab-bevel: inset 0 -2px 0 rgb(5 150 105 / 0.18);
   --fade-bottom: linear-gradient(to top, #ffffff 55%, rgb(255 255 255 / 0.9) 78%, rgb(255 255 255 / 0) 100%);
 
   --diff-add-bg: #e7f7ee;
