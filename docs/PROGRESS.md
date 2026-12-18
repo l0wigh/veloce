@@ -635,3 +635,8 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 ## 2026-12-18 — Prepare version 0.6.3
 - **Verified:** cargo check, svelte-check, build on this commit (light validation asked by the user).
 - **Not verified:** no cargo test, no e2e; nothing looked at on screen, mobile included.
+
+## 2026-12-18 — 0.6.4: memory calls as cartridges, folded rail
+- **Cartridge for direct calls:** a successful `memory_save` / `skill_write` tool call (not delegated, not waiting for approval) is drawn as a `LearnedCard` instead of a `ToolTrace` (`learnedCall` in `routes/chat/learned.ts`). Tool blocks are in the history, so these cards survive F5; the reflection's `Learned` events still do not (backlog).
+- **Folded rail:** gap to the panel like the open sidebar, 36 px square keys, active tab and current chat filled emerald.
+- **Verified:** cargo check, svelte-check, build. **Not verified:** no test, nothing looked at on screen.

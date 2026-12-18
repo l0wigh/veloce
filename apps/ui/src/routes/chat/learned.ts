@@ -27,3 +27,12 @@ export function readLearned(b: { summary: string; tool?: string; subject?: strin
   if (m) [, body, result] = m;
   return { kind: kindOf(first), subject: body, result };
 }
+
+/** A memory_save or skill_write call that went through: shown as a card, not a tool line. */
+export function learnedCall(b: { name: string; args: unknown; result?: { content: string; isError: boolean } }): Learned | undefined {
+  if ((b.name !== "memory_save" && b.name !== "skill_write") || !b.result || b.result.isError) return undefined;
+  const args = (b.args ?? {}) as Record<string, unknown>;
+  const pick = (k: string) => (typeof args[k] === "string" ? (args[k] as string) : "");
+  const subject = b.name === "memory_save" ? pick("text") : pick("name") || pick("description");
+  return { kind: kindOf(b.name), subject, result: b.result.content };
+}

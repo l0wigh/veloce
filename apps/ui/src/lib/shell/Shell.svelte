@@ -175,9 +175,10 @@
     padding: 0 var(--shell-gap);
     gap: var(--shell-gap);
   }
+  /* The rail keeps the same gap to the panel as the open sidebar. */
   .collapsed nav {
-    width: var(--sidebar-rail);
-    padding: 0;
+    width: calc(var(--sidebar-rail) + var(--shell-gap));
+    padding: 0 var(--shell-gap) 0 0;
     align-items: stretch;
   }
   /* Two floating islands, 10px apart. */
@@ -281,8 +282,17 @@
   }
   .collapsed nav li a {
     justify-content: center;
-    width: 100%;
+    width: 36px;
+    min-height: 36px;
+    height: 36px;
+    margin: 0 auto;
     padding: 0;
+  }
+  /* In the rail, the active square is plainly emerald. */
+  .collapsed nav li a[aria-current="true"] {
+    border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+    background: color-mix(in srgb, var(--accent) 32%, transparent);
+    color: var(--accent-text);
   }
   nav li a:hover {
     background: var(--surface-2);
@@ -364,15 +374,15 @@
   }
   .collapsed .recent a {
     justify-content: center;
-    width: 100%;
-    padding: 6px 0;
+    width: 36px;
+    min-height: 36px;
+    height: 36px;
+    flex-shrink: 0;
+    padding: 0;
   }
   .collapsed .recent a[aria-current="true"] {
-    border-color: transparent;
-  }
-  .collapsed .recent a[aria-current="true"] .lcd {
-    outline: var(--focus-width) solid var(--accent);
-    outline-offset: var(--space-hair);
+    border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+    background: color-mix(in srgb, var(--accent) 32%, transparent);
   }
   /* The companion in a mini-LCD tinted with the bot's color. */
   .lcd {

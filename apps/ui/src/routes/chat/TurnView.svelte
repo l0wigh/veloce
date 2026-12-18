@@ -7,7 +7,7 @@
   import { questionOf, type Asked } from "./calls";
   import { cost, tokens, truncated } from "./format";
   import LearnedCard from "./LearnedCard.svelte";
-  import { readLearned } from "./learned";
+  import { learnedCall, readLearned } from "./learned";
   import MessageActions from "./MessageActions.svelte";
   import { t } from "./messages";
   import Reasoning from "./Reasoning.svelte";
@@ -85,6 +85,9 @@
         {/if}
       {:else if block.kind === "reasoning"}
         <Reasoning text={block.text} live={running && i === turn.blocks.length - 1} />
+      {:else if block.kind === "tool" && !block.delegated && !block.permission?.waiting && learnedCall(block)}
+        {@const learned = learnedCall(block)!}
+        <LearnedCard kind={learned.kind} title={learned.subject} detail={learned.subject} result={learned.result} live={running} />
       {:else if block.kind === "tool"}
         <ToolTrace {block} {running} delegated={!!block.delegated} />
         {#if block.delegated}
