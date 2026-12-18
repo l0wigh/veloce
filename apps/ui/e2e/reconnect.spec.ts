@@ -12,9 +12,9 @@ test("the server restarts under an open conversation", async ({ veloce, browsers
   await expect(page.getByRole("dialog")).toContainText("lost.txt");
 
   await veloce.stop();
-  await expect(page.getByText("Connection lost. Trying to reconnect…")).toBeAttached();
+  await expect(page.getByText("Offline", { exact: true })).toBeAttached();
   await veloce.start();
-  await expect(page.getByText("Connection lost. Trying to reconnect…")).toBeHidden({
+  await expect(page.getByText("Offline", { exact: true })).toBeHidden({
     timeout: 20_000,
   });
   // The request died with the server: nothing left to answer.
@@ -65,16 +65,17 @@ test("the connection drops while a request waits", async ({ veloce, browsers }) 
   await expect(request).toContainText("kept.txt");
 
   // Put away by the user: the replay leaves it so.
+  const approval = page.getByRole("button", { name: "Review the pending approvals" });
   await request.getByRole("button", { name: "Close" }).click();
   await drop();
-  await expect(page.getByText(/waiting for you/)).toBeVisible();
+  await expect(approval).toBeVisible();
   await expect(request).toBeHidden();
 
   // Asked back, it is shown again after the next cut.
-  await page.getByRole("button", { name: /waiting for you/ }).click();
+  await approval.click();
   await expect(request).toBeVisible();
   await drop();
   await request.getByRole("button", { name: "Allow" }).click();
   await expect(request).toBeHidden();
-  await expect(page.getByText("Done", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Undo file changes" })).toBeVisible();
 });

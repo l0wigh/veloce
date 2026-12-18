@@ -199,24 +199,20 @@ for (const name of THEMES) {
         expect(got.fill).toBe(got.want);
         ICONS[`${verdict}`] = [String(got.n)];
         // Title, mark and state never overlap, and nothing overflows the line.
-        const line = icon.locator("xpath=ancestor::summary");
-        await expect(line.locator(".pill")).toBeVisible();
-        const b = await line.evaluate((s) => {
+        const line = icon.locator("xpath=ancestor::div[contains(@class,'cartouche')]");
+        await expect(line).toHaveCount(1);
+        const b = await line.locator(":scope > .row").evaluate((s) => {
           const r = (e: Element | null) => e?.getBoundingClientRect();
           const box = (e: Element | null) => { const x = r(e)!; return [x.left, x.right]; };
+          const text = s.querySelector(".text") as HTMLElement;
           return {
-            title: box(s.querySelector(".title")),
-            target: box(s.querySelector(".target")),
+            text: box(text),
             note: box(s.querySelector(".note")),
-            pill: box(s.querySelector(".pill")),
             line: box(s),
-            titleCut: (s.querySelector(".title") as HTMLElement).scrollWidth > (s.querySelector(".title") as HTMLElement).clientWidth,
           };
         });
-        for (const [a, c] of [["title", "note"], ["title", "pill"], ["target", "note"], ["note", "pill"]] as const) {
-          expect(b[a][1], `${a} before ${c} (${device.viewport!.width})`).toBeLessThanOrEqual(b[c][0] + 0.5);
-        }
-        expect(b.pill[1]).toBeLessThanOrEqual(b.line[1] + 0.5);
+        expect(b.text[1], `text before note (${device.viewport!.width})`).toBeLessThanOrEqual(b.note[0] + 0.5);
+        expect(b.note[1]).toBeLessThanOrEqual(b.line[1] + 0.5);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       }
     });

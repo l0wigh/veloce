@@ -25,8 +25,9 @@ for (const [name, device] of [["phone", PHONE], ["desktop", DESKTOP]] as const) 
     await page.getByRole("option", { name: "Deep" }).click();
     await say(page, "atlas", "!think weighing both options");
     await expect(page.getByText("(mock) done")).toBeVisible();
-    await page.locator("summary", { hasText: "Thinking" }).click();
-    await expect(page.getByText("weighing both options", { exact: true })).toBeVisible();
+    const thought = page.locator(".cartouche", { hasText: "Thinking" });
+    await thought.getByRole("button").click();
+    await expect(thought.locator(".drawer")).toContainText("weighing both options");
 
     await say(page, "atlas", "!fail the model is on holiday");
     await expect(page.getByText("the model is on holiday")).toHaveCount(2);
@@ -52,7 +53,7 @@ test("stop a running command", async ({ browsers }) => {
   await newConversation(page, "runner");
   await say(page, "runner", '!call shell {"command":"sleep 30"}');
   await expect(page.getByText("Working…")).toBeVisible();
-  await expect(page.getByText("In progress")).toBeVisible();
+  await expect(page.locator(".cartouche[aria-busy='true']")).toBeVisible();
   await page.getByRole("button", { name: "Stop" }).click();
   await expect(page.getByText("Stopped", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
@@ -74,7 +75,7 @@ test("a message sent while a command runs is read by that reply", async ({ brows
   const page = await browsers.paired(DESKTOP);
   await newConversation(page, "runner");
   await say(page, "runner", '!call shell {"command":"sleep 3"}');
-  await expect(page.getByText("In progress")).toBeVisible();
+  await expect(page.locator(".cartouche[aria-busy='true']")).toBeVisible();
   await say(page, "runner", "and this too");
   await expect(page.getByText("and this too", { exact: true })).toBeVisible();
   await expect(page.getByText("(mock) and this too")).toBeVisible();

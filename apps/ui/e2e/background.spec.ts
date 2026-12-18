@@ -108,8 +108,8 @@ test("two bots in the background, a message meanwhile, then their answers", asyn
   await say(page, "lead", "go");
 
   // One line per call, the exchange's; the "Ask …" line of the tool is not drawn.
-  const calls = page.locator("details.box:has(> summary .mini) > summary");
-  const toolLines = page.locator("summary", { hasText: /Ask (left|right)/ });
+  const calls = page.locator(".cartouche.collab > button.row");
+  const toolLines = page.locator(".cartouche:not(.collab)");
   await expect(page.getByText("Reply 1.")).toBeVisible();
   await expect(calls).toHaveCount(2);
   await expect(toolLines).toHaveCount(0);
@@ -147,24 +147,25 @@ test("two bots in the background, a message meanwhile, then their answers", asyn
   await expect(calls.filter({ hasText: "In background" })).toHaveCount(1);
   await expect(page.getByText("Answer expected from left")).toBeVisible();
   await model.release("left");
-  await expect(calls.filter({ hasText: "Done" })).toHaveCount(2);
+  await expect(calls.filter({ hasText: "In background" })).toHaveCount(0);
   await expect(page.getByText(/Answer expected/)).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Stop" })).toHaveCount(0);
 
   await calls.first().click();
-  const first = page.locator("details.box:has(> summary .mini)").first();
-  await expect(first.getByRole("paragraph").filter({ hasText: "left found it." })).toBeVisible();
+  const first = page.locator(".cartouche.collab").first();
+  await expect(first.locator(".drawer").getByRole("paragraph").filter({ hasText: "left found it." })).toBeVisible();
   await expect(first.getByText("sent to left")).toHaveCount(0);
   await calls.first().click();
   await capture(page, info, "answered");
 
   await page.reload();
-  await expect(calls.filter({ hasText: "Done" })).toHaveCount(2);
+  await expect(calls).toHaveCount(2);
+  await expect(calls.filter({ hasText: "In background" })).toHaveCount(0);
   await expect(calls.first()).toContainText("#1");
   await expect(calls).toHaveCount(2);
   await expect(toolLines).toHaveCount(0);
   await expect(page.locator(".user")).toHaveText(["go", "also this"]);
   await calls.first().click();
-  await expect(first.getByRole("paragraph").filter({ hasText: "left found it." })).toBeVisible();
+  await expect(first.locator(".drawer").getByRole("paragraph").filter({ hasText: "left found it." })).toBeVisible();
   model.close();
 });

@@ -93,10 +93,13 @@ test("two consulted bots, each under its call, asking one after the other", asyn
 
   await expect(page.getByText("lead is finished.")).toBeVisible();
   for (const [step, bot] of asking.entries()) {
-    const consulted = page.locator("details.box:has(> summary .mini)", { hasText: `${bot} was consulted` });
-    await expect(consulted).toContainText(`${bot}.txt`);
+    const consulted = page.locator(".cartouche.collab", { hasText: `${bot} was consulted` });
     await expect(consulted).toContainText(`${bot} is finished.`);
-    await expect(consulted.getByText("Not allowed", { exact: true })).toHaveCount(step ? 0 : 1);
+    await consulted.locator(":scope > button.row").click();
+    await expect(consulted.locator(".drawer")).toContainText(`${bot}.txt`);
+    await expect(consulted.locator(".drawer").getByText("Refused", { exact: true })).toHaveCount(
+      step ? 0 : 1,
+    );
     expect(existsSync(join(veloce.home, "veloce-work", `${bot}.txt`))).toBe(step === 1);
   }
   model.close();

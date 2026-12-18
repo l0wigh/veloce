@@ -32,7 +32,7 @@ test("allow from a phone that arrives while the request waits, then undo", async
   await expect(request).toBeHidden();
   await expect(desktop.getByRole("dialog")).toBeHidden();
   await expect.poll(() => existsSync(file) && readFileSync(file, "utf8")).toBe(content);
-  await expect(phone.getByText("Done", { exact: true })).toBeVisible();
+  await expect(phone.getByRole("button", { name: "Undo file changes" })).toBeVisible();
 
   await phone.getByRole("button", { name: "Undo file changes" }).click();
   await phone.getByRole("button", { name: "Undo changes" }).click();
@@ -47,7 +47,7 @@ test("deny", async ({ veloce, browsers }) => {
   const request = page.getByRole("dialog", { name: "Your permission is needed" });
   await request.getByRole("button", { name: "Deny" }).click();
   await expect(request).toBeHidden();
-  await expect(page.getByText("Not allowed", { exact: true })).toBeVisible();
+  await expect(page.getByText("Refused", { exact: true })).toBeVisible();
   expect(existsSync(join(veloce.home, "veloce-work", "refused.txt"))).toBe(false);
   await expect(page.getByRole("button", { name: "Undo file changes" })).toBeHidden();
 });

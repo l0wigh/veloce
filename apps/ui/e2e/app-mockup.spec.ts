@@ -230,7 +230,8 @@ test("phone: the floating dock, its tabs, the amber dot, room under the content,
   // The content: room for the dock at the end, and the last card shows whole.
   const scroll = (await box(page, ".scroll"))!;
   near(px(scroll.css.paddingBottom), 96, 0.6);
-  near(px(scroll.css.paddingTop), 14);
+  // Room for the floating top island (--island-clear) before the first line.
+  near(px(scroll.css.paddingTop), 74);
   near(px(scroll.css.paddingLeft), 16);
   await page.locator(".scroll").evaluate((el) => (el.scrollTop = el.scrollHeight));
   const lastDelete = page.getByRole("button", { name: /Delete/ }).last();
@@ -247,8 +248,9 @@ test("phone: the floating dock, its tabs, the amber dot, room under the content,
   near(add.y + add.h / 2, header.y + header.h / 2, 1.5);
   expect(add.x + add.w).toBeLessThanOrEqual(390 - 15.5);
   const logo = (await box(page, "header svg"))!;
-  near(logo.w, 22);
-  near(logo.x, 16);
+  near(logo.w, 20);
+  // Inside the floating island: --island-side, its border and padding, and the brand's.
+  near(logo.x, 16 + 1 + 8 + 4);
 
   // The amber dot: a request waits.
   await newConversation(page, "careful");

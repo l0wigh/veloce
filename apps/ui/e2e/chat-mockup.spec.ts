@@ -318,16 +318,19 @@ for (const [device, options] of [["desktop", DESKTOP], ["phone", PHONE]] as cons
       for (const name of THEMES) {
         await theme(page, name);
         await settle(page);
-        const thinking = page.locator("details.box", { hasText: "Thinking" }).first();
+        const thinking = page.locator(".cartouche.other", { hasText: "Thinking" }).first();
         await expect(thinking).toBeVisible();
-        const text = (await thinking.locator("summary").innerText()).trim();
-        expect(text).toMatch(/^Thinking$/);
-        expect(text).not.toMatch(/Deep|Light|Medium|Maximum|No thinking|Automatic/);
-        const head = (await box(page, "details.box > summary"))!;
-        near(head.h, device === "phone" ? 40 : 36, 4.1);
-        const frame = (await box(page, "details.box"))!;
-        expect(frame.css.borderTopLeftRadius).toBe("9px");
-        uniform(frame, 1);
+        const text = (await thinking.locator(":scope > button.row strong").innerText()).trim();
+        expect(text).toBe("Thinking");
+        expect(await thinking.locator(":scope > button.row").innerText()).not.toMatch(
+          /Deep|Light|Medium|Maximum|No thinking|Automatic/,
+        );
+        const head = (await box(page, ".cartouche.other > button.row"))!;
+        near(head.h, 40, 4.1);
+        const frame = (await box(page, ".cartouche.other"))!;
+        expect(frame.css.borderTopLeftRadius).toBe("12px");
+        expect(px(frame.css.borderTopWidth)).toBe(1);
+        expect(px(frame.css.borderBottomWidth)).toBe(2);
         near(px(head.css.paddingLeft), 10);
 
         // The user's bubble: right-aligned, 12px radius, 86% at most.
@@ -374,12 +377,13 @@ for (const [device, options] of [["desktop", DESKTOP], ["phone", PHONE]] as cons
       });
       expect(tick).toBe(accent);
 
-      // A written file: the tool box opens on "+N −0" and a compact Copy key.
-      await page.locator("details.box", { hasText: "Write a file" }).locator("summary").click();
-      const copy = page.locator("details.box", { hasText: "Write a file" }).getByRole("button", { name: "Copy" });
+      // A written file: its cartridge opens on "+N −0" and a compact Copy key.
+      const tool = page.locator(".cartouche.files", { hasText: "Write a file" }).first();
+      await tool.locator(":scope > button.row").click();
+      const copy = tool.locator(".drawer").getByRole("button", { name: "Copy" });
       await expect(copy).toBeVisible();
-      near((await box(page, "details.box[open] .head button"))!.h, 30);
-      await expect(page.locator("details.box[open] .counts")).toHaveText(/^\+3 \u22120$/);
+      near((await box(page, ".cartouche.files .drawer .head button"))!.h, 30);
+      await expect(tool.locator(".drawer .counts")).toHaveText(/^\+3 \u22120$/);
 
       // A block of code: a compact Copy key on its corner.
       await newConversation(page, "coder");
@@ -436,17 +440,14 @@ for (const [device, options] of [["desktop", DESKTOP], ["phone", PHONE]] as cons
         near(px(bar.css.paddingLeft), 10);
         expect(bar.css.boxShadow).not.toBe("none");
 
-        // The chips overlap by 6px, from the second one.
+        // The chips sit side by side, 3px apart: no overlap, no ring.
         const chips = await boxes(page, `${BAR} .avatars .mini`);
         expect(chips).toHaveLength(3);
         near(chips[0].w, 20);
         near(chips[0].h, 20);
-        expect(chips[0].css.marginLeft).toBe("0px");
-        expect(chips[1].css.marginLeft).toBe("-6px");
-        expect(chips[2].css.marginLeft).toBe("-6px");
-        near(chips[1].x - chips[0].x, 14);
-        // A ring the colour of the bar cuts the overlap.
-        expect(chips[1].css.boxShadow).toContain(bar.css.backgroundColor);
+        for (const chip of chips) expect(chip.css.marginLeft).toBe("0px");
+        near(chips[1].x - chips[0].x, 23);
+        expect(chips[1].css.boxShadow).toBe("none");
 
         // The amber dot, "1 approval" in amber, "· 2 running", a preview, the "View" key.
         const dot = (await box(page, `${BAR} .dot`))!;
@@ -527,26 +528,27 @@ for (const [device, options] of [["desktop", DESKTOP], ["phone", PHONE]] as cons
       await expect(page.locator(BAR)).toBeHidden({ timeout: 10_000 });
       await expect(page.getByText("lead is finished.")).toBeVisible({ timeout: 45_000 });
 
-      // Archived: three folded lines of about 36px, no thick bar, each one opens on a timeline.
-      const folded = page.locator("details.box:has(> summary .mini)");
+      // Archived: three folded cartridges of about 40px, no thick bar, each one opens on a timeline.
+      const folded = page.locator(".cartouche.collab");
       await expect(folded).toHaveCount(3);
       for (const name of THEMES) {
         await theme(page, name);
         await settle(page);
-        for (const row of await boxes(page, "details.box:has(> summary .mini) > summary")) {
-          expect(row.h).toBeGreaterThanOrEqual(32);
-          expect(row.h).toBeLessThanOrEqual(42);
+        for (const row of await boxes(page, ".cartouche.collab > button.row")) {
+          expect(row.h).toBeGreaterThanOrEqual(40);
+          expect(row.h).toBeLessThanOrEqual(48);
           expect(row.css.display).toBe("flex");
         }
-        const first = (await box(page, "details.box:has(> summary .mini)"))!;
-        expect(first.css.borderTopLeftRadius).toBe("9px");
-        uniform(first, 1);
-        const last = (await box(page, "details.box:has(> summary .mini) > summary .last"))!;
+        const first = (await box(page, ".cartouche.collab"))!;
+        expect(first.css.borderTopLeftRadius).toBe("12px");
+        expect(first.css.borderTopWidth).toBe("1px");
+        expect(first.css.borderBottomWidth).toBe("2px");
+        const last = (await box(page, ".cartouche.collab > button.row > .text"))!;
         expect(last.css.textOverflow).toBe("ellipsis");
         expect(last.css.whiteSpace).toBe("nowrap");
       }
-      await expect(folded.first().locator(":scope > summary")).toContainText("Done");
-      await folded.first().locator(":scope > summary").click();
+      await expect(folded.first().locator(":scope > button.row")).toContainText(/\d+ s/);
+      await folded.first().locator(":scope > button.row").click();
       await expect(folded.first()).toContainText("Request from lead");
       await expect(folded.first()).toContainText("Reply from");
       const thick = await page.evaluate(() =>
@@ -580,8 +582,8 @@ test("every icon key of the chat is a pixel key: 16×16 crisp icon, matte bevel,
     await expect(page.getByText("(mock) done")).toBeVisible();
 
     // The reasoning says "Thinking" and nothing else: no time, no level.
-    const thinking = page.locator("details.box", { hasText: "Thinking" }).first();
-    expect((await thinking.locator("summary").innerText()).trim()).toBe("Thinking");
+    const thinking = page.locator(".cartouche.other", { hasText: "Thinking" }).first();
+    expect((await thinking.locator(":scope > button.row strong").innerText()).trim()).toBe("Thinking");
 
     // A copy key under each side of the exchange.
     await expect(page.locator(".actions button[title='Copy']")).toHaveCount(2);
