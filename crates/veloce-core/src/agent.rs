@@ -992,9 +992,17 @@ impl Agent {
                         .as_str()
                         .or(call.arguments["text"].as_str())
                         .unwrap_or_default();
+                    let whole = subject.to_string();
                     let subject: String = subject.chars().take(80).collect();
                     let summary = format!("{} {subject} ({result})", call.name);
-                    let _ = events.send(Event::Learned { id, summary }).await;
+                    let learned = Event::Learned {
+                        id,
+                        summary,
+                        tool: call.name.clone(),
+                        subject: whole,
+                        result,
+                    };
+                    let _ = events.send(learned).await;
                 }
                 Err(e) => {
                     let message = veloce_i18n::t!(

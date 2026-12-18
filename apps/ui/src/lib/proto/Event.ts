@@ -35,4 +35,4 @@ command?: string, } | { "type": "ask_answered", id: number, call_id: string, tic
 /**
  * The uploaded files that came with it.
  */
-attachments?: Array<Attachment>, } | { "type": "absorbed", id: number, count: number, } | { "type": "learned", id: number, summary: string, } | { "type": "warning", message: string, } | { "type": "error", message: string, };
+attachments?: Array<Attachment>, } | { "type": "absorbed", id: number, count: number, } | { "type": "learned", id: number, summary: string, tool?: string, subject?: string, result?: string, } | { "type": "warning", message: string, } | { "type": "error", message: string, };

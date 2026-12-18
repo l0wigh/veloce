@@ -6,6 +6,8 @@
   import ArchivedCall from "./ArchivedCall.svelte";
   import { questionOf, type Asked } from "./calls";
   import { cost, tokens, truncated } from "./format";
+  import LearnedCard from "./LearnedCard.svelte";
+  import { readLearned } from "./learned";
   import MessageActions from "./MessageActions.svelte";
   import { t } from "./messages";
   import Reasoning from "./Reasoning.svelte";
@@ -91,7 +93,14 @@
       {:else if block.kind === "delegated"}
         <Self turn={block.turn} nested ask={{ from: turn.bot }} />
       {:else if block.kind === "learned"}
-        <div><Chip tone="info">{t("learned", { summary: visible(block.summary) })}</Chip></div>
+        {@const learned = readLearned(block)}
+        <LearnedCard
+          kind={learned.kind}
+          title={learned.subject}
+          detail={learned.subject}
+          result={learned.result}
+          live={block.live}
+        />
       {:else if block.kind === "compacted"}
         <p class="divider">{t("compacted", { n: block.messages })}</p>
       {:else if block.kind === "warning"}

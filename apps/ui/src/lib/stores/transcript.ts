@@ -42,7 +42,15 @@ export type Block =
   | ToolBlock
   /** A consulted bot whose call is not on screen. */
   | { kind: "delegated"; turn: Turn }
-  | { kind: "learned"; summary: string }
+  | {
+      kind: "learned";
+      summary: string;
+      tool?: string;
+      subject?: string;
+      result?: string;
+      /** Received from the live stream, not read back: it may celebrate. */
+      live?: boolean;
+    }
   | { kind: "warning"; message: string }
   | { kind: "error"; message: string }
   | { kind: "compacted"; messages: number };
@@ -466,7 +474,13 @@ function applyToTurn(t: Transcript, turn: Turn, event: Event) {
       break;
     }
     case "learned":
-      turn.blocks.push({ kind: "learned", summary: event.summary });
+      turn.blocks.push({
+        kind: "learned",
+        summary: event.summary,
+        tool: event.tool || undefined,
+        subject: event.tool ? event.subject : undefined,
+        result: event.tool ? event.result : undefined,
+      });
       break;
     case "warning":
       turn.blocks.push({ kind: "warning", message: event.message });
@@ -578,6 +592,11 @@ export function apply(t: Transcript, event: Event) {
   const callId = event.type === "tool_call_requested" ? event.call.id : callOf(event);
   const home = callId ? [turn, ...earlier].find((part) => findTool(part, callId)) : undefined;
   applyToTurn(t, home ?? turn, event);
+  // Only a block that arrives live may celebrate.
+  if (event.type === "learned") {
+    const block = (home ?? turn).blocks.at(-1);
+    if (block?.kind === "learned") block.live = true;
+  }
   // The call may be above a message read since; the next step is written here.
   if (event.type === "ask_answered") turn.cut = true;
   if (turn.status !== "running") earlier.forEach((part) => settle(part, turn.status));

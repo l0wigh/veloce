@@ -579,6 +579,15 @@ pub enum Event {
         #[cfg_attr(test, ts(type = "number"))]
         id: u64,
         summary: String,
+        /// Name of the tool that wrote it (empty from an older server).
+        #[serde(default)]
+        tool: String,
+        /// What it is about, whole (`summary` cuts it).
+        #[serde(default)]
+        subject: String,
+        /// What the tool answered.
+        #[serde(default)]
+        result: String,
     },
     /// Problem that does not interrupt the turn.
     Warning {

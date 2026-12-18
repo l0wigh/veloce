@@ -176,6 +176,10 @@
   --on-accent: #ffffff;
   /* Amber: only for permission requests. */
   --accent-warn: #f59e0b;
+  /* Categories of what a bot learned: never amber nor coral. */
+  --learn-memory: #10b981;
+  --learn-skill: #06b6d4;
+  --learn-upgrade: #8b7cf6;
   --accent-warn-soft: rgb(245 158 11 / 0.14);
   --danger: #f43f5e;
   --danger-strong: #be123c;
@@ -233,6 +237,7 @@
   --fade-bottom: linear-gradient(to top, #13151b 55%, rgb(19 21 27 / 0.88) 78%, rgb(19 21 27 / 0) 100%);
   --fade-top: linear-gradient(to bottom, #13151b 0%, rgb(19 21 27 / 0.88) 45%, rgb(19 21 27 / 0) 100%);
   --island-bg: #171a22;
+  --island-raised: #1e222d;
   --island-border: rgb(255 255 255 / 0.07);
   --island-shadow: 0 6px 18px rgb(0 0 0 / 0.32), 0 1px 0 rgb(0 0 0 / 0.4);
 
@@ -283,6 +288,9 @@
   --accent-border: rgb(5 150 105 / 0.28);
   --on-accent: #ffffff;
   --accent-warn: #b45309;
+  --learn-memory: #059669;
+  --learn-skill: #0891b2;
+  --learn-upgrade: #6d5ce7;
   --accent-warn-soft: rgb(180 83 9 / 0.11);
   --danger: #e11d48;
   --danger-strong: #be123c;
@@ -331,6 +339,7 @@
   --fade-bottom: linear-gradient(to top, #ffffff 55%, rgb(255 255 255 / 0.9) 78%, rgb(255 255 255 / 0) 100%);
   --fade-top: linear-gradient(to bottom, #ffffff 0%, rgb(255 255 255 / 0.9) 45%, rgb(255 255 255 / 0) 100%);
   --island-bg: #ffffff;
+  --island-raised: #f1f3f7;
   --island-border: rgb(20 23 31 / 0.09);
   --island-shadow: 0 4px 16px rgb(20 23 31 / 0.06), 0 1px 0 rgb(20 23 31 / 0.06);
 

@@ -2,6 +2,7 @@
   import Chat from "../../routes/chat/Chat.svelte";
   import PermissionsModal from "../../routes/permissions/PermissionsModal.svelte";
   import Avatar from "../avatar/Avatar.svelte";
+  import { defaultLook } from "../avatar/look";
   import { isOne } from "../i18n";
   import { router } from "../router/router.svelte";
   import { bots, chats, client, conversations, prefs, session, ui } from "../stores";
@@ -55,51 +56,74 @@
 
 <div class="shell" class:collapsed={prefs.sidebarCollapsed} class:dock={root} class:full={found?.route.full}>
   <nav aria-label={t("nav")}>
-    <div class="head">
-      <div class="brand"><Logo size={22} /><span>veloce</span></div>
-      <Button icon title={prefs.sidebarCollapsed ? t("sidebar_show") : t("sidebar_hide")}
-        aria-label={prefs.sidebarCollapsed ? t("sidebar_show") : t("sidebar_hide")}
-        aria-expanded={!prefs.sidebarCollapsed}
-        onclick={() => (prefs.sidebarCollapsed = !prefs.sidebarCollapsed)}
-      >
-        <PixelIcon name="sidebar" />
-      </Button>
+    <div class="island top">
+      <div class="head">
+        <div class="brand"><Logo size={22} /><span>veloce</span></div>
+        <Button square small title={prefs.sidebarCollapsed ? t("sidebar_show") : t("sidebar_hide")}
+          aria-label={prefs.sidebarCollapsed ? t("sidebar_show") : t("sidebar_hide")}
+          aria-expanded={!prefs.sidebarCollapsed}
+          onclick={() => (prefs.sidebarCollapsed = !prefs.sidebarCollapsed)}
+        >
+          <PixelIcon name="sidebar" />
+        </Button>
+      </div>
+      <div class="new">
+        <Button variant="primary" href="/new" onclick={router.follow} title={t("new_chat")} aria-label={t("new_chat")}>
+          <PixelIcon name="plus" /><span class="new-label">{t("new_chat")}</span>
+        </Button>
+      </div>
+      <ul>
+        {#each tabs as tab (tab.id)}
+          <li>
+            <a
+              href={tab.href}
+              onclick={router.follow}
+              aria-current={found?.route.tab === tab.id}
+              aria-label={t(tab.id)}
+            >
+              <span class="pix">
+                <PixelIcon name={tab.pixel} />
+                {#if tab.id === "chats" && pending > 0}<i class="dot" aria-hidden="true"></i>{/if}
+              </span>
+              <span class="label">{t(tab.id)}</span>
+            </a>
+          </li>
+        {/each}
+      </ul>
     </div>
-    <ul>
-      {#each tabs as tab (tab.id)}
-        <li>
+    <div class="island bottom">
+      <h2 class="recent-title">{t("recent")}</h2>
+      <div class="recent">
+        {#each conversations.list.slice(0, 15) as c (c.id)}
+          {@const state = conversations.state(c.id)}
+          {@const title = c.title || t("untitled")}
           <a
-            href={tab.href}
+            href="/c/{c.id}"
             onclick={router.follow}
-            aria-current={found?.route.tab === tab.id}
-            aria-label={t(tab.id)}
+            aria-current={router.path === `/c/${c.id}`}
+            {title}
+            aria-label={title}
           >
-            <span class="pix">
-              <PixelIcon name={tab.pixel} />
-              {#if tab.id === "chats" && pending > 0}<i class="dot" aria-hidden="true"></i>{/if}
+            <span class="lcd" style:--tint={(bots.looks[c.bot] ?? defaultLook(c.bot)).body}>
+              <Avatar
+                bot={c.bot}
+                size={24}
+                state={state === "permission" ? "permission" : state === "running" ? "stream" : "idle"}
+              />
             </span>
-            <span class="label">{t(tab.id)}</span>
+            <span class="title">{title}</span>
+            {#if state === "permission"}
+              <i class="mark warn" aria-hidden="true"></i>
+            {:else if state === "running"}
+              <i class="mark work" aria-hidden="true"></i>
+            {/if}
           </a>
-        </li>
-      {/each}
-    </ul>
-    <div class="recent">
-      <h2>{t("recent")}</h2>
-      {#each conversations.list.slice(0, 15) as c (c.id)}
-        {@const state = conversations.state(c.id)}
-        <a href="/c/{c.id}" onclick={router.follow} aria-current={router.path === `/c/${c.id}`}>
-          <Avatar
-            bot={c.bot}
-            size={22}
-            state={state === "permission" ? "permission" : state === "running" ? "stream" : "idle"}
-          />
-          <span>{c.title || t("untitled")}</span>
-        </a>
-      {/each}
-    </div>
-    <div class="tools">
-      <ProcessesButton place="sidebar" />
-      <UpdateButton place="sidebar" />
+        {/each}
+      </div>
+      <div class="tools">
+        <ProcessesButton place="sidebar" />
+        <UpdateButton place="sidebar" />
+      </div>
     </div>
   </nav>
 
@@ -149,12 +173,31 @@
     width: var(--sidebar-width);
     min-height: 0;
     padding: 0 var(--shell-gap);
-    gap: var(--space-3);
+    gap: var(--shell-gap);
   }
   .collapsed nav {
     width: var(--sidebar-rail);
     padding: 0;
-    align-items: center;
+    align-items: stretch;
+  }
+  /* Two floating islands, 10px apart. */
+  .island {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    border: 1px solid var(--island-border);
+    border-radius: var(--island-radius);
+    background: var(--island-bg);
+    box-shadow: var(--island-shadow);
+  }
+  .island.top {
+    flex-shrink: 0;
+    gap: var(--space-2);
+    padding: var(--space-2);
+  }
+  .island.bottom {
+    flex: 1;
+    padding: var(--space-2) var(--space-2) var(--space-2);
   }
   main {
     position: relative;
@@ -172,8 +215,8 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    min-height: var(--sidebar-head);
-    padding: 0 var(--space-1);
+    min-height: var(--touch-sm);
+    padding: 0 0 0 var(--space-2);
   }
   .brand {
     display: flex;
@@ -182,23 +225,40 @@
     font-size: var(--text-lg);
     font-weight: 700;
   }
-  /* Folded: a rail with the logo, the toggle and the three icons. */
+  .new :global(.key) {
+    width: 100%;
+    min-height: var(--key-height);
+    border-radius: 10px;
+    font-weight: 600;
+  }
+  /* Folded: two mini islands, the logo, the keys and the icons on one column. */
+  .collapsed .island.top {
+    align-items: center;
+    padding: var(--space-2) 6px;
+  }
   .collapsed .head {
     flex-direction: column;
     justify-content: center;
-    gap: var(--space-1);
-    padding-top: var(--space-2);
+    gap: var(--space-2);
+    padding: 0;
+  }
+  .collapsed .new :global(.key) {
+    width: var(--key-height);
+    padding: 0;
   }
   .collapsed .brand span,
+  .collapsed .new-label,
   .collapsed nav li .label,
-  .collapsed .recent,
+  .collapsed .recent-title,
+  .collapsed .title,
+  .collapsed .mark,
   .collapsed .tools {
     display: none;
   }
   ul {
     display: flex;
     flex-direction: column;
-    gap: var(--space-1);
+    gap: var(--space-hair);
     margin: 0;
     padding: 0;
     list-style: none;
@@ -207,59 +267,157 @@
     color: var(--text-2);
     text-decoration: none;
   }
-  nav li a,
-  .recent a {
+  nav li a {
+    position: relative;
     display: flex;
     align-items: center;
     gap: var(--space-2);
     min-height: var(--touch);
     padding: 0 var(--space-3);
-    border-radius: var(--radius-sm);
+    border: 1px solid transparent;
+    border-radius: 10px;
     font-weight: 550;
     transition: background-color var(--dur-fast) ease;
   }
   .collapsed nav li a {
     justify-content: center;
-    width: var(--touch);
+    width: 100%;
     padding: 0;
   }
-  nav a:hover {
-    background: var(--surface-1);
-    color: var(--text-1);
-  }
-  nav a[aria-current="true"] {
+  nav li a:hover {
     background: var(--surface-2);
     color: var(--text-1);
   }
-  /* Same 16×16 pixel icons as the mobile dock; the dot only shows there. */
+  nav li a[aria-current="true"] {
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
+    box-shadow: var(--tab-bevel);
+    color: var(--accent-text);
+  }
+  nav li a[aria-current="true"]::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 0;
+    width: 3px;
+    height: 14px;
+    border-radius: 0 3px 3px 0;
+    background: var(--accent);
+    transform: translateY(-50%);
+  }
+  .collapsed nav li a[aria-current="true"]::before {
+    display: none;
+  }
+  /* Same 16×16 pixel icons as the mobile dock. */
   .pix {
     position: relative;
     display: inline-flex;
     flex-shrink: 0;
   }
   .dot {
-    display: none;
+    display: block;
+    position: absolute;
+    top: -2px;
+    right: -4px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent-warn);
+  }
+  .recent-title {
+    margin: 0;
+    padding: var(--space-1) var(--space-2) var(--space-2);
+    color: var(--text-2);
+    font-size: var(--text-ui);
+    font-weight: 600;
   }
   .recent {
+    display: flex;
     flex: 1;
+    flex-direction: column;
+    gap: var(--space-hair);
     min-height: 0;
     overflow-y: auto;
   }
-  .recent h2 {
-    padding: 0 var(--space-3) var(--space-2);
-    color: var(--text-3);
-    font-size: var(--text-xs);
-    text-transform: uppercase;
+  .recent a {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: 40px;
+    padding: 6px var(--space-2);
+    border: 1px solid transparent;
+    border-radius: 10px;
+    font-size: var(--text-sm);
+    transition: background-color var(--dur-fast) ease;
   }
-  .recent span {
+  .recent a:hover {
+    background: var(--surface-2);
+    color: var(--text-1);
+  }
+  .recent a[aria-current="true"] {
+    border-color: var(--border);
+    background: var(--island-raised);
+    color: var(--text-1);
+  }
+  .collapsed .recent {
+    align-items: center;
+  }
+  .collapsed .recent a {
+    justify-content: center;
+    width: 100%;
+    padding: 6px 0;
+  }
+  .collapsed .recent a[aria-current="true"] {
+    border-color: transparent;
+  }
+  .collapsed .recent a[aria-current="true"] .lcd {
+    outline: var(--focus-width) solid var(--accent);
+    outline-offset: var(--space-hair);
+  }
+  /* The companion in a mini-LCD tinted with the bot's color. */
+  .lcd {
+    display: inline-flex;
+    flex-shrink: 0;
+    width: 24px;
+    height: 24px;
+    overflow: hidden;
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--tint, transparent) var(--frame-tint), var(--surface-1));
+    box-shadow: inset 0 0 0 1px var(--border);
+  }
+  .title {
+    flex: 1;
+    min-width: 0;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+  }
+  .mark {
+    flex-shrink: 0;
+    width: 6px;
+    height: 6px;
+    margin-right: var(--space-1);
+    border-radius: 50%;
+  }
+  .mark.warn {
+    background: var(--accent-warn);
+  }
+  .mark.work {
+    background: var(--accent);
+    opacity: 0.8;
   }
   .tools {
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
+  }
+  .tools:not(:empty) {
+    padding-top: var(--space-2);
+  }
+  .tools :global(.key) {
+    min-height: var(--touch-sm);
+    border-radius: 9px;
+    font-size: var(--text-xs);
   }
   /* Amber pill floating just under the island, in the column of the pages. */
   .requests {
@@ -319,9 +477,15 @@
     .shell:not(.dock) nav {
       display: none;
     }
+    .island {
+      display: contents;
+    }
+    .island.bottom,
     .head,
-    .recent,
-    .tools {
+    .new {
+      display: none;
+    }
+    nav li a[aria-current="true"]::before {
       display: none;
     }
     nav,
