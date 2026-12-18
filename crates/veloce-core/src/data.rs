@@ -66,6 +66,8 @@ fn owned_by(mut data: Dump, bots: &BTreeSet<String>, level: Level) -> Dump {
     let inside = |key: &str| kept.contains(key.split('/').next().unwrap_or(key));
     data.messages.retain(|m| inside(&m.1));
     data.summaries.retain(|s| inside(&s.0));
+    data.traces.retain(|t| inside(&t.0));
+    data.notes.retain(|n| inside(&n.0));
     data.memories.retain(|m| {
         level >= Level::Memory && m.1.strip_prefix("bot:").is_some_and(|b| bots.contains(b))
     });

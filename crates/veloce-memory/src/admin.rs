@@ -31,6 +31,13 @@ pub struct Dump {
     /// (conversation, provider, model), for those that have their own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<(i64, String, String)>,
+    /// (conversation key, call id, trace, date). Absent from older exports.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub traces: Vec<(String, String, String, i64)>,
+    /// (conversation key, id of the message it hangs on, event, date).
+    /// Absent from older exports.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<(String, i64, String, i64)>,
 }
 
 /// Replaces each `#<old>` cited in a summary with the new number.
@@ -343,6 +350,16 @@ impl Store {
                  WHERE provider IS NOT NULL AND model IS NOT NULL ORDER BY id",
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?,
+            traces: all(
+                &tx,
+                "SELECT conv, call_id, body, created FROM traces ORDER BY id",
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )?,
+            notes: all(
+                &tx,
+                "SELECT conv, anchor, body, created FROM notes ORDER BY id",
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )?,
         })
     }
 
@@ -412,6 +429,24 @@ impl Store {
             )
             .map_err(text)?;
         }
+        for (key, call_id, body, created) in &dump.traces {
+            tx.execute(
+                "INSERT INTO traces(conv, call_id, body, created) VALUES (?1, ?2, ?3, ?4)",
+                params![moved(key)?, call_id, body, created],
+            )
+            .map_err(text)?;
+        }
+        for (key, anchor, body, created) in &dump.notes {
+            // A note whose message is not in the export has nothing to show on.
+            let Some(anchor) = ids.get(anchor) else {
+                continue;
+            };
+            tx.execute(
+                "INSERT INTO notes(conv, anchor, body, created) VALUES (?1, ?2, ?3, ?4)",
+                params![moved(key)?, anchor, body, created],
+            )
+            .map_err(text)?;
+        }
         for (_, scope, memory, pinned, created) in &dump.memories {
             let added = tx
                 .execute(
@@ -471,6 +506,20 @@ impl Store {
             tx.execute(
                 "INSERT INTO summaries(conv, text, upto) VALUES (?1, ?2, ?3)",
                 params![s.0, s.1, s.2],
+            )
+            .map_err(text)?;
+        }
+        for t in &dump.traces {
+            tx.execute(
+                "INSERT INTO traces(conv, call_id, body, created) VALUES (?1, ?2, ?3, ?4)",
+                params![t.0, t.1, t.2, t.3],
+            )
+            .map_err(text)?;
+        }
+        for n in &dump.notes {
+            tx.execute(
+                "INSERT INTO notes(conv, anchor, body, created) VALUES (?1, ?2, ?3, ?4)",
+                params![n.0, n.1, n.2, n.3],
             )
             .map_err(text)?;
         }

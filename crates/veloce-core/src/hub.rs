@@ -244,6 +244,7 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
                 lock(&live.marks).pop_front();
             } else {
                 s.journal.push(&event);
+                live.spill_traces(s);
             }
             // Nobody listening is not an error.
             let _ = live.events.send(event);
@@ -273,8 +274,24 @@ impl Live {
     /// when read. A failure is not worth stopping the turn: the exchange then
     /// shows as it did before traces existed.
     fn keep_traces(&self, status: &mut Status) {
+        let mut events = status.journal.take_lost();
+        events.extend(status.journal.events());
+        let spans = std::mem::take(&mut status.spans);
+        self.store_traces(events, &spans);
+    }
+
+    /// What trimming took out of the journal goes to the traces right away:
+    /// the journal is bounded, the traces are not.
+    fn spill_traces(&self, status: &mut Status) {
+        let events = status.journal.take_lost();
+        if !events.is_empty() {
+            self.store_traces(events, &status.spans);
+        }
+    }
+
+    fn store_traces(&self, events: Vec<Event>, spans: &HashMap<String, (u64, u64)>) {
         let mut calls: Vec<(String, Vec<Event>)> = Vec::new();
-        for event in status.journal.events() {
+        for event in events {
             let Event::Delegated {
                 call_id: Some(call),
                 ..
@@ -287,7 +304,6 @@ impl Live {
                 None => calls.push((call.clone(), vec![event])),
             }
         }
-        let spans = std::mem::take(&mut status.spans);
         let Ok(store) = self.team.store() else {
             return;
         };

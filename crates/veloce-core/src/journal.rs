@@ -21,6 +21,9 @@ pub(crate) struct Journal {
     size: usize,
     /// Size at which the next trimming happens: never at each event.
     full: usize,
+    /// What the consulted bots did and trimming took out, not yet handed over
+    /// by [`Journal::take_lost`]: it belongs in the traces.
+    lost: Vec<Event>,
 }
 
 impl Default for Journal {
@@ -29,7 +32,17 @@ impl Default for Journal {
             entries: Vec::new(),
             size: 0,
             full: LIMIT,
+            lost: Vec::new(),
         }
+    }
+}
+
+/// The text of a piece of text, however deep in calls.
+fn text_mut(event: &mut Event) -> Option<&mut String> {
+    match event {
+        Event::Delegated { event, .. } => text_mut(event),
+        Event::Delta { text, .. } | Event::ReasoningDelta { text, .. } => Some(text),
+        _ => None,
     }
 }
 
@@ -158,6 +171,7 @@ impl Journal {
         let finished = finished(&self.entries);
         let mut excess = self.size.saturating_sub(LIMIT / 4 * 3);
         let mut gone: HashSet<Vec<String>> = HashSet::new();
+        let mut lost = Vec::new();
         self.entries.retain_mut(|(event, size)| {
             let (calls, inner) = unwrapped(event);
             let mut path: Vec<String> = calls.into_iter().map(str::to_owned).collect();
@@ -178,17 +192,42 @@ impl Journal {
                 gone.insert(path);
                 dropped = true;
             }
+            let before = (dropped || excess > 0)
+                .then(|| matches!(event, Event::Delegated { .. }).then(|| event.clone()))
+                .flatten();
             let left = match dropped {
                 true => None,
                 false if excess == 0 => Some(*size),
                 false => cut(event, *size, excess),
             };
+            // The traces keep what the journal lets go of.
+            if let Some(mut old) = before {
+                match left {
+                    None => lost.push(old),
+                    Some(_) => {
+                        if let (Some(was), Some(is)) = (text_mut(&mut old), text_mut(event)) {
+                            let cut = was.len().saturating_sub(is.len());
+                            if cut > 0 {
+                                was.truncate(cut);
+                                lost.push(old);
+                            }
+                        }
+                    }
+                }
+            }
             excess = excess.saturating_sub(*size - left.unwrap_or(0));
             *size = left.unwrap_or(0);
             left.is_some()
         });
+        self.lost.extend(lost);
         self.size = self.entries.iter().map(|(_, size)| size).sum();
         self.full = LIMIT.max(self.size + LIMIT / 4);
+    }
+
+    /// What the consulted bots did and trimming took out since the last call,
+    /// oldest first.
+    pub fn take_lost(&mut self) -> Vec<Event> {
+        std::mem::take(&mut self.lost)
     }
 
     /// The permission request of `call` has been answered: not to be shown as
@@ -340,6 +379,41 @@ mod tests {
             text.len()
         );
         assert!(text.ends_with("end"));
+    }
+
+    #[test]
+    fn what_a_consulted_bot_lost_to_trimming_is_handed_over() {
+        let piece = "é".repeat(1000);
+        let mut long = Journal::default();
+        for _ in 0..2000 {
+            long.push(&under("a", delta(&piece)));
+        }
+        long.push(&under("a", delta("end")));
+        let text = |e: &Event| match unwrapped(e).1 {
+            Event::Delta { text, .. } => text.clone(),
+            other => panic!("{other:?}"),
+        };
+        let lost = long.take_lost();
+        assert!(!lost.is_empty());
+        assert!(long.take_lost().is_empty());
+        // Nothing disappears: what was cut is the beginning of the text.
+        let all: String = lost.iter().chain(&long.events()).map(text).collect();
+        assert_eq!(all.len(), 2000 * piece.len() + 3);
+        assert!(all.ends_with("end") && all.starts_with('é'));
+
+        // A finished call goes whole, in its order.
+        let big = "r".repeat(LIMIT / 2);
+        let mut calls = journal(&[
+            call("old"),
+            under("old", delta("inside")),
+            result("old", big.clone()),
+            call("new"),
+            result("new", big),
+            call("last"),
+        ]);
+        calls.push(&under("old", delta(&"z".repeat(LIMIT / 2))));
+        let lost = calls.take_lost();
+        assert!(lost.contains(&under("old", delta("inside"))));
     }
 
     #[test]

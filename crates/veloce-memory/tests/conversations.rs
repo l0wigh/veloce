@@ -182,6 +182,91 @@ fn notes_of_an_older_database_are_none_and_kept_ones_come_back_in_order() {
 }
 
 #[test]
+fn traces_and_notes_follow_an_export_and_the_message_ids_move_on_import() {
+    use veloce_proto::{Event, Message, Role};
+    let dir = scratch("traces-export");
+    let source = Store::open(&dir.join("source.db")).unwrap();
+    let conv = source.create_conversation("a", None).unwrap();
+    let key = veloce_memory::chat_key(conv.id);
+    let mut last = 0;
+    for _ in 0..3 {
+        last = source
+            .append(&key, &Message::text(Role::User, "hi"))
+            .unwrap();
+    }
+    let ended = Event::Passed { id: 1 };
+    source.add_notes(&key, last, &[ended.clone()]).unwrap();
+    source
+        .add_trace(&key, &trace("c1", "x", 1, 2, "one"))
+        .unwrap();
+    let dump = source.dump().unwrap();
+    // Through JSON, as an export file.
+    let dump: veloce_memory::Dump =
+        serde_json::from_str(&serde_json::to_string(&dump).unwrap()).unwrap();
+
+    let restored = Store::open(&dir.join("restored.db")).unwrap();
+    restored.restore(&dump).unwrap();
+    assert_eq!(restored.notes(&key).unwrap(), [(last, ended.clone())]);
+    assert_eq!(restored.traces(&key).unwrap().len(), 1);
+
+    // Other numbers on import: the note must follow its message.
+    let merged = Store::open(&dir.join("merged.db")).unwrap();
+    let other = merged.create_conversation("z", None).unwrap();
+    for _ in 0..5 {
+        merged
+            .append(
+                &veloce_memory::chat_key(other.id),
+                &Message::text(Role::User, "x"),
+            )
+            .unwrap();
+    }
+    merged.merge(&dump).unwrap();
+    let new = merged
+        .conversations()
+        .unwrap()
+        .into_iter()
+        .find(|c| c.id != other.id)
+        .unwrap();
+    let new_key = veloce_memory::chat_key(new.id);
+    let (_, messages) = merged.load(&new_key).unwrap();
+    let new_last = messages.last().unwrap().0;
+    assert_ne!(new_last, last);
+    assert_eq!(merged.notes(&new_key).unwrap(), [(new_last, ended)]);
+    assert_eq!(merged.traces(&new_key).unwrap()[0].call_id, "c1");
+    assert!(
+        merged
+            .notes(&veloce_memory::chat_key(other.id))
+            .unwrap()
+            .is_empty()
+    );
+
+    // An export from before these tables existed.
+    let mut old = serde_json::to_value(&dump).unwrap();
+    old.as_object_mut().unwrap().remove("traces");
+    old.as_object_mut().unwrap().remove("notes");
+    let old: veloce_memory::Dump = serde_json::from_value(old).unwrap();
+    let fresh = Store::open(&dir.join("fresh.db")).unwrap();
+    fresh.restore(&old).unwrap();
+    assert!(fresh.notes(&key).unwrap().is_empty());
+    assert!(fresh.traces(&key).unwrap().is_empty());
+}
+
+#[test]
+fn a_summary_takes_the_notes_of_the_messages_it_covers() {
+    use veloce_proto::{Event, Message, Role};
+    let store = Store::open(&scratch("notes-summary").join("veloce.db")).unwrap();
+    let conv = store.create_conversation("a", None).unwrap();
+    let key = veloce_memory::chat_key(conv.id);
+    let first = store.append(&key, &Message::text(Role::User, "a")).unwrap();
+    let second = store.append(&key, &Message::text(Role::User, "b")).unwrap();
+    let ended = Event::Passed { id: 1 };
+    store.add_notes(&key, first, &[ended.clone()]).unwrap();
+    store.add_notes(&key, second, &[ended.clone()]).unwrap();
+    store.summarize(&key, "s", first).unwrap();
+    assert_eq!(store.notes(&key).unwrap(), [(second, ended)]);
+}
+
+#[test]
 fn deleting_a_conversation_deletes_its_traces() {
     let path = scratch("traces-delete").join("veloce.db");
     let store = Store::open(&path).unwrap();

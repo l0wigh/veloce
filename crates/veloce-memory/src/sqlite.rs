@@ -537,16 +537,20 @@ impl Store {
     /// Keeps what a turn showed besides its messages (`Event::MessageEnd`,
     /// `Event::Learned`), tied to the id of the last message of the turn.
     pub fn add_notes(&self, conv: &str, anchor: i64, events: &[Event]) -> Result<()> {
+        let bodies = events
+            .iter()
+            .map(|e| serde_json::to_string(e).map_err(|e| e.to_string()))
+            .collect::<Result<Vec<_>>>()?;
         let db = self.lock();
-        for event in events {
-            let body = serde_json::to_string(event).map_err(|e| e.to_string())?;
-            db.execute(
+        let tx = db.unchecked_transaction().map_err(text)?;
+        for body in bodies {
+            tx.execute(
                 "INSERT INTO notes(conv, anchor, body) VALUES (?1, ?2, ?3)",
                 params![conv, anchor, body],
             )
             .map_err(text)?;
         }
-        Ok(())
+        tx.commit().map_err(text)
     }
 
     /// The notes of a conversation as `(anchor, event)`, in the order they were kept.
@@ -602,15 +606,22 @@ impl Store {
     }
 
     /// Replaces the summary; it covers messages up to `upto` included.
+    /// The notes of the messages it covers are no longer shown: they go.
     pub fn summarize(&self, conv: &str, summary: &str, upto: i64) -> Result<()> {
-        self.lock()
-            .execute(
-                "INSERT INTO summaries(conv, text, upto) VALUES (?1, ?2, ?3)
-                 ON CONFLICT(conv) DO UPDATE SET text = ?2, upto = ?3",
-                params![conv, summary, upto],
-            )
-            .map(drop)
-            .map_err(text)
+        let db = self.lock();
+        let tx = db.unchecked_transaction().map_err(text)?;
+        tx.execute(
+            "INSERT INTO summaries(conv, text, upto) VALUES (?1, ?2, ?3)
+             ON CONFLICT(conv) DO UPDATE SET text = ?2, upto = ?3",
+            params![conv, summary, upto],
+        )
+        .map_err(text)?;
+        tx.execute(
+            "DELETE FROM notes WHERE conv = ?1 AND anchor <= ?2",
+            params![conv, upto],
+        )
+        .map_err(text)?;
+        tx.commit().map_err(text)
     }
 
     /// Full text of a message of this conversation.
