@@ -712,6 +712,25 @@ describe("exchanges with other bots after a reload", () => {
     expect(child.endedAt).toBeGreaterThanOrEqual(child.startedAt!);
   });
 
+  it("dates a call under way by the server's start, not by the reload", () => {
+    const live = play([
+      { type: "user_message", text: "go" },
+      { type: "message_start", id: 1, bot: "coder" },
+      call(1, "c", "ask"),
+    ]);
+    live.started = { c: 5000 };
+    for (const e of exchange().slice(0, 2)) apply(live, e);
+    expect(tool(live).delegated!.startedAt).toBe(5000);
+    // Without it, the time of the replay.
+    const other = play([
+      { type: "user_message", text: "go" },
+      { type: "message_start", id: 1, bot: "coder" },
+      call(1, "c", "ask"),
+      ...exchange().slice(0, 2),
+    ]);
+    expect(tool(other).delegated!.startedAt).toBeGreaterThan(1_600_000_000_000);
+  });
+
   it("keeps the bot's look of the time and ends a bot that never said it was done", () => {
     const look = { body: "#111111", accent: "#222222", eyes: "#333333", grid: [] };
     const cut = exchange().slice(0, 4);

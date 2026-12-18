@@ -140,6 +140,20 @@ async fn a_window_sees_the_delegation_and_the_permission_waiting_in_it() {
         panic!("{event:?}");
     };
     assert!(expires_at.is_some());
+    // The start of the call in progress is given with the replay.
+    let [(running, started)] = &arriving.started[..] else {
+        panic!("{:#?}", arriving.started);
+    };
+    assert_eq!(
+        Some(running),
+        arriving.replay.iter().find_map(|e| match e {
+            Event::Delegated {
+                call_id: Some(c), ..
+            } => Some(c),
+            _ => None,
+        })
+    );
+    assert!(*started > 0);
 
     // Answerable from the arriving window; then not shown as waiting anymore,
     // while the tool it allowed is still known.
@@ -289,6 +303,8 @@ async fn the_exchange_with_a_bot_is_given_again_with_the_history_until_deleted()
     settle().await;
     let after = hub.open(id).unwrap();
     assert!(after.replay.is_empty(), "{:#?}", after.replay);
+    // Nothing is running: nothing to date.
+    assert!(after.started.is_empty(), "{:#?}", after.started);
     let [trace] = &after.traces[..] else {
         panic!("{:#?}", after.traces);
     };

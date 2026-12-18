@@ -101,6 +101,9 @@ pub struct Opened {
     pub replay: Vec<Event>,
     /// What the consulted bots did for the calls of `history`.
     pub traces: Vec<Trace>,
+    /// When the calls to other bots seen in `replay` began, in milliseconds:
+    /// `(call_id, started_ms)`.
+    pub started: Vec<(String, u64)>,
 }
 
 pub struct Hub {
@@ -677,6 +680,12 @@ impl Hub {
         let replay = status.journal.events();
         // Under the same lock: a turn is stored with its traces or not at all.
         let all = store.traces(&chat_key(id)).map_err(Self::memory)?;
+        let mut started: Vec<(String, u64)> = status
+            .spans
+            .iter()
+            .map(|(c, (from, _))| (c.clone(), *from))
+            .collect();
+        started.sort();
         conversation.state = Some(status.state());
         drop(status);
         let mut history: Vec<Message> = saved
@@ -704,6 +713,7 @@ impl Hub {
             events,
             replay,
             traces,
+            started,
         })
     }
 

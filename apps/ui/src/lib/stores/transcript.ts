@@ -94,6 +94,8 @@ export interface Transcript {
   items: Item[];
   running: boolean;
   next: number;
+  /** When calls to other bots began, as told by the server; by call id. */
+  started?: Record<string, number>;
 }
 
 export function empty(bot = ""): Transcript {
@@ -453,7 +455,7 @@ function applyToTurn(t: Transcript, turn: Turn, event: Event) {
         if (!found()) turn.blocks.push({ kind: "delegated", turn: newTurn(t, event.bot) });
         child = (found() as { turn: Turn }).turn;
       }
-      child.startedAt ??= Date.now();
+      child.startedAt ??= (id && t.started?.[id]) || Date.now();
       applyToTurn(t, child, event.event);
       break;
     }

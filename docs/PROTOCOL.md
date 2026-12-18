@@ -51,7 +51,7 @@ Errors: `-32601` unknown method (also a method of this document that this versio
 | `provider.remove` | `provider` | `null`; custom providers only |
 | `conversation.list` | | `[Conversation]` `{id, bot, folder, title, updated_at?, preview?, reasoning?, provider?, model?, state?}`, most recent first |
 | `conversation.create` | `bot`, `folder?`, `provider?` + `model?` (as for `set_model`) | `Conversation` |
-| `conversation.open` | `conversation` | `{conversation, summary, history, traces}` (`traces`: what the consulted bots did for the `ask` and sub-agent calls of `history`, one per call), then the events arrive, those of the running turn replayed first (see below) |
+| `conversation.open` | `conversation` | `{conversation, summary, history, traces, running}` (`traces`: what the consulted bots did for the `ask` and sub-agent calls of `history`, one per call; `running`: `[{call_id, started_ms}]`, when the calls to other bots seen in the replayed events began), then the events arrive, those of the running turn replayed first (see below) |
 | `conversation.rename` | `conversation`, `title` | `Conversation` |
 | `conversation.set_folder` | `conversation`, `folder` (or `null`: default folder) | `Conversation`; clients receive `closed` and the current turn is abandoned |
 | `conversation.set_reasoning` | `conversation`, `reasoning` (`Effort` or `null`: the bot's) | `Conversation` |

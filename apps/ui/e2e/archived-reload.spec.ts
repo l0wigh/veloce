@@ -97,6 +97,9 @@ async function exchange(veloce: Parameters<Parameters<typeof test>[2]>[0]["veloc
 
 test.use({ actionTimeout: 8000 });
 
+/** How long a call has lasted before the reload, in the test of a reload during a call. */
+const WAIT = 3000;
+
 for (const [device, options] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
   // The line is 36px at most; a touch screen gives it a 40px tap area.
   const tall = device === "phone" ? 40 : 36;
@@ -200,6 +203,10 @@ test("F5 during a call: the bar comes back, then the exchange is archived", asyn
     await say(page, "lead", "go");
     await expect(page.locator(BAR)).toBeVisible();
     await expect(page.locator(BAR)).toContainText("x");
+    // The call is under way, held by the model: it has lasted at least what
+    // the clock shows from here. The page only waits for that clock.
+    const since = Date.now();
+    await expect.poll(() => Date.now() - since, { timeout: 15_000 }).toBeGreaterThanOrEqual(WAIT);
 
     await page.reload();
     await expect(page.locator(BAR)).toBeVisible();
@@ -208,12 +215,14 @@ test("F5 during a call: the bar comes back, then the exchange is archived", asyn
     const running = page.locator(FOLDED).locator(":scope > summary");
     await expect(running).toHaveCount(1);
     await expect(running).toContainText("In progress");
-
     model.release();
+
     await expect(page.getByText("lead is finished.")).toBeVisible({ timeout: 30_000 });
     await expect(page.locator(BAR)).toBeHidden({ timeout: 10_000 });
     const line = await folded(page);
     expect(line.state).toMatch(/^Done · \d+ s$/);
+    // The start is the server's, not the time of the reload.
+    expect(seconds(line.state)).toBeGreaterThanOrEqual(WAIT / 1000);
     expect(line.height).toBeLessThanOrEqual(36);
     await expect(page.getByText("Ask x")).toHaveCount(0);
 

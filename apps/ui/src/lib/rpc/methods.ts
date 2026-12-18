@@ -42,6 +42,8 @@ export interface Opened {
   history: Message[];
   /** What consulted bots did for the calls of `history`; absent from an older server. */
   traces?: Trace[];
+  /** When the calls to other bots of the replayed events began; absent from an older server. */
+  running?: { call_id: string; started_ms: number }[];
 }
 
 /** `spending.get`. A limit is `null` when there is none. */

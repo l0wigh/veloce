@@ -92,6 +92,7 @@ export class ChatStore {
       if (!this.views[id]) return;
       const fresh = fromHistory(opened.conversation.bot, opened.history, opened.traces);
       const state = opened.conversation.state;
+      fresh.started = Object.fromEntries((opened.running ?? []).map((r) => [r.call_id, r.started_ms]));
       fresh.running = state === "running" || state === "permission";
       this.views[id] = {
         ...fresh,
