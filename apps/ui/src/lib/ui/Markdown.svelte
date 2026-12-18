@@ -4,7 +4,12 @@
   import { toFragment } from "./markdown";
 
   /** `copy`: a header on each block of code: language, fold, copy. */
-  let { source, copy = false }: { source: string; copy?: boolean } = $props();
+  let {
+    source,
+    copy = false,
+    mentions = false,
+  }: { source: string; copy?: boolean; /** `@path`, `@bot`, `/skill` as chips. */ mentions?: boolean } =
+    $props();
 
   /** Above this many lines a block is folded when it first appears. */
   const FOLD_FROM = 24;
@@ -18,7 +23,7 @@
 
   const draw = (element: HTMLElement, text: string, keys: Record<string, unknown>[]) => {
     keys.splice(0).forEach((k) => unmount(k));
-    element.replaceChildren(toFragment(text));
+    element.replaceChildren(toFragment(text, { mentions }));
     if (!copy) return;
     const state = folds.get(element) ?? [];
     folds.set(element, state);
@@ -123,6 +128,17 @@
     overflow-y: hidden;
     -webkit-mask-image: linear-gradient(#000 70%, transparent);
     mask-image: linear-gradient(#000 70%, transparent);
+  }
+  /* A name in the human's text: mono, a little chip, nothing to click. */
+  .markdown :global(.mention) {
+    padding: 0 0.35em;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--recessed);
+    font-family: var(--font-mono);
+    font-size: 0.9em;
+    color: var(--code-inline);
+    overflow-wrap: anywhere;
   }
   .markdown :global(code) {
     font-family: var(--font-mono);

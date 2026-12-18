@@ -8,6 +8,41 @@ const render = (source: string) => {
   return div;
 };
 
+describe("chips for @ and /", () => {
+  const chips = (source: string) => {
+    const div = document.createElement("div");
+    div.append(toFragment(source, { mentions: true }));
+    return { div, texts: [...div.querySelectorAll(".mention")].map((n) => n.textContent) };
+  };
+
+  it("marks paths, bots and a leading skill, without any link", () => {
+    const { div, texts } = chips("/deploy read @src/a.rs and ask @orion, please");
+    expect(texts).toEqual(["/deploy", "@src/a.rs", "@orion"]);
+    expect(div.querySelector("a")).toBeNull();
+    expect(div.textContent?.trim()).toBe("/deploy read @src/a.rs and ask @orion, please");
+  });
+
+  it("does not mark them in code, in an email or in a link", () => {
+    expect(chips("`@a` and\n\n```\n@b\n/c\n```").texts).toEqual([]);
+    expect(chips("me@x.org").texts).toEqual([]);
+    expect(chips("[@a](https://x.org)").texts).toEqual([]);
+    expect(chips("see /etc/hosts").texts).toEqual([]);
+    expect(chips("a /deploy").texts).toEqual([]);
+  });
+
+  it("is off for what a bot writes", () => {
+    const div = document.createElement("div");
+    div.append(toFragment("@a /b"));
+    expect(div.querySelector(".mention")).toBeNull();
+  });
+
+  it("still sanitizes", () => {
+    const { div, texts } = chips('@a <img src=x onerror="x()"> <script>x()</script>');
+    expect(texts).toEqual(["@a"]);
+    expect(div.querySelector("img, script")).toBeNull();
+  });
+});
+
 describe("markdown", () => {
   it("formats text", () => {
     const div = render("**a** `b`\n\n- c");

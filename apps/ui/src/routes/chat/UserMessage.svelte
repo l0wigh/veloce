@@ -10,7 +10,7 @@
 
 {#if files}<UserFiles {files} />{/if}
 {#if text}
-  <div class="user"><Markdown source={text} copy /></div>
+  <div class="user"><Markdown source={text} copy mentions /></div>
   <MessageActions {text} end />
 {/if}
 

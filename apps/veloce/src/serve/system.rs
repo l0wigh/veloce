@@ -41,7 +41,13 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
         "spending.get" => reply(spending(&hub)?),
         "spending.set" => reply(set_spending(&hub, p.0)?),
         "fs.list" => reply(fs_list(&hub, p.optional_text("path")?)?),
-        "fs.complete" => reply(fs_complete(&hub, p.conversation()?, p.text("query")?)?),
+        "fs.complete" => {
+            let root = complete_root(&hub, p.conversation()?)?;
+            let (global, query) = (hub.team().global.clone(), p.text("query")?.to_owned());
+            // Other clients are served meanwhile.
+            let found = tokio::task::spawn_blocking(move || walk(&root, &global, &query)).await?;
+            reply(found)
+        }
         "skill.list" => reply(skill_list(
             &hub,
             p.text("bot")?,
@@ -99,14 +105,23 @@ fn fs_list(hub: &Hub, path: Option<&str>) -> Result<FsListing> {
 /// `fs.complete`: paths to suggest under the folder of the conversation, or
 /// the default folder. A folder that cannot be read gives nothing, as does any
 /// path that is missing or refused.
+#[cfg(test)]
 fn fs_complete(hub: &Hub, conversation: i64, query: &str) -> Result<Vec<Completion>> {
-    let folder = hub.conversation(conversation)?.folder;
-    let root = match folder {
-        Some(folder) => PathBuf::from(folder),
-        None => default_folder(hub)?,
-    };
-    let walk = complete::Walk::new(&root, &hub.team().global);
-    Ok(walk.map_or_else(Vec::new, |walk| walk.complete(query)))
+    let root = complete_root(hub, conversation)?;
+    Ok(walk(&root, &hub.team().global, query))
+}
+
+/// Where `fs.complete` looks: the folder of the conversation, else the default one.
+fn complete_root(hub: &Hub, conversation: i64) -> Result<PathBuf> {
+    match hub.conversation(conversation)?.folder {
+        Some(folder) => Ok(PathBuf::from(folder)),
+        None => default_folder(hub),
+    }
+}
+
+/// The walk itself reads the disk, up to 200 ms: not on the thread of the server.
+fn walk(root: &Path, global: &Path, query: &str) -> Vec<Completion> {
+    complete::Walk::new(root, global).map_or_else(Vec::new, |walk| walk.complete(query))
 }
 
 /// `skill.list`: what `bot` can load. With `conversation`, the skills of its

@@ -137,6 +137,10 @@ export const t = messages(
     info_title: "About this conversation",
     info_folder: "Working folder",
     info_model: "Model",
+    mention_list: "Suggestions",
+    mention_bots: "Bots",
+    mention_files: "Files",
+    mention_skills: "Skills",
   },
   {
     title: "Discussion",
@@ -274,5 +278,9 @@ export const t = messages(
     info_title: "À propos de la discussion",
     info_folder: "Dossier de travail",
     info_model: "Modèle",
+    mention_list: "Suggestions",
+    mention_bots: "Bots",
+    mention_files: "Fichiers",
+    mention_skills: "Skills",
   },
 );
