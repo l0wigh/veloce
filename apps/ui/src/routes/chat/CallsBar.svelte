@@ -91,14 +91,14 @@
         >
           {#if bar.kind === "one"}
             <span class="mini solo">
-              <Avatar bot={copyOf(bar.lead.bot)?.bot ?? bar.lead.bot} size={14} />
+              <Avatar bot={copyOf(bar.lead.bot)?.bot ?? bar.lead.bot} size={12} />
             </span>
             <span class="label">{botLabel(bar.lead.bot)}</span>
           {:else}
             <span class="avatars" aria-hidden="true">
               {#each bar.stack as call (call.key)}
                 <span class="mini">
-                  <Avatar bot={copyOf(call.bot)?.bot ?? call.bot} size={14} />
+                  <Avatar bot={copyOf(call.bot)?.bot ?? call.bot} size={12} />
                 </span>
               {/each}
             </span>
@@ -217,7 +217,7 @@
     background: var(--card);
   }
   .avatars > .mini + .mini {
-    margin-left: -6px;
+    margin-left: -4px;
     box-shadow: -1px 0 0 1px var(--card);
   }
 </style>

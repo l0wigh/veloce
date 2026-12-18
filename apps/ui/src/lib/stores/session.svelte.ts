@@ -43,6 +43,12 @@ export class SessionStore {
     else this.signedOut();
   }
 
+  /** "Try again" of the offline mark: reconnect now instead of waiting for the next try. */
+  reconnect() {
+    if (this.auth === "unreachable") void this.start();
+    else this.client.wake();
+  }
+
   /** Throws `HttpError` (403 or 429). */
   async pair(secret: string, name?: string) {
     this.device = await this.api.pair(secret, name);

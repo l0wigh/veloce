@@ -614,3 +614,9 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Done:** version 0.6.1; `update-check` (hourly and on-load update checks, Check for updates key, judge marks ✓ ? ✗) fast-forwarded into `master`.
 - **Verified:** cargo test --workspace and the release build on this commit.
 - **Not verified:** full e2e pass skipped on the release commit (run by orion on 797236d: 77/77); the update from the web app, to be tried by the user.
+
+## 2026-12-18 — 0.6.2: floating island top bar, crisp companions in the calls bar
+- **Done:** the top bar of every screen is a floating island (mobile: 16 px from the edges; desktop: on the 780 px column), with a fade instead of a hard line, compaction on scroll (24 px, 10 px hysteresis), a status on the right only when it means something (working, approval, offline + retry), and an info card (bot, model, full folder, Copy) on the chat screen. The "N requests" banner is a detached pill; the reconnect banner is gone (the island shows it). No back key on the desktop chat. Companions drawn at 12 px (1:1) in the calls bar, list, popup, archived calls, island and info card; the stacked chips overlap by 4 px, never on the face.
+- **Choices:** built by three subagents in parallel (base, chat, shell); the drag-and-drop overlay is above the island; modals are top-layer dialogs.
+- **Verified:** svelte-check 0 errors, 164 unit tests, build.
+- **Not verified:** no e2e (asked by the user; `reconnect.spec.ts` looks for the old banner and will fail), nothing looked at on screen; on a 390 px phone, Chats overflows when Processes and Update show together.

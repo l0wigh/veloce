@@ -37,7 +37,7 @@
 <Disclosure alert={turn.status === "error"}>
   {#snippet summary()}
     <span class="mini">
-      <Avatar bot={copyOf(turn.bot)?.bot ?? turn.bot} look={known ? undefined : turn.look} size={14} />
+      <Avatar bot={copyOf(turn.bot)?.bot ?? turn.bot} look={known ? undefined : turn.look} size={12} />
     </span>
     <strong>{copyOf(turn.bot) ? botLabel(turn.bot) : t("consulted", { bot: turn.bot })}</strong>
     {#if asks(turn)}<span class="dot" aria-hidden="true"></span>{/if}

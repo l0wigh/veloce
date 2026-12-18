@@ -28,3 +28,4 @@ export { default as Spinner } from "./Spinner.svelte";
 export { default as Avatar } from "../avatar/Avatar.svelte";
 export { confirm } from "./confirm.svelte";
 export { errorText, showError, toasts } from "./toast.svelte";
+export { compaction } from "./compact";

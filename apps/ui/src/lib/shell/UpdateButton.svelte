@@ -48,7 +48,7 @@
 
 {#if shown && status}
   <div class={place}>
-    <Button small={place === "topbar"} block={place === "sidebar"} onclick={() => (open = true)}>
+    <Button block={place === "sidebar"} onclick={() => (open = true)}>
       {t("update")}
     </Button>
   </div>

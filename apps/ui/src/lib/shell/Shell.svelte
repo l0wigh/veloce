@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Chat from "../../routes/chat/Chat.svelte";
   import PermissionsModal from "../../routes/permissions/PermissionsModal.svelte";
   import Avatar from "../avatar/Avatar.svelte";
   import { isOne } from "../i18n";
@@ -24,6 +25,9 @@
   // The tab bar only floats on the three root screens.
   const root = $derived(tabs.some((tab) => tab.href === router.path));
   const pending = $derived(chats.pending.length);
+  // The conversation's own island already has its amber "OK" key.
+  const requests = $derived(pending > 0 && found?.route.component !== Chat);
+  let pillHeight = $state(0);
 
   // A server without any bot yet: the first-run assistant, once.
   let welcomed = false;
@@ -99,15 +103,15 @@
     </div>
   </nav>
 
-  <main>
-    {#if session.status !== "open"}
-      <p class="banner" role="status">{t("reconnecting")}</p>
-    {/if}
-    {#if pending > 0}
-      <button type="button" class="banner requests" onclick={() => (ui.permissionsOpen = true)}>
-        <Icon name="bell" />
-        {t(isOne(pending) ? "requests_one" : "requests_other", { n: pending })}
-      </button>
+  <!-- The content scrolls under the island: with the pill, it starts lower. -->
+  <main style:--island-extra={requests && pillHeight ? `${pillHeight + 8}px` : null}>
+    {#if requests}
+      <div class="requests">
+        <button type="button" bind:offsetHeight={pillHeight} onclick={() => (ui.permissionsOpen = true)}>
+          <Icon name="bell" />
+          {t(isOne(pending) ? "requests_one" : "requests_other", { n: pending })}
+        </button>
+      </div>
     {/if}
     {#if found}
       {@const Screen = found.route.component}
@@ -153,6 +157,7 @@
     align-items: center;
   }
   main {
+    position: relative;
     display: flex;
     flex: 1;
     flex-direction: column;
@@ -256,26 +261,38 @@
     flex-direction: column;
     gap: var(--space-2);
   }
-  .banner {
+  /* Amber pill floating just under the island, in the column of the pages. */
+  .requests {
+    position: absolute;
+    z-index: var(--z-island);
+    top: calc(var(--island-top) + var(--island-height) + 8px);
+    left: 0;
+    right: 0;
+    padding: var(--page-pad);
+    padding-block: 0;
+    pointer-events: none;
+  }
+  .requests button {
     display: flex;
     align-items: center;
     justify-content: center;
     gap: var(--space-2);
-    min-height: var(--banner-height);
-    margin: 0;
-    padding: env(safe-area-inset-top) var(--space-4) 0;
-    border: 0;
-    border-bottom: 1px solid var(--border);
-    background: var(--surface-2);
-    color: var(--text-2);
-    font-size: var(--text-sm);
-  }
-  /* Amber: a permission request is waiting. */
-  .requests {
+    width: 100%;
+    max-width: var(--column-width);
     min-height: var(--touch);
-    background: var(--accent-warn-soft);
+    margin: 0 auto;
+    padding: var(--space-2) var(--space-4);
+    border: 1px solid color-mix(in srgb, var(--accent-warn) 35%, transparent);
+    border-radius: 12px;
+    /* The island's surface, tinted amber. */
+    background:
+      linear-gradient(var(--accent-warn-soft), var(--accent-warn-soft)),
+      var(--island-bg);
+    box-shadow: var(--island-shadow);
     color: var(--accent-warn);
+    font-size: var(--text-sm);
     font-weight: 600;
+    pointer-events: auto;
     cursor: pointer;
   }
 
@@ -290,6 +307,9 @@
       height: 100%;
       border: 0;
       border-radius: 0;
+    }
+    .requests {
+      padding: 0 var(--island-side);
     }
     /* Room for the floating bar at the end of the scroll. */
     .dock main {

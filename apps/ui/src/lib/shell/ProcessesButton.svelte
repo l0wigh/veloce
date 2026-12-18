@@ -72,8 +72,8 @@
 
 {#if processes.list.length > 0}
   <div class={place}>
-    <Button small={place === "topbar"} block={place === "sidebar"} onclick={() => (open = true)}>
-      {t("processes")}
+    <Button block={place === "sidebar"} onclick={() => (open = true)}>
+      {t(place === "topbar" ? "processes_short" : "processes")}
       {#if processes.running > 0}
         <span class="count">{processes.running}</span>
       {/if}

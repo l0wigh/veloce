@@ -19,7 +19,7 @@
       >
         <span class="left">
           <span class="mini">
-            <Avatar bot={copyOf(call.bot)?.bot ?? call.bot} size={14} />
+            <Avatar bot={copyOf(call.bot)?.bot ?? call.bot} size={12} />
           </span>
           <strong>{botLabel(call.bot)}</strong>
           <span class="last">{lastAction(call.turn)}</span>

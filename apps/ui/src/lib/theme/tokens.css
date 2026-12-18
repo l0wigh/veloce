@@ -121,10 +121,34 @@
   --list-max-height: 240px;
   --code-min-height: 100px;
 
+  /* The floating top island (PageHeader). Shared contract with the shell and the chat:
+     --island-clear is the padding-top of the content that scrolls under it, and grows
+     by --island-extra (set by the shell when a floating banner shows under the island). */
+  --island-top: 11px;
+  --island-height: 48px;
+  --island-height-compact: 41px;
+  --island-side: 16px;
+  --island-gutter: 24px;
+  --island-radius: 16px;
+  --island-clear: calc(72px + var(--island-extra, 0px));
+  /* Above the scrolling content (chat: 1 and 2), under the mobile dock (5).
+     Modals are <dialog> in the top layer: always above. */
+  --z-island: 2;
+
   /* Durations. Zero when motion is reduced (see the end of this file). */
   --dur-fast: 110ms;
   --dur-press: 55ms;
   --dur-panel: 180ms;
+}
+
+/* ---- Phone: the island hangs under the notch, 16px from the edges ---- */
+@media (max-width: 799px) {
+  :root {
+    --island-top: calc(env(safe-area-inset-top, 0px) + 10px);
+    --island-height: 52px;
+    --island-height-compact: 44px;
+    --island-clear: calc(env(safe-area-inset-top, 0px) + 74px + var(--island-extra, 0px));
+  }
 }
 
 /* ---- Dark (default) ---- */
@@ -207,6 +231,10 @@
   --dock-bg: #161922;
   --tab-bevel: inset 0 -2px 0 rgb(0 0 0 / 0.28);
   --fade-bottom: linear-gradient(to top, #13151b 55%, rgb(19 21 27 / 0.88) 78%, rgb(19 21 27 / 0) 100%);
+  --fade-top: linear-gradient(to bottom, #13151b 0%, rgb(19 21 27 / 0.88) 45%, rgb(19 21 27 / 0) 100%);
+  --island-bg: #171a22;
+  --island-border: rgb(255 255 255 / 0.07);
+  --island-shadow: 0 6px 18px rgb(0 0 0 / 0.32), 0 1px 0 rgb(0 0 0 / 0.4);
 
   --diff-add-bg: rgb(16 185 129 / 0.13);
   --diff-add-text: #6ee7b7;
@@ -301,6 +329,10 @@
   --dock-bg: #ffffff;
   --tab-bevel: inset 0 -2px 0 rgb(5 150 105 / 0.18);
   --fade-bottom: linear-gradient(to top, #ffffff 55%, rgb(255 255 255 / 0.9) 78%, rgb(255 255 255 / 0) 100%);
+  --fade-top: linear-gradient(to bottom, #ffffff 0%, rgb(255 255 255 / 0.9) 45%, rgb(255 255 255 / 0) 100%);
+  --island-bg: #ffffff;
+  --island-border: rgb(20 23 31 / 0.09);
+  --island-shadow: 0 4px 16px rgb(20 23 31 / 0.06), 0 1px 0 rgb(20 23 31 / 0.06);
 
   --diff-add-bg: #e7f7ee;
   --diff-add-text: #065f46;

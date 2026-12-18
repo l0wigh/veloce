@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
-  import { chats, client, conversations, session } from "../../lib/stores";
+  import { isOne } from "../../lib/i18n";
+  import { chats, conversations, session, ui } from "../../lib/stores";
   import { awaited, lastReply } from "../../lib/stores/transcript";
   import {
     Avatar,
@@ -21,7 +22,10 @@
   import { visible } from "../permissions/visible";
   import CallsBar from "./CallsBar.svelte";
   import Composer from "./Composer.svelte";
+  import { compaction } from "../../lib/ui/compact";
   import { carriesFiles } from "./files";
+  import { floating } from "./floating.svelte";
+  import InfoCard from "./InfoCard.svelte";
   import { t } from "./messages";
   import { follows } from "./scroll";
   import { lastChange } from "./tools";
@@ -36,11 +40,14 @@
   const conversation = $derived(view?.conversation);
   const bot = $derived(conversation?.bot ?? "");
   const running = $derived(view?.running ?? false);
-  const waiting = $derived(chats.pending.some((p) => p.conversation === id));
+  const pending = $derived(chats.pending.filter((p) => p.conversation === id).length);
+  const waiting = $derived(pending > 0);
   const heading = $derived(
     conversations.get(id)?.title || conversation?.title || t("untitled"),
   );
   const folder = $derived(conversation?.folder ?? session.info?.default_folder ?? "");
+  /** The last segment of the folder: the whole path is in the info card. */
+  const folderName = $derived(folder.replace(/\/+$/, "").split("/").pop() || folder);
   const expected = $derived(view ? awaited(view) : []);
 
   // Only the last reply can be undone, and only if it changed files.
@@ -105,6 +112,32 @@
   /** A file that misses the zone must not replace the page. */
   const keep = (e: DragEvent) => carriesFiles(e.dataTransfer) && e.preventDefault();
 
+  // The top bar shrinks once the thread is scrolled.
+  let compact = $state(false);
+  let island = $state<HTMLElement>();
+
+  // The info card: one floating card at a time, the others take its place.
+  let info = $state(false);
+  $effect(() => {
+    const open = floating.open;
+    untrack(() => {
+      if (open !== "info") info = false;
+    });
+  });
+  const showInfo = (value: boolean) => {
+    info = value;
+    if (value) floating.open = "info";
+    else if (floating.open === "info") floating.open = null;
+  };
+  $effect(() => () => {
+    if (floating.open === "info") floating.open = null;
+  });
+
+  function approve() {
+    showInfo(false);
+    ui.permissionsOpen = true;
+  }
+
   let pinned = $state(true);
   let lastTop = 0;
   let scroller: HTMLElement | undefined;
@@ -141,17 +174,38 @@
   };
 </script>
 
-<PageHeader title={heading} subtitle={bot ? `${bot} · ${folder}` : undefined} back="/">
+<PageHeader
+  title={heading}
+  subtitle={bot ? `${bot} · ${folderName}` : undefined}
+  back="/"
+  backOnDesktop={false}
+  {compact}
+  onInfo={bot ? () => showInfo(!info) : undefined}
+  infoOpen={info}
+  bind:element={island}
+>
   {#snippet leading()}
     {#if bot}
-      <BotFrame size="md" {bot}>
-        <Avatar {bot} size={20} state={waiting ? "permission" : running ? "stream" : "idle"} />
+      <BotFrame size={compact ? "xs" : "sm"} {bot}>
+        <Avatar
+          {bot}
+          size={12}
+          state={waiting ? "permission" : running ? "stream" : "idle"}
+        />
       </BotFrame>
     {/if}
   {/snippet}
   {#snippet actions()}
     {#if waiting}
-      <Chip tone="accent">{t("waiting_you")}</Chip>
+      <button
+        type="button"
+        class="approval"
+        aria-label={t("approval_open")}
+        title={t("approval_open")}
+        onclick={approve}
+      >
+        {t(isOne(pending) ? "approval_one" : "approval_other", { n: pending })}
+      </button>
     {:else if running}
       <Chip tone="accent">{t("working")}</Chip>
     {/if}
@@ -170,6 +224,9 @@
   }}
   ondrop={drop}
 >
+  {#if info && bot}
+    <InfoCard {bot} {folder} model={conversation?.model ?? undefined} {island} onclose={() => showInfo(false)} />
+  {/if}
   {#if dragging}
     <div class="drop" role="status">{t("drop_here")}</div>
   {/if}
@@ -181,6 +238,7 @@
       const box = e.currentTarget;
       pinned = follows(pinned, lastTop, box);
       lastTop = box.scrollTop;
+      compact = compaction(compact, box.scrollTop);
     }}
     onclick={(e) => {
       // Opening details is reading: stay there.
@@ -218,13 +276,6 @@
     <div class="column">
       {#if !pinned}
         <div class="latest"><Button small onclick={toLatest}><PixelIcon name="down" /> {t("latest")}</Button></div>
-      {/if}
-      {#if session.status !== "open"}
-        <div class="offline" role="status">
-          <Spinner size={14} />
-          <span>{t("offline")}</span>
-          <Button small onclick={() => client.wake()}>{t("retry_now")}</Button>
-        </div>
       {/if}
       <!-- The floating cards open above this stack. -->
       <div class="floats">
@@ -277,7 +328,8 @@
   .drop {
     position: absolute;
     inset: var(--space-2);
-    z-index: 1;
+    /* Over the top bar and the prompt. */
+    z-index: 4;
     display: grid;
     place-items: center;
     border: 2px dashed var(--accent);
@@ -291,11 +343,14 @@
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding: var(--space-4) var(--space-4) calc(var(--footer-height, 0px) + var(--space-3));
+    /* The top bar floats over the thread: the first message starts under it. */
+    padding: var(--island-clear, var(--space-4)) var(--space-4)
+      calc(var(--footer-height, 0px) + var(--space-3));
   }
   @media (min-width: 800px) {
     .scroll {
-      padding: 18px var(--space-5) calc(var(--footer-height, 0px) + var(--space-3));
+      padding: var(--island-clear, 18px) var(--space-5)
+        calc(var(--footer-height, 0px) + var(--space-3));
     }
   }
   .column {
@@ -333,19 +388,37 @@
     flex-direction: column;
     gap: var(--space-2);
   }
+  /* Approvals wait: an amber key, its tap area at 40px. */
+  .approval {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--touch-sm);
+    padding: 0 var(--space-3);
+    border: 1px solid color-mix(in srgb, var(--accent-warn) 40%, transparent);
+    border-radius: var(--radius-pill);
+    background: var(--accent-warn-soft);
+    color: var(--accent-warn);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .approval::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 0;
+    right: 0;
+    height: var(--touch-target);
+    transform: translateY(-50%);
+  }
+  .approval:active {
+    transform: translateY(var(--press-depth, 1px));
+  }
   .latest {
     display: flex;
     justify-content: center;
-  }
-  .offline {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    font-size: var(--text-sm);
-    color: var(--danger);
-  }
-  .offline span {
-    flex: 1;
   }
   .center {
     display: flex;

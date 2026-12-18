@@ -39,6 +39,9 @@ export const t = messages(
     offline_title: "Offline",
     offline_message: "Veloce keeps trying to reach the server. This page fills in as soon as it answers.",
     unsupported: "Your version of Veloce cannot do this yet.",
+    offline: "Offline",
+    reconnect: "Retry",
+    reconnect_label: "Reconnect now",
   },
   {
     cancel: "Annuler",
@@ -77,5 +80,8 @@ export const t = messages(
     offline_title: "Hors connexion",
     offline_message: "Veloce réessaie de joindre le serveur. Cette page se remplit dès qu'il répond.",
     unsupported: "Votre version de Veloce ne sait pas encore faire cela.",
+    offline: "Hors ligne",
+    reconnect: "Réessayer",
+    reconnect_label: "Se reconnecter maintenant",
   },
 );
