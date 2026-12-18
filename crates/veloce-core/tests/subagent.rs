@@ -388,7 +388,10 @@ async fn the_judge_of_a_copy_goes_by_what_the_human_asked() {
         .iter()
         .find(|r| r.system.contains("You review one tool call"))
         .unwrap();
-    let case: Value = serde_json::from_str(&judged.messages[0].plain_text()).unwrap();
+    // Le JSON du cas, suivi de la consigne de format ajoutée par `judge()`.
+    let text = judged.messages[0].plain_text();
+    let (case, _) = text.rsplit_once("\n\n").unwrap();
+    let case: Value = serde_json::from_str(case).unwrap();
     assert_eq!(case["request"], "only look");
     let (_, call) = asked(events.last().unwrap()).unwrap();
     send(&mut handle, answer(&call, false)).await;

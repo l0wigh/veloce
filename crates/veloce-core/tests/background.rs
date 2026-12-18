@@ -610,7 +610,11 @@ async fn the_judge_does_not_take_an_answer_for_the_request_of_the_user() {
     assert!(events.iter().any(answered));
     let judged = f.script.requests("lead").pop().unwrap();
     assert!(judged.tools.is_empty());
-    let question: Value = serde_json::from_str(&judged.messages[0].plain_text()).unwrap();
+    // Le JSON du cas, suivi de la consigne de format ajoutée par `judge()`.
+    let text = judged.messages[0].plain_text();
+    let (case, format) = text.rsplit_once("\n\n").unwrap();
+    assert!(format.contains("one line of valid JSON only"), "{format}");
+    let question: Value = serde_json::from_str(case).unwrap();
     assert_eq!(question["request"], "go");
     assert_eq!(judged.messages[0].role, Role::User);
 }
