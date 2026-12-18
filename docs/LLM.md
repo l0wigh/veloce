@@ -147,6 +147,7 @@ The tools, as named after `-`, in `--tools` and in the protocol, and what each g
 | In `tools` | Model tools |
 |---|---|
 | `read`, `write`, `edit`, `glob`, `grep`, `http_fetch` | same names |
+| `read` | also `show_image` (shows a PNG, JPEG, GIF or WebP of the folder to the user, 10 MB at most, under the rules of `read`; not for subagents or consulted bots) |
 | `shell` | `shell`, and `job` (read or stop a background command or a kept process) |
 | `ask` | `ask` (consult another bot) |
 | `subagent` | `subagent` (run copies of the bot, 4 at once per turn) |

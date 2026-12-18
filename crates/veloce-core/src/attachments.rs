@@ -448,6 +448,11 @@ fn media_type(head: &[u8]) -> &'static str {
     }
 }
 
+/// Whether the first bytes are one of the images that can be shown.
+pub(crate) fn is_image(head: &[u8]) -> bool {
+    media_type(head).starts_with("image/")
+}
+
 fn extension(media_type: &str, name: &str) -> String {
     let image = match media_type {
         "image/png" => Some("png"),

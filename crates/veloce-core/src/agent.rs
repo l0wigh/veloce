@@ -28,6 +28,7 @@ use crate::skills;
 use crate::team::{ASK, Delegate, Team};
 
 mod subagent;
+use crate::images::SHOW_IMAGE;
 use subagent::Crew;
 pub(crate) use subagent::{SUBAGENT, Subagent};
 
@@ -1093,8 +1094,14 @@ impl Agent {
         }
         let keep = matches!(access, Access::Keep(_));
         let (tool, context) = (tool.clone(), context.clone());
-        let decision = policy.evaluate(&call.name, &access);
-        let judged = policy.profile() == Profile::Smart && !policy.needs_human(&call.name, &access);
+        // Showing an image is reading it: the rules of `read` apply, no others.
+        let rules = if call.name == SHOW_IMAGE {
+            "read"
+        } else {
+            &call.name
+        };
+        let decision = policy.evaluate(rules, &access);
+        let judged = policy.profile() == Profile::Smart && !policy.needs_human(rules, &access);
         match decision {
             Decision::Allow => {}
             Decision::Deny(reason) => return Err(format!("refused by policy: {reason}")),

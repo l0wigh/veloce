@@ -7,6 +7,7 @@ mod context;
 pub mod data;
 mod docs;
 pub mod hub;
+pub mod images;
 mod journal;
 mod judge;
 mod later;

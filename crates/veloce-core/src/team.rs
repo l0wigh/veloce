@@ -17,6 +17,7 @@ use crate::agent::{Agent, PASS, SUBAGENT, Subagent};
 use crate::attachments::Attachments;
 use crate::config::{self, Config, ConfigError};
 use crate::docs;
+use crate::images::ShowImage;
 use crate::skills::{self, Skills};
 
 pub(crate) const ASK: &str = "ask";
@@ -354,6 +355,13 @@ impl Team {
             tools.push(Arc::new(SendNote {
                 from: bot.name.clone(),
                 link: link.clone(),
+            }));
+        }
+        // Last, so that the order of the others, which a cache keeps, does not change.
+        // What a consulted bot writes is not in the thread: nothing to show there.
+        if ceiling.is_none() && names.iter().any(|n| n == "read") {
+            tools.push(Arc::new(ShowImage {
+                attachments: self.attachments.clone(),
             }));
         }
         agent = agent.with_tools(tools, policy, context);
