@@ -113,10 +113,7 @@ fn cut(event: &mut Event, size: usize, excess: usize) -> Option<usize> {
             text.drain(..at);
             Some(size.saturating_sub(at))
         }
-        Event::Warning { .. }
-        | Event::Learned { .. }
-        | Event::Compacting { .. }
-        | Event::Compacted { .. } => None,
+        Event::Warning { .. } | Event::Compacting { .. } | Event::Compacted { .. } => None,
         _ => Some(size),
     }
 }
@@ -227,6 +224,20 @@ impl Journal {
         });
         self.size = self.entries.iter().map(|(_, size)| size).sum();
         self.full = LIMIT;
+    }
+
+    /// What the turn that `end` closes showed besides its messages, to keep:
+    /// what the bot learned, then the usage line of a finished turn.
+    pub fn notes(&self, end: &Event) -> Vec<Event> {
+        let learned = self
+            .entries
+            .iter()
+            .map(|(event, _)| event)
+            .filter(|event| matches!(event, Event::Learned { .. }));
+        learned
+            .chain(Some(end).filter(|e| matches!(e, Event::MessageEnd { .. })))
+            .cloned()
+            .collect()
     }
 
     pub fn clear(&mut self) {
@@ -412,6 +423,55 @@ mod tests {
         .events();
         assert!(kept.contains(&call("running")) && kept.contains(&sent("running", 2)));
         assert!(!kept.contains(&call("over")) && !kept.contains(&sent("over", 1)));
+    }
+
+    fn learned(subject: &str) -> Event {
+        Event::Learned {
+            id: 1,
+            summary: format!("memory_save {subject}"),
+            tool: "memory_save".into(),
+            subject: subject.into(),
+            result: "Saved".into(),
+        }
+    }
+
+    fn ended() -> Event {
+        Event::MessageEnd {
+            id: 1,
+            usage: veloce_proto::Usage {
+                input_tokens: 10,
+                output_tokens: 5,
+                ..Default::default()
+            },
+            stop_reason: None,
+            cost_usd: Some(0.5),
+            cost_partial: false,
+        }
+    }
+
+    #[test]
+    fn what_was_learned_and_the_usage_are_kept_for_the_history() {
+        let turn = journal(&[
+            said("go"),
+            delta("a"),
+            learned("x"),
+            under("q", learned("y")),
+            learned("z"),
+        ]);
+        assert_eq!(turn.notes(&ended()), [learned("x"), learned("z"), ended()]);
+        // A turn that did not finish has no usage line.
+        let stopped = Event::Cancelled { id: 1 };
+        assert_eq!(turn.notes(&stopped), [learned("x"), learned("z")]);
+        assert!(journal(&[delta("a")]).notes(&stopped).is_empty());
+    }
+
+    #[test]
+    fn a_lesson_survives_the_trimming_of_a_long_turn() {
+        let mut long = journal(&[learned("x")]);
+        for _ in 0..2000 {
+            long.push(&delta(&"é".repeat(1000)));
+        }
+        assert_eq!(long.notes(&Event::Cancelled { id: 1 }), [learned("x")]);
     }
 
     #[test]

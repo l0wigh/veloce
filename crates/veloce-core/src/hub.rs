@@ -10,8 +10,8 @@ use tokio::sync::{broadcast, mpsc};
 use veloce_memory::{UsageRow, chat_key};
 use veloce_policy::Checkpoints;
 use veloce_proto::{
-    Activity, Command, ContentPart, Conversation, ConversationState, Effort, Event, Message, Trace,
-    Undone,
+    Activity, Command, ContentPart, Conversation, ConversationState, Effort, Event, Message, Note,
+    Trace, Undone,
 };
 use veloce_tools::{Doomed, Processes, Removal};
 
@@ -101,6 +101,9 @@ pub struct Opened {
     pub replay: Vec<Event>,
     /// What the consulted bots did for the calls of `history`.
     pub traces: Vec<Trace>,
+    /// The usage lines and the lessons of the turns of `history`, each on its
+    /// last message. To show again, not to celebrate.
+    pub notes: Vec<Note>,
     /// When the calls to other bots seen in `replay` began, in milliseconds:
     /// `(call_id, started_ms)`.
     pub started: Vec<(String, u64)>,
@@ -236,6 +239,7 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
                 s.turns = s.turns.saturating_sub(1);
                 s.pending = None;
                 live.keep_traces(s);
+                live.keep_notes(s, &event);
                 s.journal.turn_over();
                 lock(&live.marks).pop_front();
             } else {
@@ -306,6 +310,26 @@ impl Live {
             };
             let _ = store.add_trace(&chat_key(self.id), &trace);
         }
+    }
+
+    /// Stores what the turn that `end` closes showed besides its messages: the
+    /// usage line and what was learned. They hang on the last message of the
+    /// turn, which is the one before the next turn's mark if that turn began.
+    /// A failure only costs the lines on the next reading.
+    fn keep_notes(&self, status: &Status, end: &Event) {
+        let notes = status.journal.notes(end);
+        if notes.is_empty() {
+            return;
+        }
+        let Ok(store) = self.team.store() else {
+            return;
+        };
+        let key = chat_key(self.id);
+        let next = lock(&self.marks).get(1).copied();
+        let Some(anchor) = next.or_else(|| store.last_id(&key).ok()).filter(|a| *a > 0) else {
+            return;
+        };
+        let _ = store.add_notes(&key, anchor, &notes);
     }
 
     /// Changes the status, publishing the state if it is another one. The
@@ -680,6 +704,7 @@ impl Hub {
         let replay = status.journal.events();
         // Under the same lock: a turn is stored with its traces or not at all.
         let all = store.traces(&chat_key(id)).map_err(Self::memory)?;
+        let kept = store.notes(&chat_key(id)).map_err(Self::memory)?;
         let mut started: Vec<(String, u64)> = status
             .spans
             .iter()
@@ -688,11 +713,19 @@ impl Hub {
         started.sort();
         conversation.state = Some(status.state());
         drop(status);
-        let mut history: Vec<Message> = saved
+        let saved: Vec<(i64, Message)> = saved
             .into_iter()
             .filter(|(id, _)| mark.is_none_or(|mark| *id <= mark))
-            .map(|(_, m)| m)
             .collect();
+        // A note whose message is gone (summarized, undone) is left out.
+        let notes = kept
+            .into_iter()
+            .filter_map(|(anchor, event)| {
+                let message = saved.iter().position(|(id, _)| *id == anchor)?;
+                Some(Note { message, event })
+            })
+            .collect();
+        let mut history: Vec<Message> = saved.into_iter().map(|(_, m)| m).collect();
         self.team.attachments.show(&mut history);
         let asked: HashSet<&str> = history
             .iter()
@@ -713,6 +746,7 @@ impl Hub {
             events,
             replay,
             traces,
+            notes,
             started,
         })
     }

@@ -8,6 +8,7 @@ import type { Effort } from "../proto/Effort";
 import type { Event } from "../proto/Event";
 import type { FsListing } from "../proto/FsListing";
 import type { Message } from "../proto/Message";
+import type { Note } from "../proto/Note";
 import type { Pairing } from "../proto/Pairing";
 import type { ProviderInfo } from "../proto/ProviderInfo";
 import type { ProcessInfo } from "../proto/ProcessInfo";
@@ -42,6 +43,8 @@ export interface Opened {
   history: Message[];
   /** What consulted bots did for the calls of `history`; absent from an older server. */
   traces?: Trace[];
+  /** Usage lines and lessons of the turns of `history`; absent from an older server. */
+  notes?: Note[];
   /** When the calls to other bots of the replayed events began; absent from an older server. */
   running?: { call_id: string; started_ms: number }[];
 }

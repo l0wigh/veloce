@@ -148,6 +148,40 @@ fn an_older_database_gains_the_traces_table_and_keeps_what_it_is_given() {
 }
 
 #[test]
+fn notes_of_an_older_database_are_none_and_kept_ones_come_back_in_order() {
+    use veloce_proto::Event;
+    let path = scratch("notes").join("veloce.db");
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE conversations(id INTEGER PRIMARY KEY, bot TEXT NOT NULL, folder TEXT,
+                 title TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL DEFAULT 0);",
+        )
+        .unwrap();
+    let store = Store::open(&path).unwrap();
+    assert!(store.notes("chat#1").unwrap().is_empty());
+    let learned = Event::Learned {
+        id: 1,
+        summary: "memory_save x".into(),
+        tool: "memory_save".into(),
+        subject: "x".into(),
+        result: "Saved".into(),
+    };
+    let ended = Event::Passed { id: 1 };
+    store
+        .add_notes("chat#1", 7, &[learned.clone(), ended.clone()])
+        .unwrap();
+    store.add_notes("chat#2", 3, &[ended.clone()]).unwrap();
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    assert_eq!(
+        store.notes("chat#1").unwrap(),
+        [(7, learned), (7, ended.clone())]
+    );
+    assert_eq!(store.notes("chat#2").unwrap(), [(3, ended)]);
+}
+
+#[test]
 fn deleting_a_conversation_deletes_its_traces() {
     let path = scratch("traces-delete").join("veloce.db");
     let store = Store::open(&path).unwrap();

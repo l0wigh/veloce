@@ -208,6 +208,19 @@ pub struct Trace {
     pub events: Vec<Event>,
 }
 
+/// What a finished turn showed besides its messages, kept so that a reopened
+/// conversation shows it again: the usage line (`message_end`) and what the
+/// bot learned (`learned`). Replayed without celebration.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
+pub struct Note {
+    /// Position in the history sent along: the last message of the turn.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub message: usize,
+    pub event: Event,
+}
+
 /// Where the update of the server stands.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]

@@ -765,3 +765,61 @@ describe("exchanges with other bots after a reload", () => {
     expect(tool(back).delegated).toMatchObject({ bot: "x", blocks: [{ text: "late" }] });
   });
 });
+
+describe("notes of the turns, read back", () => {
+  const said = (role: "user" | "assistant", text: string): Message => ({
+    role,
+    content: [{ type: "text", text }],
+  });
+  const learned: Event = {
+    type: "learned",
+    id: 1,
+    summary: "memory_save x",
+    tool: "memory_save",
+    subject: "x",
+    result: "Saved",
+  };
+  const finished = { ...end(1), cost_usd: 0.25 } as Event;
+  const history = [said("user", "a"), said("assistant", "one"), said("user", "b"), said("assistant", "two")];
+
+  it("puts the usage line and the lesson on the turn their message belongs to", () => {
+    const back = fromHistory("coder", history, [], [
+      { message: 1, event: learned },
+      { message: 1, event: finished },
+      { message: 3, event: finished },
+    ]);
+    const [, first, , second] = back.items as Turn[];
+    expect(first).toMatchObject({ status: "done", usage, costUsd: 0.25 });
+    expect(first.blocks.map((b) => b.kind)).toEqual(["text", "learned"]);
+    expect(second.blocks.map((b) => b.kind)).toEqual(["text"]);
+    expect(second.usage).toEqual(usage);
+  });
+
+  it("does not celebrate what is read back, as it does live", () => {
+    const back = fromHistory("coder", history, [], [{ message: 1, event: learned }]);
+    const block = (back.items[1] as Turn).blocks[1];
+    expect(block).toMatchObject({ kind: "learned", tool: "memory_save", subject: "x" });
+    expect((block as { live?: boolean }).live).toBeFalsy();
+
+    const live = play([
+      { type: "user_message", text: "a" },
+      { type: "message_start", id: 1, bot: "coder" },
+      learned,
+    ]);
+    expect(turn(live).blocks.at(-1)).toMatchObject({ kind: "learned", live: true });
+  });
+
+  it("goes back to the turn when the note hangs on a message of the next one", () => {
+    const back = fromHistory("coder", history, [], [{ message: 2, event: finished }]);
+    expect((back.items[1] as Turn).usage).toEqual(usage);
+    expect((back.items[3] as Turn).usage).toBeUndefined();
+  });
+
+  it("reads a history without notes, or with a note that has no message, as before", () => {
+    for (const notes of [undefined, [], [{ message: 0, event: finished }]]) {
+      const back = fromHistory("coder", history, [], notes);
+      expect(back.items.map((i) => i.kind)).toEqual(["user", "turn", "user", "turn"]);
+      expect((back.items[1] as Turn).usage).toBeUndefined();
+    }
+  });
+});

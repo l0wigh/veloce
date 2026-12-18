@@ -5,6 +5,7 @@ import type { ContentPart } from "../proto/ContentPart";
 import type { Event } from "../proto/Event";
 import type { JsonValue } from "../proto/serde_json/JsonValue";
 import type { Message } from "../proto/Message";
+import type { Note } from "../proto/Note";
 import type { Trace } from "../proto/Trace";
 import type { Usage } from "../proto/Usage";
 
@@ -156,10 +157,18 @@ function userItem(t: Transcript, text: string, files: SentFile[]): Item {
  * Without the running turn: its events are replayed after it. `traces` give
  * back what the consulted bots did, through the path the live events take.
  */
-export function fromHistory(bot: string, history: Message[], traces: Trace[] = []): Transcript {
+export function fromHistory(
+  bot: string,
+  history: Message[],
+  traces: Trace[] = [],
+  notes: Note[] = [],
+): Transcript {
   const t = empty(bot);
   let turn: Turn | null = null;
-  for (const message of history) {
+  // The turn each message went into, for the notes that hang on it.
+  const owners: (Turn | null)[] = [];
+  for (const [index, message] of history.entries()) {
+    owners[index] = null;
     // Sent while the tools ran, stored beside their results: each typed text
     // starts a message, the files that follow it are its own.
     const meanwhile: { text: string; files: SentFile[] }[] = [];
@@ -214,6 +223,7 @@ export function fromHistory(bot: string, history: Message[], traces: Trace[] = [
         if (tool) tool.background!.answer = { content: part.content, isError: part.is_error };
       }
     }
+    owners[index] = turn;
     if (meanwhile.length) {
       turn.split = true;
       for (const { text, files } of meanwhile) t.items.push(userItem(t, text, files));
@@ -221,6 +231,14 @@ export function fromHistory(bot: string, history: Message[], traces: Trace[] = [
     }
   }
   for (const trace of traces) replayTrace(t, trace);
+  // Through `applyToTurn` only: what the live stream celebrates is flagged by `apply`.
+  for (const note of notes) {
+    // The note may hang on a message of the next turn, stored before it was kept.
+    let at = note.message;
+    while (at >= 0 && !owners[at]) at--;
+    const owner = owners[at];
+    if (owner) applyToTurn(t, owner, note.event);
+  }
   for (const item of t.items) if (item.kind === "turn") fabricate(t, item);
   for (const item of t.items) if (item.kind === "turn") settle(item);
   return t;

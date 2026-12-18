@@ -346,6 +346,40 @@ async fn the_exchange_with_a_bot_is_given_again_with_the_history_until_deleted()
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_usage_of_a_turn_comes_back_on_its_last_message_until_deleted() {
+    let f = fixture("replay-usage", "yolo");
+    f.script.text("lead", "one");
+    f.script.text("lead", "two");
+    let (hub, id) = start(&f);
+    hub.send(id, "a".into(), None).await.unwrap();
+    settle().await;
+    hub.send(id, "b".into(), None).await.unwrap();
+    settle().await;
+    let after = hub.open(id).unwrap();
+    assert_eq!(
+        said(&after.history),
+        ["User a", "Assistant one", "User b", "Assistant two"]
+    );
+    // One line per turn, on the answer of its turn.
+    let at: Vec<usize> = after
+        .notes
+        .iter()
+        .inspect(|n| assert!(matches!(n.event, Event::MessageEnd { .. }), "{:?}", n.event))
+        .map(|n| n.message)
+        .collect();
+    assert_eq!(at, [1, 3]);
+    assert_eq!(hub.open(id).unwrap().notes, after.notes);
+    hub.delete_conversation(id).await.unwrap();
+    let store = f.team.store().unwrap();
+    assert!(
+        store
+            .notes(&veloce_memory::chat_key(id))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_conversation_without_exchanges_has_no_trace() {
     let f = fixture("replay-no-traces", "yolo");
     f.script.text("lead", "hello");

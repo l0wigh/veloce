@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
-use veloce_proto::{ContentPart, Conversation, Effort, Message, Role, Trace};
+use veloce_proto::{ContentPart, Conversation, Effort, Event, Message, Role, Trace};
 
 use crate::usage::Sum;
 use crate::{Memory, MemoryStore, Result};
@@ -34,6 +34,14 @@ CREATE TABLE IF NOT EXISTS traces(
     body TEXT NOT NULL,
     created INTEGER NOT NULL DEFAULT (unixepoch()));
 CREATE INDEX IF NOT EXISTS traces_conv ON traces(conv);
+CREATE TABLE IF NOT EXISTS notes(
+    id INTEGER PRIMARY KEY,
+    conv TEXT NOT NULL,
+    -- Id of the last message of the turn the note belongs to.
+    anchor INTEGER NOT NULL,
+    body TEXT NOT NULL,
+    created INTEGER NOT NULL DEFAULT (unixepoch()));
+CREATE INDEX IF NOT EXISTS notes_conv ON notes(conv);
 CREATE TABLE IF NOT EXISTS skill_versions(
     id INTEGER PRIMARY KEY,
     path TEXT NOT NULL,
@@ -510,6 +518,54 @@ impl Store {
                     old.events.extend(trace.events);
                 }
                 None => all.push(trace),
+            }
+        }
+        Ok(all)
+    }
+
+    /// Id of the last message of the conversation, 0 without any.
+    pub fn last_id(&self, conv: &str) -> Result<i64> {
+        self.lock()
+            .query_row(
+                "SELECT COALESCE(MAX(id), 0) FROM messages WHERE conv = ?1 AND active",
+                [conv],
+                |r| r.get(0),
+            )
+            .map_err(text)
+    }
+
+    /// Keeps what a turn showed besides its messages (`Event::MessageEnd`,
+    /// `Event::Learned`), tied to the id of the last message of the turn.
+    pub fn add_notes(&self, conv: &str, anchor: i64, events: &[Event]) -> Result<()> {
+        let db = self.lock();
+        for event in events {
+            let body = serde_json::to_string(event).map_err(|e| e.to_string())?;
+            db.execute(
+                "INSERT INTO notes(conv, anchor, body) VALUES (?1, ?2, ?3)",
+                params![conv, anchor, body],
+            )
+            .map_err(text)?;
+        }
+        Ok(())
+    }
+
+    /// The notes of a conversation as `(anchor, event)`, in the order they were kept.
+    pub fn notes(&self, conv: &str) -> Result<Vec<(i64, Event)>> {
+        let db = self.lock();
+        let mut query = db
+            .prepare("SELECT anchor, body FROM notes WHERE conv = ?1 ORDER BY id")
+            .map_err(text)?;
+        let rows = query
+            .query_map([conv], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            })
+            .map_err(text)?;
+        let mut all = Vec::new();
+        for row in rows {
+            let (anchor, body) = row.map_err(text)?;
+            // A row that cannot be read is left out: the rest still shows.
+            if let Ok(event) = serde_json::from_str::<Event>(&body) {
+                all.push((anchor, event));
             }
         }
         Ok(all)
