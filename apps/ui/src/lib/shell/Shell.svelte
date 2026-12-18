@@ -17,9 +17,9 @@
 
   const found = $derived(resolve(router.path));
   const tabs = [
-    { id: "chats", href: "/", icon: "chat", pixel: "discussions" },
-    { id: "bots", href: "/bots", icon: "bot", pixel: "bots" },
-    { id: "settings", href: "/settings", icon: "settings", pixel: "settings" },
+    { id: "chats", href: "/", pixel: "discussions" },
+    { id: "bots", href: "/bots", pixel: "bots" },
+    { id: "settings", href: "/settings", pixel: "settings" },
   ] as const;
   // The tab bar only floats on the three root screens.
   const root = $derived(tabs.some((tab) => tab.href === router.path));
@@ -70,12 +70,11 @@
             aria-current={found?.route.tab === tab.id}
             aria-label={t(tab.id)}
           >
-            <span class="line"><Icon name={tab.icon} /></span>
             <span class="pix">
               <PixelIcon name={tab.pixel} />
               {#if tab.id === "chats" && pending > 0}<i class="dot" aria-hidden="true"></i>{/if}
             </span>
-            <span>{t(tab.id)}</span>
+            <span class="label">{t(tab.id)}</span>
           </a>
         </li>
       {/each}
@@ -186,7 +185,7 @@
     padding-top: var(--space-2);
   }
   .collapsed .brand span,
-  .collapsed nav li span,
+  .collapsed nav li .label,
   .collapsed .recent,
   .collapsed .tools {
     display: none;
@@ -227,11 +226,14 @@
     background: var(--surface-2);
     color: var(--text-1);
   }
+  /* Same 16×16 pixel icons as the mobile dock; the dot only shows there. */
   .pix {
-    display: none;
-  }
-  .line {
+    position: relative;
     display: inline-flex;
+    flex-shrink: 0;
+  }
+  .dot {
+    display: none;
   }
   .recent {
     flex: 1;
@@ -355,7 +357,7 @@
     nav li a:active {
       transform: translateY(var(--press-depth));
     }
-    .collapsed nav li span {
+    .collapsed nav li .label {
       display: inline;
     }
     nav li a[aria-current="true"] {
@@ -376,14 +378,8 @@
       background: var(--accent);
       transform: translateX(-50%);
     }
-    .line {
-      display: none !important;
-    }
-    .pix {
-      position: relative;
-      display: inline-flex !important;
-    }
     .dot {
+      display: block;
       position: absolute;
       top: -2px;
       right: -4px;
