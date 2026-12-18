@@ -578,3 +578,10 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Older Veloce:** `BotSpec` refuses unknown fields, so a bot with a drawn companion does not open in 0.5.0; bots without one are unchanged.
 - **Verified:** `bun run check`, 151 unit tests, build; e2e 61/61 (`e2e/bots-look.spec.ts`); cargo test workspace and clippy clean (0 warnings); Rust tests for validation (8 refusals), round-trip and backward compatibility.
 - **Not verified:** screenshots not looked at (pixel icons, silhouettes, tint in the light theme); animations checked by name only, not in motion; no real phone, keyboard or notch. One Rust test failed once in a first full run and passed 3 times after; not identified. After reload, archived inter-bot exchanges show as plain "Ask…" lines; not checked whether this predates step 8.
+
+## 2026-12-18 — 0.6.0: judge answers in JSON only (branch judge-retry merged)
+- **Done:** `judge-retry` merged into `ui-0.6.0` (`3dca7c1`): `663becc` one retry on an unreadable or incomplete answer, excerpt in the reason and the log; `0e0a813` reproduction harness (`judge::harness`, ignored live test); `fd592dc` the judge is told in the system prompt and at the end of each request to answer with one line of valid JSON, no tools, no XML.
+- **Cause:** the judge sometimes imitated a tool call in XML (`<invoke name="...">`) instead of the JSON: 23 of 67 calls (34 %). Not quoting, not the 1000-character cut, not parallel calls.
+- **Choices:** force the format rather than parse the XML (user's choice); the retry stays as a safety net; `claude --json-schema` set aside.
+- **Verified:** 60 live calls, 0 unreadable, same decisions; after the merge: no conflict, fmt, clippy (0 warnings), cargo test workspace 432 passed, 0 failed, 1 ignored (the live test).
+- **Not verified:** the judge in real service.
