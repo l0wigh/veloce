@@ -11,6 +11,31 @@ use veloce_proto::{Envelope, Event};
 
 use super::{Notice, Server, bots, conv, devices, processes, push, system, updates};
 
+/// The first words of the methods that `conv::call` answers.
+const CONV_DOMAINS: &[&str] = &[
+    "conversation",
+    "message",
+    "turn",
+    "permission",
+    "activity",
+    "plan",
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A method announced by `conv::METHODS` must reach `conv::call`, not fall
+    /// to the system's "unknown method" (`plan.approve` once did).
+    #[test]
+    fn every_conversation_method_is_routed_to_its_module() {
+        for method in conv::METHODS {
+            let domain = method.split_once('.').unwrap().0;
+            assert!(CONV_DOMAINS.contains(&domain), "{method} is not routed");
+        }
+    }
+}
+
 const METHOD_NOT_FOUND: i64 = -32601;
 const FAILED: i64 = -32000;
 
@@ -219,9 +244,7 @@ impl Client {
     async fn call(&mut self, method: &str, p: &Value) -> Outcome {
         let p = Params(p);
         match method.split_once('.').map(|(domain, _)| domain) {
-            Some("conversation" | "message" | "turn" | "permission" | "activity") => {
-                conv::call(self, method, p).await
-            }
+            Some(domain) if CONV_DOMAINS.contains(&domain) => conv::call(self, method, p).await,
             Some("bot" | "provider") => bots::call(self, method, p).await,
             Some("device" | "pairing") => devices::call(self, method, p).await,
             Some("update") => updates::call(self, method, p).await,

@@ -290,6 +290,7 @@
             {running}
             reasoning={conversation.reasoning}
             model={chosen(conversation)}
+            plan={conversation.plan ?? false}
             onsent={toLatest}
           />
         {/if}

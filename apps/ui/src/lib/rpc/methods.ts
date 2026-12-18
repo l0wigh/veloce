@@ -107,6 +107,9 @@ export interface Methods {
     { conversation: number; provider?: string; model?: string },
     Conversation
   >;
+  "conversation.set_plan": M<{ conversation: number; plan: boolean }, Conversation>;
+  "plan.approve": M<{ conversation: number; version: number }, Conversation>;
+  "plan.finish": M<{ conversation: number }, Conversation>;
   "conversation.delete": M<{ conversation: number }, null>;
   "activity.subscribe": M<None, Activity[]>;
   "message.send": M<

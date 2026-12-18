@@ -141,7 +141,12 @@ export class ChatStore {
   private hear(n: Notification) {
     if (n.method === "event") {
       const { conversation: id, ...event } = n.params;
-      if (!this.loading.has(id) && this.views[id]) apply(this.views[id], event as Event);
+      const view = this.views[id];
+      if (this.loading.has(id) || !view) return;
+      // The plan is the conversation's, not a turn's.
+      if (event.type === "plan" && view.conversation) {
+        view.conversation = { ...view.conversation, plan_state: event.plan ?? undefined };
+      } else apply(view, event as Event);
     } else if (n.method === "lagged" || n.method === "closed") {
       // Reopen; a deleted conversation then ends with an error.
       if (this.views[n.params.conversation]) void this.load(n.params.conversation);

@@ -575,6 +575,9 @@ export function apply(t: Transcript, event: Event) {
       t.running = true;
       return;
     }
+    // The state of the plan belongs to the conversation, not to a turn.
+    case "plan":
+      return;
     case "idle":
       t.running = false;
       return;

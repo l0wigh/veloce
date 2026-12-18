@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use futures::stream;
-use veloce_proto::{Reasoning, Role, ToolCall, Usage};
+use veloce_proto::{ContentPart, Reasoning, Role, ToolCall, Usage};
 
 use crate::{Chunk, ChunkStream, Provider, ProviderError, Request};
 
@@ -86,11 +86,16 @@ impl Provider for MockProvider {
         let last = request.messages.last();
         let text = last.map(|m| m.plain_text()).unwrap_or_default();
         // Only what the user wrote: never a tool result or a scripted test.
+        // The first part of the message: the server may add lines of its own
+        // after it (plan mode, a skill invoked), which are not the directive's.
         let directed = scripted
             .is_none()
             .then(|| last.filter(|m| m.role == Role::User))
             .flatten()
-            .and_then(|_| directive(&text, number));
+            .and_then(|m| match m.content.first() {
+                Some(ContentPart::Text { text }) => directive(text, number),
+                _ => None,
+            });
 
         let chunks = directed.unwrap_or_else(|| {
             match scripted.unwrap_or_else(|| Ok(format!("(mock) {text}"))) {

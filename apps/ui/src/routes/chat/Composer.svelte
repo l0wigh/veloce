@@ -3,7 +3,7 @@
   import type { Effort } from "../../lib/proto/Effort";
   import type { SkillInfo } from "../../lib/proto/SkillInfo";
   import { MAX_FILES } from "../../lib/files/upload";
-  import { bots, chats, client, drafts as draftFiles, session } from "../../lib/stores";
+  import { bots, chats, client, conversations, drafts as draftFiles, session } from "../../lib/stores";
   import { PixelIcon, showError, Spinner, toasts, Button, type ModelChoice } from "../../lib/ui";
   import AddMenu from "./AddMenu.svelte";
   import AttachmentList from "./AttachmentList.svelte";
@@ -13,7 +13,9 @@
   import MentionList from "./MentionList.svelte";
   import {
     botEntries,
+    commandEntries,
     fileEntries,
+    planCommand,
     insert,
     Latest,
     listKey,
@@ -30,12 +32,15 @@
     running,
     reasoning,
     model,
+    plan = false,
     onsent,
   }: {
     id: number;
     bot: string;
     running: boolean;
     reasoning?: Effort;
+    /** Plan mode is on for this conversation. */
+    plan?: boolean;
     /** The conversation's own; without it, the bot's. */
     model?: ModelChoice;
     onsent: () => void;
@@ -63,6 +68,7 @@
   });
   let expanded = $state(false);
   const connected = $derived(session.status === "open");
+  const canPlan = $derived(session.can("conversation.set_plan"));
   const files = $derived(draftFiles.of(id));
   // Sending waits for the uploads; a failed one is removed by hand, never dropped unsaid.
   const ready = $derived(
@@ -110,7 +116,17 @@
   const at = $derived(menu === "mention" ? trigger(text, caret) : null);
   const entries = $derived.by((): Entry[] => {
     if (!at) return [];
-    if (at.kind === "slash") return session.can("skill.list") ? skillEntries(skills, at.query) : [];
+    if (at.kind === "slash") {
+      return [
+        ...(canPlan ? commandEntries(at.query, t("plan_command")) : []),
+        ...(session.can("skill.list")
+          ? skillEntries(
+              skills.filter((s) => !canPlan || s.name !== "plan"),
+              at.query,
+            )
+          : []),
+      ];
+    }
     // A server without a method has no such section, and no error.
     return [
       ...(session.can("bot.list") ? botEntries(bots.names, bot, at.query) : []),
@@ -207,8 +223,21 @@
     // More may be attached while this one leaves.
     const sent = [...files];
     try {
+      let body = text.trim();
+      // `/plan`: the mode first, then what follows it, if anything.
+      const command = canPlan ? planCommand(body) : null;
+      if (command) {
+        await conversations.setPlan(id, true);
+        body = command.rest;
+      }
+      if (body === "" && sent.length === 0) {
+        // Only the command: nothing is sent.
+        draftFiles.setText(id, "");
+        menu = null;
+        return;
+      }
       const ids = sent.length ? sent.map((f) => f.id!) : undefined;
-      await chats.send(id, text.trim(), undefined, ids);
+      await chats.send(id, body, undefined, ids);
       draftFiles.setText(id, "");
       draftFiles.remove(
         id,
@@ -318,6 +347,18 @@
         {menu}
         onmenu={(m) => (menu = m)}
       />
+      {#if canPlan}
+        <Button
+          class="plan-key"
+          variant={plan ? "selected" : "standard"}
+          aria-pressed={plan}
+          title={t("plan_key_hint")}
+          disabled={!connected}
+          onclick={() => conversations.setPlan(id, !plan).catch(showError)}
+        >
+          {t("plan_key")}
+        </Button>
+      {/if}
     </div>
     <div class="right">
       <Button
@@ -428,6 +469,14 @@
   }
   .left {
     flex: 1;
+  }
+  /* The same height as the capsule beside it; the tap area stays 40px. */
+  .left :global(.plan-key) {
+    flex-shrink: 0;
+    height: var(--key-icon);
+    min-height: var(--key-icon);
+    padding: 0 10px;
+    font-size: var(--text-xs);
   }
   .right {
     flex-shrink: 0;

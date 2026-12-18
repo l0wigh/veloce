@@ -4,6 +4,7 @@
   import { Avatar, BotFrame, Button, EmptyState, Markdown, Spinner } from "../../lib/ui";
   import { visible } from "../permissions/visible";
   import { t } from "./messages";
+  import { cards } from "./plans";
   import TurnView from "./TurnView.svelte";
   import UserMessage from "./UserMessage.svelte";
 
@@ -28,6 +29,11 @@
     onundo: () => void;
   } = $props();
 
+  const planned = $derived({
+    id: view.id,
+    cards: cards(view.items, view.conversation?.plan_state),
+    running,
+  });
   const lastItem = $derived(view.items.at(-1));
   const answering = $derived(
     view.items.some((i) => i.kind === "turn" && i.status === "running"),
@@ -44,7 +50,7 @@
   {#if item.kind === "user"}
     <UserMessage text={item.text} files={item.files} />
   {:else if item.kind === "turn"}
-    <TurnView turn={item} awaited={item.status === "running" ? expected : []} />
+    <TurnView turn={item} awaited={item.status === "running" ? expected : []} plan={planned} />
   {:else}
     <p class="notice" class:error={item.kind === "error"} role="status">
       {item.kind === "error" ? t("failed_turn") : t("warning")} : {visible(item.message)}

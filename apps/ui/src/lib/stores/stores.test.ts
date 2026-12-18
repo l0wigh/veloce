@@ -40,6 +40,20 @@ describe("ChatStore", () => {
     expect((chats.views[4].items[0] as Turn).blocks).toEqual([{ kind: "text", text: "aa" }]);
   });
 
+  it("keeps the plan in the conversation, not in a turn", async () => {
+    const { chats, socket } = setup();
+    chats.open(4);
+    socket().reply("conversation.open", opened);
+    await settle();
+    const state = { path: "/p/.veloce/plans/a.md", version: 2, phase: "proposed" };
+    socket().notify("event", { conversation: 4, type: "plan", plan: state });
+    expect(chats.views[4].conversation?.plan_state).toEqual(state);
+    expect(chats.views[4].items).toEqual([]);
+    socket().notify("event", { conversation: 4, type: "plan", plan: null });
+    expect(chats.views[4].conversation?.plan_state).toBeUndefined();
+    expect(chats.views[4].items).toEqual([]);
+  });
+
   it("reopens after lagged and after a reconnection", async () => {
     const { chats, client, socket } = setup();
     chats.open(4);

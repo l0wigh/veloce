@@ -79,6 +79,24 @@ export function skillEntries(
   }));
 }
 
+/**
+ * `/plan` first, drawn as a skill: it is the command of the message field, not
+ * a skill of the bot, so a skill of that name is not listed twice.
+ */
+export function commandEntries(query: string, detail: string): Entry[] {
+  const q = plain(query);
+  return "plan".startsWith(q) ? [{ kind: "skill", insert: "/plan", label: "plan", detail }] : [];
+}
+
+/**
+ * `/plan` and what follows, if the message starts with the command: the mode is
+ * turned on, then the rest (maybe nothing) is what is sent.
+ */
+export function planCommand(text: string): { rest: string } | null {
+  const found = /^\/plan(?:\s+([\s\S]*))?$/.exec(text.trim());
+  return found ? { rest: (found[1] ?? "").trim() } : null;
+}
+
 export type Move = { to: number } | "pick" | "close";
 
 /**

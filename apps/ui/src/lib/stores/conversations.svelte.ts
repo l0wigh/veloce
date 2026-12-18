@@ -69,6 +69,20 @@ export class ConversationStore {
     );
   }
 
+  async setPlan(id: number, plan: boolean) {
+    this.replace(await this.client.call("conversation.set_plan", { conversation: id, plan }));
+  }
+
+  /** The human approves the proposal of this version: the server turns the mode off and tells the bot. */
+  async approvePlan(id: number, version: number) {
+    this.replace(await this.client.call("plan.approve", { conversation: id, version }));
+  }
+
+  /** The human closes the plan the bot reported on. */
+  async finishPlan(id: number) {
+    this.replace(await this.client.call("plan.finish", { conversation: id }));
+  }
+
   async remove(id: number) {
     // Forgotten first, so that `closed` does not reopen it.
     this.chats.forget(id);
@@ -108,6 +122,14 @@ export class ConversationStore {
     if (state === "permission") this.chats.open(id);
   }
 
+  /** The list again, and the open conversation with it. */
+  private async mirror(id: number) {
+    await this.refresh().catch(() => {});
+    const fresh = this.get(id);
+    const view = this.chats.views[id];
+    if (fresh && view?.conversation) view.conversation = fresh;
+  }
+
   /** Titles, previews and order change at the end of the turns. */
   private soon() {
     clearTimeout(this.timer);
@@ -124,6 +146,8 @@ export class ConversationStore {
       this.soon();
     } else if (n.method === "event") {
       const type = n.params.type;
+      // The mode itself may have changed with the plan (approved from another device).
+      if (type === "plan") void this.mirror(n.params.conversation);
       if (["user_message", "message_end", "cancelled", "error"].includes(type)) this.soon();
     }
   }

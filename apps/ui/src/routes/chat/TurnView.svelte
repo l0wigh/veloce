@@ -10,6 +10,8 @@
   import { readLearned, type Kind } from "./learned";
   import MessageActions from "./MessageActions.svelte";
   import { t } from "./messages";
+  import PlanCard from "./PlanCard.svelte";
+  import type { Card } from "./plans";
   import Reasoning from "./Reasoning.svelte";
   import { shownImage } from "./shown";
   import ShownImage from "./ShownImage.svelte";
@@ -29,6 +31,7 @@
     whole = false,
     ask,
     call,
+    plan,
   }: {
     turn: Turn;
     nested?: boolean;
@@ -36,6 +39,8 @@
     whole?: boolean;
     ask?: Asked;
     call?: ToolBlock;
+    /** The plan and report cards of the thread, by call id; `running`: a turn is under way. */
+    plan?: { id: number; cards: Map<string, Card>; running: boolean };
   } = $props();
 
   const running = $derived(turn.status === "running");
@@ -92,7 +97,10 @@
         <Reasoning text={block.text} bot={turn.bot} look={turn.look} live={running && i === turn.blocks.length - 1} />
       {:else if block.kind === "tool"}
         {@const image = shownImage(block)}
-        {#if image}
+        {@const planned = plan?.cards.get(block.callId)}
+        {#if planned && plan}
+          <PlanCard card={planned} id={plan.id} running={plan.running} />
+        {:else if image}
           <ShownImage {image} />
         {:else}
           <ToolTrace {block} {running} delegated={!!block.delegated} />

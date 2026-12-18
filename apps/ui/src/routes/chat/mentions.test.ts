@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   botEntries,
+  commandEntries,
   fileEntries,
+  planCommand,
   insert,
   Latest,
   listKey,
@@ -16,6 +18,25 @@ const key = (k: string, more: object = {}) => ({
   isComposing: false,
   keyCode: 0,
   ...more,
+});
+
+describe("the /plan command", () => {
+  it("is listed first for the slash, by prefix", () => {
+    expect(commandEntries("", "d")).toEqual([{ kind: "skill", insert: "/plan", label: "plan", detail: "d" }]);
+    expect(commandEntries("pl", "d")).toHaveLength(1);
+    expect(commandEntries("PL", "d")).toHaveLength(1);
+    expect(commandEntries("x", "d")).toEqual([]);
+  });
+
+  it("is told apart from a word that merely starts like it", () => {
+    expect(planCommand("/plan")).toEqual({ rest: "" });
+    expect(planCommand("/plan  ")).toEqual({ rest: "" });
+    expect(planCommand("/plan add a CSV export")).toEqual({ rest: "add a CSV export" });
+    expect(planCommand("/plan\nline one\nline two")).toEqual({ rest: "line one\nline two" });
+    expect(planCommand("/planning now")).toBeNull();
+    expect(planCommand("please /plan")).toBeNull();
+    expect(planCommand("plan")).toBeNull();
+  });
 });
 
 describe("triggers", () => {
