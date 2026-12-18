@@ -177,14 +177,6 @@
     font: inherit;
     text-align: left;
     cursor: pointer;
-    transition: background-color var(--dur-fast) ease;
-  }
-  /* Only with a real pointer: on a phone, :hover sticks after a tap and paints a
-     second background inside the island. */
-  @media (hover: hover) {
-    button.info:hover {
-      background: var(--surface-2);
-    }
   }
   button.info:focus-visible {
     outline: var(--focus-width) solid var(--accent-focus);
