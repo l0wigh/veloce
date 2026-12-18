@@ -179,6 +179,11 @@ test("companions are calm: one animation per state, none when motion is reduced"
   // System preference.
   await page.emulateMedia({ reducedMotion: "reduce" });
   for (const s of ["idle", "stream", "permission", "error"]) expect(await anim(s)).toEqual([]);
+  // Still, the state reads: eyes aside at work, up when waiting, in the danger color on error.
+  const pose = (state: string) => page.locator(`.mood[data-state="${state}"] .eyes`).evaluate((e) => getComputedStyle(e).transform);
+  expect(await pose("idle")).toBe("none");
+  expect(await pose("stream")).toBe("matrix(1, 0, 0, 1, 1, 0)");
+  expect(await pose("permission")).toBe("matrix(1, 0, 0, 1, 0, -1)");
   await page.emulateMedia({ reducedMotion: "no-preference" });
   expect((await anim("stream")).length).toBeGreaterThan(0);
   // The "No animation" option of the settings.

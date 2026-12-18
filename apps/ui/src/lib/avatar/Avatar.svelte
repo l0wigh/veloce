@@ -45,9 +45,9 @@
     97% { transform: scaleY(0.92); }
   }
   @keyframes work {
-    0%, 30% { transform: translateX(0); }
-    35%, 65% { transform: translateX(1px); }
-    70%, 100% { transform: translateX(0); }
+    0%, 30% { transform: translateX(1px); }
+    35%, 65% { transform: translateX(0); }
+    70%, 100% { transform: translateX(1px); }
   }
   @keyframes work-body {
     0%, 100% { transform: translateY(0); }
@@ -61,6 +61,13 @@
     0%, 90%, 100% { transform: translateX(0); }
     93%, 99% { transform: translateX(-0.4px); }
     96% { transform: translateX(0.4px); }
+  }
+  /* Without motion the state still reads: the eyes look aside at work, up when waiting. */
+  .work .eyes {
+    transform: translateX(1px);
+  }
+  .wait .eyes {
+    transform: translateY(-1px);
   }
   .rest svg {
     animation: rest 4.2s ease-in-out infinite;
