@@ -597,3 +597,7 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Choices:** the pending dot stays on the mobile dock only (the desktop has the amber banner). The bell in that banner keeps its line icon: it is in the panel, not the sidebar.
 - **Verified:** `e2e/icons.spec.ts` (4 tests, dark and light): 3 icons of 16×16 at whole-pixel positions, crisp edges, same squares as the dock, centred on the label (±1 px) and in the rail link (±0.5 px), colour = link colour at rest, on hover and active; ⤢ then ⤡, unlike Send. svelte-check 0 errors, 158 unit tests, 70/70 e2e. Screenshots: `specs/0.6.0-design/shots/icons/` (28, with ×4 zooms).
 - **Not verified:** screenshots not looked at by eye; no real phone.
+
+## 2026-12-18 — Prepare version 0.6.0
+- **Done:** version 0.6.0 in `Cargo.toml` and `Cargo.lock`; `ui-0.6.0` fast-forwarded into `master`. Lighter ⤢/⤡ arrows (`e4848ee`, the user's grid). 0.5.0 was never published: the 0.6.0 notes hold both.
+- **Not verified:** the new ⤢/⤡ grid has not been looked at by eye; the update from the web app (to be tried by the user on the published release).
