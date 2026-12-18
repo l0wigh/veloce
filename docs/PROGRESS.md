@@ -609,3 +609,8 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Not verified:** against a real release source (only the fake `System`); a real release published while a page is open; the key on a phone.
 - **Known flake:** `apply::tests::launching_prepares_everything_and_undoes_it_when_the_helper_cannot_start` failed once in the full run ("downloaded binary does not start"), then passed 3 of 3 runs; unrelated to this change (probably running a freshly written script while other tests run).
 - **Judge mark (0.6.1):** the long text "Checked automatically" overflowed the title of a tool call on a phone. It is now a 16×16 pixel icon in the header: ✓ (accent) judge sure, ? (amber) doubt, ✗ (danger) doubt then refused; the old text is its `aria-label` and `title` (new text for the refusal, fr/en); the title now truncates with an ellipsis. Tests in `e2e/icons.spec.ts` (6, dark and light, 1280×800 and 390×780: right icon, label, colour, no overlap); shots in `specs/0.6.0-design/shots/judge-icons/`. Not verified: the judge itself (verdicts are injected in the e2e), shots not looked at by eye.
+
+## 2026-12-18 — Prepare version 0.6.1
+- **Done:** version 0.6.1; `update-check` (hourly and on-load update checks, Check for updates key, judge marks ✓ ? ✗) fast-forwarded into `master`.
+- **Verified:** cargo test --workspace and the release build on this commit.
+- **Not verified:** full e2e pass skipped on the release commit (run by orion on 797236d: 77/77); the update from the web app, to be tried by the user.
