@@ -96,7 +96,8 @@ fn folder(parent: &OwnedFd, name: &str) -> Result<OwnedFd, String> {
             return Err(refused(&e));
         }
     }
-    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    let flags =
+        libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
     // SAFETY: as above; the descriptor returned is owned from here on.
     let fd = unsafe { libc::openat(parent.as_raw_fd(), c.as_ptr(), flags) };
     if fd < 0 {
@@ -115,6 +116,7 @@ fn open_file(dir: &OwnedFd, name: &str, fresh: bool) -> std::io::Result<File> {
     } else {
         libc::O_WRONLY
     } | libc::O_NOFOLLOW
+        | libc::O_NONBLOCK // a planted FIFO must not hang the open (ENXIO instead)
         | libc::O_CLOEXEC;
     // SAFETY: valid descriptor and NUL-terminated name.
     let fd = unsafe { libc::openat(dir.as_raw_fd(), c.as_ptr(), flags, 0o644) };
@@ -380,6 +382,53 @@ mod tests {
         assert!(write(&p.project, path.to_str(), "2026-12-18", "t", "x").is_err());
         assert!(!p.outside.join("created").exists());
         untouched(&p.outside);
+    }
+
+    #[test]
+    fn a_planted_fifo_is_refused_without_blocking() {
+        let p = place("fifo");
+        let folder = p.project.join(".veloce/plans");
+        std::fs::create_dir_all(&folder).unwrap();
+        let fifo = |path: &Path| {
+            let c = CString::new(path.as_os_str().as_bytes()).unwrap();
+            // SAFETY: NUL-terminated path.
+            assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o644) }, 0);
+        };
+        let path = folder.join("2026-12-18-t.md");
+        fifo(&path);
+        let (project, shown) = (p.project.clone(), path.clone());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            // A new version of a plan whose file was replaced by a FIFO.
+            let again = write(&project, shown.to_str(), "2026-12-18", "t", "x");
+            let _ = tx.send(again);
+        });
+        let again = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the write hangs on a FIFO");
+        assert!(again.is_err(), "{again:?}");
+        // A new plan whose name is taken by a FIFO takes the next name.
+        let (project, (tx, rx)) = (p.project.clone(), std::sync::mpsc::channel());
+        std::thread::spawn(move || {
+            let _ = tx.send(write(&project, None, "2026-12-18", "t", "x"));
+        });
+        let next = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the write hangs on a FIFO")
+            .unwrap();
+        assert!(next.to_string_lossy().ends_with("2026-12-18-t-2.md"));
+        // A FIFO for a folder is refused too.
+        let q = place("fifo-folder");
+        fifo(&q.project.join(".veloce"));
+        let (project, (tx, rx)) = (q.project.clone(), std::sync::mpsc::channel());
+        std::thread::spawn(move || {
+            let _ = tx.send(write(&project, None, "2026-12-18", "t", "x"));
+        });
+        assert!(
+            rx.recv_timeout(std::time::Duration::from_secs(5))
+                .expect("the write hangs on a FIFO")
+                .is_err()
+        );
     }
 
     #[test]
