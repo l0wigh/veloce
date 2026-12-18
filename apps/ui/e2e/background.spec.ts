@@ -107,11 +107,15 @@ test("two bots in the background, a message meanwhile, then their answers", asyn
   await newConversation(page, "lead");
   await say(page, "lead", "go");
 
-  const calls = page.locator("summary", { hasText: /Ask (left|right)/ });
+  // One line per call, the exchange's; the "Ask …" line of the tool is not drawn.
+  const calls = page.locator("details.box:has(> summary .mini) > summary");
+  const toolLines = page.locator("summary", { hasText: /Ask (left|right)/ });
   await expect(page.getByText("Reply 1.")).toBeVisible();
   await expect(calls).toHaveCount(2);
+  await expect(toolLines).toHaveCount(0);
   await expect(calls.filter({ hasText: "In background" })).toHaveCount(2);
   await expect(calls.first()).toContainText("#1");
+  await expect(calls.last()).toContainText("#2");
   await expect(page.getByText("Answer expected from left, right")).toBeVisible();
   await expect(page.getByRole("button", { name: "Stop" })).toBeVisible();
 
@@ -122,7 +126,9 @@ test("two bots in the background, a message meanwhile, then their answers", asyn
   // Reopened during the turn: nothing twice.
   await page.reload();
   await expect(calls).toHaveCount(2);
+  await expect(toolLines).toHaveCount(0);
   await expect(calls.filter({ hasText: "In background" })).toHaveCount(2);
+  await expect(calls.first()).toContainText("#1");
   await expect(page.getByText("Answer expected from left, right")).toBeVisible();
   await expect(page.locator(".user")).toHaveText(["go", "also this"]);
   await expect(page.getByText("Reply 1.")).toHaveCount(1);
@@ -146,8 +152,8 @@ test("two bots in the background, a message meanwhile, then their answers", asyn
   await expect(page.getByRole("button", { name: "Stop" })).toHaveCount(0);
 
   await calls.first().click();
-  const first = page.locator("details", { has: calls.first() });
-  await expect(first.getByText("left found it.")).toBeVisible();
+  const first = page.locator("details.box:has(> summary .mini)").first();
+  await expect(first.getByRole("paragraph").filter({ hasText: "left found it." })).toBeVisible();
   await expect(first.getByText("sent to left")).toHaveCount(0);
   await calls.first().click();
   await capture(page, info, "answered");
@@ -155,8 +161,10 @@ test("two bots in the background, a message meanwhile, then their answers", asyn
   await page.reload();
   await expect(calls.filter({ hasText: "Done" })).toHaveCount(2);
   await expect(calls.first()).toContainText("#1");
+  await expect(calls).toHaveCount(2);
+  await expect(toolLines).toHaveCount(0);
   await expect(page.locator(".user")).toHaveText(["go", "also this"]);
   await calls.first().click();
-  await expect(first.getByText("left found it.")).toBeVisible();
+  await expect(first.getByRole("paragraph").filter({ hasText: "left found it." })).toBeVisible();
   model.close();
 });

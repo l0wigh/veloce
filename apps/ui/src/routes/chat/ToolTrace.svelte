@@ -11,8 +11,8 @@
 
   /**
    * `delegated`: the call is shown by the exchange that follows it, so only
-   * the key that opens its waiting request is kept. A call that does not wait
-   * keeps its line: it holds the ticket and "In background".
+   * the key that opens its waiting request is kept; the exchange also holds
+   * the ticket and "In background" of a call that does not wait.
    */
   let {
     block,

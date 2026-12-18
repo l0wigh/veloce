@@ -1,19 +1,24 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { bots } from "../../lib/stores";
-  import { copyOf, type Turn } from "../../lib/stores/transcript";
+  import { copyOf, type ToolBlock, type Turn } from "../../lib/stores/transcript";
   import { Avatar, Spinner } from "../../lib/ui";
   import { asks, lastAction } from "./calls";
   import { lasted } from "./format";
   import Disclosure from "./Disclosure.svelte";
   import { t } from "./messages";
-  import { botLabel } from "./tools";
+  import { botLabel, status } from "./tools";
 
   /**
    * A call to another bot, in the thread: folded on one line (who, its last
    * action cut short, how it stands, a chevron), the whole exchange when opened.
+   * `call`: the `ask` that started it; a background one adds its ticket and
+   * "In background" while the answer is still to come.
    */
-  let { turn, children }: { turn: Turn; children: Snippet } = $props();
+  let { turn, call, children }: { turn: Turn; call?: ToolBlock; children: Snippet } = $props();
+
+  const ticket = $derived(call?.background?.ticket);
+  const away = $derived(call?.background !== undefined && status(call, false) === "background");
 
   const running = $derived(turn.status === "running");
   /** A bot deleted since is drawn as it was when it was consulted. */
@@ -39,7 +44,11 @@
     <span class="last">{lastAction(turn)}</span>
   {/snippet}
   {#snippet aside()}
-    {#if running}
+    {#if ticket !== undefined}<span class="ticket mono">#{ticket}</span>{/if}
+    {#if away}
+      <Spinner size={12} />
+      <span>{t("status_background")}</span>
+    {:else if running}
       <Spinner size={12} />
       <span>{t("status_running")}</span>
     {:else}
@@ -79,6 +88,9 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .ticket {
+    color: var(--text-2);
   }
   .state.done {
     color: var(--accent-text);

@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { AvatarState } from "../../lib/avatar/look";
-  import { copyOf, type Awaited, type Turn } from "../../lib/stores/transcript";
+  import { copyOf, type Awaited, type ToolBlock, type Turn } from "../../lib/stores/transcript";
   import { Avatar, BotFrame, Chip, Markdown, Spinner } from "../../lib/ui";
   import { visible } from "../permissions/visible";
   import ArchivedCall from "./ArchivedCall.svelte";
@@ -23,7 +23,15 @@
     awaited = [],
     whole = false,
     ask,
-  }: { turn: Turn; nested?: boolean; awaited?: Awaited[]; whole?: boolean; ask?: Asked } = $props();
+    call,
+  }: {
+    turn: Turn;
+    nested?: boolean;
+    awaited?: Awaited[];
+    whole?: boolean;
+    ask?: Asked;
+    call?: ToolBlock;
+  } = $props();
 
   const running = $derived(turn.status === "running");
   const waiting = $derived(turn.blocks.some((b) => b.kind === "tool" && b.permission?.waiting));
@@ -41,7 +49,7 @@
 </script>
 
 {#if nested && !whole}
-  <ArchivedCall {turn}><Self {turn} nested whole {ask} /></ArchivedCall>
+  <ArchivedCall {turn} {call}><Self {turn} nested whole {ask} /></ArchivedCall>
 {:else}
 <article class:nested class:whole>
   {#if !nested}
@@ -76,9 +84,9 @@
       {:else if block.kind === "reasoning"}
         <Reasoning text={block.text} live={running && i === turn.blocks.length - 1} />
       {:else if block.kind === "tool"}
-        <ToolTrace {block} {running} delegated={!!block.delegated && !block.background} />
+        <ToolTrace {block} {running} delegated={!!block.delegated} />
         {#if block.delegated}
-          <Self turn={block.delegated} nested ask={{ from: turn.bot, question: questionOf(block.args) }} />
+          <Self turn={block.delegated} nested call={block} ask={{ from: turn.bot, question: questionOf(block.args) }} />
         {/if}
       {:else if block.kind === "delegated"}
         <Self turn={block.turn} nested ask={{ from: turn.bot }} />
