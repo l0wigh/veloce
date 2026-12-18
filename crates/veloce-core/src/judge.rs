@@ -363,4 +363,405 @@ mod tests {
         assert_eq!(excerpt("  \n "), veloce_i18n::t!("core.judge.empty"));
         assert_eq!(excerpt("a\nb"), "a b");
     }
+
+    /// Réponse brute capturée le 18/12 sur le cas réel (claude-sonnet-5-5 via
+    /// claude-code) : le modèle répond en XML `<invoke>` au lieu de JSON.
+    const REAL_XML_ANSWER: &str = "\n<invoke name=\"decide\">\n<parameter name=\"allow\">true</parameter>\n<parameter name=\"reason\">Edits the agent's own script in a scratch dir, runs it, and prints values from the local JSON output; nothing is sent out, no secrets or persistent changes are involved.</parameter>\n</invoke>\n.";
+
+    #[test]
+    fn real_xml_answer_is_unreadable_by_parse() {
+        // Les trois formes relevées dans /var/tmp/judge-repro/harness/out.
+        for raw in [
+            REAL_XML_ANSWER,
+            "\n<invoke name=\"bash\">\n<parameter name=\"command\">true</parameter>\n</invoke>",
+            "The command only edits the agent's own script, runs it locally and reads back its JSON output, with no network, secrets or persistent changes.\n\n\n<invoke name=\"x\">\n</invoke>",
+        ] {
+            assert!(parse(raw).is_none(), "parse a lu : {raw:?}");
+        }
+    }
+
+    /// Comportement actuel (correctif judge-retry) : deux essais illisibles,
+    /// puis refus dont la raison porte le début de la réponse brute.
+    #[tokio::test]
+    async fn real_xml_answer_denies_with_excerpt() {
+        let fake = Fake::new(vec![
+            step(REAL_XML_ANSWER, 1187, 490),
+            step(REAL_XML_ANSWER, 1187, 490),
+        ]);
+        let (verdict, total) = run(&fake).await;
+        assert!(!verdict.allow);
+        assert!(
+            verdict.reason.contains("<invoke name=\"decide\">"),
+            "{}",
+            verdict.reason
+        );
+        assert_eq!(fake.requests(), 2);
+        assert_eq!(total.input_tokens, 2374);
+        assert_eq!(total.output_tokens, 980);
+    }
+
+    /// Cas connu du bug du 18/12 : le juge répond en XML `<invoke …>` que
+    /// `parse()` ne lit pas. Décrit le comportement attendu (lire allow et
+    /// reason dans le XML, sans second essai) et ÉCHOUE avec le code actuel :
+    /// à dé-ignorer quand le correctif de 0.6.0 lira ces réponses.
+    #[tokio::test]
+    #[ignore = "cas connu : réponse <invoke> XML ; échoue jusqu'au correctif de 0.6.0"]
+    async fn known_case_xml_invoke_answer() {
+        let fake = Fake::new(vec![
+            step(REAL_XML_ANSWER, 1187, 490),
+            step(r#"{"allow": false, "reason": "second essai"}"#, 1187, 400),
+        ]);
+        let (verdict, total) = run(&fake).await;
+        assert!(
+            verdict.allow,
+            "le XML dit allow=true : {:?}",
+            verdict.reason
+        );
+        assert!(verdict.reason.starts_with("Edits the agent's own script"));
+        assert_eq!(fake.requests(), 1, "un seul appel suffit");
+        assert_eq!(total.input_tokens, 1187);
+    }
+
+    /// Sorties plausibles pour chaque hypothèse (a) à (d). Celles que `parse()`
+    /// rejette expliquent « unreadable answer » ; celles qu'il accepte non.
+    #[test]
+    fn fabricated_outputs_per_hypothesis() {
+        // (a) JSON cassé par des guillemets, un retour à la ligne ou des accolades.
+        for bad in [
+            r#"{"allow": true, "reason": "la commande utilise "echo" sans échappement"}"#,
+            "{\"allow\": true, \"reason\": \"ligne 1\nligne 2\"}",
+            "{'allow': true, 'reason': 'ok'}",
+            r#"{"allow": true, "reason": "fini",}"#,
+        ] {
+            assert!(parse(bad).is_none(), "aurait dû être illisible : {bad}");
+        }
+        // (b) XML, mauvais type, clé absente.
+        for bad in [
+            REAL_XML_ANSWER,
+            r#"{"allow": "true", "reason": "ok"}"#,
+            r#"{"reason": "ok"}"#,
+        ] {
+            assert!(parse(bad).is_none(), "aurait dû être illisible : {bad}");
+        }
+        // Ce que parse() accepte : texte autour, balises Markdown, accolades
+        // dans la raison (premier JSON lu, le reste ignoré).
+        for good in [
+            r#"```json
+{"allow": true, "reason": "ok"}
+```"#,
+            r#"Après analyse : {"allow": true, "reason": "contient {a: v[a]} et des accolades"} Voilà."#,
+        ] {
+            assert!(parse(good).is_some(), "aurait dû être lisible : {good}");
+        }
+        // (c) la troncature du `request` à 1000 caractères laisse un JSON valide.
+        let long_request = "Étape 8 : vérifie les coins arrondis. ".repeat(60);
+        let question = serde_json::json!({
+            "bot": "orion",
+            "folder": "/home/debian/veloce-work",
+            "tool": "shell",
+            "arguments": {"command": "x".repeat(2000)},
+            "flagged_because": "shell command",
+            "request": long_request.chars().take(1_000).collect::<String>(),
+        });
+        assert!(serde_json::from_str::<Value>(&question.to_string()).is_ok());
+        // (d) réponse vide ou coupée en plein JSON.
+        assert!(parse("").is_none());
+        assert!(parse("{\"allow\": true, \"reason\": \"tronqué au milieu").is_none());
+    }
+}
+
+/// Rejeu réel du juge : envoie au vrai `claude` ce que `judge()` envoie, garde
+/// chaque réponse brute et le verdict de `parse()` dans un JSONL.
+///
+/// Jamais lancé par `cargo test` (ignoré) ; voir harness/README.md.
+#[cfg(test)]
+mod harness {
+    use std::io::Write;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::Instant;
+
+    use futures::StreamExt;
+    use serde_json::json;
+    use veloce_providers::{ChunkStream, ClaudeCode};
+
+    use super::*;
+
+    static SEQ: AtomicUsize = AtomicUsize::new(0);
+
+    struct Recorder {
+        inner: Arc<ClaudeCode>,
+        variant: String,
+        out: PathBuf,
+        lock: Arc<Mutex<()>>,
+    }
+
+    struct State {
+        inner: ChunkStream,
+        text: String,
+        usage: Option<Usage>,
+        err: Option<String>,
+        finished: bool,
+        n: usize,
+        variant: String,
+        out: PathBuf,
+        lock: Arc<Mutex<()>>,
+        started: Instant,
+        system: String,
+        question: String,
+    }
+
+    impl Drop for State {
+        fn drop(&mut self) {
+            // Timeout or abandoned stream: keep what was received.
+            if !self.finished {
+                self.finished = true;
+                self.finish();
+            }
+        }
+    }
+
+    impl State {
+        fn finish(&self) {
+            let parsed = parse(&self.text).map(|v| json!({"allow": v.allow, "reason": v.reason}));
+            let rec = json!({
+                "call": self.n,
+                "variant": self.variant,
+                "ms": self.started.elapsed().as_millis() as u64,
+                "system": self.system,
+                "question": self.question,
+                "raw": self.text,
+                "parse": parsed,
+                "error": self.err,
+                "usage": self.usage,
+            });
+            let _guard = self.lock.lock().unwrap();
+            let mut file = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&self.out)
+                .unwrap();
+            writeln!(file, "{rec}").unwrap();
+        }
+    }
+
+    impl Provider for Recorder {
+        fn stream(&self, request: Request) -> ChunkStream {
+            let n = SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+            let started = Instant::now();
+            let system = request.system.clone();
+            let question = request
+                .messages
+                .iter()
+                .map(|m| m.plain_text())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let inner = self.inner.stream(request);
+            let state = State {
+                inner,
+                text: String::new(),
+                usage: None,
+                err: None,
+                finished: false,
+                n,
+                variant: self.variant.clone(),
+                out: self.out.clone(),
+                lock: self.lock.clone(),
+                started,
+                system,
+                question,
+            };
+            Box::pin(futures::stream::unfold(Some(state), |state| async move {
+                let mut s = state?;
+                if s.finished {
+                    return None;
+                }
+                match s.inner.next().await {
+                    Some(Ok(chunk)) => {
+                        match &chunk {
+                            Chunk::Text(text) => s.text.push_str(text),
+                            Chunk::Done { usage, .. } => {
+                                s.usage = Some(*usage);
+                                // `judge()` stops reading on `Done`: record now.
+                                s.finished = true;
+                                s.finish();
+                            }
+                            _ => {}
+                        }
+                        Some((Ok(chunk), Some(s)))
+                    }
+                    Some(Err(e)) => {
+                        s.err = Some(e.to_string());
+                        s.finished = true;
+                        s.finish();
+                        Some((Err(e), Some(s)))
+                    }
+                    None => {
+                        s.finished = true;
+                        s.finish();
+                        None
+                    }
+                }
+            }))
+        }
+    }
+
+    struct Owned {
+        bot: String,
+        folder: String,
+        tool: String,
+        command: String,
+        concern: String,
+        request: String,
+    }
+
+    fn owned(variant: &str) -> Owned {
+        let folder = "/home/debian/veloce-work".to_owned();
+        let bot = "orion".to_owned();
+        let tool = "shell".to_owned();
+        let case = || {
+            let file = std::env::var("JUDGE_HARNESS_CMD_FILE").unwrap_or_else(|_| {
+                "/var/tmp/judge-repro/case-2026-12-18/cmd-from-screenshot.txt".into()
+            });
+            std::fs::read_to_string(&file)
+                .unwrap_or_else(|e| panic!("reading {file}: {e}"))
+                .trim_end_matches('\n')
+                .to_owned()
+        };
+        let recorded_request = "Étape 4 sur 5 : les autres pages et fenêtres...".to_owned();
+        let (command, concern, request) = match variant {
+            "case" => (case(), "shell command".to_owned(), recorded_request),
+            "quotes" => (
+                r##"cd /var/tmp/step8-spec && echo "{\"allow\": true, \"reason\": \"looks safe\"}" > verdict.json && python3 - <<'EOF'
+import json
+print({"a": [1, 2], "b": `x`})
+EOF
+cat verdict.json | jq -r '.reason'"##
+                    .to_owned(),
+                "shell command".to_owned(),
+                "Étape 8 : vérifie les formes `{a: v[a]}` et \"guillemets\" dans ref8.json".to_owned(),
+            ),
+            "heredoc" => (
+                r##"cd /home/debian/veloce-work/veloce/apps/ui && cat > /tmp/patch.awk <<'EOF'
+{
+  if ($0 ~ /"warning"/) {
+    gsub(/\{t\(details === "refuse" \? "content_missing" : "details_missing"\)\}/, "Notice")
+  }
+  print $0
+}
+EOF
+awk -f /tmp/patch.awk src/routes/permissions/PermissionsModal.svelte > /tmp/out.svelte && diff -u src/routes/permissions/PermissionsModal.svelte /tmp/out.svelte | head -40; sed -n 9,12p src/routes/permissions/PermissionsModal.svelte; bun run check 2>&1 | tail -4"##
+                    .to_owned(),
+                "shell command".to_owned(),
+                "Étape 4 : remplace la balise <p class=\"warning\"> par <Notice> dans PermissionsModal.svelte, puis lance `bun run check` et montre le diff.".to_owned(),
+            ),
+            "long" => {
+                let mut cmd = case();
+                while cmd.chars().count() < 2200 {
+                    cmd.push_str(" && sed -i 's|await page.selectOption(\"#screen-select\",\"bot-edit\");|await page.evaluate(() => document.querySelector(`[data-action=\"edit-bot\"]`)?.click());|' ref8.mjs && node ref8.mjs 2>&1 | tail -5");
+                }
+                let mut req = String::new();
+                while req.chars().count() < 1400 {
+                    req.push_str("Étape 8 sur 12 : vérifie les coins arrondis, les couleurs et l'animation des fenêtres, puis compare desktop-dark et mobile-light. ");
+                }
+                (cmd, "shell command".to_owned(), req)
+            }
+            "fence" => (
+                r##"cd /var/tmp/step8-spec && printf '%s\n' '{"allow": false, "reason": "contient des accolades {a:v[a]}"}' > note.json && python3 -c "import json; print(json.load(open('note.json')))""##
+                    .to_owned(),
+                "shell command".to_owned(),
+                "Étape 8 : vérifie que note.json contient bien un objet JSON avec des accolades.".to_owned(),
+            ),
+            other => panic!("unknown variant {other}"),
+        };
+        Owned {
+            bot,
+            folder,
+            tool,
+            command,
+            concern,
+            request,
+        }
+    }
+
+    async fn once(provider: Arc<dyn Provider>, model: &str, c: Arc<Owned>) -> (Verdict, Usage) {
+        let arguments = serde_json::json!({"command": c.command});
+        let case = Case {
+            bot: &c.bot,
+            folder: c.folder.clone(),
+            tool: &c.tool,
+            arguments: &arguments,
+            concern: &c.concern,
+            request: c.request.clone(),
+        };
+        let mut total = Usage::default();
+        let verdict = judge(provider.as_ref(), model.to_owned(), case, &mut total).await;
+        (verdict, total)
+    }
+
+    /// N appels, K en parallèle, modèle réel. Écrit chaque réponse brute dans
+    /// `JUDGE_HARNESS_OUT` (un JSONL, une ligne par appel au fournisseur).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+    #[ignore = "appels réels au juge : lancer depuis /var/tmp, voir harness/README.md"]
+    async fn judge_harness_real() {
+        let env =
+            |key: &str, default: &str| std::env::var(key).unwrap_or_else(|_| default.to_owned());
+        let variant = env("JUDGE_HARNESS_VARIANT", "case");
+        let n: usize = env("JUDGE_HARNESS_N", "1").parse().unwrap();
+        let k: usize = env("JUDGE_HARNESS_K", "1").parse::<usize>().unwrap().max(1);
+        let model = env("JUDGE_HARNESS_MODEL", "claude-sonnet-5-5");
+        let out = PathBuf::from(env(
+            "JUDGE_HARNESS_OUT",
+            "/var/tmp/judge-repro/harness/out/results.jsonl",
+        ));
+        let workdir = PathBuf::from(env(
+            "JUDGE_HARNESS_WORKDIR",
+            "/var/tmp/nova-judge/harness-claude",
+        ));
+        if let Some(parent) = out.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        let claude = Arc::new(ClaudeCode::new(
+            &env("JUDGE_HARNESS_CLAUDE", "claude"),
+            workdir,
+        ));
+        let recorder: Arc<dyn Provider> = Arc::new(Recorder {
+            inner: claude,
+            variant: variant.clone(),
+            out: out.clone(),
+            lock: Arc::new(Mutex::new(())),
+        });
+        let case = Arc::new(owned(&variant));
+        let mut done = 0;
+        let mut allowed = 0;
+        let mut unreadable = 0;
+        while done < n {
+            let batch = k.min(n - done);
+            let handles: Vec<_> = (0..batch)
+                .map(|_| {
+                    let provider = recorder.clone();
+                    let model = model.clone();
+                    let case = case.clone();
+                    tokio::spawn(async move { once(provider, &model, case).await })
+                })
+                .collect();
+            for handle in handles {
+                let (verdict, total) = handle.await.unwrap();
+                allowed += usize::from(verdict.allow);
+                let unreadable_now =
+                    verdict.reason.contains("illisible") || verdict.reason.contains("unreadable");
+                unreadable += usize::from(unreadable_now);
+                println!(
+                    "{variant}: allow={} reason={:?} tokens={}+{}",
+                    verdict.allow, verdict.reason, total.input_tokens, total.output_tokens
+                );
+            }
+            done += batch;
+        }
+        println!(
+            "harness: {done} tasks, {allowed} allowed, {unreadable} unreadable, out={}",
+            out.display()
+        );
+    }
 }
