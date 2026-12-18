@@ -2,6 +2,7 @@
 // approve commands. No raw HTML, then DOMPurify on what the parser produced.
 import createDOMPurify from "dompurify";
 import { Marked } from "marked";
+import { highlight } from "./highlight";
 
 const escape = (text: string) =>
   text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -14,6 +15,12 @@ const marked = new Marked({
   renderer: {
     // Shown as written.
     html: ({ text }) => escape(text),
+    // One span per line, for the numbers; the class tells the language.
+    code: ({ text, lang }) => {
+      const name = (lang ?? "").trim().split(/\s+/)[0].toLowerCase().replace(/[^\w+#.-]/g, "");
+      const body = highlight(text.replace(/\n$/, ""), name);
+      return `<pre><code${name ? ` class="language-${name}"` : ""}>${body}</code></pre>\n`;
+    },
     // A remote image would tell its server that the message was read.
     image: ({ href, text }) =>
       SAFE_LINK.test(href) ? `<a href="${escape(href)}">${escape(text || href)}</a>` : escape(text),
@@ -41,7 +48,7 @@ export function toFragment(source: string): DocumentFragment {
   return purify.sanitize(toHtml(source), {
     RETURN_DOM_FRAGMENT: true,
     ALLOWED_TAGS: [
-      ..."a blockquote br code del em h1 h2 h3 h4 h5 h6 hr li ol p pre strong".split(" "),
+      ..."a blockquote br code del em h1 h2 h3 h4 h5 h6 hr li ol p pre span strong".split(" "),
       ..."table tbody td th thead tr ul input".split(" "),
     ],
     ALLOWED_ATTR: ["href", "title", "class", "align", "start", "type", "checked", "disabled"],

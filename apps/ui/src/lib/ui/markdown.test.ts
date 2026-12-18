@@ -21,6 +21,33 @@ describe("markdown", () => {
     expect(div.textContent).toContain("<script>");
   });
 
+  it("draws a fenced block line by line, highlighted, and keeps its text whole", () => {
+    const code = 'fn main() {\n    let s = "a<b"; // <b>x</b>\n}';
+    const div = render("```rust\n" + code + "\n```");
+    const block = div.querySelector("pre code");
+    expect(block?.className).toBe("language-rust");
+    expect(block?.querySelectorAll(".l").length).toBe(3);
+    expect(block?.querySelector(".tk-k")?.textContent).toBe("fn");
+    expect(block?.querySelector(".tk-s")?.textContent).toBe('"a<b"');
+    expect(block?.querySelector(".tk-c")?.textContent).toBe("// <b>x</b>");
+    expect(div.querySelector("pre b")).toBeNull();
+    expect(div.querySelector("pre")?.textContent).toBe(code);
+  });
+
+  it("closes a multi-line comment on each line and leaves an unknown language plain", () => {
+    const div = render("```c\n/* a\nb */ int x;\n```\n\n```zzz\nif (x) <b>\n```");
+    const [first, second] = [...div.querySelectorAll("pre")];
+    expect(first.querySelectorAll(".l")[1].querySelector(".tk-c")?.textContent).toBe("b */");
+    expect(second.querySelector("[class^=tk-]")).toBeNull();
+    expect(second.textContent).toBe("if (x) <b>");
+  });
+
+  it("a fence still open (streaming) is a block", () => {
+    const div = render("text\n\n```ts\nconst a = 1;\nconst b");
+    expect(div.querySelectorAll("pre .l").length).toBe(2);
+    expect(div.querySelector("pre")?.textContent).toBe("const a = 1;\nconst b");
+  });
+
   it("never loads an image and only links to safe addresses", () => {
     const div = render(
       "![p](https://e.org/i.png) [a](javascript:x()) [b](https://e.org) [c](/api/x)",

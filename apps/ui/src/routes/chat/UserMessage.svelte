@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Markdown } from "../../lib/ui";
   import type { SentFile } from "../../lib/stores/transcript";
   import MessageActions from "./MessageActions.svelte";
   import UserFiles from "./UserFiles.svelte";
@@ -9,7 +10,7 @@
 
 {#if files}<UserFiles {files} />{/if}
 {#if text}
-  <div class="user">{text}</div>
+  <div class="user"><Markdown source={text} copy /></div>
   <MessageActions {text} end />
 {/if}
 
@@ -24,7 +25,7 @@
     background: var(--card);
     font-size: var(--text-body);
     line-height: 1.52;
-    white-space: pre-wrap;
     overflow-wrap: anywhere;
+    min-width: 0;
   }
 </style>

@@ -255,6 +255,13 @@
   --diff-del-bg: rgb(244 63 94 / 0.14);
   --diff-del-text: #fda4af;
   --code-inline: #6ee7b7;
+  --syn-keyword: #c4a7ff;
+  --syn-string: #8be9a8;
+  --syn-comment: #6b7280;
+  --syn-number: #fbbf77;
+  --syn-type: #7dd3fc;
+  --syn-key: #93c5fd;
+  --syn-variable: #fda4af;
 
   --avatar-1: #3b82f6;
   --avatar-2: #10b981;
@@ -365,6 +372,13 @@
   --diff-del-bg: #fcecec;
   --diff-del-text: #9f1239;
   --code-inline: #047857;
+  --syn-keyword: #7c3aed;
+  --syn-string: #047857;
+  --syn-comment: #6b7280;
+  --syn-number: #b45309;
+  --syn-type: #0369a1;
+  --syn-key: #1d4ed8;
+  --syn-variable: #be123c;
 
   --avatar-eyes: #14171f;
   --cell-empty: rgb(15 23 42 / 0.06);
