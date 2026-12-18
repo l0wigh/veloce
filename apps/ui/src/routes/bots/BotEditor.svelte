@@ -9,6 +9,7 @@
     blankSpec, isCount, nameProblem, TOOLS, toForm, toSpec, type Form, type Tool,
   } from "./form";
   import { t } from "./messages";
+  import AppearanceEditor from "./AppearanceEditor.svelte";
   import ModelPicker from "./ModelPicker.svelte";
   import PolicyPicker from "./PolicyPicker.svelte";
 
@@ -139,7 +140,7 @@
       <Card>
         <div class="stack">
           <div class="who">
-            <BotFrame size="lg"><Avatar bot={form.name.trim() || "?"} size={28} /></BotFrame>
+            <BotFrame size="lg" bot={form.name.trim() || "?"} look={form.appearance}><Avatar bot={form.name.trim() || "?"} look={form.appearance} size={28} /></BotFrame>
             {#if editing}
               <h2>{editing}</h2>
             {:else}
@@ -157,6 +158,8 @@
           </div>
         </div>
       </Card>
+
+      <AppearanceEditor name={form.name.trim() || editing || ""} bind:look={form.appearance} disabled={readonly} />
 
       <Card>
         <div class="stack">

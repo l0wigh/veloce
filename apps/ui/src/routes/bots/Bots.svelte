@@ -35,7 +35,7 @@
 {/snippet}
 
 {#snippet face(name: string)}
-  <BotFrame size="lg"><Avatar bot={name} size={28} /></BotFrame>
+  <BotFrame size="lg" bot={name}><Avatar bot={name} size={28} /></BotFrame>
 {/snippet}
 
 <Page title={t("title")}>

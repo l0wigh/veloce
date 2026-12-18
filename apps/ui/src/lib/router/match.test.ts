@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { identity } from "../avatar/identity";
+import { defaultLook, SILHOUETTES } from "../avatar/look";
 import { match } from "./match";
 
 describe("match", () => {
@@ -11,10 +11,14 @@ describe("match", () => {
   });
 });
 
-describe("avatar identity", () => {
-  it("is stable for a name", () => {
-    expect(identity("coder")).toEqual(identity("coder"));
-    const looks = new Set(["coder", "ops", "reviewer", "scout"].map((n) => JSON.stringify(identity(n))));
+describe("default companion", () => {
+  it("is stable for a name and valid", () => {
+    expect(defaultLook("coder")).toEqual(defaultLook("coder"));
+    const looks = new Set(["coder", "ops", "reviewer", "scout", "a", "b"].map((n) => JSON.stringify(defaultLook(n))));
     expect(looks.size).toBeGreaterThan(1);
+    for (const s of SILHOUETTES) {
+      expect(s.rows).toHaveLength(12);
+      for (const row of s.rows) expect(row).toMatch(/^[.123]{12}$/);
+    }
   });
 });

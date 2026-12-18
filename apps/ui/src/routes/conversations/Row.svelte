@@ -32,7 +32,7 @@
 
 <ListRow href="/c/{c.id}">
   {#snippet leading()}
-    <BotFrame size="lg">
+    <BotFrame size="lg" bot={c.bot}>
       <Avatar
         bot={c.bot}
         size={28}

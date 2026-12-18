@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ChatView } from "../../lib/stores/chats.svelte";
   import type { Awaited } from "../../lib/stores/transcript";
-  import { Avatar, Button, EmptyState, Markdown, Spinner } from "../../lib/ui";
+  import { Avatar, BotFrame, Button, EmptyState, Markdown, Spinner } from "../../lib/ui";
   import { visible } from "../permissions/visible";
   import { t } from "./messages";
   import TurnView from "./TurnView.svelte";
@@ -52,7 +52,7 @@
   {/if}
 {:else}
   <EmptyState title={t("ready")} message={t("ready_folder", { bot, folder })}>
-    <Avatar {bot} size={56} />
+    <BotFrame size="xl" {bot}><Avatar {bot} size={36} /></BotFrame>
   </EmptyState>
 {/each}
 {#if running && lastItem?.kind === "user" && !answering}

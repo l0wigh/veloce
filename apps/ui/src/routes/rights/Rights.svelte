@@ -112,7 +112,7 @@
               {@const details = rights.details[bot]}
               <th scope="col">
                 <a href="/bots/{bot}" onclick={router.follow}>
-                  <BotFrame size="md"><Avatar {bot} size={20} /></BotFrame>
+                  <BotFrame size="md" {bot}><Avatar {bot} size={20} /></BotFrame>
                   <span>{bot}</span>
                 </a>
                 {#if details}

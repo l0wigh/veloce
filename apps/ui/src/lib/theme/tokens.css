@@ -94,6 +94,14 @@
   --frame-sm: 24px;
   --frame-md: 28px;
   --frame-lg: 44px;
+  --frame-xl: 48px;
+  --frame-tint: 16%;
+  --frame-radius-xs: 5px;
+  --frame-radius-sm: 6px;
+  --frame-radius-md: 8px;
+  --frame-radius-lg: 10px;
+  --cell-gap: 2px;
+  --frame-radius-grid: 9px;
   --diode-size: 4px;
   --diode-gap: 2px;
   --check-size: 18px;
@@ -213,6 +221,7 @@
   --avatar-5: #ec4899;
   --avatar-6: #a78bfa;
   --avatar-eyes: #090a0d;
+  --cell-empty: rgb(255 255 255 / 0.04);
 
   /* Floating cards, as the mock-up draws them: opaque filets. */
   --card: #1a1d26;
@@ -300,6 +309,7 @@
   --code-inline: #047857;
 
   --avatar-eyes: #14171f;
+  --cell-empty: rgb(15 23 42 / 0.06);
 
   --card: #f4f6f9;
   --card-hover: #eaecef;

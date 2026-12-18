@@ -242,7 +242,7 @@
             {/if}
           {:else}
             <div class="row">
-              <BotFrame size="lg"><Avatar bot={botName || "?"} size={28} /></BotFrame>
+              <BotFrame size="lg" bot={botName || "?"}><Avatar bot={botName || "?"} size={28} /></BotFrame>
               <div class="grow">
                 <Input
                   label={t("bot_name")}

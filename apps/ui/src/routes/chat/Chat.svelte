@@ -4,6 +4,7 @@
   import { awaited, lastReply } from "../../lib/stores/transcript";
   import {
     Avatar,
+    BotFrame,
     Button,
     Chip,
     confirm,
@@ -143,7 +144,9 @@
 <PageHeader title={heading} subtitle={bot ? `${bot} · ${folder}` : undefined} back="/">
   {#snippet leading()}
     {#if bot}
-      <Avatar {bot} state={waiting ? "permission" : running ? "stream" : "idle"} />
+      <BotFrame size="md" {bot}>
+        <Avatar {bot} size={20} state={waiting ? "permission" : running ? "stream" : "idle"} />
+      </BotFrame>
     {/if}
   {/snippet}
   {#snippet actions()}

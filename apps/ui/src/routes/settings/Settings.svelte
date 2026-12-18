@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { packs } from "../../lib/avatar/registry";
   import { router } from "../../lib/router/router.svelte";
   import { prefs, session } from "../../lib/stores";
   import type { Locale, Theme } from "../../lib/stores/prefs.svelte";
@@ -21,7 +20,6 @@
   const themes = $derived(
     (["nocturne", "daylight", "system"] as Theme[]).map((v) => ({ value: v, label: t(`theme_${v}`) })),
   );
-  const avatars = Object.entries(packs).map(([value, pack]) => ({ value, label: pack.label }));
 </script>
 
 <Page title={t("title")}>
@@ -30,11 +28,10 @@
       <div class="stack">
         <Select label={t("language")} options={locales} bind:value={prefs.locale} />
         <Select label={t("theme")} options={themes} bind:value={prefs.theme} />
-        <Select label={t("avatars")} options={avatars} bind:value={prefs.avatarPack} />
         <Checkbox label={t("no_motion")} hint={t("no_motion_hint")} bind:checked={prefs.noMotion} />
         <div class="row">
           {#each ["atlas", "coder", "reviewer", "ops"] as bot (bot)}
-            <BotFrame size="lg"><Avatar {bot} size={28} /></BotFrame>
+            <BotFrame size="lg" {bot}><Avatar {bot} size={28} /></BotFrame>
           {/each}
         </div>
         <div class="previews">

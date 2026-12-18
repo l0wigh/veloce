@@ -26,7 +26,6 @@ const browserLocale = (): Locale =>
 class Prefs {
   #locale = $state<Locale>((read("locale") as Locale) || browserLocale());
   #theme = $state<Theme>((read("theme") as Theme) || "nocturne");
-  #pack = $state(read("avatar-pack") || "mochi");
   #sidebarOff = $state(read("sidebar-collapsed") === "1");
   #noMotion = $state(read("no-motion") === "1");
 
@@ -55,12 +54,6 @@ class Prefs {
   }
   set sidebarCollapsed(value: boolean) {
     write("sidebar-collapsed", (this.#sidebarOff = value) ? "1" : "0");
-  }
-  get avatarPack() {
-    return this.#pack;
-  }
-  set avatarPack(value: string) {
-    write("avatar-pack", (this.#pack = value));
   }
 }
 

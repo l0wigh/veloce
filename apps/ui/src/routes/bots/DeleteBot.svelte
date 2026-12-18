@@ -27,7 +27,7 @@
 <Modal title={t("delete_title", { name })} {onclose}>
   <div class="stack">
     <div class="warning">
-      <BotFrame size="lg"><Avatar bot={name} state="error" size={28} /></BotFrame>
+      <BotFrame size="lg" bot={name}><Avatar bot={name} state="error" size={28} /></BotFrame>
       <p>{t("delete_warning")}</p>
     </div>
     <Checkbox bind:checked={data} label={t("delete_data")} hint={t("delete_data_hint")} />

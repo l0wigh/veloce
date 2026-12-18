@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { AvatarState } from "../../lib/avatar/identity";
+  import type { AvatarState } from "../../lib/avatar/look";
   import { copyOf, type Awaited, type Turn } from "../../lib/stores/transcript";
   import { Avatar, BotFrame, Chip, Markdown, Spinner } from "../../lib/ui";
   import { visible } from "../permissions/visible";
@@ -46,7 +46,7 @@
 <article class:nested class:whole>
   {#if !nested}
   <header>
-    <BotFrame size="sm">
+    <BotFrame size="sm" bot={copyOf(turn.bot)?.bot ?? turn.bot}>
       <Avatar bot={copyOf(turn.bot)?.bot ?? turn.bot} state={avatar} size={18} />
     </BotFrame>
     <strong>{turn.bot}</strong>

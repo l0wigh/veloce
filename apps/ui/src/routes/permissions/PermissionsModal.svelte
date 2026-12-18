@@ -125,7 +125,7 @@
   <Modal title={t("title")} onclose={hide}>
     {#key currentKey}
       <div class="who">
-        <BotFrame size="lg"><Avatar bot={copyOf(current.bot)?.bot ?? current.bot} state="permission" size={28} /></BotFrame>
+        <BotFrame size="lg" bot={copyOf(current.bot)?.bot ?? current.bot}><Avatar bot={copyOf(current.bot)?.bot ?? current.bot} state="permission" size={28} /></BotFrame>
         <div class="names">
           <strong>{t("wants", { bot: botLabel(current.bot) })}</strong>
           <span class="action">{visible(title(describe(current.name, current.args)), true)}</span>

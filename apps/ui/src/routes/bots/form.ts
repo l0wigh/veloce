@@ -1,4 +1,5 @@
 // What the bot screens know about a bot, apart from how it looks.
+import type { Appearance } from "../../lib/proto/Appearance";
 import type { BotSpec } from "../../lib/proto/BotSpec";
 import type { Effort } from "../../lib/proto/Effort";
 import type { Profile } from "../../lib/proto/Profile";
@@ -27,6 +28,8 @@ export interface Form {
   reflectEvery: string;
   lightModel: string;
   judgeModel: string;
+  /** Drawn by the user; absent: the one the name gives. */
+  appearance: Appearance | undefined;
 }
 
 /** A new bot, as `veloce bot new` makes it: every tool, the `smart` profile. */
@@ -65,6 +68,7 @@ export function toForm(spec: BotSpec, persona = ""): Form {
     reflectEvery: text(spec.reflect_every),
     lightModel: spec.light_model ?? "",
     judgeModel: spec.judge_model ?? "",
+    appearance: spec.appearance ? { ...spec.appearance, grid: [...spec.appearance.grid] } : undefined,
   };
 }
 
@@ -72,8 +76,11 @@ const number = (value: string) => (value.trim() === "" ? null : Number(value.tri
 
 /** The definition to send: what the form does not show comes from `base`. */
 export function toSpec(form: Form, base: BotSpec): BotSpec {
+  // Not kept from `base`: a reset must reach the server.
+  const { appearance: _, ...kept } = base;
   return {
-    ...base,
+    ...kept,
+    ...(form.appearance ? { appearance: form.appearance } : {}),
     name: form.name.trim(),
     provider: form.provider,
     model: form.model.trim(),

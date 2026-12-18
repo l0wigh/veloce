@@ -389,7 +389,8 @@ for (const [device, options] of [["desktop", DESKTOP], ["phone", PHONE]] as cons
           expect(small, `fields on ${path}`).toEqual([]);
           const tiny = await page.evaluate(() => {
             const out: string[] = [];
-            for (const el of document.querySelectorAll("button, a[href], summary, [role=option]")) {
+            // The cells of the pixel grid are painted by dragging: their size is checked in bots-look.spec.ts.
+            for (const el of document.querySelectorAll("button:not(.cell), a[href], summary, [role=option]")) {
               const r = el.getBoundingClientRect();
               if (r.width === 0 || r.height === 0) continue;
               const after = getComputedStyle(el, "::after");
