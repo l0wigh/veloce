@@ -2,9 +2,13 @@
 
 use serde::{Deserialize, Serialize};
 
+// TypeScript bindings (`apps/ui/src/lib/proto/`): a type that the UI receives or
+// sends must derive `ts_rs::TS` AND be named in `roots!` (module `bindings`, at the
+// end of this file); the test fails if the two counts differ. `cargo test -p veloce-proto bindings` fails when a file differs;
+// `UPDATE_BINDINGS=1 cargo test -p veloce-proto bindings` rewrites them.
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
     User,
@@ -14,7 +18,6 @@ pub enum Role {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 pub struct ToolCall {
     pub id: String,
     pub name: String,
@@ -23,7 +26,6 @@ pub struct ToolCall {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 pub struct Reasoning {
     pub text: String,
     /// Anthropic signature of the block.
@@ -35,7 +37,6 @@ pub struct Reasoning {
 /// Description of a tool offered to the model.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 pub struct ToolDef {
     pub name: String,
     pub description: String,
@@ -46,7 +47,6 @@ pub struct ToolDef {
 /// How hard the model thinks before answering. Absent, the model's own default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 #[serde(rename_all = "lowercase")]
 pub enum Effort {
     Off,
@@ -84,7 +84,6 @@ impl std::str::FromStr for Effort {
 /// Autonomy level of auto mode, from the most restricted to the freest.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 #[serde(rename_all = "lowercase")]
 pub enum Profile {
     Strict,
@@ -97,7 +96,6 @@ pub enum Profile {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ContentPart {
     Text {
@@ -147,7 +145,6 @@ pub enum ContentPart {
 /// A file uploaded by an interface, to be given by its id to `message.send`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 pub struct Attachment {
     /// SHA-256 of the content.
     pub id: String,
@@ -160,7 +157,6 @@ pub struct Attachment {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 pub struct Message {
     pub role: Role,
     pub content: Vec<ContentPart>,
@@ -190,7 +186,6 @@ impl Message {
 /// turn ends so that a reopened conversation shows the exchange as it was.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 pub struct Trace {
     /// The first-level call, in the history of the conversation.
     pub call_id: String,
@@ -213,7 +208,6 @@ pub struct Trace {
 /// bot learned (`learned`). Replayed without celebration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 pub struct Note {
     /// Position in the history sent along: the last message of the turn.
     #[cfg_attr(test, ts(type = "number"))]
@@ -224,7 +218,6 @@ pub struct Note {
 /// Where the update of the server stands.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 #[serde(rename_all = "lowercase")]
 pub enum UpdatePhase {
     /// Nothing newer is known.
@@ -241,7 +234,6 @@ pub enum UpdatePhase {
 /// Who can install it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 #[serde(rename_all = "lowercase")]
 pub enum UpdateHow {
     /// The server itself: it is the installed service.
@@ -253,7 +245,6 @@ pub enum UpdateHow {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 pub struct UpdateStatus {
     pub state: UpdatePhase,
     /// Version of the server.
@@ -266,7 +257,6 @@ pub struct UpdateStatus {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 #[serde(deny_unknown_fields)]
 pub struct BotSpec {
     pub name: String,
@@ -322,7 +312,6 @@ pub const GRID: usize = 12;
 /// empty, `1` the body, `2` the accent and `3` the eyes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 #[serde(deny_unknown_fields)]
 pub struct Appearance {
     /// `#rrggbb`.
@@ -361,7 +350,6 @@ impl Appearance {
 /// Consumed tokens. `input_tokens` includes the tokens read from and written to cache.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 pub struct Usage {
     #[cfg_attr(test, ts(type = "number"))]
     pub input_tokens: u64,
@@ -376,7 +364,6 @@ pub struct Usage {
 /// Where the plan of a conversation stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 #[serde(rename_all = "lowercase")]
 pub enum PlanPhase {
     /// Shown to the human, who has not approved it.
@@ -390,7 +377,6 @@ pub enum PlanPhase {
 /// The plan of a conversation: only where it is, never its content.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 pub struct PlanState {
     /// The file of the plan, in the folder of the project.
     pub path: String,
@@ -402,7 +388,6 @@ pub struct PlanState {
 /// Conversation thread with a bot.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 pub struct Conversation {
     #[cfg_attr(test, ts(type = "number"))]
     pub id: i64,
@@ -448,7 +433,6 @@ pub struct Conversation {
 /// when a single transport carries several of them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 pub struct Envelope<T> {
     #[cfg_attr(test, ts(type = "number"))]
     pub conversation: i64,
@@ -459,7 +443,6 @@ pub struct Envelope<T> {
 /// Interface → core.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
     SendMessage {
@@ -482,7 +465,6 @@ pub enum Command {
 /// Core → interface. A turn ends with `MessageEnd`, `Cancelled` or `Error`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
     MessageStart {
@@ -662,7 +644,6 @@ impl Event {
 /// What an open conversation is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 #[serde(rename_all = "lowercase")]
 pub enum ConversationState {
     Idle,
@@ -674,7 +655,6 @@ pub enum ConversationState {
 /// `activity` notification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 pub struct Activity {
     #[cfg_attr(test, ts(type = "number"))]
     pub conversation: i64,
@@ -684,7 +664,6 @@ pub struct Activity {
 /// Where a process started with `keep` stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 #[serde(rename_all = "lowercase")]
 pub enum ProcessState {
     Running,
@@ -698,7 +677,6 @@ pub enum ProcessState {
 /// the `processes` notification give it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 pub struct ProcessInfo {
     pub number: u32,
     pub command: String,
@@ -724,7 +702,6 @@ pub struct ProcessInfo {
 /// A paired browser.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 pub struct Device {
     #[cfg_attr(test, ts(type = "number"))]
     pub id: i64,
@@ -740,7 +717,6 @@ pub struct Device {
 /// Result of `pairing.create`: how a new device gets in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 pub struct Pairing {
     /// `<base>/pair#c=<secret>`
     pub url: String,
@@ -755,7 +731,6 @@ pub struct Pairing {
 /// Result of `server.hello`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 pub struct ServerInfo {
     /// Version of the binary.
     pub version: String,
@@ -769,7 +744,6 @@ pub struct ServerInfo {
 /// Result of `bot.get`, parameter of `bot.create` and `bot.update`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 pub struct BotDetails {
     pub spec: BotSpec,
     /// Content of `personas/<spec.persona>.md`.
@@ -784,7 +758,6 @@ pub struct BotDetails {
 /// One entry of `provider.list`. The key itself is never sent to an interface.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 pub struct ProviderInfo {
     pub name: String,
     /// As in `config.toml`: `anthropic`, `openai`…
@@ -798,7 +771,6 @@ pub struct ProviderInfo {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 pub struct FsEntry {
     pub name: String,
     pub path: String,
@@ -807,7 +779,6 @@ pub struct FsEntry {
 /// Result of `fs.list`: folders only.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 pub struct FsListing {
     pub path: String,
     pub parent: Option<String>,
@@ -817,7 +788,6 @@ pub struct FsListing {
 /// One suggestion of `fs.complete`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 pub struct Completion {
     /// Relative to the root, with `/` separators; a folder ends with `/`.
     pub path: String,
@@ -827,7 +797,6 @@ pub struct Completion {
 /// One skill of `skill.list`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 pub struct SkillInfo {
     pub name: String,
     pub description: String,
@@ -838,7 +807,6 @@ pub struct SkillInfo {
 /// Result of `turn.undo`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[cfg_attr(test, ts(export))]
 pub struct Undone {
     pub restored: Vec<String>,
     /// Modified since by someone else: left as they are.
@@ -891,5 +859,142 @@ mod appearance_tests {
         let extra = r##"{"name":"a","provider":"p","model":"m","appearance":
             {"body":"#000000","accent":"#111111","eyes":"#ffffff","grid":[],"x":1}}"##;
         assert!(serde_json::from_str::<BotSpec>(extra).is_err());
+    }
+}
+
+/// The TypeScript bindings must match `apps/ui/src/lib/proto/`, file for file.
+#[cfg(test)]
+mod bindings {
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::path::{Path, PathBuf};
+    use ts_rs::{Config, Dummy, TS};
+
+    /// Every type of the protocol that the UI sees. Their dependencies follow.
+    fn export_all(cfg: &Config, found: &mut Vec<String>) {
+        macro_rules! roots {
+            ($($t:ty),* $(,)?) => {$(
+                <$t as TS>::export_all(cfg).unwrap();
+                found.push(stringify!($t).to_owned());
+            )*};
+        }
+        roots!(
+            Role,
+            ToolCall,
+            Reasoning,
+            ToolDef,
+            Effort,
+            Profile,
+            ContentPart,
+            Attachment,
+            Message,
+            Trace,
+            Note,
+            UpdatePhase,
+            UpdateHow,
+            UpdateStatus,
+            BotSpec,
+            Appearance,
+            Usage,
+            PlanPhase,
+            PlanState,
+            Conversation,
+            Envelope<Dummy>,
+            Command,
+            Event,
+            ConversationState,
+            Activity,
+            ProcessState,
+            ProcessInfo,
+            Device,
+            Pairing,
+            ServerInfo,
+            BotDetails,
+            ProviderInfo,
+            FsEntry,
+            FsListing,
+            Completion,
+            SkillInfo,
+            Undone,
+        );
+    }
+
+    /// Relative path (with `/`) of every `.ts` file under `dir`, with its content.
+    fn read_all(dir: &Path) -> BTreeMap<String, String> {
+        fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, String>) {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(root, &path, out);
+                } else if path.extension().is_some_and(|e| e == "ts") {
+                    let name = path.strip_prefix(root).unwrap().to_string_lossy();
+                    out.insert(name.into_owned(), std::fs::read_to_string(&path).unwrap());
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        walk(dir, dir, &mut out);
+        out
+    }
+
+    #[test]
+    fn the_typescript_bindings_are_up_to_date() {
+        let target: PathBuf =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/ui/src/lib/proto");
+        let scratch = std::env::temp_dir().join(format!("veloce-bindings-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        // Not `from_env`: the result must not depend on the environment.
+        let cfg = Config::new().with_out_dir(&scratch);
+        let mut roots = Vec::new();
+        export_all(&cfg, &mut roots);
+        let expected = read_all(&scratch);
+        let _ = std::fs::remove_dir_all(&scratch);
+        let actual = read_all(&target);
+
+        // A type that derives `TS` but is missing from `roots!` would be neither
+        // generated nor checked.
+        let derived = include_str!("lib.rs")
+            .lines()
+            .filter(|l| l.trim() == "#[cfg_attr(test, derive(ts_rs::TS))]")
+            .count();
+        assert_eq!(
+            derived,
+            roots.len(),
+            "every type deriving ts_rs::TS must be named in roots!: {roots:?}"
+        );
+
+        if std::env::var_os("UPDATE_BINDINGS").is_some() {
+            for name in actual.keys().filter(|n| !expected.contains_key(*n)) {
+                std::fs::remove_file(target.join(name)).unwrap();
+            }
+            for (name, text) in &expected {
+                if actual.get(name) != Some(text) {
+                    let file = target.join(name);
+                    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                    std::fs::write(file, text).unwrap();
+                }
+            }
+            return;
+        }
+
+        let mut problems = Vec::new();
+        for (name, text) in &expected {
+            match actual.get(name) {
+                None => problems.push(format!("{name}: missing")),
+                Some(have) if have != text => problems.push(format!("{name}: differs")),
+                Some(_) => {}
+            }
+        }
+        for name in actual.keys().filter(|n| !expected.contains_key(*n)) {
+            problems.push(format!("{name}: generated by no type (orphan)"));
+        }
+        assert!(
+            problems.is_empty(),
+            "TypeScript bindings out of date:\n  {}\nrun: UPDATE_BINDINGS=1 cargo test -p veloce-proto bindings",
+            problems.join("\n  ")
+        );
     }
 }

@@ -1,3 +1,0 @@
-[env]
-# Where `cargo test -p veloce-proto` writes the TypeScript bindings of the protocol.
-TS_RS_EXPORT_DIR = { value = "apps/ui/src/lib/proto", relative = true }

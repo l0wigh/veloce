@@ -7,7 +7,7 @@ JSON-RPC 2.0, one object per message.
 
 No encryption: from a remote machine, go through a TLS proxy (`[web] public_url`).
 
-The TypeScript types are generated from `crates/veloce-proto` into `apps/ui/src/lib/proto/` by `cargo test -p veloce-proto`.
+The TypeScript types are generated from `crates/veloce-proto` into `apps/ui/src/lib/proto/`, which must not be edited by hand: `cargo test -p veloce-proto` fails when a file there differs from the Rust, and `UPDATE_BINDINGS=1 cargo test -p veloce-proto bindings` rewrites them.
 
 ## HTTP
 
