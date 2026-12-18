@@ -2,6 +2,7 @@ export { default as Button } from "./Button.svelte";
 export { default as BotFrame } from "./BotFrame.svelte";
 export { default as Card } from "./Card.svelte";
 export { default as Checkbox } from "./Checkbox.svelte";
+export { default as CopyButton } from "./CopyButton.svelte";
 export { default as Chip } from "./Chip.svelte";
 export { default as DiodeGauge } from "./DiodeGauge.svelte";
 export { default as EffortSelect } from "./EffortSelect.svelte";

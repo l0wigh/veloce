@@ -23,7 +23,7 @@
 
 <div class="actions">
   <Button
-    square
+    icon
     aria-label={copied ? t("copied") : t("copy")}
     title={copied ? t("copied") : t("copy")}
     onclick={copy}
@@ -36,6 +36,6 @@
   .actions {
     display: flex;
     align-items: center;
-    gap: var(--space-2);
+    gap: 6px;
   }
 </style>

@@ -1,11 +1,11 @@
 <script lang="ts">
   import { copyOf } from "../../lib/stores/transcript";
-  import { Avatar, BotFrame, Icon } from "../../lib/ui";
+  import { Avatar, Icon } from "../../lib/ui";
   import { lastAction, type Call } from "./calls";
   import { t } from "./messages";
   import { botLabel } from "./tools";
 
-  /** The calls under way, the requests at the top: one line each. */
+  /** The calls under way, the requests at the top: one line each (the mock-up's `.call-row`). */
   let { calls, onopen }: { calls: Call[]; onopen: (call: Call) => void } = $props();
 </script>
 
@@ -14,17 +14,25 @@
     <li>
       <button
         type="button"
-        class:waiting={call.waiting}
         aria-label={t("calls_open", { bot: botLabel(call.bot) })}
         onclick={() => onopen(call)}
       >
-        <BotFrame size="sm">
-          <Avatar bot={copyOf(call.bot)?.bot ?? call.bot} size={18} />
-        </BotFrame>
-        <span class="name">{botLabel(call.bot)}</span>
-        {#if call.waiting}<span class="tag">{t("calls_waiting_tag")}</span>{/if}
-        <span class="last">{lastAction(call.turn)}</span>
-        <Icon name="chevron" size={14} />
+        <span class="left">
+          <span class="mini">
+            <Avatar bot={copyOf(call.bot)?.bot ?? call.bot} size={14} />
+          </span>
+          <strong>{botLabel(call.bot)}</strong>
+          <span class="last">{lastAction(call.turn)}</span>
+        </span>
+        <span class="right">
+          {#if call.waiting}
+            <span class="dot" aria-hidden="true"></span>
+            <span class="pill waiting">{t("calls_waiting_tag")}</span>
+          {:else}
+            <span class="pill">{t("status_running")}</span>
+          {/if}
+          <Icon name="chevron" size={12} />
+        </span>
       </button>
     </li>
   {/each}
@@ -33,40 +41,59 @@
 <style>
   ul {
     margin: 0;
-    padding: var(--space-1);
-    overflow-y: auto;
+    padding: 0;
     list-style: none;
+  }
+  li + li {
+    border-top: 1px solid var(--line);
   }
   button {
     display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: var(--space-2);
     width: 100%;
-    min-height: var(--touch);
-    padding: 0 var(--space-3);
+    min-height: 44px;
+    padding: var(--space-2) var(--space-3);
     border: 0;
-    border-radius: var(--radius-sm);
     background: none;
     color: var(--text-2);
-    font-size: var(--text-sm);
+    font: inherit;
+    font-size: var(--text-xs);
     text-align: left;
     cursor: pointer;
   }
   button:hover {
-    background: var(--surface-3);
+    background: var(--card-hover);
   }
-  .name {
+  .left,
+  .right {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+  .left {
+    flex: 1;
+  }
+  .right {
+    flex-shrink: 0;
+    color: var(--text-3);
+  }
+  .mini {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: var(--mini-chip);
+    height: var(--mini-chip);
+    border: 1px solid var(--line-strong);
+    border-radius: 5px;
+    background: var(--card);
+  }
+  strong {
     flex-shrink: 0;
     color: var(--text-1);
-    font-weight: 600;
-  }
-  .tag {
-    flex-shrink: 0;
-    padding: 0 var(--space-2);
-    border-radius: var(--radius-pill);
-    background: var(--accent-warn-soft);
-    color: var(--accent-warn);
-    font-size: var(--text-xs);
     font-weight: 600;
   }
   .last {
@@ -75,5 +102,26 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .dot {
+    width: var(--pill-dot);
+    height: var(--pill-dot);
+    border-radius: var(--radius-pill);
+    background: var(--accent-warn);
+  }
+  .pill {
+    padding: 2px 7px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-xs);
+    background: var(--card);
+    color: var(--text-2);
+    font-size: var(--text-2xs);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .pill.waiting {
+    border-color: transparent;
+    background: var(--accent-warn-soft);
+    color: var(--accent-warn);
   }
 </style>

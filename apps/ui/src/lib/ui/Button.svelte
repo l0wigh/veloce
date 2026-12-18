@@ -8,6 +8,7 @@
     small = false,
     block = false,
     square = false,
+    icon = false,
     busy = false,
     type = "button",
     disabled = false,
@@ -21,6 +22,8 @@
     block?: boolean;
     /** A square key for one icon: give it an aria-label. */
     square?: boolean;
+    /** The 34px key of the mock-up (the 40px tap area is invisible): give it an aria-label. */
+    icon?: boolean;
     /** Shows a spinner and refuses clicks. */
     busy?: boolean;
     children: Snippet;
@@ -33,6 +36,7 @@
   class:small
   class:block
   class:square
+  class:icon
   disabled={disabled || busy}
   {...rest}
 >
@@ -129,8 +133,9 @@
   .small {
     position: relative;
     min-height: var(--touch-sm);
-    padding: 0 var(--space-3);
-    border-radius: var(--radius-xs);
+    padding: 0 9px;
+    border-radius: 7px;
+    font-size: var(--text-xs);
   }
   /* Invisible: the tap area reaches 40px without making the key bigger. */
   .small::after {
@@ -139,6 +144,24 @@
     top: 50%;
     left: 50%;
     width: max(100%, var(--touch-target));
+    height: var(--touch-target);
+    transform: translate(-50%, -50%);
+  }
+  .icon {
+    position: relative;
+    width: var(--key-icon);
+    min-width: 0;
+    height: var(--key-icon);
+    min-height: var(--key-icon);
+    padding: 0;
+  }
+  /* Invisible: the tap area reaches 40px without making the key bigger. */
+  .icon::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: var(--touch-target);
     height: var(--touch-target);
     transform: translate(-50%, -50%);
   }

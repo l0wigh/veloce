@@ -1,56 +1,67 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { copyOf, type Turn } from "../../lib/stores/transcript";
-  import { Avatar, BotFrame, Icon } from "../../lib/ui";
-  import { lastAction } from "./calls";
+  import { Avatar, Spinner } from "../../lib/ui";
+  import { asks, lastAction } from "./calls";
+  import Disclosure from "./Disclosure.svelte";
   import { t } from "./messages";
   import { botLabel } from "./tools";
 
   /**
-   * A call to another bot that is over, kept in the thread: folded on one line
-   * (its last action, cut short), whole when opened.
+   * A call to another bot, in the thread: folded on one line (who, its last
+   * action cut short, how it stands, a chevron), the whole exchange when opened.
    */
   let { turn, children }: { turn: Turn; children: Snippet } = $props();
+
+  const running = $derived(turn.status === "running");
+  const state = $derived(
+    turn.status === "error" ? "failed" : turn.status === "cancelled" ? "stopped" : "done",
+  );
 </script>
 
-<details class="archived">
-  <summary>
-    <BotFrame size="xs"><Avatar bot={copyOf(turn.bot)?.bot ?? turn.bot} size={14} /></BotFrame>
+<Disclosure alert={turn.status === "error"}>
+  {#snippet summary()}
+    <span class="mini">
+      <Avatar bot={copyOf(turn.bot)?.bot ?? turn.bot} size={14} />
+    </span>
     <strong>{copyOf(turn.bot) ? botLabel(turn.bot) : t("consulted", { bot: turn.bot })}</strong>
+    {#if asks(turn)}<span class="dot" aria-hidden="true"></span>{/if}
     <span class="last">{lastAction(turn)}</span>
-    <span class="chevron"><Icon name="chevron" size={14} /></span>
-  </summary>
-  <div class="whole">{@render children()}</div>
-</details>
+  {/snippet}
+  {#snippet aside()}
+    {#if running}
+      <Spinner size={12} />
+      <span>{t("status_running")}</span>
+    {:else}
+      <span class="state {state}">{t(`status_${state}`)}</span>
+    {/if}
+  {/snippet}
+  {@render children()}
+</Disclosure>
 
 <style>
-  .archived {
-    min-width: 0;
-  }
-  summary {
-    display: flex;
+  .mini {
+    display: inline-flex;
     align-items: center;
-    gap: var(--space-2);
-    min-height: var(--touch-sm);
-    padding: 0 var(--space-3);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    background: var(--surface-1);
-    color: var(--text-2);
-    font-size: var(--text-sm);
-    list-style: none;
-    cursor: pointer;
-  }
-  summary::-webkit-details-marker {
-    display: none;
-  }
-  summary:hover {
-    background: var(--surface-2);
+    justify-content: center;
+    flex-shrink: 0;
+    width: var(--mini-chip);
+    height: var(--mini-chip);
+    border: 1px solid var(--line-strong);
+    border-radius: 5px;
+    background: var(--card);
   }
   strong {
     flex-shrink: 0;
     color: var(--text-1);
     font-weight: 600;
+  }
+  .dot {
+    flex-shrink: 0;
+    width: var(--pill-dot);
+    height: var(--pill-dot);
+    border-radius: var(--radius-pill);
+    background: var(--accent-warn);
   }
   .last {
     flex: 1;
@@ -59,20 +70,10 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .chevron {
-    display: flex;
-    flex-shrink: 0;
-    transition: transform var(--dur-panel);
+  .state.done {
+    color: var(--accent-text);
   }
-  details[open] .chevron {
-    transform: rotate(90deg);
-  }
-  .whole {
-    margin-top: var(--space-2);
-  }
-  @media (max-width: 799px), (pointer: coarse) {
-    summary {
-      min-height: var(--touch);
-    }
+  .state.failed {
+    color: var(--danger);
   }
 </style>

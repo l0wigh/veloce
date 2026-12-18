@@ -34,7 +34,6 @@
   );
 </script>
 
-{#if bot}<p class="where muted mono">{bot} · {folder}</p>{/if}
 {#if view.summary}
   <details class="summary">
     <summary>{t("summarized")}</summary>
@@ -64,11 +63,6 @@
 {/if}
 
 <style>
-  .where {
-    font-size: var(--text-xs);
-    overflow-wrap: anywhere;
-    text-align: center;
-  }
   .summary summary {
     min-height: var(--touch);
     cursor: pointer;

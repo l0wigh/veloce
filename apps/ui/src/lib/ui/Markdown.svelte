@@ -1,13 +1,32 @@
 <script lang="ts">
+  import { mount, unmount } from "svelte";
+  import CopyButton from "./CopyButton.svelte";
   import { toFragment } from "./markdown";
 
-  let { source }: { source: string } = $props();
+  /** `copy`: a compact "Copy" key on each block of code. */
+  let { source, copy = false }: { source: string; copy?: boolean } = $props();
 
   const render = (element: HTMLElement) => {
     const text = source;
+    const keys: Record<string, unknown>[] = [];
     // At most once per frame while a reply streams in.
-    const frame = requestAnimationFrame(() => element.replaceChildren(toFragment(text)));
-    return () => cancelAnimationFrame(frame);
+    const frame = requestAnimationFrame(() => {
+      element.replaceChildren(toFragment(text));
+      if (!copy) return;
+      for (const pre of element.querySelectorAll("pre")) {
+        const box = document.createElement("div");
+        box.className = "code";
+        const key = document.createElement("div");
+        key.className = "code-copy";
+        pre.replaceWith(box);
+        box.append(pre, key);
+        keys.push(mount(CopyButton, { target: key, props: { text: pre.textContent ?? "" } }));
+      }
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      keys.forEach((k) => unmount(k));
+    };
   };
 </script>
 
@@ -29,10 +48,22 @@
   .markdown :global(pre) {
     overflow-x: auto;
     padding: var(--space-3);
-    border: 1px solid var(--border);
+    border: 1px solid var(--line);
     border-radius: var(--radius-sm);
-    background: var(--surface-1);
+    background: var(--recessed);
     overflow-wrap: normal;
+  }
+  /* The compact key floats on the top right corner of the block. */
+  .markdown :global(.code) {
+    position: relative;
+  }
+  .markdown :global(.code pre) {
+    padding-right: 72px;
+  }
+  .markdown :global(.code-copy) {
+    position: absolute;
+    top: var(--space-1);
+    right: var(--space-1);
   }
   .markdown :global(code) {
     font-family: var(--font-mono);

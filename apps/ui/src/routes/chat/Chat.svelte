@@ -115,6 +115,20 @@
     bottom();
   }
 
+  // The thread scrolls under the floating prompt: it keeps its height as room at the bottom.
+  const clearance = (footer: HTMLElement) => {
+    const zone = footer.parentElement!;
+    const measure = () => {
+      zone.style.setProperty("--footer-height", `${footer.offsetHeight}px`);
+      // What is read at the bottom stays at the bottom.
+      if (pinned) bottom();
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(footer);
+    measure();
+    return () => observer.disconnect();
+  };
+
   const autoscroll = (box: HTMLElement) => {
     scroller = box;
     // The content grows as the reply streams in, the box shrinks with the keyboard.
@@ -125,7 +139,7 @@
   };
 </script>
 
-<PageHeader title={heading} back="/">
+<PageHeader title={heading} subtitle={bot ? `${bot} · ${folder}` : undefined} back="/">
   {#snippet leading()}
     {#if bot}
       <Avatar {bot} state={waiting ? "permission" : running ? "stream" : "idle"} />
@@ -196,7 +210,7 @@
     </div>
   </div>
 
-  <div class="footer">
+  <div class="footer" {@attach clearance}>
     <div class="column">
       {#if !pinned}
         <div class="latest"><Button small onclick={toLatest}>↓ {t("latest")}</Button></div>
@@ -208,20 +222,23 @@
           <Button small onclick={() => client.wake()}>{t("retry_now")}</Button>
         </div>
       {/if}
-      {#if view && !view.error}
-        {#key id}<CallsBar items={view.items} />{/key}
-      {/if}
-      {#if conversation && !view.error && session.can("message.send")}
-        <Composer
-          bind:this={composer}
-          {id}
-          {bot}
-          {running}
-          reasoning={conversation.reasoning}
-          model={chosen(conversation)}
-          onsent={toLatest}
-        />
-      {/if}
+      <!-- The floating cards open above this stack. -->
+      <div class="floats">
+        {#if view && !view.error}
+          {#key id}<CallsBar items={view.items} />{/key}
+        {/if}
+        {#if conversation && !view.error && session.can("message.send")}
+          <Composer
+            bind:this={composer}
+            {id}
+            {bot}
+            {running}
+            reasoning={conversation.reasoning}
+            model={chosen(conversation)}
+            onsent={toLatest}
+          />
+        {/if}
+      </div>
     </div>
   </div>
 
@@ -270,32 +287,46 @@
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding: var(--space-4);
+    padding: var(--space-4) var(--space-4) calc(var(--footer-height, 0px) + var(--space-3));
+  }
+  @media (min-width: 800px) {
+    .scroll {
+      padding: 18px var(--space-5) calc(var(--footer-height, 0px) + var(--space-3));
+    }
   }
   .column {
     display: flex;
     flex-direction: column;
-    gap: var(--space-4);
+    gap: 14px;
     width: 100%;
     max-width: var(--column-width);
     margin: 0 auto;
   }
-  /* The prompt floats: the thread fades out behind it. */
+  /* The prompt floats over the thread, on its fade: the fade hides what scrolls under it. */
   .footer {
-    position: relative;
-    isolation: isolate;
-    flex-shrink: 0;
-    padding: var(--space-2) var(--space-4) max(var(--space-3), env(safe-area-inset-bottom));
-  }
-  .footer::before {
-    content: "";
     position: absolute;
-    inset: calc(-1 * var(--fade-height)) 0 0;
-    z-index: -1;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 2;
+    padding: var(--fade-height) var(--space-5) var(--space-3);
     background: var(--fade-bottom);
     pointer-events: none;
   }
+  @media (max-width: 799px) {
+    .footer {
+      padding: 22px var(--space-4) max(var(--space-3), env(safe-area-inset-bottom));
+    }
+  }
   .footer .column {
+    gap: var(--space-2);
+    max-width: 760px;
+    pointer-events: auto;
+  }
+  .floats {
+    position: relative;
+    display: flex;
+    flex-direction: column;
     gap: var(--space-2);
   }
   .latest {

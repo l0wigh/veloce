@@ -14,12 +14,12 @@
     align-self: flex-end;
     width: fit-content;
     max-width: var(--message-max);
-    padding: var(--space-2) var(--space-3);
-    border: 1px solid var(--border);
+    padding: 10px 13px;
+    border: 1px solid var(--line);
     border-radius: var(--radius-md);
-    background: var(--surface-2);
-    font-size: var(--text-md);
-    line-height: 1.5;
+    background: var(--card);
+    font-size: var(--text-body);
+    line-height: 1.52;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }

@@ -3,9 +3,10 @@
   import type { Item } from "../../lib/stores/transcript";
   import { prefs } from "../../lib/stores/prefs.svelte";
   import { copyOf } from "../../lib/stores/transcript";
-  import { Avatar, BotFrame, Button, Icon } from "../../lib/ui";
-  import { activeCalls, barOf, barText, ended, lastAction, type Call } from "./calls";
+  import { Avatar, Button, Icon } from "../../lib/ui";
+  import { activeCalls, approvals, barOf, barText, ended, lastAction, running, type Call } from "./calls";
   import CallsPopup from "./CallsPopup.svelte";
+  import { floating } from "./floating.svelte";
   import { t } from "./messages";
   import { botLabel } from "./tools";
 
@@ -49,13 +50,25 @@
     if (!bar) untrack(() => (open = false));
   });
 
+  // One floating card at a time: the prompt's takes the place of this one.
+  $effect(() => {
+    const shown = floating.open === "calls";
+    untrack(() => {
+      if (!shown) open = false;
+    });
+  });
+  const show = (value: boolean) => {
+    open = value;
+    if (value) floating.open = "calls";
+    else if (floating.open === "calls") floating.open = null;
+  };
   function toggle() {
     start = undefined;
-    open = !open;
+    show(!open);
   }
   function see(key: string) {
     start = key;
-    open = true;
+    show(true);
   }
 </script>
 
@@ -64,7 +77,7 @@
     <div class="bar" class:waiting={bar.kind === "waiting"} role="status" aria-label={t("calls_stack")}>
       {#if bar.kind === "done"}
         <span class="main static">
-          <Icon name="check" size={16} />
+          <Icon name="check" size={14} />
           <span class="text">{barText(bar)}</span>
         </span>
       {:else}
@@ -76,23 +89,25 @@
           aria-expanded={open}
           onclick={toggle}
         >
-          {#if bar.kind === "waiting"}<span class="dot" aria-hidden="true"></span>{/if}
           {#if bar.kind === "one"}
-            <BotFrame size="xs">
+            <span class="mini solo">
               <Avatar bot={copyOf(bar.lead.bot)?.bot ?? bar.lead.bot} size={14} />
-            </BotFrame>
-            <strong>{botLabel(bar.lead.bot)}</strong>
+            </span>
+            <span class="label">{botLabel(bar.lead.bot)}</span>
           {:else}
-            <span class="stack" aria-hidden="true">
+            <span class="avatars" aria-hidden="true">
               {#each bar.stack as call (call.key)}
-                <BotFrame size="xs">
+                <span class="mini">
                   <Avatar bot={copyOf(call.bot)?.bot ?? call.bot} size={14} />
-                </BotFrame>
+                </span>
               {/each}
             </span>
-            <strong class:warn={bar.kind === "waiting"}>{barText(bar)}</strong>
+            {#if bar.kind === "waiting"}<span class="dot" aria-hidden="true"></span>{/if}
+            <span class="label">{#if bar.kind === "waiting"}<span class="warn">{approvals(bar)}</span>{#if bar.total > bar.approvals}{" · "}{running(bar)}{/if}{:else}{barText(bar)}{/if}</span>
           {/if}
-          <span class="text last">{lastAction(bar.lead.turn)}</span>
+          <span class="sep" aria-hidden="true">·</span>
+          <span class="text">{bar.kind === "many" ? `${botLabel(bar.lead.bot)} · ` : ""}{lastAction(bar.lead.turn)}</span>
+          {#if bar.kind !== "waiting"}<span class="up" aria-hidden="true"><Icon name="chevron" size={12} /></span>{/if}
         </button>
         {#if bar.kind === "waiting"}
           <Button small data-popup-key onclick={() => see(bar.lead.key)}>{t("calls_see")}</Button>
@@ -100,7 +115,7 @@
       {/if}
     </div>
     {#if open && bar.kind !== "done"}
-      <CallsPopup {items} calls={active} {start} onclose={() => (open = false)} />
+      <CallsPopup {items} calls={active} {start} onclose={() => show(false)} />
     {/if}
   </div>
 {/if}
@@ -109,28 +124,34 @@
   .calls {
     position: relative;
   }
+  /* The mock-up's pill: one line of 38px, one filet of 1px all around, whatever
+     the state: only the dot and the words tell that it waits. */
   .bar {
     display: flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
     align-items: center;
+    justify-content: space-between;
     gap: var(--space-2);
-    min-height: var(--bar-height);
-    padding: 0 var(--space-2) 0 var(--space-3);
-    /* An outline, not a border: the button inside keeps the whole height to tap. */
-    outline: 1px solid var(--border);
-    outline-offset: -1px;
-    border-radius: var(--radius-md);
-    background: var(--surface-2);
+    height: var(--bar-height);
+    padding: 0 10px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-bar);
+    background: var(--card);
     box-shadow: var(--float-shadow);
-    font-size: var(--text-sm);
+    font-size: var(--text-xs);
+    transition: background-color var(--dur-fast) ease;
   }
-  /* The same fine border: only the dot and the words tell it waits. */
+  .bar:hover {
+    background: var(--card-hover);
+  }
   .main {
     display: flex;
     flex: 1;
     align-items: center;
     gap: var(--space-2);
     min-width: 0;
-    min-height: var(--bar-height);
+    height: 100%;
     padding: 0;
     border: 0;
     background: none;
@@ -144,35 +165,59 @@
   .static {
     color: var(--accent-text);
   }
-  strong {
+  .label {
     flex-shrink: 0;
     color: var(--text-1);
     font-weight: 600;
+    white-space: nowrap;
   }
   .warn {
     color: var(--accent-warn);
+    font-weight: 600;
+  }
+  .sep {
+    flex-shrink: 0;
+    color: var(--text-3);
   }
   .dot {
     flex-shrink: 0;
-    width: var(--space-2);
-    height: var(--space-2);
+    width: var(--pill-dot);
+    height: var(--pill-dot);
     border-radius: var(--radius-pill);
     background: var(--accent-warn);
   }
   .text {
+    flex: 1;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .last {
-    flex: 1;
+  .up {
+    display: flex;
+    flex-shrink: 0;
+    color: var(--text-3);
+    transform: rotate(-90deg);
   }
-  .stack {
+  /* The chips overlap; each one is ringed with the colour of the bar. */
+  .avatars {
     display: inline-flex;
+    align-items: center;
     flex-shrink: 0;
   }
-  .stack > :global(* + *) {
-    margin-left: calc(-1 * var(--space-1));
+  .mini {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: var(--mini-chip);
+    height: var(--mini-chip);
+    border: 1px solid var(--line-strong);
+    border-radius: 5px;
+    background: var(--card);
+  }
+  .avatars > .mini + .mini {
+    margin-left: -6px;
+    box-shadow: -1px 0 0 1px var(--card);
   }
 </style>

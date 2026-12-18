@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import type { Effort } from "../../lib/proto/Effort";
   import { MAX_FILES } from "../../lib/files/upload";
   import { bots, chats, drafts as draftFiles, session } from "../../lib/stores";
@@ -6,6 +7,7 @@
   import AddMenu from "./AddMenu.svelte";
   import AttachmentList from "./AttachmentList.svelte";
   import { pasted } from "./files";
+  import { floating } from "./floating.svelte";
   import { sends } from "./keys";
   import { t } from "./messages";
   import PromptCapsule from "./PromptCapsule.svelte";
@@ -33,6 +35,20 @@
   let stopping = $state(false);
   /** The floating card that is open above the prompt. */
   let menu = $state<string | null>(null);
+  // One floating card at a time: the calls card takes the place of this one.
+  $effect(() => {
+    const open = floating.open;
+    untrack(() => {
+      if (open !== "prompt") menu = null;
+    });
+  });
+  $effect(() => {
+    const shown = menu !== null;
+    untrack(() => {
+      if (shown) floating.open = "prompt";
+      else if (floating.open === "prompt") floating.open = null;
+    });
+  });
   let expanded = $state(false);
   const connected = $derived(session.status === "open");
   const files = $derived(draftFiles.of(id));
@@ -134,7 +150,7 @@
   }}
 >
   {#if files.length}
-    <AttachmentList {id} {files} {sending} />
+    <div class="files"><AttachmentList {id} {files} {sending} /></div>
   {/if}
   <textarea
     bind:value={() => text, (v) => draftFiles.setText(id, v)}
@@ -149,7 +165,7 @@
       e.preventDefault();
       void send();
     }}></textarea>
-  <div class="bar">
+  <div class="foot">
     <input
       bind:this={picker}
       type="file"
@@ -161,57 +177,60 @@
         e.currentTarget.value = "";
       }}
     />
-    <Button
-      square
-      aria-label={t("add")}
-      title={t("add")}
-      data-popup-key
-      aria-haspopup="dialog"
-      aria-expanded={menu === "add"}
-      onclick={() => (menu = menu === "add" ? null : "add")}
-    >
-      <Icon name="plus" />
-    </Button>
-    <PromptCapsule
-      {id}
-      {model}
-      {botModel}
-      {reasoning}
-      {botReasoning}
-      {connected}
-      {running}
-      {menu}
-      onmenu={(m) => (menu = m)}
-    />
-    <span class="gap"></span>
-    <Button
-      square
-      variant="ghost"
-      aria-label={expanded ? t("collapse") : t("expand")}
-      title={expanded ? t("collapse") : t("expand")}
-      aria-pressed={expanded}
-      onclick={() => (expanded = !expanded)}
-    >
-      <Icon name={expanded ? "collapse" : "expand"} />
-    </Button>
-    <button
-      class="action"
-      class:stoppable
-      class:busy
-      type={stoppable ? "button" : "submit"}
-      aria-label={stoppable ? t("stop") : t("send")}
-      title={stoppable ? t("stop") : t("send")}
-      aria-busy={busy}
-      disabled={busy || (stoppable ? !connected : !ready)}
-      onclick={stoppable ? stop : undefined}
-    >
-      {#if busy}
-        <Spinner size={16} />
-      {:else}
-        <span class="glyph send"><Icon name="arrow-up" /></span>
-        <span class="glyph halt"><Icon name="stop" /></span>
-      {/if}
-    </button>
+    <div class="left">
+      <Button
+        icon
+        aria-label={t("add")}
+        title={t("add")}
+        data-popup-key
+        aria-haspopup="dialog"
+        aria-expanded={menu === "add"}
+        onclick={() => (menu = menu === "add" ? null : "add")}
+      >
+        <Icon name="plus" size={14} />
+      </Button>
+      <PromptCapsule
+        {id}
+        {model}
+        {botModel}
+        {reasoning}
+        {botReasoning}
+        {connected}
+        {running}
+        {menu}
+        onmenu={(m) => (menu = m)}
+      />
+    </div>
+    <div class="right">
+      <Button
+        icon
+        variant="ghost"
+        aria-label={expanded ? t("collapse") : t("expand")}
+        title={expanded ? t("collapse") : t("expand")}
+        aria-pressed={expanded}
+        onclick={() => (expanded = !expanded)}
+      >
+        <Icon name={expanded ? "collapse" : "expand"} size={14} />
+      </Button>
+      <button
+        class="action"
+        class:stoppable
+        type={stoppable ? "button" : "submit"}
+        aria-label={stoppable ? t("stop") : t("send")}
+        title={stoppable ? t("stop") : t("send")}
+        aria-busy={busy}
+        disabled={busy || (stoppable ? !connected : !ready)}
+        onclick={stoppable ? stop : undefined}
+      >
+        {#if busy}
+          <Spinner size={14} />
+        {:else if stoppable}
+          <Icon name="stop" size={12} />
+        {:else}
+          <Icon name="arrow-up" size={14} />
+        {/if}
+      </button>
+    </div>
   </div>
   {#if menu === "add"}
     <AddMenu
@@ -225,93 +244,120 @@
 </form>
 
 <style>
-  /* An island, away from the edges: the focus is shown by its border. */
+  /* The island of the mock-up: radius 16, a strong filet, the floating shadow. The
+     focus is one filet of the accent, at half strength, all around: no line, no
+     glow at the bottom. */
   form {
-    position: relative;
     display: flex;
     flex-direction: column;
-    gap: var(--space-2);
-    padding: var(--space-3);
-    border: 1px solid var(--border);
+    border: 1px solid var(--line-strong);
     border-radius: var(--radius-lg);
-    background: var(--surface-2);
+    background: var(--card);
     box-shadow: var(--float-shadow);
+    transition: border-color var(--dur-fast) ease;
   }
-  form:focus-within {
-    border-color: var(--accent);
+  /* A floating list that holds the focus is not the field: the filet stays. */
+  form:focus-within:not(:has(:global(.popup):focus-within)) {
+    border-color: var(--accent-focus);
+  }
+  .files {
+    padding: var(--space-2) var(--space-3) 0;
   }
   textarea {
     width: 100%;
     min-height: var(--prompt-min);
     max-height: var(--prompt-max);
-    padding: 0;
+    padding: 11px var(--space-3) 6px 14px;
     border: 0;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
     outline: none;
     background: none;
     color: var(--text-1);
     resize: none;
-    /* Below 16px, iOS zooms into the field. */
-    font-size: var(--text-field);
+    font-size: var(--text-md);
+    line-height: 1.45;
+  }
+  textarea::placeholder {
+    color: var(--text-3);
+  }
+  /* Below 16px, iOS zooms into the field. */
+  @media (pointer: coarse), (max-width: 799px) {
+    textarea {
+      font-size: var(--text-field);
+    }
   }
   .expanded textarea {
     min-height: var(--expanded-height);
     max-height: var(--popup-max-height);
   }
-  .bar {
+  .foot {
     display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: var(--space-2);
+    padding: 6px 10px 10px;
     min-width: 0;
   }
-  .gap {
+  .left,
+  .right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .left {
     flex: 1;
   }
+  .right {
+    flex-shrink: 0;
+    gap: var(--space-2);
+  }
+  /* The send key: a PBT key of the accent, 42×34. Nothing at hover; it sinks when pressed. */
   .action {
+    position: relative;
     display: grid;
     place-items: center;
     flex-shrink: 0;
-    width: var(--key-square);
-    height: var(--key-square);
+    width: var(--key-send-width);
+    height: var(--key-icon);
     padding: 0;
     border: 1px solid var(--key-primary-border);
-    border-radius: var(--radius-pill);
+    border-radius: var(--radius-send);
     background: var(--key-primary-bg);
-    box-shadow: var(--key-primary-shadow);
+    box-shadow: inset 0 1px 0 var(--key-primary-glint), 0 var(--lip) 0 var(--accent-deep);
     color: var(--on-accent);
     cursor: pointer;
+    transform: translateY(0);
     transition:
-      background-color var(--dur-fast) ease,
       transform var(--dur-press) ease-out,
       box-shadow var(--dur-press) ease-out;
   }
-  .action:hover:not(:disabled) {
-    background: var(--key-primary-bg-hover);
+  /* Invisible: the tap area reaches 40px without making the key bigger. */
+  .action::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 0;
+    right: 0;
+    height: var(--touch-target);
+    transform: translateY(-50%);
   }
   .action:active:not(:disabled) {
     transform: translateY(var(--press-depth));
-    box-shadow: var(--key-primary-shadow-pressed);
+    box-shadow: inset 0 1px 0 var(--key-primary-glint), 0 0.5px 0 var(--accent-deep);
+  }
+  /* "Stop": a plain key. */
+  .action.stoppable {
+    border-color: var(--key-border);
+    background: var(--key-bg);
+    box-shadow: var(--key-shadow);
+    color: var(--key-text);
+  }
+  .action.stoppable:active:not(:disabled) {
+    box-shadow: var(--key-shadow-pressed);
   }
   .action:disabled {
     opacity: 0.5;
     cursor: default;
-  }
-  .glyph {
-    display: flex;
-    grid-area: 1 / 1;
-    transition:
-      opacity var(--dur-panel),
-      transform var(--dur-panel);
-  }
-  .halt :global(svg) {
-    fill: currentColor;
-  }
-  .halt,
-  .stoppable .send {
-    opacity: 0;
-    transform: scale(0.5);
-  }
-  .stoppable .halt {
-    opacity: 1;
-    transform: none;
   }
 </style>

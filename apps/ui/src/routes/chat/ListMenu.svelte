@@ -8,8 +8,10 @@
   interface Row {
     value: string;
     label: string;
-    /** Lights of a gauge, 0 to 5: shown before the label. */
-    level?: number;
+    /** A gauge before the label: its lights (0 to 5), none for the "Automatic" glyph. */
+    gauge?: { level?: number };
+    /** A second line under the label. */
+    hint?: string;
   }
 
   /** A list to choose from in a floating card, with a search field when it is long. */
@@ -122,9 +124,12 @@
               onmousedown={(e) => e.preventDefault()}
               onclick={() => onchoose(option.value)}
             >
-              {#if option.level !== undefined}<DiodeGauge level={option.level} />{/if}
-              <span class="text">{option.label}</span>
-              {#if option.value === value}<Icon name="check" size={16} />{/if}
+              {#if option.gauge}<DiodeGauge level={option.gauge.level} />{/if}
+              <span class="text">
+                {option.label}
+                {#if option.hint}<span class="hint">{option.hint}</span>{/if}
+              </span>
+              {#if option.value === value}<span class="tick"><Icon name="check" size={14} /></span>{/if}
             </div>
           {/each}
         </div>
@@ -138,14 +143,17 @@
   .inner {
     display: flex;
     flex-direction: column;
+    gap: var(--space-1);
     min-height: 0;
   }
   .search {
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    padding: 0 var(--space-3);
-    border-bottom: 1px solid var(--border);
+    padding: 0 var(--space-2);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-sm);
+    background: var(--recessed);
     color: var(--text-2);
   }
   .search input {
@@ -159,46 +167,71 @@
     font-size: var(--text-field);
   }
   .list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-hair);
     min-height: 0;
-    padding: var(--space-1);
+    max-height: var(--list-max-height);
     overflow-y: auto;
     overscroll-behavior: contain;
     outline: none;
   }
   .heading {
-    padding: var(--space-2) var(--space-3) var(--space-1);
+    padding: var(--space-2) var(--space-2) var(--space-1);
     color: var(--text-3);
-    font-size: var(--text-xs);
+    font-size: var(--text-2xs);
     font-weight: 600;
   }
+  /* A row of the mock-up's .pop-item: 36px, 7px radius; the chosen one in accent. */
   .option {
     display: flex;
     align-items: center;
-    gap: var(--space-3);
-    min-height: var(--touch);
-    padding: 0 var(--space-3);
-    border-radius: var(--radius-sm);
+    gap: var(--space-2);
+    min-height: var(--disc-height);
+    padding: 5px var(--space-2);
+    border-radius: 7px;
+    line-height: 1.1;
     color: var(--text-1);
-    font-size: var(--text-md);
+    font-size: var(--text-ui);
     cursor: pointer;
   }
   .option.active {
-    background: var(--surface-3);
+    background: var(--card-hover);
   }
   .option[aria-selected="true"] {
+    background: var(--accent-soft);
     color: var(--accent-text);
+    font-weight: 600;
   }
   .text {
+    display: flex;
     flex: 1;
+    flex-direction: column;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .hint {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--text-3);
+    font-size: var(--text-2xs);
+    font-weight: 400;
+  }
+  .tick {
+    display: flex;
+    flex-shrink: 0;
   }
   .none {
     margin: 0;
     padding: var(--space-3);
     color: var(--text-3);
     font-size: var(--text-sm);
+  }
+  @media (pointer: coarse) {
+    .option {
+      min-height: var(--touch);
+    }
   }
 </style>

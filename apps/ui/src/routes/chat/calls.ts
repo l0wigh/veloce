@@ -1,5 +1,6 @@
 // Calls from one bot to another, as the floating bar and its popup show them.
 // Everything is derived from the transcript: nothing here is stored.
+import type { JsonValue } from "../../lib/proto/serde_json/JsonValue";
 import type { Item, Turn } from "../../lib/stores/transcript";
 import { visible } from "../permissions/visible";
 import { t } from "./messages";
@@ -98,20 +99,54 @@ export function barOf(active: Call[], finished: Call[] = []): Bar | null {
   };
 }
 
+/** "1 approval". */
+export const approvals = (bar: Bar) =>
+  t(bar.approvals > 1 ? "calls_approval_many" : "calls_approval", { n: bar.approvals });
+
+/** "2 running": the calls that do not wait for the user. */
+export const running = (bar: Bar) => t("calls_running", { n: bar.total - bar.approvals });
+
 /** The words of the bar when several calls or an approval make it a counter. */
 export function barText(bar: Bar): string {
   if (bar.kind === "done") return t("calls_done");
   if (bar.kind === "one") return bar.lead.bot;
-  const others = bar.total - bar.approvals;
-  const approval = t(bar.approvals > 1 ? "calls_approval_many" : "calls_approval", {
-    n: bar.approvals,
-  });
   if (bar.kind === "many") return t("calls_running", { n: bar.total });
-  return others > 0 ? `${approval} · ${t("calls_running", { n: others })}` : approval;
+  return bar.total > bar.approvals ? `${approvals(bar)} · ${running(bar)}` : approvals(bar);
 }
 
 /** The calls of `before` that are not active in `now` (they just ended). */
 export function ended(before: Call[], now: Call[]): Call[] {
   const keys = new Set(now.map((c) => c.key));
   return before.filter((c) => !keys.has(c.key));
+}
+
+/** Who asked a delegated turn, and what: the `ask` call that holds it. */
+export interface Asked {
+  from: string;
+  question?: string;
+}
+
+/** The question of an `ask` call, when the arguments hold one. */
+export function questionOf(args: JsonValue): string | undefined {
+  if (args === null || typeof args !== "object" || Array.isArray(args)) return undefined;
+  const q = args.question;
+  return typeof q === "string" && q.trim() ? q : undefined;
+}
+
+/** Who asked `key`, searched through the whole thread. */
+export function askedOf(items: Item[], key: string): Asked | undefined {
+  let found: Asked | undefined;
+  const visit = (turn: Turn) => {
+    for (const block of turn.blocks) {
+      if (block.kind === "tool" && block.delegated) {
+        if (block.delegated.key === key) found = { from: turn.bot, question: questionOf(block.args) };
+        visit(block.delegated);
+      } else if (block.kind === "delegated") {
+        if (block.turn.key === key) found = { from: turn.bot };
+        visit(block.turn);
+      }
+    }
+  };
+  for (const item of items) if (item.kind === "turn") visit(item);
+  return found;
 }

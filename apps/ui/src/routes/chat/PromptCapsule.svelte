@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Effort } from "../../lib/proto/Effort";
   import { client, conversations, session } from "../../lib/stores";
-  import { DiodeGauge, Icon, showError, type ModelChoice } from "../../lib/ui";
+  import { DiodeGauge, showError, type ModelChoice } from "../../lib/ui";
   import { t as words } from "../../lib/ui/messages";
   import {
     availableModels,
@@ -10,7 +10,7 @@
     withChosen,
     type ProviderModels,
   } from "../../lib/ui/models";
-  import { EFFORTS, lights } from "./effort";
+  import { lights } from "./effort";
   import ListMenu from "./ListMenu.svelte";
 
   /** The split capsule [Model | Thinking] of the prompt: each half opens its own floating list. */
@@ -70,24 +70,35 @@
     modelGroups.flatMap((g) => g.options).find((o) => o.value === toValue(model))?.label ?? "",
   );
 
-  const effortOptions = $derived([
-    {
-      value: "",
-      level: lights(botReasoning),
-      label: botReasoning
-        ? words("effort_inherited", { level: words(`effort_${botReasoning}`) })
-        : words("effort_default"),
-    },
-    ...EFFORTS.map((level) => ({
-      value: level,
-      level: lights(level),
-      label: words(`effort_${level}`),
-    })),
-  ]);
-  const effortName = $derived(
-    effortOptions.find((o) => o.value === (reasoning ?? ""))?.label ?? "",
+  const KEYS = ["default", "off", "low", "medium", "high", "max"] as const;
+  const effortOptions = $derived(
+    KEYS.map((key) => {
+      const level = key === "default" ? undefined : (key as Effort);
+      return {
+        value: level ?? "",
+        gauge: { level: lights(level) },
+        label: words(`effort_${key}`),
+        hint:
+          key === "default" && botReasoning
+            ? words("effort_inherited", { level: words(`effort_${botReasoning}`) })
+            : words(`effort_hint_${key}`),
+        short: words(`effort_short_${key}`),
+      };
+    }),
   );
-  const effortLights = $derived(lights(reasoning ?? botReasoning));
+  const current = $derived(effortOptions.find((o) => o.value === (reasoning ?? "")));
+  const effortName = $derived(current?.label ?? "");
+
+  // The dot before the model: the colour of its provider, always the same for a name.
+  const provider = $derived(
+    model?.provider ?? listed.find((p) => botModel && p.models.includes(botModel))?.provider,
+  );
+  const tone = (name: string | undefined) => {
+    if (!name) return "var(--text-3)";
+    let h = 0;
+    for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+    return `var(--avatar-${(h % 6) + 1})`;
+  };
 
   const toggle = (name: string) => onmenu(menu === name ? null : name);
 </script>
@@ -106,10 +117,11 @@
         disabled={!connected || running}
         onclick={() => toggle("model")}
       >
-        <Icon name="bot" size={14} />
+        <span class="provider" style:background={tone(provider)} aria-hidden="true"></span>
         <span class="name">{modelName}</span>
       </button>
     {/if}
+    {#if canModel && canEffort}<span class="div" aria-hidden="true"></span>{/if}
     {#if canEffort}
       <button
         type="button"
@@ -122,8 +134,9 @@
         disabled={!connected}
         onclick={() => toggle("effort")}
       >
-        <DiodeGauge level={effortLights ?? 0} />
-        <span class="name">{effortName}</span>
+        <DiodeGauge level={lights(reasoning)} />
+        <span class="name long">{effortName}</span>
+        <span class="name short">{current?.short}</span>
       </button>
     {/if}
   </div>
@@ -154,35 +167,62 @@
 {/if}
 
 <style>
+  /* The split capsule of the mock-up: a 34px key, two halves and a fine filet between. */
   .capsule {
+    position: relative;
     display: inline-flex;
-    align-items: stretch;
+    align-items: center;
     flex: 0 1 auto;
     min-width: 0;
-    height: var(--key-square);
-    overflow: hidden;
-    /* An outline, not a border: the halves keep the whole 40px of height to tap. */
-    outline: 1px solid var(--key-border);
-    outline-offset: -1px;
+    height: var(--key-icon);
+    border: 1px solid var(--key-border);
     border-radius: var(--radius-sm);
     background: var(--key-bg);
     box-shadow: var(--key-shadow);
+    transform: translateY(0);
+    transition:
+      transform var(--dur-press) ease-out,
+      box-shadow var(--dur-press) ease-out;
+  }
+  .capsule:has(.half:active:not(:disabled)) {
+    transform: translateY(var(--press-depth));
+    box-shadow: var(--key-shadow-pressed);
   }
   .half {
+    position: relative;
     display: inline-flex;
     align-items: center;
-    gap: var(--space-2);
+    align-self: stretch;
+    gap: 5px;
     min-width: 0;
-    padding: 0 var(--space-3);
+    padding: 0 9px;
     border: 0;
     background: none;
     color: var(--key-text);
-    font-size: var(--text-sm);
-    font-weight: 600;
+    font-size: var(--text-xs);
+    font-weight: 500;
+    white-space: nowrap;
     cursor: pointer;
+    transition: background-color var(--dur-fast) ease;
   }
-  .half + .half {
-    border-left: 1px solid var(--key-border);
+  .half:first-child {
+    border-radius: 7px 0 0 7px;
+  }
+  .half:last-child {
+    border-radius: 0 7px 7px 0;
+  }
+  .half:only-child {
+    border-radius: 7px;
+  }
+  /* Invisible: the tap area reaches 40px without making the capsule bigger. */
+  .half::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 0;
+    right: 0;
+    height: var(--touch-target);
+    transform: translateY(-50%);
   }
   .half:hover:not(:disabled) {
     background: var(--key-bg-hover);
@@ -195,21 +235,39 @@
     opacity: 0.45;
     cursor: not-allowed;
   }
+  .div {
+    flex-shrink: 0;
+    width: 1px;
+    height: 16px;
+    background: var(--line-strong);
+  }
   .model {
     flex: 0 1 auto;
   }
   .effort {
     flex-shrink: 0;
   }
+  .provider {
+    flex-shrink: 0;
+    width: var(--pill-dot);
+    height: var(--pill-dot);
+    border-radius: var(--radius-pill);
+  }
   .name {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  /* On a phone the level is told by the gauge alone. */
+  .short {
+    display: none;
+  }
+  /* On a phone the level has its short word. */
   @media (max-width: 559px) {
-    .effort .name {
+    .long {
       display: none;
+    }
+    .short {
+      display: inline;
     }
   }
 </style>

@@ -23,23 +23,28 @@
   .items {
     display: flex;
     flex-direction: column;
-    padding: var(--space-1);
+    gap: var(--space-hair);
   }
   .item {
     display: flex;
     align-items: center;
-    gap: var(--space-3);
-    min-height: var(--touch);
-    padding: 0 var(--space-3);
+    gap: var(--space-2);
+    min-height: var(--disc-height);
+    padding: 6px var(--space-2);
     border: 0;
-    border-radius: var(--radius-sm);
+    border-radius: 7px;
     background: none;
     color: var(--text-1);
-    font-size: var(--text-md);
+    font-size: var(--text-ui);
     text-align: left;
     cursor: pointer;
   }
   .item:hover {
-    background: var(--surface-3);
+    background: var(--card-hover);
+  }
+  @media (pointer: coarse) {
+    .item {
+      min-height: var(--touch);
+    }
   }
 </style>

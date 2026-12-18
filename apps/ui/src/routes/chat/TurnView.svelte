@@ -4,6 +4,7 @@
   import { Avatar, BotFrame, Chip, Markdown, Spinner } from "../../lib/ui";
   import { visible } from "../permissions/visible";
   import ArchivedCall from "./ArchivedCall.svelte";
+  import { questionOf, type Asked } from "./calls";
   import { cost, tokens, truncated } from "./format";
   import MessageActions from "./MessageActions.svelte";
   import { t } from "./messages";
@@ -21,7 +22,8 @@
     nested = false,
     awaited = [],
     whole = false,
-  }: { turn: Turn; nested?: boolean; awaited?: Awaited[]; whole?: boolean } = $props();
+    ask,
+  }: { turn: Turn; nested?: boolean; awaited?: Awaited[]; whole?: boolean; ask?: Asked } = $props();
 
   const running = $derived(turn.status === "running");
   const waiting = $derived(turn.blocks.some((b) => b.kind === "tool" && b.permission?.waiting));
@@ -38,39 +40,48 @@
   );
 </script>
 
-{#if nested && !running && !whole}
-  <ArchivedCall {turn}><Self {turn} nested whole /></ArchivedCall>
+{#if nested && !whole}
+  <ArchivedCall {turn}><Self {turn} nested whole {ask} /></ArchivedCall>
 {:else}
-<article class:nested>
-  <!-- Opened from its folded line, the call is already named. -->
-  {#if !whole || running}
+<article class:nested class:whole>
+  {#if !nested}
   <header>
-    <BotFrame size={nested ? "xs" : "sm"}>
-      <Avatar bot={copyOf(turn.bot)?.bot ?? turn.bot} state={avatar} size={nested ? 14 : 18} />
+    <BotFrame size="sm">
+      <Avatar bot={copyOf(turn.bot)?.bot ?? turn.bot} state={avatar} size={18} />
     </BotFrame>
-    <strong>
-      {#if !nested}{turn.bot}{:else if copyOf(turn.bot)}{botLabel(turn.bot)}{:else}
-        {t("consulted", { bot: turn.bot })}
-      {/if}
-    </strong>
-    {#if nested && running}<Chip tone="ok">{t("status_running")}</Chip>{/if}
+    <strong>{turn.bot}</strong>
   </header>
   {/if}
 
-  <div class="blocks">
+  <div class="blocks" class:rail={whole}>
+    {#if whole && ask?.question}
+      <div class="step">
+        <div class="k">{t("call_request", { bot: ask.from })}</div>
+        <div class="v">{visible(ask.question)}</div>
+      </div>
+    {/if}
     {#each turn.blocks as block, i (i)}
       {#if block.kind === "text"}
-        <Markdown source={block.text} />
+        {#if whole}
+          <div class="step">
+            <div class="k">{t("call_reply", { bot: botLabel(turn.bot) })}</div>
+            <Markdown source={block.text} copy />
+          </div>
+        {:else}
+          <Markdown source={block.text} copy />
+        {/if}
         {#if running && i === turn.blocks.length - 1}
           <span class="caret" aria-hidden="true"></span>
         {/if}
       {:else if block.kind === "reasoning"}
-        <Reasoning text={block.text} live={running && i === turn.blocks.length - 1} />
+        <Reasoning text={block.text} ms={block.ms} live={running && i === turn.blocks.length - 1} />
       {:else if block.kind === "tool"}
         <ToolTrace {block} {running} />
-        {#if block.delegated}<Self turn={block.delegated} nested />{/if}
+        {#if block.delegated}
+          <Self turn={block.delegated} nested ask={{ from: turn.bot, question: questionOf(block.args) }} />
+        {/if}
       {:else if block.kind === "delegated"}
-        <Self turn={block.turn} nested />
+        <Self turn={block.turn} nested ask={{ from: turn.bot }} />
       {:else if block.kind === "learned"}
         <div><Chip tone="info">{t("learned", { summary: visible(block.summary) })}</Chip></div>
       {:else if block.kind === "compacted"}
@@ -114,13 +125,8 @@
   article {
     display: flex;
     flex-direction: column;
-    gap: var(--space-2);
+    gap: 10px;
     min-width: 0;
-  }
-  /* Narrow indent: consulted bots can consult others, on a phone too. */
-  .nested {
-    padding-left: var(--space-2);
-    border-left: var(--space-hair) solid var(--accent);
   }
   header,
   footer {
@@ -129,15 +135,42 @@
     flex-wrap: wrap;
     gap: var(--space-2);
   }
+  header strong {
+    font-size: var(--text-sm);
+    font-weight: 600;
+  }
   footer {
-    column-gap: var(--space-4);
+    column-gap: var(--space-3);
     font-size: var(--text-xs);
   }
   .blocks {
     display: flex;
     flex-direction: column;
-    gap: var(--space-3);
+    gap: 10px;
     min-width: 0;
+  }
+  /* An exchange, opened: its steps hang on one thin rail. */
+  .rail {
+    gap: 9px;
+    padding-left: 11px;
+    border-left: 1.5px solid var(--line-strong);
+  }
+  .step {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+  .k {
+    color: var(--text-3);
+    font-size: var(--text-2xs);
+    font-weight: 600;
+  }
+  .v {
+    color: var(--text-1);
+    font-size: var(--text-ui);
+    line-height: 1.48;
+    overflow-wrap: anywhere;
   }
   @media (prefers-reduced-motion: no-preference) {
     :root:not([data-motion="reduced"]) .caret {

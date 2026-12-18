@@ -6,11 +6,14 @@
 
   let {
     title,
+    subtitle,
     back,
     leading,
     actions,
   }: {
     title: string;
+    /** A second line, small and monospaced: where the screen is. */
+    subtitle?: string;
     /** Path of the parent screen. */
     back?: string;
     leading?: Snippet;
@@ -23,7 +26,14 @@
     <a href={back} onclick={router.follow} aria-label={t("back")}><Icon name="back" /></a>
   {/if}
   {@render leading?.()}
-  <h1>{title}</h1>
+  {#if subtitle}
+    <div class="titles">
+      <h1>{title}</h1>
+      <span class="sub mono">{subtitle}</span>
+    </div>
+  {:else}
+    <h1>{title}</h1>
+  {/if}
   {@render actions?.()}
 </header>
 
@@ -44,6 +54,25 @@
     height: var(--touch);
     margin-left: calc(-1 * var(--space-3));
     color: var(--text-2);
+  }
+  .titles {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .titles h1 {
+    flex: none;
+    font-size: var(--text-md);
+    font-weight: 600;
+    line-height: 1.25;
+  }
+  .sub {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-3);
+    font-size: var(--text-xs);
   }
   h1 {
     flex: 1;

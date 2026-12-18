@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { Item } from "../../lib/stores/transcript";
-  import { Button, Icon } from "../../lib/ui";
-  import { delegatedTurns, type Call } from "./calls";
+  import { Avatar, Button, Icon } from "../../lib/ui";
+  import { copyOf } from "../../lib/stores/transcript";
+  import { askedOf, delegatedTurns, type Call } from "./calls";
   import CallsList from "./CallsList.svelte";
   import { t } from "./messages";
   import PopupMenu from "./PopupMenu.svelte";
@@ -35,36 +36,39 @@
   const shown = $derived(key ? delegatedTurns(items).find((turn) => turn.key === key) : undefined);
 </script>
 
-<PopupMenu label={t("calls_title")} {onclose} wide>
+<PopupMenu label={t("calls_title")} {onclose} wide head={false}>
   <div class="head">
     {#if shown && calls.length > 1}
       <Button
-        square
-        small
+        icon
         variant="ghost"
         aria-label={t("calls_back")}
         title={t("calls_back")}
         onclick={() => (chosen = null)}
       >
-        <Icon name="back" size={16} />
+        <Icon name="back" size={14} />
       </Button>
     {/if}
-    <strong>{shown ? botLabel(shown.bot) : t("calls_title")}</strong>
+    {#if shown}
+      <span class="mini">
+        <Avatar bot={copyOf(shown.bot)?.bot ?? shown.bot} size={14} />
+      </span>
+    {/if}
+    <strong>{shown ? botLabel(shown.bot) : `${t("calls_title")} (${calls.length})`}</strong>
     <span class="gap"></span>
     <Button
-      square
-      small
+      icon
       variant="ghost"
       aria-label={t("calls_close")}
       title={t("calls_close")}
       onclick={onclose}
     >
-      <Icon name="close" size={16} />
+      <Icon name="close" size={14} />
     </Button>
   </div>
   <div class="body">
     {#if shown}
-      <TurnView turn={shown} nested whole />
+      <TurnView turn={shown} nested whole ask={askedOf(items, shown.key)} />
     {:else}
       <CallsList {calls} onopen={(call) => (chosen = call.key)} />
     {/if}
@@ -75,18 +79,34 @@
   .head {
     display: flex;
     align-items: center;
+    flex-shrink: 0;
     gap: var(--space-2);
-    padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
-    border-bottom: 1px solid var(--border);
-    font-size: var(--text-sm);
+    height: 40px;
+    padding: 0 10px 0 var(--space-3);
+    border-bottom: 1px solid var(--line);
+    font-size: var(--text-ui);
+  }
+  .mini {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--mini-chip);
+    height: var(--mini-chip);
+    border: 1px solid var(--line-strong);
+    border-radius: 5px;
+    background: var(--card);
   }
   .gap {
     flex: 1;
   }
   .body {
     min-height: 0;
-    padding: var(--space-3);
     overflow-y: auto;
     overscroll-behavior: contain;
+  }
+  /* The detail is read on the recessed ground, as in the mock-up. */
+  .body:has(:global(.rail)) {
+    padding: var(--space-3);
+    background: var(--recessed);
   }
 </style>

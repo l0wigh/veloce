@@ -1,8 +1,8 @@
 <script lang="ts">
   import { ui } from "../../lib/stores";
   import type { ToolBlock } from "../../lib/stores/transcript";
-  import { Button, Icon, ScrollX, Spinner } from "../../lib/ui";
-  import type { IconName } from "../../lib/ui/Icon.svelte";
+  import { Button, CopyButton, ScrollX, Spinner } from "../../lib/ui";
+  import { parts } from "../permissions/input";
   import ToolInput from "../permissions/ToolInput.svelte";
   import { visible } from "../permissions/visible";
   import Disclosure from "./Disclosure.svelte";
@@ -14,50 +14,50 @@
   let open = $state(false);
   const described = $derived(describe(block.name, block.args));
   const progress = $derived(status(block, running));
-  const icons: Record<typeof progress, IconName> = {
-    running: "chevron", // the spinner takes its place
-    background: "chevron",
-    waiting: "bell",
-    done: "check",
-    failed: "close",
-    refused: "close",
-    stopped: "stop",
-  };
   const alert = $derived(progress === "failed" || progress === "refused");
+  /** What a key can copy: the new text of a file, or the command; with the lines added and removed. */
+  const copyable = $derived.by(() => {
+    const found = parts(block.name, block.args);
+    const diff = found.find((p) => p.kind === "diff");
+    if (diff) {
+      const kept = diff.lines.filter((l) => l.sign !== "-").map((l) => l.text);
+      const added = diff.lines.filter((l) => l.sign === "+").length;
+      const removed = diff.lines.filter((l) => l.sign === "-").length;
+      return { text: kept.join("\n"), counts: `+${added} \u2212${removed}` };
+    }
+    const command = found.find((p) => p.kind === "text" && p.label === "command");
+    return command?.kind === "text" ? { text: command.text, counts: "" } : null;
+  });
   // The result of a background ask is its ticket, written for the model.
   const result = $derived(
     !block.background ? block.result : progress === "stopped" ? undefined : block.background.answer,
   );
 </script>
 
-<Disclosure bind:open {alert}>
+<Disclosure bind:open {alert} plain>
   {#snippet summary()}
-    <span class="state {progress}">
-      {#if progress === "running" || progress === "background"}
-        <Spinner size={14} />
-      {:else}
-        <Icon name={icons[progress]} size={14} />
-      {/if}
-    </span>
-    <span class="what">
-      <span class="title">{title(described)}</span>
-      {#if described.target}<span class="target mono">{visible(described.target)}</span>{/if}
-    </span>
-    <span class="badges">
-      {#if block.background}<span class="ticket mono">#{block.background.ticket}</span>{/if}
-      {#if block.judged}
-        <span class="badge {block.judged.allowed ? 'done' : 'unsure'}">
-          {t(block.judged.allowed ? "checked_ok" : "checked_no")}
-        </span>
-      {/if}
-      <span class="badge {progress}">{t(`status_${progress}`)}</span>
-    </span>
+    {#if progress === "running" || progress === "background"}
+      <span class="state"><Spinner size={13} /></span>
+    {/if}
+    <strong class="title">{title(described)}</strong>
+    {#if described.target}<span class="target mono">{visible(described.target)}</span>{/if}
+  {/snippet}
+  {#snippet aside()}
+    {#if block.background}<span class="ticket mono">#{block.background.ticket}</span>{/if}
+    {#if block.judged}<span class="note">{t(block.judged.allowed ? "checked_ok" : "checked_no")}</span>{/if}
+    <span class="pill {progress}">{t(`status_${progress}`)}</span>
   {/snippet}
   <!-- Built only when asked for: results can be large. -->
   {#if open}
     <div class="details">
       {#if block.judged}
         <p class="muted">{t("checker_said", { reason: visible(block.judged.reason) })}</p>
+      {/if}
+      {#if copyable}
+        <div class="head">
+          <span class="mono counts">{copyable.counts}</span>
+          <CopyButton text={copyable.text} />
+        </div>
       {/if}
       <ScrollX><ToolInput name={block.name} args={block.args} /></ScrollX>
       {#if result}
@@ -84,67 +84,70 @@
     display: flex;
     flex-shrink: 0;
   }
-  .what {
-    flex: 1 1 auto;
-    display: flex;
-    align-items: baseline;
-    gap: var(--space-2);
-    min-width: 0;
+  .title {
+    flex-shrink: 0;
+    color: var(--text-1);
+    font-weight: 600;
   }
-  .title,
   .target {
+    min-width: 0;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
   }
-  /* The target gives way first. */
-  .title {
-    flex-shrink: 0;
-    max-width: 100%;
-  }
-  .target {
-    min-width: 0;
-    font-size: var(--text-xs);
-  }
-  .badges {
-    display: flex;
-    flex-shrink: 0;
-    gap: var(--space-2);
-    font-size: var(--text-xs);
-    line-height: 1.4;
-    white-space: nowrap;
-  }
-  .done {
-    color: var(--accent-text);
-  }
-  .running,
-  .background,
-  .waiting {
-    color: var(--accent);
-  }
   .ticket {
     color: var(--text-2);
   }
-  .unsure {
-    color: var(--info);
+  .note {
+    color: var(--text-3);
+    white-space: nowrap;
   }
-  .failed,
-  .refused {
-    color: var(--danger);
-  }
-  .badge.failed,
-  .badge.refused {
-    padding: 0 var(--space-2);
-    border-radius: var(--radius-pill);
-    background: var(--danger-soft);
+  /* The mock-up's .pill: 6px radius, a soft tone. */
+  .pill {
+    padding: 2px 7px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-xs);
+    background: var(--card);
+    color: var(--text-2);
+    font-size: var(--text-2xs);
     font-weight: 600;
+    white-space: nowrap;
+  }
+  .pill.done {
+    border-color: transparent;
+    background: var(--accent-soft);
+    color: var(--accent-text);
+  }
+  .pill.running,
+  .pill.background {
+    color: var(--accent-text);
+  }
+  .pill.waiting {
+    border-color: transparent;
+    background: var(--accent-warn-soft);
+    color: var(--accent-warn);
+  }
+  .pill.failed,
+  .pill.refused {
+    border-color: transparent;
+    background: var(--danger-soft);
+    color: var(--danger);
   }
   .details {
     display: flex;
     flex-direction: column;
-    gap: var(--space-3);
-    padding-top: var(--space-2);
+    gap: var(--space-2);
+    padding: var(--space-2) 10px;
+    border-top: 0;
     color: var(--text-1);
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    color: var(--text-2);
+    font-size: var(--text-xs);
   }
   .label {
     margin-bottom: var(--space-1);
@@ -155,13 +158,14 @@
   pre {
     max-height: 320px;
     margin: 0;
-    padding: var(--space-3);
+    padding: 7px 9px;
     overflow-y: auto;
-    border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     background: var(--recessed);
+    color: var(--text-2);
     font-family: var(--font-mono);
-    font-size: var(--text-sm);
+    font-size: var(--text-code);
+    line-height: 1.5;
     /* A log keeps its lines: the box scrolls sideways. */
     white-space: pre;
     width: max-content;
