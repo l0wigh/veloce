@@ -4,8 +4,9 @@ import type { Effort } from "../../lib/proto/Effort";
 /** The levels the server knows, from the least to the most. */
 export const EFFORTS: readonly Effort[] = ["off", "low", "medium", "high", "max"];
 
-/** Lights of the gauge (0 to 5): the position of the level. `undefined`: none chosen. */
+const LIGHTS: Record<Effort, number> = { off: 0, low: 1, medium: 3, high: 4, max: 5 };
+
+/** Lights of the gauge (0 to 5) for a level. `undefined`: none chosen. */
 export function lights(effort: Effort | undefined): number | undefined {
-  const at = effort ? EFFORTS.indexOf(effort) : -1;
-  return at < 0 ? undefined : at;
+  return effort ? LIGHTS[effort] : undefined;
 }

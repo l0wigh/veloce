@@ -1,7 +1,9 @@
 <script lang="ts">
   import { prefs, client, session } from "../../lib/stores";
   import type { Spending } from "../../lib/rpc/methods";
-  import { Button, Card, errorText, Input, showError, Spinner, toasts } from "../../lib/ui";
+  import {
+    Button, Card, errorText, Input, Notice, Section, showError, Spinner, toasts,
+  } from "../../lib/ui";
   import { money, parseAmount, parseSteps } from "./helpers";
   import { t } from "./messages";
 
@@ -52,18 +54,19 @@
 </script>
 
 {#if session.can("spending.get")}
-  <section class="stack">
-    <h2>{t("limits")}</h2>
+  <Section title={t("limits")}>
     {#if failed}
-      <p class="error" role="alert">{failed}</p>
-      <div><Button onclick={load}>{t("retry")}</Button></div>
+      <Notice tone="danger" role="alert">
+        {failed}
+        {#snippet action()}<Button small onclick={load}>{t("retry")}</Button>{/snippet}
+      </Notice>
     {:else if !spending}
       <Spinner />
     {:else}
       <Card>
         <form class="stack" onsubmit={save}>
           {#if spending.error}
-            <p class="error" role="alert">{spending.error}</p>
+            <Notice tone="danger" role="alert">{spending.error}</Notice>
           {/if}
           <Input
             label={t("limit_turn")}
@@ -117,11 +120,8 @@
         </form>
       </Card>
     {/if}
-  </section>
+  </Section>
 {/if}
 
 <style>
-  .error {
-    color: var(--v-danger);
-  }
 </style>

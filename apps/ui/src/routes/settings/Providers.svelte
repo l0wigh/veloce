@@ -2,17 +2,7 @@
   import type { ProviderInfo } from "../../lib/proto/ProviderInfo";
   import { client, session } from "../../lib/stores";
   import {
-    Button,
-    Card,
-    Chip,
-    confirm,
-    errorText,
-    Input,
-    Modal,
-    Select,
-    showError,
-    Spinner,
-    toasts,
+    Button, Card, Chip, confirm, errorText, Input, Modal, Notice, Section, Select, showError, Spinner, toasts,
   } from "../../lib/ui";
   import { keyState, keyVariable, label, sortProviders, toName } from "./helpers";
   import KeyNote from "./KeyNote.svelte";
@@ -139,18 +129,19 @@
       mono
       bind:value={key}
     />
-    {#if error}<p class="error" role="alert">{error}</p>{/if}
+    {#if error}<Notice tone="danger" role="alert">{error}</Notice>{/if}
   </form>
 {/snippet}
 
-<section class="stack">
-  <h2>{t("providers")}</h2>
+<Section title={t("providers")}>
   <p class="muted">{t("providers_help")}</p>
   {#if !session.can("provider.list")}
     {#if session.info}<p>{t("unsupported")}</p>{/if}
   {:else if failed}
-    <p class="error" role="alert">{failed}</p>
-    <div><Button onclick={load}>{t("retry")}</Button></div>
+    <Notice tone="danger" role="alert">
+      {failed}
+      {#snippet action()}<Button small onclick={load}>{t("retry")}</Button>{/snippet}
+    </Notice>
   {:else if !providers}
     <Spinner />
   {:else}
@@ -183,7 +174,7 @@
       <div><Button onclick={() => open(null)}>{t("add_provider")}</Button></div>
     {/if}
   {/if}
-</section>
+</Section>
 
 {#if editing || adding}
   <Modal title={editing ? t("key_of", { name: label(editing.name) }) : t("add_provider")} onclose={close}>
@@ -210,9 +201,6 @@
     overflow-wrap: anywhere;
   }
   .actions {
-    margin-top: var(--v-space-3);
-  }
-  .error {
-    color: var(--v-danger);
+    margin-top: var(--space-3);
   }
 </style>

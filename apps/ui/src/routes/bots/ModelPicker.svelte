@@ -215,16 +215,16 @@
 
 <style>
   .stack {
-    gap: var(--v-space-1);
+    gap: var(--space-1);
   }
   .key {
-    gap: var(--v-space-3);
-    padding: var(--v-space-3);
-    border-radius: var(--v-radius-sm);
+    gap: var(--space-3);
+    padding: var(--space-3);
+    border-radius: var(--radius-sm);
     background: var(--accent-soft);
   }
   .bad {
-    color: var(--v-danger);
-    font-size: var(--v-text-sm);
+    color: var(--danger);
+    font-size: var(--text-sm);
   }
 </style>

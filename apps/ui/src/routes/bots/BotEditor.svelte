@@ -3,8 +3,7 @@
   import { router } from "../../lib/router/router.svelte";
   import { bots, session } from "../../lib/stores";
   import {
-    Avatar, Button, Card, Checkbox, confirm, EffortSelect, EmptyState, errorText, Input, Page,
-    showError, Spinner, toasts,
+    Avatar, BotFrame, Button, Card, Checkbox, confirm, EffortSelect, EmptyState, errorText, Input, Loading, Notice, Page, showError, toasts,
   } from "../../lib/ui";
   import {
     blankSpec, isCount, nameProblem, TOOLS, toForm, toSpec, type Form, type Tool,
@@ -132,15 +131,15 @@
       <a href="/bots" onclick={router.follow}>{t("back_to_list")}</a>
     </EmptyState>
   {:else if !form}
-    <Spinner />
+    <Loading />
   {:else}
     <form id="bot" class="stack" novalidate onsubmit={save}>
-      {#if original?.project}<p class="note">{t("project_note")}</p>{/if}
+      {#if original?.project}<Notice>{t("project_note")}</Notice>{/if}
 
       <Card>
         <div class="stack">
           <div class="who">
-            <Avatar bot={form.name.trim() || "?"} size={52} />
+            <BotFrame size="lg"><Avatar bot={form.name.trim() || "?"} size={28} /></BotFrame>
             {#if editing}
               <h2>{editing}</h2>
             {:else}
@@ -267,19 +266,13 @@
 
 <style>
   form {
-    gap: var(--v-space-4);
+    gap: var(--space-4);
   }
   .who {
     display: flex;
     align-items: center;
-    gap: var(--v-space-4);
+    gap: var(--space-4);
     min-width: 0;
-  }
-  .note {
-    padding: var(--v-space-3);
-    border-radius: var(--v-radius-sm);
-    background: var(--v-info-soft);
-    color: var(--v-info);
   }
   fieldset {
     min-width: 0;
@@ -288,18 +281,18 @@
     border: 0;
   }
   legend {
-    margin-bottom: var(--v-space-2);
+    margin-bottom: var(--space-2);
     padding: 0;
-    font-size: var(--v-text-sm);
+    font-size: var(--text-sm);
     font-weight: 600;
   }
   .tools {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-    column-gap: var(--v-space-3);
+    grid-template-columns: repeat(auto-fill, minmax(var(--tile-md), 1fr));
+    column-gap: var(--space-3);
   }
   summary {
-    min-height: var(--v-touch);
+    min-height: var(--touch);
     align-content: center;
     font-weight: 600;
     cursor: pointer;

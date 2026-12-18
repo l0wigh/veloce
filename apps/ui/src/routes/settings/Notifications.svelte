@@ -1,7 +1,9 @@
 <script lang="ts">
   import { disable, enable, subscription, support, type Support } from "../../lib/push";
   import { client, prefs, session } from "../../lib/stores";
-  import { Button, Card, errorText, showError, Spinner } from "../../lib/ui";
+  import {
+    Button, Card, errorText, Notice, Section, showError, Spinner,
+  } from "../../lib/ui";
   import { t } from "./messages";
 
   let can = $state<Support>("ok");
@@ -42,16 +44,17 @@
 </script>
 
 {#if session.can("push.status")}
-  <section class="stack">
-    <h2>{t("push")}</h2>
+  <Section title={t("push")}>
     <Card>
       <div class="stack">
         <p>{t("push_help")}</p>
         {#if can !== "ok"}
           <p role="status">{t(`push_${can}`)}</p>
         {:else if failed}
-          <p class="error" role="alert">{failed}</p>
-          <div><Button onclick={() => load(prefs.locale)}>{t("retry")}</Button></div>
+          <Notice tone="danger" role="alert">
+            {failed}
+            {#snippet action()}<Button small onclick={() => load(prefs.locale)}>{t("retry")}</Button>{/snippet}
+          </Notice>
         {:else if !status}
           <Spinner />
         {:else if !status.available}
@@ -66,11 +69,8 @@
         {/if}
       </div>
     </Card>
-  </section>
+  </Section>
 {/if}
 
 <style>
-  .error {
-    color: var(--v-danger);
-  }
 </style>

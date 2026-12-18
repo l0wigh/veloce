@@ -40,6 +40,6 @@
   .end {
     display: flex;
     justify-content: flex-end;
-    gap: var(--v-space-2);
+    gap: var(--space-2);
   }
 </style>

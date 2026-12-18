@@ -1,6 +1,8 @@
 <script module lang="ts">
   import { bots } from "../../lib/stores";
-  import { showError } from "../../lib/ui";
+  import {
+    Loading, showError,
+  } from "../../lib/ui";
   import { Rights } from "./rights.svelte";
 
   // Kept across screens: a change still being saved stays in line, and its
@@ -16,8 +18,7 @@
   import { router } from "../../lib/router/router.svelte";
   import { session } from "../../lib/stores";
   import {
-    Avatar, Button, Chip, confirm, EmptyState, errorText, Page, Spinner,
-  } from "../../lib/ui";
+    Avatar, BotFrame, Button, Chip, confirm, EmptyState, errorText, Notice, Page, ScrollX, } from "../../lib/ui";
   import { TOOLS } from "../bots/form";
   import { t as botText } from "../bots/messages";
   import { t } from "./messages";
@@ -88,18 +89,20 @@
   {#if session.info && !allowed}
     <EmptyState title={t("unsupported")} />
   {:else if !bots.loaded || !session.info}
-    <Spinner />
+    <Loading />
   {:else if sorted.length === 0}
     <EmptyState title={t("none")} />
   {:else}
     {#each rights.failures.filter((f) => sorted.includes(f.bot)) as failure (`${failure.bot} ${failure.right}`)}
-      <div class="failure" role="alert">
-        <span>{failureText(failure)}</span>
-        <Button variant="ghost" small onclick={() => rights.dismiss(failure)}>{t("hide")}</Button>
-      </div>
+      <Notice tone="danger" role="alert">
+        {failureText(failure)}
+        {#snippet action()}
+          <Button variant="ghost" small onclick={() => rights.dismiss(failure)}>{t("hide")}</Button>
+        {/snippet}
+      </Notice>
     {/each}
 
-    <div class="wide">
+    <div class="matrix"><ScrollX>
       <table aria-label={t("title")}>
         <thead>
           <tr>
@@ -109,7 +112,7 @@
               {@const details = rights.details[bot]}
               <th scope="col">
                 <a href="/bots/{bot}" onclick={router.follow}>
-                  <Avatar {bot} size={28} />
+                  <BotFrame size="md"><Avatar {bot} size={20} /></BotFrame>
                   <span>{bot}</span>
                 </a>
                 {#if details}
@@ -153,7 +156,7 @@
           </tr>
         </tbody>
       </table>
-    </div>
+    </ScrollX></div>
 
     <p class="muted">{t("note_new")}</p>
     <p class="muted">{t("note_call")}</p>
@@ -161,27 +164,12 @@
 </Page>
 
 <style>
-  .failure {
-    display: flex;
-    align-items: center;
-    gap: var(--v-space-3);
-    padding: var(--v-space-2) var(--v-space-3);
-    border: 1px solid var(--v-danger);
-    border-radius: var(--v-radius-sm);
-    color: var(--v-danger);
-  }
-  .failure span {
-    flex: 1;
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-  /* Only the table scrolls sideways, never the page. */
-  .wide {
+  .matrix {
     flex-shrink: 0;
     min-width: 0;
-    overflow-x: auto;
-    border: 1px solid var(--v-border);
-    border-radius: var(--v-radius-sm);
+    overflow: hidden;
+    border: var(--hairline) solid var(--border);
+    border-radius: var(--radius-sm);
   }
   table {
     width: 100%;
@@ -190,39 +178,39 @@
   }
   th,
   td {
-    min-width: var(--v-touch);
-    padding: var(--v-space-1) var(--v-space-2);
-    border-bottom: 1px solid var(--v-border);
+    min-width: var(--touch);
+    padding: var(--space-1) var(--space-2);
+    border-bottom: var(--hairline) solid var(--border);
     text-align: center;
   }
   tr > th:first-child {
     position: sticky;
     left: 0;
     z-index: 1;
-    width: 9rem;
-    min-width: 9rem;
-    max-width: 9rem;
-    border-right: 1px solid var(--v-border);
-    background: var(--v-surface);
+    width: var(--table-label-width);
+    min-width: var(--table-label-width);
+    max-width: var(--table-label-width);
+    border-right: var(--hairline) solid var(--border);
+    background: var(--surface-1);
     text-align: left;
     font-weight: 400;
   }
   thead th {
     vertical-align: bottom;
-    font-size: var(--v-text-sm);
+    font-size: var(--text-sm);
   }
   .apart th,
   .apart td {
-    border-top: 3px solid var(--v-border);
+    border-top: var(--rule-thick) solid var(--border);
     border-bottom: 0;
   }
   a {
     display: flex;
     flex-direction: column;
     align-items: center;
-    min-width: 4rem;
-    max-width: 8rem;
-    min-height: var(--v-touch);
+    min-width: var(--table-column-min);
+    max-width: var(--table-column-max);
+    min-height: var(--touch);
     margin: 0 auto;
     color: inherit;
     overflow-wrap: anywhere;
@@ -235,13 +223,13 @@
   label {
     display: grid;
     place-items: center;
-    min-width: var(--v-touch);
-    min-height: var(--v-touch);
+    min-width: var(--touch);
+    min-height: var(--touch);
     cursor: pointer;
   }
   input {
-    width: 18px;
-    height: 18px;
+    width: var(--check-size);
+    height: var(--check-size);
     margin: 0;
     accent-color: var(--accent);
   }

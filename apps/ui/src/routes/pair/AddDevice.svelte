@@ -4,6 +4,7 @@
   import Button from "../../lib/ui/Button.svelte";
   import Card from "../../lib/ui/Card.svelte";
   import Input from "../../lib/ui/Input.svelte";
+  import Notice from "../../lib/ui/Notice.svelte";
   import QrImage from "../../lib/ui/QrImage.svelte";
   import Spinner from "../../lib/ui/Spinner.svelte";
   import { errorText, toasts } from "../../lib/ui/toast.svelte";
@@ -66,8 +67,10 @@
   <div class="add">
     <h2>{t("add")}</h2>
     {#if error}
-      <p role="alert">{error}</p>
-      <Button onclick={create}>{t("retry")}</Button>
+      <Notice tone="danger" role="alert">
+        {error}
+        {#snippet action()}<Button small onclick={create}>{t("retry")}</Button>{/snippet}
+      </Notice>
     {:else if !pairing}
       <Spinner size={28} label={t("preparing")} />
     {:else if used}
@@ -78,7 +81,7 @@
       <Button variant="primary" onclick={create}>{t("new_code")}</Button>
     {:else}
       {#if isLocalLink(pairing.url)}
-        <p class="warning">{t("local_only")} <code class="mono">veloce web caddy</code></p>
+        <Notice>{t("local_only")} <code class="mono">veloce web caddy</code></Notice>
       {/if}
       <p>{t("scan")}</p>
       <QrImage svg={pairing.qr_svg} label={t("qr")} />
@@ -97,19 +100,13 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: var(--v-space-3);
+    gap: var(--space-3);
     text-align: center;
   }
   .code {
-    font-size: var(--v-text-xl);
+    font-size: var(--text-xl);
     font-weight: 700;
-    letter-spacing: 0.08em;
+    letter-spacing: var(--tracking-code);
     user-select: all;
-  }
-  .warning {
-    padding: var(--v-space-3);
-    border-radius: var(--v-radius-sm);
-    background: var(--accent-soft);
-    color: var(--accent);
   }
 </style>

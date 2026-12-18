@@ -17,7 +17,7 @@
   };
 </script>
 
-<svg class="mochi {state}" width={size} height={size} viewBox="0 0 24 24" style:--color="var(--v-avatar-{identity.color})">
+<svg class="mochi {state}" width={size} height={size} viewBox="0 0 24 24" style:--color="var(--avatar-{identity.color})">
   {#if state === "permission"}
     <circle class="halo" cx="12" cy="12.5" r="10.6" />
   {:else if state === "tool"}
@@ -49,18 +49,18 @@
     fill: var(--color);
   }
   .done {
-    --color: var(--v-ok);
+    --color: var(--accent-text);
   }
   .error {
-    --color: var(--v-danger);
+    --color: var(--danger);
   }
   .eyes,
   .line {
-    fill: var(--v-avatar-eyes);
+    fill: var(--avatar-eyes);
   }
   .line {
     fill: none;
-    stroke: var(--v-avatar-eyes);
+    stroke: var(--avatar-eyes);
     stroke-width: 1.5;
     stroke-linecap: round;
   }

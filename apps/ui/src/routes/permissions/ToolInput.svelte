@@ -31,20 +31,20 @@
 
 <style>
   .label {
-    margin-bottom: var(--v-space-1);
-    color: var(--v-muted);
-    font-size: var(--v-text-xs);
+    margin-bottom: var(--space-1);
+    color: var(--text-2);
+    font-size: var(--text-xs);
     font-weight: 600;
   }
   /* Nothing is cut or scrolled sideways: long lines and runs of spaces wrap. */
   pre {
     margin: 0;
-    padding: var(--v-space-3);
-    border: 1px solid var(--v-border);
-    border-radius: var(--v-radius-sm);
-    background: var(--v-bg);
-    font-family: var(--v-font-mono);
-    font-size: var(--v-text-sm);
+    padding: var(--space-3);
+    border: var(--hairline) solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--panel-bg);
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
     white-space: break-spaces;
     overflow-wrap: anywhere;
     unicode-bidi: plaintext;
@@ -57,11 +57,11 @@
     display: block;
   }
   .add {
-    background: var(--v-ok-soft);
-    color: var(--v-ok);
+    background: var(--accent-soft);
+    color: var(--accent-text);
   }
   .del {
-    background: var(--v-danger-soft);
-    color: var(--v-danger);
+    background: var(--danger-soft);
+    color: var(--danger);
   }
 </style>

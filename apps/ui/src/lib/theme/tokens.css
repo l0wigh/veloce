@@ -68,6 +68,22 @@
   --frame-lg: 44px;
   --diode-size: 4px;
   --diode-gap: 2px;
+  --check-size: 18px;
+  --rule-thick: 3px;
+  --hairline: 1px;
+  --focus-width: 2px;
+  --focus-offset: 2px;
+  --tracking-code: 0.08em;
+  --table-label-width: 144px;
+  --table-column-min: 64px;
+  --table-column-max: 128px;
+  --tile-xs: 110px;
+  --tile-sm: 140px;
+  --tile-md: 230px;
+  --tile-lg: 260px;
+  --tile-height: 52px;
+  --list-max-height: 240px;
+  --code-min-height: 100px;
 
   /* Durations. Zero when motion is reduced (see the end of this file). */
   --dur-fast: 110ms;
@@ -256,73 +272,4 @@
     --dur-press: 0ms;
     --dur-panel: 0ms;
   }
-}
-
-/* ---- Old names (--v-*), until the screens use the new ones ---- */
-:root {
-  --v-bg: var(--panel-bg);
-  --v-bg-glow: var(--panel-bg);
-  --v-surface: var(--surface-1);
-  --v-surface-2: var(--surface-2);
-  --v-surface-3: var(--surface-3);
-  --v-glass: var(--surface-1);
-  --v-bar: var(--panel-bg);
-  --v-backdrop: var(--overlay);
-  --v-border: var(--border);
-  --v-border-strong: var(--border-strong);
-  --v-shadow: var(--float-shadow);
-  --v-shadow-soft: var(--float-shadow);
-
-  --v-ink: var(--text-1);
-  --v-muted: var(--text-2);
-  --v-subtle: var(--text-3);
-
-  --v-accent: var(--accent);
-  --v-accent-ink: var(--on-accent);
-  --v-accent-soft: var(--accent-soft);
-  --v-ok: var(--accent-text);
-  --v-ok-soft: var(--accent-soft);
-  --v-danger: var(--danger);
-  --v-danger-soft: var(--danger-soft);
-  --v-info: var(--info);
-  --v-info-soft: var(--info-soft);
-  --v-code-inline: var(--code-inline);
-
-  --v-avatar-1: var(--avatar-1);
-  --v-avatar-2: var(--avatar-2);
-  --v-avatar-3: var(--avatar-3);
-  --v-avatar-4: var(--avatar-4);
-  --v-avatar-5: var(--avatar-5);
-  --v-avatar-6: var(--avatar-6);
-  --v-avatar-eyes: var(--avatar-eyes);
-
-  --v-radius-xs: var(--radius-xs);
-  --v-radius-sm: var(--radius-sm);
-  --v-radius-md: var(--radius-md);
-  --v-radius-lg: var(--radius-lg);
-  --v-radius-xl: var(--radius-xl);
-  --v-radius-pill: var(--radius-pill);
-  --v-radius-control: var(--radius-md);
-  --v-radius-bubble: var(--radius-lg);
-  --v-radius-tail: 4px;
-  --v-radius-panel: var(--radius-panel);
-
-  --v-space-1: var(--space-1);
-  --v-space-2: var(--space-2);
-  --v-space-3: var(--space-3);
-  --v-space-4: var(--space-4);
-  --v-space-5: var(--space-5);
-  --v-space-6: var(--space-6);
-
-  --v-text-2xs: var(--text-2xs);
-  --v-text-xs: var(--text-xs);
-  --v-text-sm: var(--text-sm);
-  --v-text: var(--text-md);
-  --v-text-lg: var(--text-lg);
-  --v-text-xl: var(--text-xl);
-
-  --v-font: var(--font);
-  --v-font-mono: var(--font-mono);
-  --v-touch: var(--touch);
-  --v-sidebar: var(--sidebar-width);
 }

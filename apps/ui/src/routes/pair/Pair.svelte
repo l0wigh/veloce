@@ -11,6 +11,7 @@
   import { session } from "../../lib/stores";
   import Button from "../../lib/ui/Button.svelte";
   import Card from "../../lib/ui/Card.svelte";
+  import Notice from "../../lib/ui/Notice.svelte";
   import Logo from "../../lib/ui/Logo.svelte";
   import Input from "../../lib/ui/Input.svelte";
   import Page from "../../lib/ui/Page.svelte";
@@ -83,12 +84,14 @@
       </div>
     {:else}
       {#if failure}
-        <div class="failure" role="alert">
-          <p>{t(failure)}</p>
-          {#if retry}
-            <Button small onclick={() => retry && connect(retry, true)}>{t("retry")}</Button>
-          {/if}
-        </div>
+        <Notice tone="danger" role="alert">
+          {t(failure)}
+          {#snippet action()}
+            {#if retry}
+              <Button small onclick={() => retry && connect(retry, true)}>{t("retry")}</Button>
+            {/if}
+          {/snippet}
+        </Notice>
       {/if}
 
       <form class="stack" onsubmit={submit} novalidate>
@@ -131,32 +134,22 @@
     display: flex;
     flex-direction: column;
     height: 100dvh;
-    background: var(--v-bg-glow);
+    background: var(--panel-bg);
   }
   .linking {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: var(--v-space-4);
-    padding: var(--v-space-6) 0;
+    gap: var(--space-4);
+    padding: var(--space-6) 0;
     text-align: center;
-  }
-  .failure {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: var(--v-space-3);
-    padding: var(--v-space-3) var(--v-space-4);
-    border: 1px solid var(--v-danger);
-    border-radius: var(--v-radius-sm);
-    background: var(--v-danger-soft);
   }
   ul {
     display: flex;
     flex-direction: column;
-    gap: var(--v-space-2);
-    margin: var(--v-space-2) 0 0;
-    padding-left: var(--v-space-5);
+    gap: var(--space-2);
+    margin: var(--space-2) 0 0;
+    padding-left: var(--space-5);
   }
   code {
     white-space: nowrap;

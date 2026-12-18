@@ -115,12 +115,12 @@
 
 <style>
   .small {
-    font-size: var(--v-text-sm);
+    font-size: var(--text-sm);
   }
   .current {
     display: flex;
     align-items: center;
-    gap: var(--v-space-2);
+    gap: var(--space-2);
   }
   .name {
     flex: 1;
@@ -132,38 +132,38 @@
   .path {
     display: flex;
     align-items: flex-end;
-    gap: var(--v-space-2);
+    gap: var(--space-2);
   }
   .where {
     overflow-wrap: anywhere;
   }
   ul {
-    max-height: 240px;
+    max-height: var(--list-max-height);
     margin: 0;
-    padding: var(--v-space-1);
+    padding: var(--space-1);
     overflow-y: auto;
-    border: 1px solid var(--v-border);
-    border-radius: var(--v-radius-sm);
+    border: var(--hairline) solid var(--border);
+    border-radius: var(--radius-sm);
     list-style: none;
   }
   li button {
     display: flex;
     align-items: center;
-    gap: var(--v-space-2);
+    gap: var(--space-2);
     width: 100%;
-    min-height: var(--v-touch);
-    padding: 0 var(--v-space-2);
+    min-height: var(--touch);
+    padding: 0 var(--space-2);
     border: 0;
-    border-radius: var(--v-radius-xs);
+    border-radius: var(--radius-xs);
     background: none;
     text-align: left;
     cursor: pointer;
     overflow-wrap: anywhere;
   }
   li button:hover {
-    background: var(--v-surface-2);
+    background: var(--surface-2);
   }
   .none {
-    padding: var(--v-space-2);
+    padding: var(--space-2);
   }
 </style>

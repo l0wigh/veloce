@@ -20,9 +20,9 @@
 <style>
   code {
     display: block;
-    padding: var(--v-space-3);
-    border-radius: var(--v-radius-sm);
-    background: var(--v-surface-2);
+    padding: var(--space-3);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
     user-select: all;
   }
 </style>

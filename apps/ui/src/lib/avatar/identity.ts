@@ -6,7 +6,7 @@ export type AvatarState = "idle" | "stream" | "tool" | "permission" | "done" | "
 
 export interface Identity {
   shape: (typeof SHAPES)[number];
-  /** Index of a `--v-avatar-<n>` token, from 1. */
+  /** Index of a `--avatar-<n>` token, from 1. */
   color: number;
   eyes: "round" | "pill";
 }

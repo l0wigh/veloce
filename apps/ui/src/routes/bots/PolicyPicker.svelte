@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Notice from "../../lib/ui/Notice.svelte";
   import type { Profile } from "../../lib/proto/Profile";
   import { PROFILES } from "./form";
   import { t } from "./messages";
@@ -18,7 +19,7 @@
     </label>
   {/each}
   {#if value === "yolo"}
-    <p role="alert">{t("yolo_warning")}</p>
+    <Notice tone="danger" role="alert">{t("yolo_warning")}</Notice>
   {/if}
 </fieldset>
 
@@ -26,24 +27,24 @@
   fieldset {
     display: flex;
     flex-direction: column;
-    gap: var(--v-space-2);
+    gap: var(--space-2);
     min-width: 0;
     margin: 0;
     padding: 0;
     border: 0;
   }
   legend {
-    margin-bottom: var(--v-space-2);
+    margin-bottom: var(--space-2);
     padding: 0;
-    font-size: var(--v-text-sm);
+    font-size: var(--text-sm);
     font-weight: 600;
   }
   label {
     display: flex;
-    gap: var(--v-space-3);
-    padding: var(--v-space-3);
-    border: 1px solid var(--v-border);
-    border-radius: var(--v-radius-sm);
+    gap: var(--space-3);
+    padding: var(--space-3);
+    border: var(--hairline) solid var(--border);
+    border-radius: var(--radius-sm);
     cursor: pointer;
   }
   .chosen {
@@ -51,14 +52,14 @@
     background: var(--accent-soft);
   }
   .danger.chosen {
-    border-color: var(--v-danger);
-    background: var(--v-danger-soft);
+    border-color: var(--danger);
+    background: var(--danger-soft);
   }
   input {
     flex-shrink: 0;
-    width: 18px;
-    height: 18px;
-    margin: 2px 0 0;
+    width: var(--check-size);
+    height: var(--check-size);
+    margin: var(--space-hair) 0 0;
     accent-color: var(--accent);
   }
   strong,
@@ -66,13 +67,6 @@
     display: block;
   }
   small {
-    color: var(--v-muted);
-  }
-  p {
-    padding: var(--v-space-3);
-    border: 1px solid var(--v-danger);
-    border-radius: var(--v-radius-sm);
-    color: var(--v-danger);
-    font-weight: 600;
+    color: var(--text-2);
   }
 </style>

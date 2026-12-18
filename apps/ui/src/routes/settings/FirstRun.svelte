@@ -3,7 +3,9 @@
   import type { ProviderInfo } from "../../lib/proto/ProviderInfo";
   import { router } from "../../lib/router/router.svelte";
   import { bots, client, conversations, session } from "../../lib/stores";
-  import { Avatar, Button, Card, errorText, Input, Page, Select, Spinner } from "../../lib/ui";
+  import {
+    Avatar, BotFrame, Button, Card, errorText, Input, Notice, Page, Select, Spinner,
+  } from "../../lib/ui";
   import { defaultModel, isKnown, keyState, label, sortProviders, toName } from "./helpers";
   import { TOOLS } from "../bots/form";
   import KeyNote from "./KeyNote.svelte";
@@ -178,8 +180,10 @@
           {/each}
         </ul>
       {:else if error}
-        <p class="error" role="alert">{error}</p>
-        <div><Button onclick={load}>{t("retry")}</Button></div>
+        <Notice tone="danger" role="alert">
+          {error}
+          {#snippet action()}<Button small onclick={load}>{t("retry")}</Button>{/snippet}
+        </Notice>
       {:else}
         <Spinner />
       {/if}
@@ -217,9 +221,10 @@
               <div class="row"><Spinner /><span class="muted">{t("loading_models")}</span></div>
             {:else}
               {#if listFailed}
-                <p class="error" role="alert">{t("models_failed")}</p>
-                <p class="muted">{listFailed}</p>
-                <div><Button small onclick={() => listModels(provider!.name)}>{t("retry")}</Button></div>
+                <Notice tone="danger" role="alert">
+                  {t("models_failed")}: {listFailed}
+                  {#snippet action()}<Button small onclick={() => listModels(provider!.name)}>{t("retry")}</Button>{/snippet}
+                </Notice>
               {:else if !models.length}
                 <p>{t("no_models")}</p>
                 {#if provider.name === "ollama"}<KeyNote {provider} />{/if}
@@ -236,7 +241,7 @@
             {/if}
           {:else}
             <div class="row">
-              <Avatar bot={botName || "?"} size={48} />
+              <BotFrame size="lg"><Avatar bot={botName || "?"} size={28} /></BotFrame>
               <div class="grow">
                 <Input
                   label={t("bot_name")}
@@ -254,7 +259,7 @@
             <p class="muted">{t("bot_powers")}</p>
           {/if}
 
-          {#if error}<p class="error" role="alert">{error}</p>{/if}
+          {#if error}<Notice tone="danger" role="alert">{error}</Notice>{/if}
 
           <div class="row actions">
             <Button variant="ghost" onclick={back}>{t("previous")}</Button>
@@ -284,8 +289,8 @@
 <style>
   ul {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-    gap: var(--v-space-3);
+    grid-template-columns: repeat(auto-fill, minmax(var(--tile-lg), 1fr));
+    gap: var(--space-3);
     margin: 0;
     padding: 0;
     list-style: none;
@@ -296,12 +301,12 @@
   li button {
     display: flex;
     flex-direction: column;
-    gap: var(--v-space-1);
+    gap: var(--space-1);
     width: 100%;
-    padding: var(--v-space-4);
-    border: 1px solid var(--v-border-strong);
-    border-radius: var(--v-radius-md);
-    background: var(--v-glass);
+    padding: var(--space-4);
+    border: var(--hairline) solid var(--border-strong);
+    border-radius: var(--radius-md);
+    background: var(--surface-1);
     text-align: left;
     cursor: pointer;
   }
@@ -314,8 +319,5 @@
   .grow {
     flex: 1;
     min-width: 0;
-  }
-  .error {
-    color: var(--v-danger);
   }
 </style>

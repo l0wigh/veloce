@@ -3,13 +3,7 @@
   import { router } from "../../lib/router/router.svelte";
   import { bots, conversations, session } from "../../lib/stores";
   import {
-    Button,
-    EmptyState,
-    ModelSelect,
-    Page,
-    showError,
-    Spinner,
-    type ModelChoice,
+    BotFrame, Button, EmptyState, Loading, ModelSelect, Page, showError, type ModelChoice,
   } from "../../lib/ui";
   import FolderPicker from "./FolderPicker.svelte";
   import { t } from "./messages";
@@ -72,7 +66,7 @@
 
 <Page title={t("new_title")} back="/">
   {#if !bots.loaded}
-    <div class="center"><Spinner /></div>
+    <Loading />
   {:else if bots.names.length === 0}
     <EmptyState title={t("no_bot_title")} message={t("no_bot_message")}>
       {#if session.can("bot.create")}
@@ -95,7 +89,7 @@
                 checked={name === bot}
                 onchange={() => (picked = name)}
               />
-              <Avatar bot={name} size={28} />
+              <BotFrame size="md"><Avatar bot={name} size={20} /></BotFrame>
               <span>{name}</span>
             </label>
           {/each}
@@ -125,15 +119,10 @@
 </Page>
 
 <style>
-  .center {
-    display: flex;
-    justify-content: center;
-    padding: var(--v-space-6);
-  }
   form {
     display: flex;
     flex-direction: column;
-    gap: var(--v-space-6);
+    gap: var(--space-6);
   }
   fieldset {
     min-width: 0;
@@ -142,26 +131,26 @@
     border: 0;
   }
   legend {
-    margin-bottom: var(--v-space-3);
+    margin-bottom: var(--space-3);
     padding: 0;
-    font-size: var(--v-text-lg);
+    font-size: var(--text-lg);
     font-weight: 700;
   }
   .bots {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-    gap: var(--v-space-2);
+    grid-template-columns: repeat(auto-fill, minmax(var(--tile-sm), 1fr));
+    gap: var(--space-2);
   }
   label {
     position: relative;
     display: flex;
     align-items: center;
-    gap: var(--v-space-2);
-    min-height: 52px;
-    padding: var(--v-space-2) var(--v-space-3);
-    border: 1px solid var(--v-border);
-    border-radius: var(--v-radius-md);
-    background: var(--v-glass);
+    gap: var(--space-2);
+    min-height: var(--tile-height);
+    padding: var(--space-2) var(--space-3);
+    border: var(--hairline) solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface-1);
     font-weight: 600;
     cursor: pointer;
   }
@@ -174,8 +163,8 @@
     background: var(--accent-soft);
   }
   label:focus-within {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
+    outline: var(--focus-width) solid var(--accent);
+    outline-offset: var(--focus-offset);
   }
   /* Kept for the keyboard and screen readers; the card shows the choice. */
   input {

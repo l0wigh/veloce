@@ -22,6 +22,8 @@ export const t = messages(
     model_default: "Default",
     model_inherited: "{model}",
     disconnected: "The connection was lost. Try again in a moment.",
+    offline_title: "Offline",
+    offline_message: "Veloce keeps trying to reach the server. This page fills in as soon as it answers.",
     unsupported: "Your version of Veloce cannot do this yet.",
   },
   {
@@ -44,6 +46,8 @@ export const t = messages(
     model_default: "Par défaut",
     model_inherited: "{model}",
     disconnected: "La connexion a été perdue. Réessayez dans un instant.",
+    offline_title: "Hors connexion",
+    offline_message: "Veloce réessaie de joindre le serveur. Cette page se remplit dès qu'il répond.",
     unsupported: "Votre version de Veloce ne sait pas encore faire cela.",
   },
 );

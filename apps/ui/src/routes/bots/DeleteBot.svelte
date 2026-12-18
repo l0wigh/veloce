@@ -1,6 +1,8 @@
 <script lang="ts">
   import { bots, conversations } from "../../lib/stores";
-  import { Avatar, Button, Checkbox, Modal, showError, toasts } from "../../lib/ui";
+  import {
+    Avatar, BotFrame, Button, Checkbox, Modal, showError, toasts,
+  } from "../../lib/ui";
   import { t } from "./messages";
 
   let { name, onclose }: { name: string; onclose: () => void } = $props();
@@ -25,7 +27,7 @@
 <Modal title={t("delete_title", { name })} {onclose}>
   <div class="stack">
     <div class="warning">
-      <Avatar bot={name} state="error" size={34} />
+      <BotFrame size="lg"><Avatar bot={name} state="error" size={28} /></BotFrame>
       <p>{t("delete_warning")}</p>
     </div>
     <Checkbox bind:checked={data} label={t("delete_data")} hint={t("delete_data_hint")} />
@@ -40,6 +42,6 @@
   .warning {
     display: flex;
     align-items: center;
-    gap: var(--v-space-3);
+    gap: var(--space-3);
   }
 </style>

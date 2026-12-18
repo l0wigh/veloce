@@ -27,6 +27,6 @@
   .hint {
     flex-wrap: nowrap;
     align-items: flex-start;
-    gap: var(--v-space-3);
+    gap: var(--space-3);
   }
 </style>

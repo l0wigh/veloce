@@ -6,7 +6,9 @@
   import { isOne } from "../../lib/i18n";
   import { chats, conversations, session, ui } from "../../lib/stores";
   import { copyOf, type Turn } from "../../lib/stores/transcript";
-  import { Avatar, Button, Chip, Modal, showError, toasts } from "../../lib/ui";
+  import {
+    Avatar, BotFrame, Button, Chip, Modal, showError, toasts, Notice,
+  } from "../../lib/ui";
   import { botLabel, describe, title } from "../chat/tools";
   import { missing } from "./input";
   import { t } from "./messages";
@@ -123,7 +125,7 @@
   <Modal title={t("title")} onclose={hide}>
     {#key currentKey}
       <div class="who">
-        <Avatar bot={copyOf(current.bot)?.bot ?? current.bot} state="permission" size={34} />
+        <BotFrame size="lg"><Avatar bot={copyOf(current.bot)?.bot ?? current.bot} state="permission" size={28} /></BotFrame>
         <div class="names">
           <strong>{t("wants", { bot: botLabel(current.bot) })}</strong>
           <span class="action">{visible(title(describe(current.name, current.args)), true)}</span>
@@ -149,9 +151,9 @@
           </div>
           <ToolInput name={current.name} args={current.args} />
           {#if details !== "complete"}
-            <p class="warning" role="alert">
+            <Notice tone="danger" role="alert">
               {t(details === "refuse" ? "content_missing" : "details_missing")}
-            </p>
+            </Notice>
           {/if}
         </div>
       </div>
@@ -196,8 +198,8 @@
   .who {
     display: flex;
     align-items: flex-start;
-    gap: var(--v-space-3);
-    margin-bottom: var(--v-space-3);
+    gap: var(--space-3);
+    margin-bottom: var(--space-3);
   }
   .names {
     display: flex;
@@ -207,15 +209,15 @@
     overflow-wrap: anywhere;
   }
   .action {
-    font-size: var(--v-text-lg);
+    font-size: var(--text-lg);
     font-weight: 700;
   }
   .small {
-    font-size: var(--v-text-xs);
+    font-size: var(--text-xs);
   }
   /* The request is the only part that scrolls: the buttons stay in sight. */
   .window :global(.content) {
-    max-height: calc(100dvh - 2 * var(--v-space-4) - 2px);
+    max-height: calc(100dvh - 2 * var(--space-4) - 2 * var(--hairline));
   }
   .window :global(.body) {
     display: flex;
@@ -229,42 +231,36 @@
     flex-shrink: 1;
   }
   .request {
-    min-height: 100px;
+    min-height: var(--code-min-height);
     overflow-y: auto;
   }
   .label {
-    margin-bottom: var(--v-space-1);
-    color: var(--v-muted);
-    font-size: var(--v-text-xs);
+    margin-bottom: var(--space-1);
+    color: var(--text-2);
+    font-size: var(--text-xs);
     font-weight: 600;
   }
   pre {
     margin: 0;
-    font-family: var(--v-font-mono);
-    font-size: var(--v-text-sm);
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
     white-space: break-spaces;
     overflow-wrap: anywhere;
     direction: ltr;
     unicode-bidi: bidi-override;
   }
   p {
-    margin-top: var(--v-space-3);
-  }
-  .warning {
-    padding: var(--v-space-3);
-    border-radius: var(--v-radius-sm);
-    background: var(--v-danger-soft);
-    color: var(--v-danger);
+    margin-top: var(--space-3);
   }
   .more {
     color: var(--accent-warn);
-    font-size: var(--v-text-sm);
+    font-size: var(--text-sm);
     font-weight: 600;
   }
   .buttons {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: var(--v-space-3);
-    margin-top: var(--v-space-3);
+    gap: var(--space-3);
+    margin-top: var(--space-3);
   }
 </style>

@@ -6,6 +6,7 @@
   import Card from "../../lib/ui/Card.svelte";
   import Chip from "../../lib/ui/Chip.svelte";
   import Input from "../../lib/ui/Input.svelte";
+  import Notice from "../../lib/ui/Notice.svelte";
   import Page from "../../lib/ui/Page.svelte";
   import Spinner from "../../lib/ui/Spinner.svelte";
   import { confirm } from "../../lib/ui/confirm.svelte";
@@ -75,12 +76,14 @@
   <p class="muted">{t("devices_help")}</p>
 
   {#each devices.added as device (device.id)}
-    <div class="added" role="status">
-      <span>{t("new_device", { name: device.name })}</span>
-      <Button small variant="danger" disabled={busy} onclick={() => revoke(device)}>
-        {t("revoke")}
-      </Button>
-    </div>
+    <Notice tone="ok" role="status">
+      {t("new_device", { name: device.name })}
+      {#snippet action()}
+        <Button small variant="danger" disabled={busy} onclick={() => revoke(device)}>
+          {t("revoke")}
+        </Button>
+      {/snippet}
+    </Notice>
   {/each}
 
   {#if adding}
@@ -91,8 +94,10 @@
 
   {#if !devices.loaded}
     {#if devices.error}
-      <p role="alert">{errorText(devices.error)}</p>
-      <Button onclick={() => devices.load()}>{t("retry")}</Button>
+      <Notice tone="danger" role="alert">
+        {errorText(devices.error)}
+        {#snippet action()}<Button small onclick={() => devices.load()}>{t("retry")}</Button>{/snippet}
+      </Notice>
     {:else}
       <Spinner size={28} label={t("loading")} />
     {/if}
@@ -143,22 +148,10 @@
 </Page>
 
 <style>
-  .added {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: var(--v-space-3);
-    padding: var(--v-space-3) var(--v-space-4);
-    border: 1px solid var(--v-ok);
-    border-radius: var(--v-radius-sm);
-    background: var(--v-ok-soft);
-    overflow-wrap: anywhere;
-  }
   .device {
     display: flex;
     flex-direction: column;
-    gap: var(--v-space-2);
+    gap: var(--space-2);
     overflow-wrap: anywhere;
   }
 </style>

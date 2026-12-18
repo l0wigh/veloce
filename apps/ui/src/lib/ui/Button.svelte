@@ -127,9 +127,20 @@
     transform: none;
   }
   .small {
+    position: relative;
     min-height: var(--touch-sm);
     padding: 0 var(--space-3);
     border-radius: var(--radius-xs);
+  }
+  /* Invisible: the tap area reaches 40px without making the key bigger. */
+  .small::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 0;
+    right: 0;
+    height: var(--touch-target);
+    transform: translateY(-50%);
   }
   .square {
     width: var(--key-square);

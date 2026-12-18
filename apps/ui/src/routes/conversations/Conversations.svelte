@@ -4,7 +4,8 @@
   import ProcessesButton from "../../lib/shell/ProcessesButton.svelte";
   import UpdateButton from "../../lib/shell/UpdateButton.svelte";
   import { bots, conversations, session } from "../../lib/stores";
-  import { Button, Chip, confirm, EmptyState, Page, showError, Spinner } from "../../lib/ui";
+  import {
+    Button, Chip, confirm, EmptyState, Loading, Page, showError, } from "../../lib/ui";
   import type { Conversation } from "../../lib/proto/Conversation";
   import { botCounts } from "./format";
   import { t } from "./messages";
@@ -51,7 +52,7 @@
   {/snippet}
 
   {#if !conversations.loaded}
-    <div class="center"><Spinner /></div>
+    <Loading />
   {:else if conversations.list.length === 0}
     {#if noBot && session.can("bot.create")}
       <EmptyState title={t("no_bot_title")} message={t("no_bot_message")}>
@@ -98,20 +99,15 @@
 {/if}
 
 <style>
-  .center {
-    display: flex;
-    justify-content: center;
-    padding: var(--v-space-6);
-  }
   .filters {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--v-space-2);
+    gap: var(--space-2);
   }
   ul {
     display: flex;
     flex-direction: column;
-    gap: var(--v-space-2);
+    gap: var(--space-2);
     margin: 0;
     padding: 0;
     list-style: none;

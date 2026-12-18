@@ -3,7 +3,9 @@
   import { router } from "../../lib/router/router.svelte";
   import { prefs, session } from "../../lib/stores";
   import type { Locale, Theme } from "../../lib/stores/prefs.svelte";
-  import { Avatar, Button, Card, Checkbox, Icon, Page, Select, showError } from "../../lib/ui";
+  import {
+    Avatar, BotFrame, Button, Card, Checkbox, Icon, ListRow, Page, Section, Select, showError,
+  } from "../../lib/ui";
   import { install } from "./install.svelte";
   import { t } from "./messages";
   import Notifications from "./Notifications.svelte";
@@ -23,8 +25,7 @@
 </script>
 
 <Page title={t("title")}>
-  <section class="stack">
-    <h2>{t("appearance")}</h2>
+  <Section title={t("appearance")}>
     <Card>
       <div class="stack">
         <Select label={t("language")} options={locales} bind:value={prefs.locale} />
@@ -33,21 +34,21 @@
         <Checkbox label={t("no_motion")} hint={t("no_motion_hint")} bind:checked={prefs.noMotion} />
         <div class="row">
           {#each ["atlas", "coder", "reviewer", "ops"] as bot (bot)}
-            <Avatar {bot} size={36} />
+            <BotFrame size="lg"><Avatar {bot} size={28} /></BotFrame>
           {/each}
         </div>
       </div>
     </Card>
-  </section>
+  </Section>
 
-  <a class="devices" href="/settings/devices" onclick={router.follow}>
-    <Icon name="phone" size={22} />
-    <span>
+  <ul class="links">
+    <ListRow href="/settings/devices">
+      {#snippet leading()}<Icon name="phone" size={22} />{/snippet}
       <strong>{t("devices")}</strong>
       <span class="muted">{t("devices_help")}</span>
-    </span>
-    <Icon name="chevron" />
-  </a>
+      {#snippet trailing()}<Icon name="chevron" />{/snippet}
+    </ListRow>
+  </ul>
 
   <Notifications />
 
@@ -55,8 +56,7 @@
   <Usage />
   <Spending />
 
-  <section class="stack">
-    <h2>{t("install")}</h2>
+  <Section title={t("install")}>
     <Card>
       <div class="stack">
         {#if install.done}
@@ -79,7 +79,7 @@
         {/if}
       </div>
     </Card>
-  </section>
+  </Section>
 
   {#if session.info}
     <p class="muted">{t("version")} {session.info.version}</p>
@@ -87,24 +87,13 @@
 </Page>
 
 <style>
-  .devices {
-    display: flex;
-    align-items: center;
-    gap: var(--v-space-3);
-    padding: var(--v-space-4);
-    border: 1px solid var(--v-border);
-    border-radius: var(--v-radius-md);
-    background: var(--v-glass);
-    color: var(--v-ink);
-    text-decoration: none;
-  }
-  .devices > span {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-  }
-  ul {
+  .links {
     margin: 0;
-    padding-left: var(--v-space-5);
+    padding: 0;
+    list-style: none;
+  }
+  ul:not(.links) {
+    margin: 0;
+    padding-left: var(--space-5);
   }
 </style>

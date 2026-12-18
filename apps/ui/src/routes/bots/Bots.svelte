@@ -3,8 +3,7 @@
   import { router } from "../../lib/router/router.svelte";
   import { bots, session } from "../../lib/stores";
   import {
-    Avatar, Button, Card, Chip, EmptyState, Icon, Page, showError, Spinner,
-  } from "../../lib/ui";
+    Avatar, BotFrame, Button, Chip, EmptyState, Icon, ListRow, Loading, Page, showError, } from "../../lib/ui";
   import DeleteBot from "./DeleteBot.svelte";
   import { t } from "./messages";
 
@@ -31,12 +30,12 @@
 </script>
 
 {#snippet who(name: string, bot: BotDetails | null | undefined)}
-  <Avatar bot={name} size={28} />
-  <span class="words">
-    <strong>{name}</strong>
-    {#if bot}<small class="muted">{bot.spec.model}</small>{/if}
-  </span>
-  {#if bot?.project}<Chip tone="info">{t("project")}</Chip>{/if}
+  <strong>{name}</strong>
+  {#if bot}<small class="muted">{bot.spec.model}</small>{/if}
+{/snippet}
+
+{#snippet face(name: string)}
+  <BotFrame size="lg"><Avatar bot={name} size={28} /></BotFrame>
 {/snippet}
 
 <Page title={t("title")}>
@@ -52,7 +51,7 @@
   {/snippet}
 
   {#if !bots.loaded}
-    <Spinner />
+    <Loading />
   {:else if sorted.length === 0}
     <EmptyState title={t("none_title")} message={t("none")}>
       {#if session.can("bot.create")}
@@ -62,18 +61,14 @@
       {/if}
     </EmptyState>
   {:else}
-    <ul class="stack">
+    <ul>
       {#each sorted as name (name)}
         {@const bot = details[name]}
-        <li>
-          <Card class="bot-row">
-            {#if session.can("bot.get")}
-              <a href="/bots/{name}" onclick={router.follow}>
-                {@render who(name, bot)}<Icon name="chevron" />
-              </a>
-            {:else}
-              <div class="who">{@render who(name, bot)}</div>
-            {/if}
+        <ListRow href={session.can("bot.get") ? `/bots/${name}` : undefined}>
+          {#snippet leading()}{@render face(name)}{/snippet}
+          {@render who(name, bot)}
+          {#snippet trailing()}
+            {#if bot?.project}<Chip tone="info">{t("project")}</Chip>{/if}
             <!-- Not before knowing that the bot is not a project's. -->
             {#if session.can("bot.delete") && (!session.can("bot.get") || bot === null || bot?.project === false)}
               <Button
@@ -85,9 +80,11 @@
               >
                 <Icon name="trash" />
               </Button>
+            {:else if session.can("bot.get")}
+              <Icon name="chevron" />
             {/if}
-          </Card>
-        </li>
+          {/snippet}
+        </ListRow>
       {/each}
     </ul>
   {/if}
@@ -99,32 +96,12 @@
 
 <style>
   ul {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
     margin: 0;
     padding: 0;
     list-style: none;
-  }
-  li :global(.bot-row) {
-    display: flex;
-    align-items: center;
-    gap: var(--v-space-2);
-    padding: var(--v-space-2) var(--v-space-3);
-  }
-  a,
-  .who {
-    display: flex;
-    flex: 1;
-    align-items: center;
-    gap: var(--v-space-3);
-    min-width: 0;
-    min-height: var(--v-touch);
-    color: inherit;
-    text-decoration: none;
-  }
-  .words {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    min-width: 0;
   }
   strong,
   small {

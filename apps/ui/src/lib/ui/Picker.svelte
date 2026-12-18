@@ -330,7 +330,17 @@
     font-size: var(--text-sm);
     font-weight: 600;
   }
+  .trigger::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 0;
+    right: 0;
+    height: var(--touch-target);
+    transform: translateY(-50%);
+  }
   .trigger {
+    position: relative;
     display: flex;
     align-items: center;
     gap: var(--space-1);

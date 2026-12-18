@@ -1,6 +1,8 @@
 <script lang="ts">
   import { prefs, client, session } from "../../lib/stores";
-  import { Button, Card, errorText, Select, Spinner } from "../../lib/ui";
+  import {
+    Button, Card, errorText, Notice, Section, Select, Spinner,
+  } from "../../lib/ui";
   import type { UsageSummary, UsageTotals } from "../../lib/rpc/methods";
   import { count, money } from "./helpers";
   import { t } from "./messages";
@@ -58,12 +60,13 @@
 {/snippet}
 
 {#if session.can("usage.summary")}
-  <section class="stack">
-    <h2>{t("usage")}</h2>
+  <Section title={t("usage")}>
     <Select label={t("period")} options={periods} bind:value={period} />
     {#if failed}
-      <p class="error" role="alert">{failed}</p>
-      <div><Button onclick={() => load(period)}>{t("retry")}</Button></div>
+      <Notice tone="danger" role="alert">
+        {failed}
+        {#snippet action()}<Button small onclick={() => load(period)}>{t("retry")}</Button>{/snippet}
+      </Notice>
     {:else if !summary}
       <Spinner />
     {:else if !summary.total.calls}
@@ -81,29 +84,26 @@
       {/if}
       <p class="muted">{t("estimate")} {t("tokens_note")}</p>
     {/if}
-  </section>
+  </Section>
 {/if}
 
 <style>
   dl {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
-    gap: var(--v-space-3);
+    grid-template-columns: repeat(auto-fit, minmax(var(--tile-xs), 1fr));
+    gap: var(--space-3);
     margin: 0;
   }
   dt {
-    color: var(--v-muted);
-    font-size: var(--v-text-xs);
+    color: var(--text-2);
+    font-size: var(--text-xs);
   }
   dd {
     margin: 0;
     font-weight: 650;
   }
   .name {
-    margin-bottom: var(--v-space-3);
+    margin-bottom: var(--space-3);
     overflow-wrap: anywhere;
-  }
-  .error {
-    color: var(--v-danger);
   }
 </style>
