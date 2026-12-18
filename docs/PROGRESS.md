@@ -652,3 +652,4 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 ## 2026-12-18 — 0.6.6: reasoning as a cartridge
 - **Reasoning:** `routes/chat/Reasoning.svelte` now draws a `Cartouche` (family `other`, neutral grey) with the bot's 12 px avatar on the mini-screen (the recorded `look` for a deleted bot, as `ArchivedCall`), "Thinking" plus the thought's first line, `running` while live, the full Markdown in the drawer. `TurnView` passes `bot` and `look`. `Disclosure.svelte` is now unused (kept).
 - **Verified:** svelte-check, UI build. **Not verified:** no test, nothing looked at on screen.
+- **Error mark:** a cartridge in error shows the coral pixel `cross` (label kept for screen readers and as a tooltip) instead of the word "Error"; "Refused" stays as text.

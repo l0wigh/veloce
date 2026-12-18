@@ -61,7 +61,9 @@
   {#if status === "running"}
     <span class="busy" aria-hidden="true"><i></i><i></i><i></i></span>
   {:else if status === "error"}
-    <span class="status">{t("cartouche_error")}</span>
+    <span class="status icon" role="img" aria-label={t("cartouche_error")} title={t("cartouche_error")}
+      ><PixelIcon name="cross" /></span
+    >
   {:else if status === "denied"}
     <span class="status">{t("cartouche_denied")}</span>
   {/if}
@@ -206,6 +208,9 @@
     color: var(--danger);
     font-size: var(--text-xs);
     font-weight: 600;
+  }
+  .status.icon {
+    display: flex;
   }
   .chev {
     display: flex;
