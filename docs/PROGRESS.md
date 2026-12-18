@@ -555,3 +555,25 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 ## 2026-12-17 — Version 0.5.0
 - **Done:** version 0.5.0 in `Cargo.toml` and `Cargo.lock`.
 - **Next:** full test run, push, then `scripts/release.sh` by the holder of the signing key.
+
+## 2026-12-17 — 0.6.0: interface rework, first pass (refused)
+- **Done:** branch `ui-0.6.0`, steps 1 to 5 (`29cf8d2` → `0d604ad`): tokens, V logo, PBT keys, diode gauge, collapsible sidebar, floating dock, chat screen split into components, every page on the `lib/ui` primitives, 40 px tap areas.
+- **Outcome:** refused by the user on 2026-12-18: new colours laid over the 0.5.0 interface, elements of the mockup missing. Taken up again below.
+
+## 2026-12-18 — 0.6.0: chat screen per the mockup (steps 6, 6b)
+- **Done:** `36d33a6`, `82ff00c`. Calls bar always on one line (38 px, 40 on touch), overlapping avatars, 1 px border; floating prompt without the green line, 1 px focus ring, PBT send key 42×34 that turns into Stop; split capsule `[model | effort]` with 5 pixel diodes, also in the Effort popup; inter-bot exchanges folded on one line, timeline when opened; Copy under every message and on code blocks and diffs; pixel 16×16 icons on every chat key.
+- **Choices:** measured on the mockup rendered by Playwright, CSS ported almost as is; each point has a measured e2e assertion (`e2e/chat-mockup.spec.ts`). "Thinking" shows neither duration nor level (user's choice). Regenerate, Useful and others that need the server are only described in `specs/0.6.0-design/boutons-a-venir.md`.
+- **Verified:** `bun run check`, 146 unit tests, build; e2e 46/46.
+- **Not verified:** nobody has looked at the screenshots; no real phone.
+
+## 2026-12-18 — 0.6.0: PBT keys, dark lines, mobile dock, logo, pages (step 7)
+- **Done:** `5353694`. Every button is a PBT key (`ghost` removed); dark mode with faint lines and stepped surfaces; floating mobile dock with pixel icons, active pill and amber dot; the mockup's V logo on 5 screens, previews in Settings > Appearance.
+- **Choices:** no `#1E222D` surface (not in the mockup); chips, menu rows and toasts stay flat as in the mockup. Eight pixel icons drawn by hand, to be checked by eye.
+- **Verified:** `bun run check`, 146 unit tests, build; e2e 56/56 (`e2e/app-mockup.spec.ts`): no horizontal overflow at 1280×800, 390×780, 390×600, both themes; tap targets ≥ 40 px.
+- **Not verified:** screenshots not looked at; no real phone, keyboard or notch.
+
+## 2026-12-18 — 0.6.0: pixel companions (step 8)
+- **Done:** `9b106c1` (server), `8ae0fcb`, `7ffe90c` (UI). Mochi removed (and its Settings choice); 12×12 pixel companions drawn in SVG, four silhouettes and six colours chosen from the bot name by default, calm animations per state (rest, work, wait, error), off under reduced motion and the "No animation" preference, poses still readable without motion. Optional `appearance` field in the bot file (12 rows of 12 characters + body, accent and eyes colours), strictly validated, absent = default, old files load unchanged. Appearance editor in the bot form: live preview of the four states, silhouettes, palette, eraser, mouse and touch painting, Reset. Bot frames tinted with the bot colour everywhere. One final set of 166 screenshots and the check page `specs/0.6.0-design/shots/index.html`.
+- **Choices:** appearance stored on the server in the bot config (approved by the user); no setting to bring Mochi back; grid cells under 40 px visible but with a hit area of at least the touch target, checked in their own e2e.
+- **Verified:** `bun run check`, 151 unit tests, build; e2e 61/61 (`e2e/bots-look.spec.ts`); cargo test workspace and clippy clean (0 warnings); Rust tests for validation (8 refusals), round-trip and backward compatibility.
+- **Not verified:** screenshots not looked at (pixel icons, silhouettes, tint in the light theme); animations checked by name only, not in motion; no real phone, keyboard or notch. One Rust test failed once in a first full run and passed 3 times after; not identified. After reload, archived inter-bot exchanges show as plain "Ask…" lines; not checked whether this predates step 8.
