@@ -316,8 +316,13 @@ mod tests {
             self
         }
 
+        /// Without the time budget: on a loaded machine 200 ms may pass before
+        /// the walk ends, and the results would depend on the clock. The test of
+        /// the budget sets it itself.
         fn walk(&self) -> Walk {
-            Walk::new(&self.0.join("project"), &self.0.join("veloce")).unwrap()
+            let mut walk = Walk::new(&self.0.join("project"), &self.0.join("veloce")).unwrap();
+            walk.budget = Duration::from_secs(3600);
+            walk
         }
     }
 
@@ -401,7 +406,8 @@ mod tests {
             .file("project/src/.env")
             .file("project/src/ok.rs")
             .file("project/veloce/bots/a.toml");
-        let walk = Walk::new(&t.0.join("project"), &t.0.join("project/veloce")).unwrap();
+        let mut walk = Walk::new(&t.0.join("project"), &t.0.join("project/veloce")).unwrap();
+        walk.budget = Duration::from_secs(3600);
         assert_eq!(paths(walk.complete("")), ["src/"]);
         for query in [
             ".e",

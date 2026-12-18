@@ -132,17 +132,26 @@ pub(crate) fn stage(binary: &[u8], staged: &Path) -> Result<()> {
 /// it execs its own program: the kernel then refuses to exec `staged` with
 /// ETXTBSY. That refusal is not about the binary, so it is retried; anything
 /// else is the answer.
+///
+/// The wait is a time, not a number of tries: the child holds the descriptor
+/// until the scheduler lets it reach its exec, which on a loaded machine takes
+/// as long as it takes (it is no longer the case once it has run). The limit
+/// only stops a descriptor that would never be released.
 fn try_starting(staged: &Path) -> bool {
-    for _ in 0..40 {
+    const PATIENCE: std::time::Duration = std::time::Duration::from_secs(20);
+    let start = std::time::Instant::now();
+    loop {
         match std::process::Command::new(staged).arg("--version").output() {
             Ok(output) => return output.status.success(),
-            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
-                std::thread::sleep(std::time::Duration::from_millis(25));
+            Err(e)
+                if e.kind() == std::io::ErrorKind::ExecutableFileBusy
+                    && start.elapsed() < PATIENCE =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(10));
             }
             Err(_) => return false,
         }
     }
-    false
 }
 
 pub async fn run(config: Option<UpdateConfig>, check: bool) -> Result<()> {
@@ -205,6 +214,39 @@ mod tests {
         // A binary that truly does not start is still refused.
         std::fs::write(&script, "#!/bin/sh\nexit 1\n").unwrap();
         assert!(!try_starting(&script));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// What a loaded machine does: a thread forks while `staged` is open for
+    /// writing, and its child waits for the processor between fork and exec
+    /// with a copy of the descriptor. Here the child waits 1.5 s.
+    #[cfg(unix)]
+    #[test]
+    fn a_descriptor_kept_by_a_slow_child_is_waited_for() {
+        use std::os::unix::{fs::PermissionsExt as _, process::CommandExt as _};
+        let dir = std::env::temp_dir().join(format!("veloce-slow-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("veloce.update");
+        std::fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let held = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&script)
+            .unwrap();
+        let mut command = std::process::Command::new("true");
+        // SAFETY: only sleeps, which is async-signal-safe.
+        unsafe {
+            command.pre_exec(|| {
+                std::thread::sleep(std::time::Duration::from_millis(1500));
+                Ok(())
+            });
+        }
+        // `spawn` returns when the child has exec'd, so from another thread.
+        let child = std::thread::spawn(move || command.status().unwrap());
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        drop(held);
+        assert!(try_starting(&script));
+        child.join().unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
