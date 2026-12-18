@@ -161,7 +161,9 @@
     min-width: 0;
     height: var(--key-square);
     overflow: hidden;
-    border: 1px solid var(--key-border);
+    /* An outline, not a border: the halves keep the whole 40px of height to tap. */
+    outline: 1px solid var(--key-border);
+    outline-offset: -1px;
     border-radius: var(--radius-sm);
     background: var(--key-bg);
     box-shadow: var(--key-shadow);

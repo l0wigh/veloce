@@ -37,7 +37,7 @@
     font-weight: 550;
     white-space: nowrap;
   }
-  button {
+  button.chip {
     position: relative;
     min-height: var(--touch-sm);
     cursor: pointer;
@@ -47,7 +47,11 @@
   button::after {
     content: "";
     position: absolute;
-    inset: calc((var(--touch-sm) - var(--touch-target)) / 2) 0;
+    top: 50%;
+    left: 0;
+    right: 0;
+    height: var(--touch-target);
+    transform: translateY(-50%);
   }
   .accent,
   .selected {

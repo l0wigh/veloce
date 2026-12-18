@@ -102,7 +102,8 @@
   .filters {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-2);
+    /* Rows of chips: their 40px tap areas must not meet. */
+    gap: var(--space-3) var(--space-2);
   }
   ul {
     display: flex;

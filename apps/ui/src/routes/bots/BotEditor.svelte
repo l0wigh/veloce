@@ -128,7 +128,7 @@
 <Page {title} back="/bots">
   {#if failure}
     <EmptyState title={failure}>
-      <a href="/bots" onclick={router.follow}>{t("back_to_list")}</a>
+      <a class="back" href="/bots" onclick={router.follow}>{t("back_to_list")}</a>
     </EmptyState>
   {:else if !form}
     <Loading />
@@ -265,6 +265,11 @@
 </Page>
 
 <style>
+  .back {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--touch-target);
+  }
   form {
     gap: var(--space-4);
   }

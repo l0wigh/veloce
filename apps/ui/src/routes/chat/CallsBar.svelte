@@ -115,7 +115,9 @@
     gap: var(--space-2);
     min-height: var(--bar-height);
     padding: 0 var(--space-2) 0 var(--space-3);
-    border: 1px solid var(--border);
+    /* An outline, not a border: the button inside keeps the whole height to tap. */
+    outline: 1px solid var(--border);
+    outline-offset: -1px;
     border-radius: var(--radius-md);
     background: var(--surface-2);
     box-shadow: var(--float-shadow);

@@ -137,10 +137,10 @@
     content: "";
     position: absolute;
     top: 50%;
-    left: 0;
-    right: 0;
+    left: 50%;
+    width: max(100%, var(--touch-target));
     height: var(--touch-target);
-    transform: translateY(-50%);
+    transform: translate(-50%, -50%);
   }
   .square {
     width: var(--key-square);

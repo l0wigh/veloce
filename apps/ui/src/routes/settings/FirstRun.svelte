@@ -283,10 +283,15 @@
     {/if}
   {/if}
 
-  <p><a href="/" onclick={router.follow}>{t("skip")}</a></p>
+  <p><a class="skip" href="/" onclick={router.follow}>{t("skip")}</a></p>
 </Page>
 
 <style>
+  .skip {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--touch-target);
+  }
   ul {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(var(--tile-lg), 1fr));

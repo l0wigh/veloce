@@ -48,7 +48,10 @@
   const active = $derived(Math.max(0, rows.findIndex((o) => o.value === activeValue)));
   const activeId = $derived(rows.length ? `${uid}-${active}` : undefined);
 
-  const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // The CSS switch does not reach `animate()`: both preferences are read here.
+  const still = () =>
+    document.documentElement.dataset.motion === "reduced" ||
+    matchMedia("(prefers-reduced-motion: reduce)").matches;
   const row = (index: number) => panel?.querySelector<HTMLElement>(`[data-index="${index}"]`);
 
   /** The shape of the pill, as a clip of the panel. */
