@@ -9,9 +9,9 @@ import type { Page } from "@playwright/test";
 import { newConversation, say } from "./helpers";
 import { bot, DESKTOP, expect, MOCK, PHONE, test } from "./veloce";
 
-const FOLDED = "details.box:has(> summary .mini)";
+const FOLDED = ".cartouche.collab";
 const BAR = `[role="status"][aria-label="Calls to other bots under way"]`;
-const ASK_LINE = "details.box:not(:has(> summary .mini)) > summary";
+const ASK_LINE = ".cartouche:not(.collab)";
 
 /**
  * `lead` asks `x`; `x` thinks, writes a file (a diff) and answers. While `gate`
@@ -75,20 +75,27 @@ const withService = (url: string) => `${MOCK}\n[providers.s]\nkind = "openai"\nb
 
 /** What the folded line shows, to compare before and after F5. */
 async function folded(page: Page) {
-  const line = page.locator(FOLDED).locator(":scope > summary");
-  await expect(line).toHaveCount(1);
+  const cart = page.locator(FOLDED);
+  await expect(cart).toHaveCount(1);
+  const row = cart.locator(":scope > button.row");
   return {
-    height: (await line.boundingBox())!.height,
-    name: await line.locator("strong").innerText(),
-    last: await line.locator(".last").innerText(),
-    avatar: await line.locator(".mini svg").count(),
-    state: await line.locator(".state").innerText(),
+    height: (await cart.boundingBox())!.height,
+    name: await row.locator("strong").innerText(),
+    last: await row.locator(".sum").innerText(),
+    avatar: await row.locator(".lcd .companion").count(),
+    state: (
+      await row
+        .locator(":scope > span:not(.lcd):not(.text):not(.chev):not(.busy):not(.ticket):not(.status)")
+        .allInnerTexts()
+    )
+      .join(" ")
+      .trim(),
   };
 }
-/** Seconds written in "Done · 12 s" (or "1 min 5 s"). */
+/** Seconds written in "12 s" (or "1 min 5 s"). */
 const seconds = (state: string) => {
-  const [, min = "0", sec] = /· (?:(\d+) min )?(?:(\d+) s)?$/.exec(state) ?? [];
-  return Number(min) * 60 + Number(sec ?? 0);
+  const [, min = "0", sec = "0"] = /^(?:(\d+) min )?(\d+) s$/.exec(state) ?? [];
+  return Number(min) * 60 + Number(sec);
 };
 
 async function exchange(veloce: Parameters<Parameters<typeof test>[2]>[0]["veloce"], model: Awaited<ReturnType<typeof service>>) {
@@ -101,8 +108,6 @@ test.use({ actionTimeout: 8000 });
 const WAIT = 3000;
 
 for (const [device, options] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
-  // The line is 36px at most; a touch screen gives it a 40px tap area.
-  const tall = device === "phone" ? 40 : 36;
   test(`${device}: a finished exchange is the same after a real reload`, async ({ veloce, browsers }) => {
     const model = await service();
     try {
@@ -114,10 +119,10 @@ for (const [device, options] of [["desktop", DESKTOP], ["phone", PHONE]] as cons
       await expect(page.locator(BAR)).toBeHidden({ timeout: 10_000 });
 
       const before = await folded(page);
-      expect(before.height).toBeGreaterThanOrEqual(32);
-      expect(before.height).toBeLessThanOrEqual(tall);
+      expect(before.height).toBeGreaterThanOrEqual(40);
+      expect(before.height).toBeLessThanOrEqual(48);
       expect(before.name).toBe("x was consulted");
-      expect(before.state).toMatch(/^Done · \d+ s$/);
+      expect(before.state).toMatch(/^\d+ s$/);
       expect(before.avatar).toBe(1);
       // The call is shown by the exchange alone, live: no "Ask x" line.
       await expect(page.locator(ASK_LINE).filter({ hasText: "Ask x" })).toHaveCount(0);
@@ -125,10 +130,10 @@ for (const [device, options] of [["desktop", DESKTOP], ["phone", PHONE]] as cons
       await page.reload();
       await expect(page.getByText("lead is finished.")).toBeVisible();
       const after = await folded(page);
-      expect(after.height).toBeGreaterThanOrEqual(32);
-      expect(after.height).toBeLessThanOrEqual(tall);
+      expect(after.height).toBeGreaterThanOrEqual(40);
+      expect(after.height).toBeLessThanOrEqual(48);
       expect({ ...after, state: "" }).toEqual({ ...before, state: "" });
-      expect(after.state).toMatch(/^Done · \d+ s$/);
+      expect(after.state).toMatch(/^\d+ s$/);
       // Measured here, then given by the server: within a second or two.
       expect(Math.abs(seconds(after.state) - seconds(before.state))).toBeLessThanOrEqual(2);
       await expect(page.locator(ASK_LINE).filter({ hasText: /Ask x/ })).toHaveCount(0);
@@ -136,17 +141,18 @@ for (const [device, options] of [["desktop", DESKTOP], ["phone", PHONE]] as cons
 
       // Opened: the whole timeline.
       const box = page.locator(FOLDED);
-      await box.locator(":scope > summary").click();
+      await box.locator(":scope > button.row").click();
       await expect(box).toContainText("Request from lead");
       await expect(box).toContainText("Change the greeting to hello");
-      const thinking = box.locator("details.box", { hasText: "Thinking" }).first();
+      const thinking = box.locator(".cartouche.other", { hasText: "Thinking" }).first();
       await expect(thinking).toBeVisible();
       // Neither a duration nor a level on the reflection.
-      await expect(thinking.locator(":scope > summary")).toHaveText(/^\s*Thinking\s*$/);
-      const tool = box.locator("details.box", { hasText: "greeting.txt" }).first();
-      await tool.locator(":scope > summary").click();
-      await expect(tool.locator(".scroll-x").first()).toContainText("hello");
-      await expect(tool.locator(".scroll-x").first()).toContainText("world");
+      await expect(thinking.locator(":scope > button.row strong")).toHaveText("Thinking");
+      await expect(thinking.locator(":scope > button.row .sum")).toHaveText("Checking the greeting file.");
+      const tool = box.locator(".cartouche.files", { hasText: "greeting.txt" }).first();
+      await tool.locator(":scope > button.row").click();
+      await expect(tool.locator(".details .scroll-x").first()).toContainText("hello");
+      await expect(tool.locator(".details .scroll-x").first()).toContainText("world");
       await expect(box).toContainText("Reply from x");
       await expect(box).toContainText("x changed the greeting.");
       const scroller = await page.locator(".scroll").evaluate((e) => [e.scrollWidth, e.clientWidth]);
@@ -178,12 +184,12 @@ test("a conversation kept before traces existed still shows its exchange", async
     await expect(page.getByText("lead is finished.")).toBeVisible();
     const line = await folded(page);
     expect(line.name).toBe("x was consulted");
-    expect(line.state).toBe("Done");
+    expect(line.state).toBe("");
     expect(line.avatar).toBe(1);
-    expect(line.height).toBeGreaterThanOrEqual(32);
-    expect(line.height).toBeLessThanOrEqual(36);
+    expect(line.height).toBeGreaterThanOrEqual(40);
+    expect(line.height).toBeLessThanOrEqual(48);
     await expect(page.getByText("Ask x")).toHaveCount(0);
-    await page.locator(FOLDED).locator(":scope > summary").click();
+    await page.locator(FOLDED).locator(":scope > button.row").click();
     await expect(page.locator(FOLDED)).toContainText("Request from lead");
     await expect(page.locator(FOLDED)).toContainText("Change the greeting to hello");
     await expect(page.locator(FOLDED)).toContainText("Reply from x");
@@ -212,7 +218,7 @@ test("F5 during a call: the bar comes back, then the exchange is archived", asyn
     await expect(page.locator(BAR)).toBeVisible();
     await expect(page.locator(BAR)).toContainText("x");
     // Under way: one line, in progress, no duration yet.
-    const running = page.locator(FOLDED).locator(":scope > summary");
+    const running = page.locator(FOLDED).locator(":scope > button.row");
     await expect(running).toHaveCount(1);
     await expect(running).toContainText("In progress");
     model.release();
@@ -220,10 +226,10 @@ test("F5 during a call: the bar comes back, then the exchange is archived", asyn
     await expect(page.getByText("lead is finished.")).toBeVisible({ timeout: 30_000 });
     await expect(page.locator(BAR)).toBeHidden({ timeout: 10_000 });
     const line = await folded(page);
-    expect(line.state).toMatch(/^Done · \d+ s$/);
+    expect(line.state).toMatch(/^\d+ s$/);
     // The start is the server's, not the time of the reload.
     expect(seconds(line.state)).toBeGreaterThanOrEqual(WAIT / 1000);
-    expect(line.height).toBeLessThanOrEqual(36);
+    expect(line.height).toBeLessThanOrEqual(48);
     await expect(page.getByText("Ask x")).toHaveCount(0);
 
     // And once more after the end.
@@ -260,7 +266,7 @@ test("F5 while a consulted bot waits for the user: the request comes back, then 
     await request.getByRole("button", { name: "Allow" }).click();
     await expect(page.getByText("lead is finished.")).toBeVisible({ timeout: 30_000 });
     await expect(page.locator(BAR)).toBeHidden({ timeout: 10_000 });
-    expect((await folded(page)).state).toMatch(/^Done · \d+ s$/);
+    expect((await folded(page)).state).toMatch(/^\d+ s$/);
     await expect(page.getByText("Ask x")).toHaveCount(0);
   } finally {
     model.close();

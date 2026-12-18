@@ -120,15 +120,29 @@ pub(crate) fn stage(binary: &[u8], staged: &Path) -> Result<()> {
     drop(file);
     // Signed, but maybe built for a newer system: a binary that does not start
     // could not even repair itself.
-    let starts = std::process::Command::new(staged)
-        .arg("--version")
-        .output()
-        .is_ok_and(|output| output.status.success());
-    if !starts {
+    if !try_starting(staged) {
         std::fs::remove_file(staged)?;
         anyhow::bail!(t!("app.update.does_not_start"));
     }
     Ok(())
+}
+
+/// Runs `staged --version`. Another thread of this process that forks while
+/// `staged` is open for writing leaves the child holding that descriptor until
+/// it execs its own program: the kernel then refuses to exec `staged` with
+/// ETXTBSY. That refusal is not about the binary, so it is retried; anything
+/// else is the answer.
+fn try_starting(staged: &Path) -> bool {
+    for _ in 0..40 {
+        match std::process::Command::new(staged).arg("--version").output() {
+            Ok(output) => return output.status.success(),
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            Err(_) => return false,
+        }
+    }
+    false
 }
 
 pub async fn run(config: Option<UpdateConfig>, check: bool) -> Result<()> {
@@ -166,6 +180,33 @@ pub async fn run(config: Option<UpdateConfig>, check: bool) -> Result<()> {
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// A write descriptor on the file, in this process, makes exec fail with
+    /// ETXTBSY until it is closed. The retry must outlast that.
+    #[cfg(unix)]
+    #[test]
+    fn a_binary_held_open_for_writing_is_tried_again() {
+        let dir = std::env::temp_dir().join(format!("veloce-stage-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("veloce.update");
+        std::fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let held = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&script)
+            .unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            drop(held);
+        });
+        assert!(try_starting(&script));
+        release.join().unwrap();
+        // A binary that truly does not start is still refused.
+        std::fs::write(&script, "#!/bin/sh\nexit 1\n").unwrap();
+        assert!(!try_starting(&script));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn only_a_newer_build_for_this_machine_is_accepted() {

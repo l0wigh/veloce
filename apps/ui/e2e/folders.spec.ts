@@ -17,7 +17,7 @@ for (const [name, device] of [["phone", PHONE], ["desktop", DESKTOP]] as const) 
     await page.getByRole("button", { name: "Start the conversation" }).click();
     await expect(page).toHaveURL(/\/c\/\d+$/);
     await say(page, "atlas", write("made.txt", "here"));
-    await expect(page.getByText("Done", { exact: true })).toBeVisible();
+    await expect(page.getByText(/^\(mock\) /)).toBeVisible();
     expect(existsSync(join(veloce.home, "projects", "demo", "made.txt"))).toBe(true);
     await page.goto("/");
     await expect(page.getByText("atlas · demo")).toBeVisible();

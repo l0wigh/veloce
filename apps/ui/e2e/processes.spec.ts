@@ -30,8 +30,9 @@ for (const [name, size] of [
     const pid = () => readFileSync(file, "utf8").trim();
     const first = pid();
 
+    const list = size === PHONE ? "Processes" : "Running processes";
     if (size === PHONE) await page.goto(veloce.url);
-    await page.getByRole("button", { name: /Running processes 1/ }).click();
+    await page.getByRole("button", { name: `${list} 1` }).click();
     const entry = page.getByRole("listitem", { name: "p1" });
     await expect(entry).toContainText("coder · running");
     await entry.getByRole("button", { name: "Last lines" }).click();
@@ -52,9 +53,9 @@ for (const [name, size] of [
     expect(gone(second)).toBe(true);
     await veloce.start();
     await page.reload();
-    await page.getByRole("button", { name: "Running processes" }).click();
+    await page.getByRole("button", { name: list }).click();
     await expect(entry).toContainText("coder · stopped");
     await entry.getByRole("button", { name: "Clear" }).click();
-    await expect(page.getByRole("button", { name: "Running processes" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: list })).toHaveCount(0);
   });
 }
