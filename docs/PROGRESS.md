@@ -648,3 +648,7 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Sidebar:** folded rail 56 px (`--sidebar-rail`), the selected chat square no longer clipped (island padding 6 px + 3 px list padding); no hover backgrounds; active tab tint 12 % dark / 10 % light; status dot shown in the rail; compact Processes / Update keys.
 - **Kept:** `Reasoning` unchanged; `ask` / `subagent` data and F5 rehydration unchanged; a cancelled bot call still says "Not finished".
 - **Verified:** svelte-check, UI build. **Not verified:** no test, nothing looked at on screen.
+
+## 2026-12-18 — 0.6.6: reasoning as a cartridge
+- **Reasoning:** `routes/chat/Reasoning.svelte` now draws a `Cartouche` (family `other`, neutral grey) with the bot's 12 px avatar on the mini-screen (the recorded `look` for a deleted bot, as `ArchivedCall`), "Thinking" plus the thought's first line, `running` while live, the full Markdown in the drawer. `TurnView` passes `bot` and `look`. `Disclosure.svelte` is now unused (kept).
+- **Verified:** svelte-check, UI build. **Not verified:** no test, nothing looked at on screen.

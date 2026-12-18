@@ -1,39 +1,44 @@
 <script lang="ts">
-  import { Icon, Markdown } from "../../lib/ui";
-  import Disclosure from "./Disclosure.svelte";
+  import type { Appearance as Look } from "../../lib/proto/Appearance";
+  import { bots } from "../../lib/stores";
+  import { copyOf } from "../../lib/stores/transcript";
+  import { Avatar, Markdown } from "../../lib/ui";
+  import Cartouche from "./Cartouche.svelte";
   import { t } from "./messages";
 
-  /** The reasoning of a reply, on a box: "Thinking" (or "Thinking…" while it goes on). Neither time nor level. */
-  let { text, live = false }: { text: string; live?: boolean } = $props();
+  /**
+   * The reasoning of a reply, as a cartridge: the bot's avatar on the mini-screen,
+   * "Thinking" and its first line, the whole text in the drawer. Neither time nor level.
+   */
+  let { text, bot, look, live = false }: { text: string; bot: string; look?: Look; live?: boolean } =
+    $props();
 
+  const who = $derived(copyOf(bot)?.bot ?? bot);
+  /** A bot deleted since is drawn as it was. */
+  const known = $derived(bots.names.includes(who));
   const label = $derived(live ? t("thinking_live") : t("thinking"));
+  const first = $derived(
+    text
+      .split("\n")
+      .map((l) => l.replace(/^[#>*\-\s]+/, "").trim())
+      .find(Boolean) ?? "",
+  );
 </script>
 
-<Disclosure rail>
-  {#snippet summary()}
-    <Icon name="clock" size={13} />
-    <span class="label" class:live>{label}</span>
+<Cartouche family="other" {label} summary={first} state={live ? "running" : "done"}>
+  {#snippet lcd()}
+    <Avatar bot={who} look={known ? undefined : look} size={12} />
   {/snippet}
-  <Markdown source={text} />
-</Disclosure>
+  <div class="thought">
+    <Markdown source={text} />
+  </div>
+</Cartouche>
 
 <style>
-  @media (prefers-reduced-motion: no-preference) {
-    :root:not([data-motion="reduced"]) .live {
-      background: linear-gradient(90deg, var(--text-2) 30%, var(--text-1) 50%, var(--text-2) 70%)
-        0 0 / 200% 100%;
-      background-clip: text;
-      -webkit-background-clip: text;
-      color: transparent;
-      animation: shimmer 1.8s linear infinite;
-    }
-  }
-  @keyframes shimmer {
-    from {
-      background-position: 100% 0;
-    }
-    to {
-      background-position: -100% 0;
-    }
+  .thought {
+    min-width: 0;
+    padding: var(--space-2) 10px 0;
+    color: var(--text-2);
+    font-size: var(--text-xs);
   }
 </style>
