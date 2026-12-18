@@ -654,7 +654,7 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Verified:** svelte-check, UI build. **Not verified:** no test, nothing looked at on screen.
 - **Error mark:** a cartridge in error shows the coral pixel `cross` (label kept for screen readers and as a tooltip) instead of the word "Error"; "Refused" stays as text.
 
-## 2026-12-18 — 0.7.0 (in progress, branch `plan-mode`): reliability, writing, plan mode
+## 2026-12-18 — 0.7.0: reliability, writing, plan mode
 Plan: `specs/0.7.0-plan.md`, in three blocks, each closed by a full test pass.
 - **Block 1, reliability:** the `smart` judge checked in real use (the judge bug is off the backlog). After F5, tokens/cost lines and learned cartridges come back (`notes` table, `6ca52bd`); traces and notes are in `Dump` (`spill_traces`, `4d80118`); flaky apply test fixed (ETXTBSY, retry up to 1 s, `5baf2d2`); 12 e2e specs brought up to date (`9cc5acb`). Verified: cargo test 451, e2e 77/77.
 - **Block 2, writing:** code blocks with a header bar and Copy (`1513003`); `@` completes files of the folder (`fs.complete`, off the server thread) and `/` the skills (`skill.list`; a `/name` message asks the model to load it) (`11da393`, `779c244`); `show_image(path, caption?)` shows a PNG/JPEG/GIF/WebP of the folder in the thread, under the rules of `read`, type from the content, never SVG, 10 MB at most, served as an attachment with `nosniff`, not for subagents nor consulted bots (`945af54`, spec `specs/0.7.0-images.md`). Verified: cargo test 471, e2e 80/80.
