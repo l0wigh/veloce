@@ -23,6 +23,7 @@ pub const METHODS: &[&str] = &[
     "conversation.rename",
     "conversation.set_folder",
     "conversation.set_reasoning",
+    "conversation.set_plan",
     "conversation.set_model",
     "conversation.delete",
     "message.send",
@@ -77,6 +78,7 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
         "conversation.set_reasoning" => {
             reply(hub.set_reasoning(p.conversation()?, p.parsed("reasoning")?)?)
         }
+        "conversation.set_plan" => reply(hub.set_plan(p.conversation()?, p.flag("plan")?)?),
         "conversation.delete" => {
             let id = p.conversation()?;
             hub.delete_conversation(id).await?;

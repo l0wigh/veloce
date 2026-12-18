@@ -30,6 +30,10 @@ fn an_older_database_gains_the_reasoning_column() {
         (None, None, None)
     );
     assert_eq!((old.provider, old.model), (None, None));
+    // Plan mode: a column of an older database too, off, and kept once set.
+    assert!(!old.plan);
+    store.set_plan(1, true).unwrap();
+    assert!(store.set_plan(2, true).is_err());
     store.set_reasoning(1, Some(Effort::Max)).unwrap();
     store.set_model(1, Some(("p", "m"))).unwrap();
     drop(store);
@@ -38,6 +42,10 @@ fn an_older_database_gains_the_reasoning_column() {
         reopened.conversations().unwrap()[0].reasoning,
         Some(Effort::Max)
     );
+    assert!(reopened.conversation(1).unwrap().unwrap().plan);
+    assert!(reopened.conversations().unwrap()[0].plan);
+    reopened.set_plan(1, false).unwrap();
+    assert!(!reopened.conversation(1).unwrap().unwrap().plan);
     let chosen = |s: &Store| {
         let c = s.conversation(1).unwrap().unwrap();
         c.provider.zip(c.model)

@@ -12,6 +12,7 @@ mod journal;
 mod judge;
 mod later;
 pub mod limits;
+mod plan;
 mod pricing;
 pub mod room;
 pub mod session;

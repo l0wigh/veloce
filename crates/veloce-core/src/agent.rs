@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::StreamExt;
@@ -23,6 +23,7 @@ use crate::context::{self, Archive, Lightening, RECALL, recall_def, session_of};
 use crate::judge::{Case, deny, judge};
 use crate::later::{Asks, Consultation, JOB, Job, Place, Source};
 use crate::limits;
+use crate::plan;
 use crate::session::Inbox;
 use crate::skills;
 use crate::team::{ASK, Delegate, Team};
@@ -159,6 +160,9 @@ pub struct Agent {
     /// Skills the bot can load: a message starting with `/name` of one of them
     /// is given a line for the model.
     pub(crate) skills: Vec<String>,
+    /// Plan mode, read at each step; shared with the hub, and lent to the bots
+    /// called on and to the copies, which then follow it too.
+    pub(crate) plan: Arc<AtomicBool>,
     /// Turn of the requesting bot: `undo` then reverts all the work at once.
     checkpoint: Option<String>,
     tally: Arc<Mutex<Tally>>,
@@ -274,6 +278,7 @@ impl Agent {
             attachments: None,
             processes: None,
             skills: Vec::new(),
+            plan: Arc::default(),
             checkpoint: None,
             tally: Arc::default(),
             state: Turn::default(),
@@ -331,7 +336,9 @@ impl Agent {
         let archive = self.archive.take();
         let origin = std::mem::take(&mut self.origin);
         let attachments = self.attachments.take();
+        let plan = self.plan.clone();
         *self = fresh;
+        self.plan = plan;
         self.attachments = attachments;
         self.origin = origin;
         self.history = history;
@@ -494,6 +501,13 @@ impl Agent {
             {
                 last.content.push(ContentPart::Text { text });
             }
+            // Read at each step: a change during a turn counts from the next one.
+            let plan = self.plan.load(Ordering::SeqCst);
+            if plan && let Some(last) = messages.last_mut().filter(|m| m.role == Role::User) {
+                last.content.push(ContentPart::Text {
+                    text: plan::NOTE.into(),
+                });
+            }
             messages.extend_from_slice(&self.state.done);
             if !self.provider.manages_context() {
                 let (preamble, rest) = messages.split_at_mut(head);
@@ -505,7 +519,12 @@ impl Agent {
             if let Some(attachments) = &self.attachments {
                 attachments.load(&mut messages);
             }
-            let mut tools: Vec<_> = self.tools.iter().map(|t| t.def()).collect();
+            let mut tools: Vec<_> = self
+                .tools
+                .iter()
+                .map(|t| t.def())
+                .filter(|d| !plan || plan::offered(&d.name))
+                .collect();
             if self
                 .archive
                 .as_ref()
@@ -1083,6 +1102,10 @@ impl Agent {
             .find(|t| t.def().name == call.name)
             .ok_or_else(unknown)?;
         let access = tool.access(&call.arguments, context)?;
+        // Plan mode: before any rule, the profile, the judge or the human.
+        if self.plan.load(Ordering::SeqCst) && !plan::allows(&call.name, &access, &policy) {
+            return Err(plan::REFUSED.into());
+        }
         // Refused before anyone is asked.
         if matches!(access, Access::Keep(_)) && self.copy_of.is_some() {
             return Err("`keep` is not available to a subagent".into());

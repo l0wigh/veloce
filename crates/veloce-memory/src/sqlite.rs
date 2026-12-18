@@ -17,7 +17,8 @@ CREATE TABLE IF NOT EXISTS conversations(
     updated INTEGER NOT NULL DEFAULT 0,
     reasoning TEXT,
     provider TEXT,
-    model TEXT);
+    model TEXT,
+    plan INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS messages(
     id INTEGER PRIMARY KEY,
     conv TEXT NOT NULL,
@@ -136,7 +137,7 @@ const PREVIEW: usize = 100;
 
 /// What [`conversation`] reads; `preview` is the last message that has text.
 const SELECT: &str = "SELECT c.id, c.bot, c.folder, c.title, c.updated, c.reasoning,
-    c.provider, c.model,
+    c.provider, c.model, c.plan,
     (SELECT substr(json_extract(p.value, '$.text'), 1, 400)
      FROM messages m, json_each(m.body, '$.content') p
      WHERE m.conv = 'chat#' || c.id AND m.active = 1
@@ -169,14 +170,20 @@ fn conversation(row: &Row) -> rusqlite::Result<Conversation> {
             .and_then(|r| r.parse().ok()),
         provider: row.get(6)?,
         model: row.get(7)?,
-        preview: row.get::<_, Option<String>>(8)?.and_then(|t| preview(&t)),
+        plan: row.get(8)?,
+        preview: row.get::<_, Option<String>>(9)?.and_then(|t| preview(&t)),
         state: None,
     })
 }
 
 /// Columns added since the table was first created.
 fn upgrade(db: &Connection) -> rusqlite::Result<()> {
-    for column in ["reasoning", "provider", "model"] {
+    for (column, kind) in [
+        ("reasoning", "TEXT"),
+        ("provider", "TEXT"),
+        ("model", "TEXT"),
+        ("plan", "INTEGER NOT NULL DEFAULT 0"),
+    ] {
         let present = || {
             db.query_row(
                 "SELECT COUNT(*) > 0 FROM pragma_table_info('conversations') WHERE name = ?1",
@@ -187,7 +194,7 @@ fn upgrade(db: &Connection) -> rusqlite::Result<()> {
         if present()? {
             continue;
         }
-        let add = format!("ALTER TABLE conversations ADD COLUMN {column} TEXT");
+        let add = format!("ALTER TABLE conversations ADD COLUMN {column} {kind}");
         match db.execute(&add, []) {
             // Another process may have added it meanwhile.
             Err(e) if !present()? => return Err(e),
@@ -383,6 +390,15 @@ impl Store {
         self.update_conversation(
             "UPDATE conversations SET reasoning = ?1 WHERE id = ?2",
             params![reasoning.map(Effort::as_str), id],
+            id,
+        )
+    }
+
+    /// Plan mode of the next steps.
+    pub fn set_plan(&self, id: i64, plan: bool) -> Result<()> {
+        self.update_conversation(
+            "UPDATE conversations SET plan = ?1 WHERE id = ?2",
+            params![plan, id],
             id,
         )
     }

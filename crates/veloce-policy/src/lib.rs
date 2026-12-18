@@ -205,6 +205,12 @@ impl Policy {
             || matches!(access, Access::Write(p) if is_config(p))
     }
 
+    /// Whether a shell command is one of those that only read (see
+    /// `is_read_only`), whatever the profile.
+    pub fn reads_only(&self, line: &str) -> bool {
+        self.is_read_only(line)
+    }
+
     /// A command that only reads files of the workspace that tools may read.
     fn is_read_only(&self, line: &str) -> bool {
         if line.contains(SHELL_META) || line.contains(EXPANSION) {
@@ -367,5 +373,38 @@ mod tests {
             Decision::Ask(_)
         ));
         assert!(matches!(policy.evaluate("shell", &plain), Decision::Ask(_)));
+    }
+
+    #[test]
+    fn plan_mode_lets_only_the_reading_commands_through() {
+        let policy = policy(Profile::Yolo, "");
+        for line in [
+            "ls",
+            "pwd",
+            "cat notes.txt",
+            "git status",
+            "git log",
+            "grep todo a.rs",
+        ] {
+            assert!(policy.reads_only(line), "{line}");
+        }
+        for line in [
+            "ls > f",
+            "cat x | sh",
+            "cat x >> y",
+            "ls; rm x",
+            "ls && touch x",
+            "cat $(rm x)",
+            "echo hi",
+            "touch x",
+            "cargo test",
+            "git commit -m x",
+            "git diff --output=x",
+            "grep -r todo .",
+            "cat ~/.ssh/id_rsa",
+            "cat /etc/passwd",
+        ] {
+            assert!(!policy.reads_only(line), "{line}");
+        }
     }
 }

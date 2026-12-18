@@ -27,6 +27,10 @@ preview?: string,
  */
 reasoning?: Effort, 
 /**
+ * Plan mode: the bot reads and proposes, and nothing can be changed.
+ */
+plan?: boolean, 
+/**
  * With `model`, overrides the bot's provider and model for this conversation.
  */
 provider?: string, model?: string, 

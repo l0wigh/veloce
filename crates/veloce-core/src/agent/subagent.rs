@@ -127,6 +127,9 @@ impl Agent {
         other.turn_spent = self.turn_spent.clone();
         other.max_steps = self.max_steps;
         other.crew = self.crew.clone();
+        // The mode is lent: whoever is called on works in plan mode too, and
+        // follows a change of the mode as the bot does.
+        other.plan = self.plan.clone();
         other.origin = Origin {
             caller: Some(self.bot.name.clone()),
             ..self.origin.clone()

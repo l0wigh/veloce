@@ -57,6 +57,7 @@ Errors: `-32601` unknown method (also a method of this document that this versio
 | `conversation.rename` | `conversation`, `title` | `Conversation` |
 | `conversation.set_folder` | `conversation`, `folder` (or `null`: default folder) | `Conversation`; clients receive `closed` and the current turn is abandoned |
 | `conversation.set_reasoning` | `conversation`, `reasoning` (`Effort` or `null`: the bot's) | `Conversation` |
+| `conversation.set_plan` | `conversation`, `plan` (boolean) | `Conversation` (`plan` present when true). Plan mode: the bot can read and search, the server refuses any change; lent to the bots it calls on and to its subagents; applies from the next step of a turn under way |
 | `conversation.set_model` | `conversation`, `provider?`, `model?` (both, or neither: the bot's) | `Conversation`; as `set_folder`, clients receive `closed` and the current turn is abandoned |
 | `conversation.delete` | `conversation` | `null`; erases permanently |
 | `activity.subscribe` | | `[Activity]` `{conversation, state}` of the conversations open on the server, then `activity` notifications |

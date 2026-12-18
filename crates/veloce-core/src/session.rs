@@ -1,6 +1,7 @@
 //! A conversation with a bot, driven by the protocol.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::sync::{Notify, mpsc};
@@ -203,6 +204,7 @@ impl Session {
             .zip(conversation.model.clone());
         let mut agent = team.agent_on(&name, model.as_ref())?;
         agent.attachments = Some(team.attachments.clone());
+        agent.plan.store(conversation.plan, Ordering::SeqCst);
         if let Some(store) = &team.store {
             agent
                 .attach(store.clone(), chat_key(conversation.id))
@@ -219,6 +221,11 @@ impl Session {
     /// Messages resumed from a previous conversation.
     pub fn remembered(&self) -> usize {
         self.agent.remembered()
+    }
+
+    /// Plan mode of the agent, for the hub to change between two steps.
+    pub(crate) fn plan(&self) -> Arc<AtomicBool> {
+        self.agent.plan.clone()
     }
 
     pub(crate) fn marks(&self) -> Marks {

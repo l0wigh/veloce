@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
@@ -53,6 +54,8 @@ struct Live {
     status: Mutex<Status>,
     /// Turns that may be stored already but are still in the journal.
     marks: Marks,
+    /// Plan mode, the one the agent reads at each step.
+    plan: Arc<AtomicBool>,
     activity: broadcast::Sender<Activity>,
     /// To keep what consulted bots did and how they look.
     team: Team,
@@ -539,6 +542,18 @@ impl Hub {
         self.conversation(id)
     }
 
+    /// Plan mode of the next steps, even of a turn under way.
+    pub fn set_plan(&self, id: i64, plan: bool) -> Result<Conversation, ConfigError> {
+        self.team
+            .store()?
+            .set_plan(id, plan)
+            .map_err(Self::memory)?;
+        if let Some(live) = lock(&self.open).get(&id) {
+            live.plan.store(plan, Ordering::SeqCst);
+        }
+        self.conversation(id)
+    }
+
     /// Changes of state of the open conversations.
     pub fn watch(&self) -> broadcast::Receiver<Activity> {
         self.activity.subscribe()
@@ -690,6 +705,7 @@ impl Hub {
         let team = self.team.in_folder(conversation.folder.as_deref())?;
         let session = Session::resume(team, &conversation)?;
         let marks = session.marks();
+        let plan = session.plan();
         let Handle { commands, events } = session.spawn();
         let live = Arc::new(Live {
             id,
@@ -700,6 +716,7 @@ impl Hub {
             events: broadcast::channel(1024).0,
             status: Mutex::default(),
             marks,
+            plan,
             activity: self.activity.clone(),
             team: self.team.clone(),
         });
