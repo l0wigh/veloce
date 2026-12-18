@@ -186,6 +186,28 @@ impl Message {
     }
 }
 
+/// What a consulted bot did for one `ask` (or sub-agent) call, kept when the
+/// turn ends so that a reopened conversation shows the exchange as it was.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
+pub struct Trace {
+    /// The first-level call, in the history of the conversation.
+    pub call_id: String,
+    pub bot: String,
+    /// How the bot looked then: it may be deleted later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub appearance: Option<Appearance>,
+    /// Server time of the first and the last event, in milliseconds.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub started_ms: u64,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub ended_ms: u64,
+    /// The `Delegated` events of the call, nested ones included.
+    pub events: Vec<Event>,
+}
+
 /// Where the update of the server stands.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]

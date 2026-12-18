@@ -86,6 +86,7 @@ fn drop_key(db: &Connection, key: &str) -> rusqlite::Result<()> {
     )?;
     db.execute("DELETE FROM messages WHERE conv = ?1", [key])?;
     db.execute("DELETE FROM summaries WHERE conv = ?1", [key])?;
+    db.execute("DELETE FROM traces WHERE conv = ?1", [key])?;
     Ok(())
 }
 
@@ -176,6 +177,8 @@ impl Store {
                 drop_key(&tx, &other).map_err(text)?;
             }
         }
+        tx.execute("DELETE FROM traces WHERE conv = ?1", [&key])
+            .map_err(text)?;
         tx.execute("DELETE FROM conversations WHERE id = ?1", [id])
             .map_err(text)?;
         detach_usage(&tx, id).map_err(text)?;
@@ -262,6 +265,8 @@ impl Store {
             drop_key(&tx, key).map_err(text)?;
         }
         for id in own {
+            tx.execute("DELETE FROM traces WHERE conv = ?1", [chat_key(id)])
+                .map_err(text)?;
             tx.execute("DELETE FROM conversations WHERE id = ?1", [id])
                 .map_err(text)?;
             detach_usage(&tx, id).map_err(text)?;
@@ -284,7 +289,7 @@ impl Store {
         db.execute_batch(
             "BEGIN;
              DELETE FROM conversations; DELETE FROM messages; DELETE FROM messages_fts;
-             DELETE FROM summaries; DELETE FROM memories; DELETE FROM memories_fts;
+             DELETE FROM summaries; DELETE FROM traces; DELETE FROM memories; DELETE FROM memories_fts;
              DELETE FROM skill_versions; DELETE FROM usage;
              DELETE FROM devices; DELETE FROM pairings; DELETE FROM pairing_guard;
              COMMIT;",

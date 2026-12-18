@@ -10,7 +10,8 @@ use tokio::sync::{broadcast, mpsc};
 use veloce_memory::{UsageRow, chat_key};
 use veloce_policy::Checkpoints;
 use veloce_proto::{
-    Activity, Command, Conversation, ConversationState, Effort, Event, Message, Undone,
+    Activity, Command, ContentPart, Conversation, ConversationState, Effort, Event, Message, Trace,
+    Undone,
 };
 use veloce_tools::{Doomed, Processes, Removal};
 
@@ -53,6 +54,8 @@ struct Live {
     /// Turns that may be stored already but are still in the journal.
     marks: Marks,
     activity: broadcast::Sender<Activity>,
+    /// To keep what consulted bots did and how they look.
+    team: Team,
 }
 
 #[derive(Default)]
@@ -65,6 +68,9 @@ struct Status {
     journal: Journal,
     /// Last state published.
     told: Option<ConversationState>,
+    /// First and last event of each call served by a consulted bot, in
+    /// milliseconds: the journal does not date what it holds.
+    spans: HashMap<String, (u64, u64)>,
 }
 
 impl Status {
@@ -93,6 +99,8 @@ pub struct Opened {
     /// What happened since the running turn started, its messages included,
     /// to apply after the history: `events` goes on from there.
     pub replay: Vec<Event>,
+    /// What the consulted bots did for the calls of `history`.
+    pub traces: Vec<Trace>,
 }
 
 pub struct Hub {
@@ -213,9 +221,18 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
             if let Event::Absorbed { count, .. } = event {
                 s.turns = s.turns.saturating_sub(count);
             }
+            if let Event::Delegated {
+                call_id: Some(call),
+                ..
+            } = &event
+            {
+                let now = now_ms();
+                s.spans.entry(call.clone()).or_insert((now, now)).1 = now;
+            }
             if event.ends_turn() || matches!(event, Event::Passed { .. }) {
                 s.turns = s.turns.saturating_sub(1);
                 s.pending = None;
+                live.keep_traces(s);
                 s.journal.turn_over();
                 lock(&live.marks).pop_front();
             } else {
@@ -229,12 +246,65 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
     if let Some(live) = live.upgrade() {
         live.update(|s| {
             (s.turns, s.pending) = (0, None);
+            live.keep_traces(s);
             s.journal.clear();
         });
     }
 }
 
+/// Milliseconds since the epoch.
+fn now_ms() -> u64 {
+    std::time::UNIX_EPOCH
+        .elapsed()
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
 impl Live {
+    /// Stores what the consulted bots did since the last time, one trace per
+    /// first-level call, before the journal forgets it. The events of an ask
+    /// that goes on after its turn come with a later call: both are joined
+    /// when read. A failure is not worth stopping the turn: the exchange then
+    /// shows as it did before traces existed.
+    fn keep_traces(&self, status: &mut Status) {
+        let mut calls: Vec<(String, Vec<Event>)> = Vec::new();
+        for event in status.journal.events() {
+            let Event::Delegated {
+                call_id: Some(call),
+                ..
+            } = &event
+            else {
+                continue;
+            };
+            match calls.iter_mut().find(|(c, _)| c == call) {
+                Some((_, events)) => events.push(event),
+                None => calls.push((call.clone(), vec![event])),
+            }
+        }
+        let spans = std::mem::take(&mut status.spans);
+        let Ok(store) = self.team.store() else {
+            return;
+        };
+        let config = self.team.config().ok();
+        for (call_id, events) in calls {
+            let Some(Event::Delegated { bot, .. }) = events.first() else {
+                continue;
+            };
+            let (started_ms, ended_ms) = spans.get(&call_id).copied().unwrap_or_default();
+            let trace = Trace {
+                appearance: config
+                    .as_ref()
+                    .and_then(|c| c.bot(bot).ok())
+                    .and_then(|b| b.appearance.clone()),
+                bot: bot.clone(),
+                call_id,
+                started_ms,
+                ended_ms,
+                events,
+            };
+            let _ = store.add_trace(&chat_key(self.id), &trace);
+        }
+    }
+
     /// Changes the status, publishing the state if it is another one. The
     /// lock is held while publishing, so that changes arrive in order.
     fn update<T>(&self, change: impl FnOnce(&mut Status) -> T) -> T {
@@ -588,6 +658,7 @@ impl Hub {
             status: Mutex::default(),
             marks,
             activity: self.activity.clone(),
+            team: self.team.clone(),
         });
         tokio::spawn(forward(Arc::downgrade(&live), events));
         open.insert(id, live.clone());
@@ -604,6 +675,8 @@ impl Hub {
         // Read after the history: a turn stored in it has its mark by now.
         let mark = lock(&live.marks).front().copied();
         let replay = status.journal.events();
+        // Under the same lock: a turn is stored with its traces or not at all.
+        let all = store.traces(&chat_key(id)).map_err(Self::memory)?;
         conversation.state = Some(status.state());
         drop(status);
         let mut history: Vec<Message> = saved
@@ -612,12 +685,25 @@ impl Hub {
             .map(|(_, m)| m)
             .collect();
         self.team.attachments.show(&mut history);
+        let asked: HashSet<&str> = history
+            .iter()
+            .flat_map(|m| &m.content)
+            .filter_map(|part| match part {
+                ContentPart::ToolCall(call) => Some(call.id.as_str()),
+                _ => None,
+            })
+            .collect();
+        let traces = all
+            .into_iter()
+            .filter(|t| asked.contains(t.call_id.as_str()))
+            .collect();
         Ok(Opened {
             conversation,
             summary,
             history,
             events,
             replay,
+            traces,
         })
     }
 

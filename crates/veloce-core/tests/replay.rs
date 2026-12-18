@@ -277,3 +277,64 @@ async fn opening_while_turns_end_gives_everything_once() {
         }
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn the_exchange_with_a_bot_is_given_again_with_the_history_until_deleted() {
+    let f = fixture("replay-traces", "yolo");
+    f.script.calls("lead", vec![ask("x", "do")]);
+    f.script.text("x", "done by x");
+    f.script.text("lead", "all done");
+    let (hub, id) = start(&f);
+    hub.send(id, "go".into(), None).await.unwrap();
+    settle().await;
+    let after = hub.open(id).unwrap();
+    assert!(after.replay.is_empty(), "{:#?}", after.replay);
+    let [trace] = &after.traces[..] else {
+        panic!("{:#?}", after.traces);
+    };
+    assert_eq!(trace.bot, "x");
+    assert!(trace.started_ms > 0 && trace.ended_ms >= trace.started_ms);
+    let asked: Vec<&str> = after
+        .history
+        .iter()
+        .flat_map(|m| &m.content)
+        .filter_map(|p| match p {
+            ContentPart::ToolCall(call) => Some(call.id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(asked, [trace.call_id.as_str()]);
+    // Everything but the events of the bot has stayed out.
+    let words = told(&trace.events);
+    assert_eq!(words.first().map(String::as_str), Some("x: start x"));
+    assert!(
+        words.contains(&"x: text done by x".to_string()),
+        "{words:?}"
+    );
+    assert!(
+        trace
+            .events
+            .iter()
+            .all(|e| matches!(e, Event::Delegated { .. }))
+    );
+    // Opened again: the same.
+    assert_eq!(hub.open(id).unwrap().traces, after.traces);
+    hub.delete_conversation(id).await.unwrap();
+    let store = f.team.store().unwrap();
+    assert!(
+        store
+            .traces(&veloce_memory::chat_key(id))
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_conversation_without_exchanges_has_no_trace() {
+    let f = fixture("replay-no-traces", "yolo");
+    f.script.text("lead", "hello");
+    let (hub, id) = start(&f);
+    hub.send(id, "go".into(), None).await.unwrap();
+    settle().await;
+    assert!(hub.open(id).unwrap().traces.is_empty());
+}

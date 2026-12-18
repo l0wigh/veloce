@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
-use veloce_proto::{ContentPart, Conversation, Effort, Message, Role};
+use veloce_proto::{ContentPart, Conversation, Effort, Message, Role, Trace};
 
 use crate::usage::Sum;
 use crate::{Memory, MemoryStore, Result};
@@ -27,6 +27,13 @@ CREATE TABLE IF NOT EXISTS messages(
     created INTEGER NOT NULL DEFAULT (unixepoch()));
 CREATE INDEX IF NOT EXISTS messages_conv ON messages(conv, active, id);
 CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(text);
+CREATE TABLE IF NOT EXISTS traces(
+    id INTEGER PRIMARY KEY,
+    conv TEXT NOT NULL,
+    call_id TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created INTEGER NOT NULL DEFAULT (unixepoch()));
+CREATE INDEX IF NOT EXISTS traces_conv ON traces(conv);
 CREATE TABLE IF NOT EXISTS skill_versions(
     id INTEGER PRIMARY KEY,
     path TEXT NOT NULL,
@@ -465,6 +472,47 @@ impl Store {
         }
         tx.commit().map_err(text)?;
         Ok(id)
+    }
+
+    /// Keeps what a consulted bot did for a call. A call whose events go on
+    /// after the turn has one row more: [`Self::traces`] joins them.
+    pub fn add_trace(&self, conv: &str, trace: &Trace) -> Result<()> {
+        let body = serde_json::to_string(trace).map_err(|e| e.to_string())?;
+        self.lock()
+            .execute(
+                "INSERT INTO traces(conv, call_id, body) VALUES (?1, ?2, ?3)",
+                params![conv, trace.call_id, body],
+            )
+            .map(drop)
+            .map_err(text)
+    }
+
+    /// The traces of a conversation, one per call, in the order they began.
+    pub fn traces(&self, conv: &str) -> Result<Vec<Trace>> {
+        let db = self.lock();
+        let mut query = db
+            .prepare("SELECT body FROM traces WHERE conv = ?1 ORDER BY id")
+            .map_err(text)?;
+        let rows = query
+            .query_map([conv], |r| r.get::<_, String>(0))
+            .map_err(text)?;
+        let mut all: Vec<Trace> = Vec::new();
+        for row in rows {
+            let body = row.map_err(text)?;
+            // A row that cannot be read is left out: the rest still shows.
+            let Ok(trace) = serde_json::from_str::<Trace>(&body) else {
+                continue;
+            };
+            match all.iter_mut().find(|t| t.call_id == trace.call_id) {
+                Some(old) => {
+                    old.started_ms = old.started_ms.min(trace.started_ms);
+                    old.ended_ms = old.ended_ms.max(trace.ended_ms);
+                    old.events.extend(trace.events);
+                }
+                None => all.push(trace),
+            }
+        }
+        Ok(all)
     }
 
     /// Current summary and the messages it does not cover.

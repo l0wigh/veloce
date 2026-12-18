@@ -64,7 +64,7 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
             client.open.insert(id, relay);
             Ok(Reply {
                 result: json!({"conversation": opened.conversation, "summary": opened.summary,
-                               "history": opened.history}),
+                               "history": opened.history, "traces": opened.traces}),
                 after: opened.replay.into_iter().map(|e| event(id, e)).collect(),
             })
         }
