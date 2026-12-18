@@ -19,6 +19,10 @@ struct Fake {
     launches: AtomicUsize,
     restores: AtomicUsize,
     report: Mutex<Option<Failure>>,
+    /// Calls of `check`.
+    checks: AtomicUsize,
+    /// `check` fails.
+    offline: std::sync::atomic::AtomicBool,
 }
 
 impl Default for Fake {
@@ -31,14 +35,21 @@ impl Default for Fake {
             launches: AtomicUsize::new(0),
             restores: AtomicUsize::new(0),
             report: Mutex::default(),
+            checks: AtomicUsize::new(0),
+            offline: Default::default(),
         }
     }
 }
 
 impl System for Fake {
     fn check(&self) -> BoxFuture<'_, Result<Option<String>>> {
+        self.checks.fetch_add(1, Ordering::SeqCst);
         let offered = self.offered.lock().unwrap().map(str::to_owned);
-        Box::pin(async { Ok(offered) })
+        let offline = self.offline.load(Ordering::SeqCst);
+        Box::pin(async move {
+            anyhow::ensure!(!offline, "no network");
+            Ok(offered)
+        })
     }
 
     fn download(&self) -> BoxFuture<'_, Result<Option<Release>>> {
@@ -127,7 +138,7 @@ impl Setup {
         let (sender, notices) = broadcast::channel(64);
         let fake = Arc::new(fake);
         let updates = Updates::new(Some(fake.clone()), sender);
-        updates.check(false).await.unwrap();
+        updates.check(false, Limit::None).await.unwrap();
         Self {
             hub,
             updates,
@@ -325,12 +336,91 @@ async fn a_reported_failure_stays_until_someone_checks() {
     let updates = Updates::new(Some(fake.clone()), sender);
     updates.start();
     assert_eq!(updates.status().state, UpdatePhase::Failed);
-    updates.check(false).await.unwrap();
+    updates.check(false, Limit::None).await.unwrap();
     assert_eq!(updates.status().error.as_deref(), Some("rolled back"));
     assert_eq!(
-        updates.check(true).await.unwrap().state,
+        updates.check(true, Limit::None).await.unwrap().state,
         UpdatePhase::Available
     );
     *fake.offered.lock().unwrap() = None;
-    assert_eq!(updates.check(false).await.unwrap().state, UpdatePhase::Idle);
+    assert_eq!(
+        updates.check(false, Limit::None).await.unwrap().state,
+        UpdatePhase::Idle
+    );
+}
+
+fn counted() -> (Arc<Fake>, Arc<Updates>) {
+    let (sender, _notices) = broadcast::channel(8);
+    let fake = Arc::new(Fake::default());
+    (fake.clone(), Updates::new(Some(fake), sender))
+}
+
+fn checks(fake: &Fake) -> usize {
+    fake.checks.load(Ordering::SeqCst)
+}
+
+#[tokio::test(start_paused = true)]
+async fn quiet_checks_ask_the_source_once_in_ten_minutes() {
+    let (fake, updates) = counted();
+    updates.check(false, Limit::Soon).await.unwrap();
+    tokio::time::advance(Duration::from_secs(60)).await;
+    let status = updates.check(false, Limit::Soon).await.unwrap();
+    assert_eq!((checks(&fake), status.state), (1, UpdatePhase::Available));
+    tokio::time::advance(CHECK_AT_MOST).await;
+    updates.check(false, Limit::Soon).await.unwrap();
+    assert_eq!(checks(&fake), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_check_asked_for_ignores_the_limit_and_counts_for_it() {
+    let (fake, updates) = counted();
+    updates.check(false, Limit::Soon).await.unwrap();
+    updates.check(true, Limit::None).await.unwrap();
+    updates.check(true, Limit::None).await.unwrap();
+    assert_eq!(checks(&fake), 3);
+    updates.check(false, Limit::Soon).await.unwrap();
+    assert_eq!(checks(&fake), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_network_error_is_not_a_check() {
+    let (fake, updates) = counted();
+    fake.offline.store(true, Ordering::SeqCst);
+    assert!(updates.check(false, Limit::Soon).await.is_err());
+    fake.offline.store(false, Ordering::SeqCst);
+    updates.check(false, Limit::Soon).await.unwrap();
+    assert_eq!(checks(&fake), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_quiet_check_keeps_a_failure_and_a_loud_one_forgets_it() {
+    let (fake, updates) = counted();
+    *fake.report.lock().unwrap() = Some(Failure {
+        version: "9.0.0".into(),
+        error: "rolled back".into(),
+    });
+    updates.start();
+    updates.check(false, Limit::Soon).await.unwrap();
+    assert_eq!(updates.status().state, UpdatePhase::Failed);
+    tokio::time::advance(CHECK_AT_MOST).await;
+    updates.check(false, Limit::Soon).await.unwrap();
+    assert_eq!(updates.status().error.as_deref(), Some("rolled back"));
+    updates.check(true, Limit::None).await.unwrap();
+    assert_eq!(updates.status().state, UpdatePhase::Available);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_background_loop_looks_again_every_hour_even_after_a_quiet_check() {
+    let (fake, updates) = counted();
+    updates.start();
+    tokio::time::sleep(FIRST_CHECK + Duration::from_secs(1)).await;
+    assert_eq!(checks(&fake), 1);
+    // A window opening just before the hourly look must not make it skip.
+    tokio::time::sleep(CHECK_EVERY - Duration::from_secs(60)).await;
+    updates.check(false, Limit::Soon).await.unwrap();
+    assert_eq!(checks(&fake), 2);
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    assert_eq!(checks(&fake), 3);
+    tokio::time::sleep(CHECK_EVERY).await;
+    assert_eq!(checks(&fake), 4);
 }

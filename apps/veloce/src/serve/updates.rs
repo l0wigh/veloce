@@ -11,6 +11,7 @@ use futures::future::BoxFuture;
 use serde_json::json;
 use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::task::{AbortHandle, spawn_blocking};
+use tokio::time::Instant;
 use veloce_core::config::UpdateConfig;
 use veloce_core::hub::Hub;
 use veloce_i18n::t;
@@ -22,7 +23,9 @@ use crate::apply::{self, Failure, Job};
 use crate::{service, update};
 
 const FIRST_CHECK: Duration = Duration::from_secs(10);
-const CHECK_EVERY: Duration = Duration::from_secs(6 * 3600);
+const CHECK_EVERY: Duration = Duration::from_secs(3600);
+/// The release source is asked this often at most, unless someone insists.
+const CHECK_AT_MOST: Duration = Duration::from_secs(600);
 /// Seconds after which the helper, which lives less, cannot act anymore.
 const GIVE_UP: u64 = apply::HELPER_LIFETIME + 60;
 
@@ -62,6 +65,8 @@ struct State {
     /// Of the installation: a cancelled one no longer changes anything.
     attempt: u64,
     task: Option<AbortHandle>,
+    /// When the release source was last asked, successfully or being asked.
+    checked: Option<Instant>,
 }
 
 impl State {
@@ -69,6 +74,14 @@ impl State {
         use UpdatePhase::{Installing, Restarting, Waiting};
         matches!(self.status.state, Waiting | Installing | Restarting)
     }
+}
+
+/// How often a check may reach the release source.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Limit {
+    None,
+    /// At most once in `CHECK_AT_MOST`.
+    Soon,
 }
 
 pub struct Updates {
@@ -147,18 +160,39 @@ impl Updates {
             tokio::time::sleep(FIRST_CHECK).await;
             loop {
                 // Without a network, there is nothing to say.
-                let _ = updates.check(false).await;
+                // Not limited: the hourly look is the one that must not be
+                // skipped. It still counts for the limit of the others.
+                let _ = updates.check(false, Limit::None).await;
                 tokio::time::sleep(CHECK_EVERY).await;
             }
         });
     }
 
-    /// `asked` by someone: a failure shown is then forgotten.
-    pub async fn check(&self, asked: bool) -> Result<UpdateStatus> {
+    /// `asked` by someone: a failure shown is then forgotten. With `Limit::Soon`,
+    /// the source is not asked again if it was a short while ago: the known
+    /// status is given.
+    pub async fn check(&self, asked: bool, limit: Limit) -> Result<UpdateStatus> {
         let Some(system) = self.system.clone() else {
             return Ok(self.status());
         };
-        let found = system.check().await?;
+        // The time is taken before asking, so that two windows opening together
+        // ask once; an error gives it back, to try again at once.
+        let before = {
+            let mut state = self.lock();
+            let before = state.checked;
+            if limit == Limit::Soon && before.is_some_and(|at| at.elapsed() < CHECK_AT_MOST) {
+                return Ok(state.status.clone());
+            }
+            state.checked = Some(Instant::now());
+            before
+        };
+        let found = match system.check().await {
+            Ok(found) => found,
+            Err(e) => {
+                self.lock().checked = before;
+                return Err(e);
+            }
+        };
         let how = match found {
             Some(_) => Self::how(&system).await,
             None => UpdateHow::default(),
@@ -302,7 +336,16 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
     let updates = client.server.updates.clone();
     match method {
         "update.status" => reply(updates.status()),
-        "update.check" => reply(updates.check(true).await?),
+        // `quiet` (the interface loading): limited, and a failure shown stays.
+        // Else someone asked: the source is asked now and the failure forgotten.
+        "update.check" => {
+            let quiet = match &p.0["quiet"] {
+                serde_json::Value::Null => false,
+                v => v.as_bool().context("`quiet`: boolean")?,
+            };
+            let limit = if quiet { Limit::Soon } else { Limit::None };
+            reply(updates.check(!quiet, limit).await?)
+        }
         "update.install" => {
             let now = match p.text("when")? {
                 "now" => true,

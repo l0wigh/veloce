@@ -63,7 +63,7 @@ Errors: `-32601` unknown method (also a method of this document that this versio
 | `turn.undo` | `conversation` | `Undone` `{restored, skipped}`: reverts `write`/`edit` of the last turn of this conversation that wrote (files changed since are skipped); refused while a turn runs in its folder |
 | `permission.answer` | `conversation`, `call_id`, `allow` | `false` if the request is no longer waiting |
 | `update.status` | | `UpdateStatus` `{state, current, offered, error, how}` |
-| `update.check` | | `UpdateStatus`, after asking the release source now |
+| `update.check` | `quiet?` | `UpdateStatus`, after asking the release source now. With `quiet: true` (the interface loading), the source is asked at most once every 10 minutes (else the known status is returned) and a `failed` status is kept; without it, the limit is ignored and a failure is forgotten |
 | `update.install` | `when`: `"now"` or `"idle"` | `{status, busy}`, see below; refused when `how` is `manual` |
 | `update.cancel` | | `UpdateStatus`; only a `waiting` installation is cancelled |
 | `process.list` | | `[ProcessInfo]` `{number, command, project, bot, conversation?, started, ended?, state, code?}`, `state` being `running`, `exited` or `stopped` |
@@ -176,7 +176,7 @@ A permission request with no answer is refused after 10 minutes.
 
 ## Update
 
-`state` is `idle` (nothing newer known), `available`, `waiting`, `installing`, `restarting` or `failed` (with `error`). The server looks for a version 10 seconds after it starts, then every 6 hours, silently; never with `--stdio`. `how` is `service` only when the process is the installed user service; else it is `manual`, and the user runs `veloce update`.
+`state` is `idle` (nothing newer known), `available`, `waiting`, `installing`, `restarting` or `failed` (with `error`). The server looks for a version 10 seconds after it starts, then every hour, silently (and never more than once in 10 minutes for the interfaces' quiet checks); never with `--stdio`. `how` is `service` only when the process is the installed user service; else it is `manual`, and the user runs `veloce update`.
 
 With `"now"`, `install` is refused while a conversation is not `idle`: `busy` lists them (`[Activity]`) and nothing is done. With `"idle"`, the version is downloaded and verified, then installed once every conversation is idle; messages are taken meanwhile. The wait is lost if the server restarts. A second `install` while one is under way changes nothing.
 
