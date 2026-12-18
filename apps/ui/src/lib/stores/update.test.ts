@@ -15,7 +15,48 @@ function hello(socket: ReturnType<ReturnType<typeof fakeClient>["socket"]>, vers
   });
 }
 
+function ready(socket: ReturnType<ReturnType<typeof fakeClient>["socket"]>, caps: string[]) {
+  socket.onopen?.({});
+  socket.reply("server.hello", { version: "1", protocol: 1, capabilities: caps, default_folder: "/w" });
+}
+
 describe("UpdateStore", () => {
+  it("looks quietly for a release when the page is ready", async () => {
+    const { client, socket } = fakeClient();
+    const updates = new UpdateStore(client);
+    client.start();
+    ready(socket(), ["update.status", "update.check"]);
+    await settle();
+    expect(socket().sent.at(-1)).toMatchObject({ method: "update.check", params: { quiet: true } });
+    socket().reply("update.check", status);
+    await settle();
+    expect(updates.status?.offered).toBe("2");
+    client.stop();
+  });
+
+  it("falls back on the status when the check fails", async () => {
+    const { client, socket } = fakeClient();
+    const updates = new UpdateStore(client);
+    client.start();
+    ready(socket(), ["update.status", "update.check"]);
+    socket().fail("update.check", "no network");
+    await settle();
+    socket().reply("update.status", status);
+    await settle();
+    expect(updates.status?.state).toBe("available");
+    client.stop();
+  });
+
+  it("only reads the status when the check is not allowed", async () => {
+    const { client, socket } = fakeClient();
+    new UpdateStore(client);
+    client.start();
+    ready(socket(), ["update.status"]);
+    await settle();
+    expect(socket().sent.map((m: { method: string }) => m.method)).not.toContain("update.check");
+    client.stop();
+  });
+
   it("follows the server, and tells once that it changed version", async () => {
     const { client, socket } = fakeClient();
     const changed = vi.fn();

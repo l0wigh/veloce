@@ -161,6 +161,9 @@ export const t = messages(
     devices: "Devices",
     devices_help: "Connect your phone with a QR code, or remove a device.",
     version: "Version",
+    update_check: "Check for updates",
+    update_current: "Up to date ({version}).",
+    update_found: "Version {version} is available.",
   },
   {
     push: "Notifications",
@@ -320,5 +323,8 @@ export const t = messages(
     devices: "Appareils",
     devices_help: "Connectez votre téléphone avec un QR code, ou retirez un appareil.",
     version: "Version",
+    update_check: "Vérifier les mises à jour",
+    update_current: "À jour ({version}).",
+    update_found: "La version {version} est disponible.",
   },
 );

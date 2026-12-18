@@ -8,6 +8,8 @@ interface Server {
   status: Record<string, unknown>;
   version: string | null;
   asked: unknown[];
+  /** The params of each `update.check`. */
+  checks: unknown[];
   socket: WebSocketRoute | undefined;
   tell(change: Record<string, unknown>): void;
 }
@@ -17,6 +19,7 @@ async function fake(page: Page): Promise<Server> {
     status: { state: "available", current: "1.0.0", offered: "9.0.0", how: "service" },
     version: null,
     asked: [],
+    checks: [],
     socket: undefined,
     tell(change) {
       this.status = { ...this.status, ...change };
@@ -34,6 +37,10 @@ async function fake(page: Page): Promise<Server> {
       if (!method.startsWith("update.")) return server.send(raw);
       const reply = (result: unknown) => ws.send(JSON.stringify({ jsonrpc: "2.0", id, result }));
       if (method === "update.status") return reply(state.status);
+      if (method === "update.check") {
+        state.checks.push(params ?? {});
+        return reply(state.status);
+      }
       state.asked.push(params.when ?? method);
       const waiting = method === "update.install" && params.when === "idle";
       const next = method === "update.cancel" ? "available" : waiting ? "waiting" : "installing";
@@ -122,3 +129,25 @@ for (const [name, size] of [
     ).toBe(true);
   });
 }
+
+test("the page looks quietly for a release, and Settings looks on demand", async ({ veloce, browsers }) => {
+  await veloce.install({ coder: bot("coder", "strict") });
+  const page = await browsers.open(DESKTOP);
+  const server = await fake(page);
+  server.status = { state: "idle", current: "1.0.0", offered: null, how: "service" };
+  await page.goto(await veloce.openLink());
+  await expect.poll(() => server.checks).toEqual([{ quiet: true }]);
+  await expect(page.getByRole("button", { name: "Update", exact: true })).toHaveCount(0);
+
+  await page.goto("/settings");
+  const look = page.getByRole("button", { name: "Check for updates" });
+  await look.click();
+  await expect(page.getByRole("status").filter({ hasText: "Up to date (1.0.0)." })).toBeVisible();
+  expect(server.checks.at(-1)).toEqual({});
+
+  // A release came out: the answer says so, and the update button shows by itself.
+  server.status = { state: "available", current: "1.0.0", offered: "9.0.0", how: "service" };
+  await look.click();
+  await expect(page.getByText("Version 9.0.0 is available.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Update", exact: true })).toBeVisible();
+});

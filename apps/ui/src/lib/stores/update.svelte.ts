@@ -19,13 +19,28 @@ export class UpdateStore {
       const before = this.version;
       this.version = info.version;
       if (before !== null && before !== info.version) onNewVersion();
-      if (client.can("update.status")) void this.refresh().catch(() => {});
+      if (client.can("update.status")) void this.load().catch(() => {});
       else this.status = null;
     });
   }
 
-  private async refresh() {
+  /** Looks for a release (limited by the server), or just reads the status. */
+  private async load() {
+    if (this.client.can("update.check")) {
+      try {
+        this.status = await this.client.call("update.check", { quiet: true });
+        return;
+      } catch {
+        // Refused, or no network: the known status will do.
+      }
+    }
     this.status = await this.client.call("update.status");
+  }
+
+  /** Asks the release source now. */
+  async check() {
+    this.status = await this.client.call("update.check");
+    return this.status;
   }
 
   async install(when: "now" | "idle") {

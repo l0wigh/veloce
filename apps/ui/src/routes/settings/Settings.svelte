@@ -1,6 +1,6 @@
 <script lang="ts">
   import { router } from "../../lib/router/router.svelte";
-  import { prefs, session } from "../../lib/stores";
+  import { prefs, session, updates } from "../../lib/stores";
   import type { Locale, Theme } from "../../lib/stores/prefs.svelte";
   import {
     Avatar, BotFrame, Button, Card, Checkbox, Icon, ListRow, Logo, Page, Section, Select, showError,
@@ -17,6 +17,22 @@
     { value: "en", label: "English" },
     { value: "fr", label: "Français" },
   ];
+  let looking = $state(false);
+  let verdict = $state("");
+  async function look() {
+    looking = true;
+    verdict = "";
+    try {
+      const s = await updates.check();
+      verdict = s.offered
+        ? t("update_found", { version: s.offered })
+        : t("update_current", { version: s.current });
+    } catch (e) {
+      showError(e);
+    } finally {
+      looking = false;
+    }
+  }
   const themes = $derived(
     (["nocturne", "daylight", "system"] as Theme[]).map((v) => ({ value: v, label: t(`theme_${v}`) })),
   );
@@ -89,9 +105,20 @@
   {#if session.info}
     <p class="muted">{t("version")} {session.info.version}</p>
   {/if}
+  {#if session.can("update.check")}
+    <div class="check">
+      <Button small busy={looking} onclick={look}>{t("update_check")}</Button>
+      {#if verdict}<span class="muted" role="status">{verdict}</span>{/if}
+    </div>
+  {/if}
 </Page>
 
 <style>
+  .check {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+  }
   .links {
     margin: 0;
     padding: 0;

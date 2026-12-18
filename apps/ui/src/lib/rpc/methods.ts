@@ -114,7 +114,8 @@ export interface Methods {
   "device.rename": M<{ id: number; name: string }, Device>;
   "device.revoke": M<{ id: number }, boolean>;
   "update.status": M<None, UpdateStatus>;
-  "update.check": M<None, UpdateStatus>;
+  /** `quiet`: at most one real look in 10 minutes, and a failure shown stays. */
+  "update.check": M<{ quiet?: boolean } | None, UpdateStatus>;
   /** `busy` not empty: refused, nothing was done. */
   "update.install": M<{ when: "now" | "idle" }, { status: UpdateStatus; busy: Activity[] }>;
   "update.cancel": M<None, UpdateStatus>;
