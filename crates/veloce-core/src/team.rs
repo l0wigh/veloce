@@ -962,6 +962,7 @@ fn create(team: &Team, config: &Config, parent: &BotSpec, args: &Value) -> Resul
         reflect_every: parent.reflect_every,
         judge_model: parent.judge_model.clone(),
         reasoning: None,
+        appearance: None,
     };
     if let Some(provider) = chosen_provider(config, &parent.provider, args)? {
         bot.provider = provider;

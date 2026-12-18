@@ -273,6 +273,54 @@ pub struct BotSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub reasoning: Option<Effort>,
+    /// Pixel companion drawn by the user; absent, the interface computes one
+    /// from the name. Kept last: in a bot file it is a table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub appearance: Option<Appearance>,
+}
+
+/// Side of the companion grid.
+pub const GRID: usize = 12;
+
+/// A bot's pixel companion: a 12×12 grid and three colors. In a row, `.` is
+/// empty, `1` the body, `2` the accent and `3` the eyes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
+#[serde(deny_unknown_fields)]
+pub struct Appearance {
+    /// `#rrggbb`.
+    pub body: String,
+    pub accent: String,
+    pub eyes: String,
+    /// 12 rows of 12 characters.
+    pub grid: Vec<String>,
+}
+
+impl Appearance {
+    /// Why this is not a companion, if it is not.
+    pub fn check(&self) -> Result<(), &'static str> {
+        let hex = |c: &str| {
+            c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit())
+        };
+        if ![&self.body, &self.accent, &self.eyes]
+            .into_iter()
+            .all(|c| hex(c))
+        {
+            return Err("color");
+        }
+        if self.grid.len() != GRID {
+            return Err("rows");
+        }
+        for row in &self.grid {
+            // Bytes, so that a wide character cannot pass for one cell.
+            if row.len() != GRID || !row.bytes().all(|b| b".123".contains(&b)) {
+                return Err("cells");
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Consumed tokens. `input_tokens` includes the tokens read from and written to cache.
@@ -686,4 +734,53 @@ pub struct Undone {
     pub restored: Vec<String>,
     /// Modified since by someone else: left as they are.
     pub skipped: Vec<String>,
+}
+
+#[cfg(test)]
+mod appearance_tests {
+    use super::*;
+
+    fn look() -> Appearance {
+        Appearance {
+            body: "#10B981".into(),
+            accent: "#f59e0b".into(),
+            eyes: "#ffffff".into(),
+            grid: vec![".1.2.3.1.2.3".into(); GRID],
+        }
+    }
+
+    #[test]
+    fn a_companion_is_twelve_by_twelve_with_hex_colors() {
+        assert_eq!(look().check(), Ok(()));
+        type Edit = (&'static str, fn(&mut Appearance));
+        let edits: [Edit; 7] = [
+            ("rows", |l| drop(l.grid.pop())),
+            ("rows", |l| l.grid.push("............".into())),
+            ("cells", |l| l.grid[3] = "...........".into()),
+            ("cells", |l| l.grid[3] = "...........x".into()),
+            ("cells", |l| l.grid[3] = "é...........".into()),
+            ("color", |l| l.body = "#12345".into()),
+            ("color", |l| l.accent = "#12345g".into()),
+        ];
+        for (why, edit) in edits {
+            let mut l = look();
+            edit(&mut l);
+            assert_eq!(l.check(), Err(why));
+        }
+    }
+
+    #[test]
+    fn a_bot_without_appearance_reads_and_writes_as_before() {
+        let old = r##"{"name":"a","provider":"p","model":"m"}"##;
+        let spec: BotSpec = serde_json::from_str(old).unwrap();
+        assert!(spec.appearance.is_none());
+        assert!(!serde_json::to_string(&spec).unwrap().contains("appearance"));
+        let with = r##"{"name":"a","provider":"p","model":"m","appearance":
+            {"body":"#000000","accent":"#111111","eyes":"#ffffff","grid":[]}}"##;
+        let spec: BotSpec = serde_json::from_str(with).unwrap();
+        assert_eq!(spec.appearance.unwrap().check(), Err("rows"));
+        let extra = r##"{"name":"a","provider":"p","model":"m","appearance":
+            {"body":"#000000","accent":"#111111","eyes":"#ffffff","grid":[],"x":1}}"##;
+        assert!(serde_json::from_str::<BotSpec>(extra).is_err());
+    }
 }

@@ -897,6 +897,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn an_appearance_survives_a_bot_file() {
+        use veloce_proto::Appearance;
+        let path = Path::new("bots/a.toml");
+        let plain = "name = \"a\"\nprovider = \"p\"\nmodel = \"m\"\n";
+        let mut bot = parse_bot(path, plain).unwrap();
+        assert!(bot.appearance.is_none());
+        assert!(!bot_text(&bot).unwrap().contains("appearance"));
+        let mut grid = vec!["............".to_owned(); 12];
+        grid[5] = ".11.2..3.11.".into();
+        let look = Appearance {
+            body: "#10B981".into(),
+            accent: "#F59E0B".into(),
+            eyes: "#FFFFFF".into(),
+            grid,
+        };
+        bot.appearance = Some(look.clone());
+        bot.reasoning = None;
+        let text = bot_text(&bot).unwrap();
+        let back = parse_bot(path, &text).unwrap();
+        assert_eq!(back.appearance, Some(look));
+        assert_eq!(back, bot);
+    }
+
     fn names(tools: &[&str]) -> Vec<String> {
         tools.iter().map(|t| (*t).to_owned()).collect()
     }

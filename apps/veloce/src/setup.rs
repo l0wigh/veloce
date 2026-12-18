@@ -279,6 +279,7 @@ pub fn new_bot(team: &Team, new: New) -> Result<()> {
         policy: new.policy.unwrap_or_default(),
         judge_model: None,
         reasoning: None,
+        appearance: None,
         can_create_bots: false,
         parent: None,
         context_window: None,

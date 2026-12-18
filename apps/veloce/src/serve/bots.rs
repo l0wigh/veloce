@@ -150,6 +150,12 @@ fn check(config: &Config, mut spec: BotSpec) -> Result<BotSpec> {
         spec.context_window != Some(0),
         t!("setup.web.bad_number", field = "context_window")
     );
+    if let Some(look) = &spec.appearance {
+        ensure!(
+            look.check().is_ok(),
+            t!("setup.web.bad_appearance", why = look.check().unwrap_err())
+        );
+    }
     let mut tools: Vec<String> = Vec::new();
     for tool in std::mem::take(&mut spec.tools) {
         if !tools.contains(&tool) {
@@ -491,6 +497,92 @@ mod tests {
         }
         let kept = ask(c, "bot.update", json!({"spec": bot("c")})).await;
         assert_eq!(kept.unwrap()["spec"]["parent"], "lead");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    fn look() -> Value {
+        let row = |s: &str| s.to_owned();
+        let mut grid = vec![row("............"); 12];
+        grid[2] = row(".11111111...");
+        grid[4] = row(".11.2..3.11.");
+        json!({"body": "#10B981", "accent": "#f59e0b", "eyes": "#FFFFFF", "grid": grid})
+    }
+
+    #[tokio::test]
+    async fn an_appearance_is_kept_with_the_bot() {
+        let (mut client, home) = client("look");
+        let c = &mut client;
+        // Absent: nothing is written, nothing is sent back.
+        let made = ask(c, "bot.create", json!({"spec": bot("plain")}))
+            .await
+            .unwrap();
+        assert!(made["spec"].get("appearance").is_none());
+        let text = std::fs::read_to_string(home.join("bots/plain.toml")).unwrap();
+        assert!(!text.contains("appearance"), "{text}");
+
+        let mut spec = bot("drawn");
+        spec["appearance"] = look();
+        let made = ask(c, "bot.create", json!({"spec": spec})).await.unwrap();
+        assert_eq!(made["spec"]["appearance"], look());
+        let got = ask(c, "bot.get", json!({"bot": "drawn"})).await.unwrap();
+        assert_eq!(got["spec"]["appearance"], look());
+
+        // Reset: sent without it, the bot goes back to the default.
+        let again = ask(c, "bot.update", json!({"spec": bot("drawn")}))
+            .await
+            .unwrap();
+        assert!(again["spec"].get("appearance").is_none());
+
+        // A file written before the field existed still loads.
+        let old = "name = \"old\"\nprovider = \"mock\"\nmodel = \"mock\"\n";
+        std::fs::write(home.join("bots/old.toml"), old).unwrap();
+        let got = ask(c, "bot.get", json!({"bot": "old"})).await.unwrap();
+        assert!(got["spec"].get("appearance").is_none());
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_wrong_appearance_is_refused() {
+        let (mut client, home) = client("badlook");
+        let c = &mut client;
+        let wrong = |edit: &dyn Fn(&mut Value)| {
+            let mut look = look();
+            edit(&mut look);
+            let mut spec = bot("x");
+            spec["appearance"] = look;
+            json!({"spec": spec})
+        };
+        let cases: [(&str, Value); 8] = [
+            (
+                "rows",
+                wrong(&|l| {
+                    l["grid"].as_array_mut().unwrap().pop();
+                }),
+            ),
+            (
+                "more rows",
+                wrong(&|l| {
+                    l["grid"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push("............".into());
+                }),
+            ),
+            ("short", wrong(&|l| l["grid"][0] = "...".into())),
+            ("long", wrong(&|l| l["grid"][0] = ".............".into())),
+            ("cell", wrong(&|l| l["grid"][0] = "....9.......".into())),
+            ("wide", wrong(&|l| l["grid"][0] = "é..........".into())),
+            ("color", wrong(&|l| l["body"] = "red".into())),
+            ("css", wrong(&|l| l["eyes"] = "#fff\";x".into())),
+        ];
+        for (what, params) in cases {
+            assert!(ask(c, "bot.create", params).await.is_err(), "{what}");
+        }
+        let mut extra = bot("x");
+        extra["appearance"] = look();
+        extra["appearance"]["script"] = "x".into();
+        assert!(ask(c, "bot.create", json!({"spec": extra})).await.is_err());
+        assert!(ask(c, "bot.get", json!({"bot": "x"})).await.is_err());
         std::fs::remove_dir_all(home).unwrap();
     }
 

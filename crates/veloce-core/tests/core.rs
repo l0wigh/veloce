@@ -27,6 +27,7 @@ fn bot() -> BotSpec {
         reflect_every: None,
         judge_model: None,
         reasoning: None,
+        appearance: None,
     }
 }
 
