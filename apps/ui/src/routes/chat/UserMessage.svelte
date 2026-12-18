@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { SentFile } from "../../lib/stores/transcript";
+  import MessageActions from "./MessageActions.svelte";
   import UserFiles from "./UserFiles.svelte";
 
   /** What the user wrote: a bubble on the right, the files above it. */
@@ -7,7 +8,10 @@
 </script>
 
 {#if files}<UserFiles {files} />{/if}
-{#if text}<div class="user">{text}</div>{/if}
+{#if text}
+  <div class="user">{text}</div>
+  <MessageActions {text} end />
+{/if}
 
 <style>
   .user {

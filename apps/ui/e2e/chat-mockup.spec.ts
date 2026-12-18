@@ -321,7 +321,7 @@ for (const [device, options] of [["desktop", DESKTOP], ["phone", PHONE]] as cons
         const thinking = page.locator("details.box", { hasText: "Thinking" }).first();
         await expect(thinking).toBeVisible();
         const text = (await thinking.locator("summary").innerText()).trim();
-        expect(text).toMatch(/^Thinking( · \d+[.,]\d s)?$/);
+        expect(text).toMatch(/^Thinking$/);
         expect(text).not.toMatch(/Deep|Light|Medium|Maximum|No thinking|Automatic/);
         const head = (await box(page, "details.box > summary"))!;
         near(head.h, device === "phone" ? 40 : 36, 4.1);
@@ -562,3 +562,50 @@ for (const [device, options] of [["desktop", DESKTOP], ["phone", PHONE]] as cons
     }
   });
 }
+
+// ------------------------------------------------------------------ the keys
+
+test("every icon key of the chat is a pixel key: 16×16 crisp icon, matte bevel, nothing moves on hover", async ({
+  veloce,
+  browsers,
+}) => {
+  test.setTimeout(60_000);
+  const fake = await service();
+  try {
+    await veloce.install({ atlas: BOTS.atlas }, withService(fake.url));
+    const page = await browsers.paired(DESKTOP);
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]).catch(() => {});
+    await newConversation(page, "atlas");
+    await say(page, "atlas", "!think hmm");
+    await expect(page.getByText("(mock) done")).toBeVisible();
+
+    // The reasoning says "Thinking" and nothing else: no time, no level.
+    const thinking = page.locator("details.box", { hasText: "Thinking" }).first();
+    expect((await thinking.locator("summary").innerText()).trim()).toBe("Thinking");
+
+    // A copy key under each side of the exchange.
+    await expect(page.locator(".actions button[title='Copy']")).toHaveCount(2);
+
+    // Every icon key of the footer and of the thread: pixel icons only.
+    const svgs = await page.evaluate(() =>
+      [...document.querySelectorAll("form button.icon svg, form button.action svg, .actions button svg")].map(
+        (s) => ({
+          w: s.getBoundingClientRect().width,
+          h: s.getBoundingClientRect().height,
+          rendering: getComputedStyle(s).shapeRendering,
+          viewBox: s.getAttribute("viewBox"),
+        }),
+      ),
+    );
+    expect(svgs.length).toBeGreaterThanOrEqual(5);
+    for (const s of svgs) {
+      expect(s).toEqual({ w: 16, h: 16, rendering: "crispedges", viewBox: "0 0 16 16" });
+    }
+
+    // Hover moves nothing, pressing sinks (the plus key, the send key, the copy key).
+    await pressing(page, "form button[aria-label='Add']", /0px 0\.5px 0px|0px 0px 0px/, "form button[aria-label='Add']");
+    await pressing(page, ".actions button[title='Copy']", /0px 0\.5px 0px|0px 0px 0px/);
+  } finally {
+    await fake.close();
+  }
+});

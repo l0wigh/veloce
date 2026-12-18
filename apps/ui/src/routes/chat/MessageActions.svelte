@@ -3,7 +3,7 @@
   import { t } from "./messages";
 
   /** The keys under a reply. Only what exists today: copying its text. */
-  let { text }: { text: string } = $props();
+  let { text, end = false }: { text: string; end?: boolean } = $props();
 
   let copied = $state(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -21,7 +21,7 @@
   }
 </script>
 
-<div class="actions">
+<div class="actions" class:end>
   <Button
     icon
     aria-label={copied ? t("copied") : t("copy")}
@@ -37,5 +37,8 @@
     display: flex;
     align-items: center;
     gap: 6px;
+  }
+  .end {
+    align-self: flex-end;
   }
 </style>

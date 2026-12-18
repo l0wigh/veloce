@@ -1,7 +1,7 @@
 import { describe as suite, expect, it } from "vitest";
 import { prefs } from "../../lib/stores/prefs.svelte";
 import { apply, empty, type ToolBlock, type Turn } from "../../lib/stores/transcript";
-import { cost, lasted, tokens, truncated } from "./format";
+import { cost, tokens, truncated } from "./format";
 import { pasted } from "./files";
 import { sends } from "./keys";
 import { follows } from "./scroll";
@@ -134,16 +134,5 @@ suite("pasted files", () => {
   it("leaves text copied with its picture to the field", () => {
     expect(pasted(data("Total\t12", "image.png"))).toEqual([]);
     expect(pasted(null)).toEqual([]);
-  });
-});
-
-suite("thinking time", () => {
-  it("is written with one decimal, in the language of the screen", () => {
-    prefs.locale = "en";
-    expect(lasted(2400)).toBe("2.4 s");
-    prefs.locale = "fr";
-    expect(lasted(2400)).toBe("2,4 s");
-    expect(lasted(125_000)).toBe("2 min 05 s");
-    prefs.locale = "en";
   });
 });

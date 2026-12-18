@@ -72,7 +72,7 @@
             <!-- Not before knowing that the bot is not a project's. -->
             {#if session.can("bot.delete") && (!session.can("bot.get") || bot === null || bot?.project === false)}
               <Button
-                variant="ghost"
+               
                 small
                 aria-label={t("delete_one", { name })}
                 title={t("delete")}

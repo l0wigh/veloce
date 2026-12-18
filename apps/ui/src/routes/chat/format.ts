@@ -41,12 +41,3 @@ export function fileSize(bytes: number): string {
   }).format(bytes / 1000 ** step);
 }
 
-/** How long the model thought: "2.4 s", "1 min 05 s". */
-export function lasted(ms: number): string {
-  const seconds = ms / 1000;
-  if (seconds < 60) {
-    return `${new Intl.NumberFormat(prefs.locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(seconds)} s`;
-  }
-  const whole = Math.round(seconds);
-  return `${Math.floor(whole / 60)} min ${String(whole % 60).padStart(2, "0")} s`;
-}

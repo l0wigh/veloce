@@ -262,7 +262,7 @@
           {#if error}<Notice tone="danger" role="alert">{error}</Notice>{/if}
 
           <div class="row actions">
-            <Button variant="ghost" onclick={back}>{t("previous")}</Button>
+            <Button onclick={back}>{t("previous")}</Button>
             {#if step === 1}
               <Button
                 type="submit"

@@ -208,7 +208,7 @@
   <div class="row">
     <Button small onclick={loadModels}>{t("retry")}</Button>
     {#if current?.key_env && current.has_key && !replacing && session.can("provider.set_key")}
-      <Button small variant="ghost" onclick={() => (replacing = true)}>{t("key_replace")}</Button>
+      <Button small onclick={() => (replacing = true)}>{t("key_replace")}</Button>
     {/if}
   </div>
 {/if}

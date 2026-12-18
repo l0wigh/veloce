@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Icon } from "../../lib/ui";
+  import { PixelIcon } from "../../lib/ui";
   import { t } from "./messages";
   import PopupMenu from "./PopupMenu.svelte";
 
@@ -13,7 +13,7 @@
 <PopupMenu label={t("add")} {onclose}>
   <div class="items">
     <button type="button" class="item" onclick={onattach}>
-      <Icon name="paperclip" size={18} />
+      <PixelIcon name="clip" />
       {t("attach")}
     </button>
   </div>

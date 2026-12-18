@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { Event } from "../proto/Event";
 import type { Message } from "../proto/Message";
 import { status } from "../../routes/chat/tools";
@@ -624,55 +624,5 @@ describe("background commands", () => {
       { role: "tool", content: [{ type: "tool_result", call_id: "a", content, is_error: false }] },
     ]);
     expect((turn(t).blocks[0] as ToolBlock).background).toBeUndefined();
-  });
-});
-
-describe("how long the model thought", () => {
-  afterEach(() => vi.restoreAllMocks());
-
-  it("measures it here, from the first words of the reasoning to the next block", () => {
-    const now = vi.spyOn(performance, "now");
-    now.mockReturnValue(1000);
-    const t = play([
-      { type: "user_message", text: "hi" },
-      { type: "message_start", id: 1, bot: "coder" },
-      { type: "reasoning_delta", id: 1, text: "hm" },
-    ]);
-    now.mockReturnValue(2000);
-    apply(t, { type: "reasoning_delta", id: 1, text: "m" });
-    // Still going on: no duration yet.
-    expect(turn(t).blocks[0]).toMatchObject({ kind: "reasoning", text: "hmm" });
-    expect((turn(t).blocks[0] as { ms?: number }).ms).toBeUndefined();
-    now.mockReturnValue(3400);
-    apply(t, { type: "delta", id: 1, text: "Hello" });
-    expect(turn(t).blocks[0]).toMatchObject({ kind: "reasoning", ms: 2400, since: undefined });
-  });
-
-  it("closes it when the turn ends or a tool is asked for", () => {
-    const now = vi.spyOn(performance, "now");
-    now.mockReturnValue(0);
-    const t = play([
-      { type: "message_start", id: 1, bot: "coder" },
-      { type: "reasoning_delta", id: 1, text: "a" },
-    ]);
-    now.mockReturnValue(500);
-    apply(t, call(1, "a"));
-    expect(turn(t).blocks[0]).toMatchObject({ ms: 500 });
-    const u = play([
-      { type: "message_start", id: 2, bot: "coder" },
-      { type: "reasoning_delta", id: 2, text: "b" },
-    ]);
-    now.mockReturnValue(1200);
-    apply(u, end(2));
-    expect(turn(u).blocks[0]).toMatchObject({ ms: 700 });
-  });
-
-  it("knows nothing of a history: the server does not send it", () => {
-    const t = fromHistory("coder", [
-      { role: "assistant", content: [{ type: "reasoning", text: "old", signature: "s", redacted: null }] },
-    ] as unknown as Message[]);
-    const block = (t.items.at(-1) as Turn | undefined)?.blocks[0];
-    expect(block).toMatchObject({ kind: "reasoning" });
-    expect((block as { ms?: number }).ms).toBeUndefined();
   });
 });

@@ -74,7 +74,7 @@
           <span class="caret" aria-hidden="true"></span>
         {/if}
       {:else if block.kind === "reasoning"}
-        <Reasoning text={block.text} ms={block.ms} live={running && i === turn.blocks.length - 1} />
+        <Reasoning text={block.text} live={running && i === turn.blocks.length - 1} />
       {:else if block.kind === "tool"}
         <ToolTrace {block} {running} />
         {#if block.delegated}

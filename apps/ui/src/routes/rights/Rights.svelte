@@ -97,7 +97,7 @@
       <Notice tone="danger" role="alert">
         {failureText(failure)}
         {#snippet action()}
-          <Button variant="ghost" small onclick={() => rights.dismiss(failure)}>{t("hide")}</Button>
+          <Button small onclick={() => rights.dismiss(failure)}>{t("hide")}</Button>
         {/snippet}
       </Notice>
     {/each}

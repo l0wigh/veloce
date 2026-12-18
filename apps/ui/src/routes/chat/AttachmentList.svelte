@@ -2,7 +2,7 @@
   import { attachmentUrl } from "../../lib/files/upload";
   import { drafts as draftFiles } from "../../lib/stores";
   import type { DraftFile } from "../../lib/stores/drafts.svelte";
-  import { Icon, Spinner } from "../../lib/ui";
+  import { Button, Icon, PixelIcon, Spinner } from "../../lib/ui";
   import { fileSize } from "./format";
   import { t } from "./messages";
 
@@ -37,16 +37,16 @@
           ></progress>
         {/if}
       </span>
-      <button
-        type="button"
-        class="remove"
+      <Button
+        small
+        square
         aria-label={t("remove_file", { name: file.name })}
         title={t("remove_file", { name: file.name })}
         disabled={sending}
         onclick={() => draftFiles.remove(id, [file.key])}
       >
-        <Icon name="close" size={14} />
-      </button>
+        <PixelIcon name="close" />
+      </Button>
     </li>
   {/each}
 </ul>
@@ -99,18 +99,5 @@
     width: 100%;
     height: 4px;
     accent-color: var(--accent);
-  }
-  .remove {
-    display: grid;
-    place-items: center;
-    flex-shrink: 0;
-    width: var(--touch-sm);
-    height: var(--touch-sm);
-    padding: 0;
-    border: 0;
-    border-radius: var(--radius-md);
-    background: none;
-    color: var(--text-2);
-    cursor: pointer;
   }
 </style>

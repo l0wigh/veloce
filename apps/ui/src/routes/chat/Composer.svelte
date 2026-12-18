@@ -3,7 +3,7 @@
   import type { Effort } from "../../lib/proto/Effort";
   import { MAX_FILES } from "../../lib/files/upload";
   import { bots, chats, drafts as draftFiles, session } from "../../lib/stores";
-  import { Icon, showError, Spinner, toasts, Button, type ModelChoice } from "../../lib/ui";
+  import { PixelIcon, showError, Spinner, toasts, Button, type ModelChoice } from "../../lib/ui";
   import AddMenu from "./AddMenu.svelte";
   import AttachmentList from "./AttachmentList.svelte";
   import { pasted } from "./files";
@@ -187,7 +187,7 @@
         aria-expanded={menu === "add"}
         onclick={() => (menu = menu === "add" ? null : "add")}
       >
-        <Icon name="plus" size={14} />
+        <PixelIcon name="plus" />
       </Button>
       <PromptCapsule
         {id}
@@ -204,13 +204,13 @@
     <div class="right">
       <Button
         icon
-        variant="ghost"
+       
         aria-label={expanded ? t("collapse") : t("expand")}
         title={expanded ? t("collapse") : t("expand")}
         aria-pressed={expanded}
         onclick={() => (expanded = !expanded)}
       >
-        <Icon name={expanded ? "collapse" : "expand"} size={14} />
+        <PixelIcon name={expanded ? "collapse" : "expand"} />
       </Button>
       <button
         class="action"
@@ -225,9 +225,9 @@
         {#if busy}
           <Spinner size={14} />
         {:else if stoppable}
-          <Icon name="stop" size={12} />
+          <PixelIcon name="stop" />
         {:else}
-          <Icon name="arrow-up" size={14} />
+          <PixelIcon name="send" />
         {/if}
       </button>
     </div>

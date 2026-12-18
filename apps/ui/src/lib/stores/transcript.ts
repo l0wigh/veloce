@@ -36,8 +36,7 @@ export interface ToolBlock {
 
 export type Block =
   | { kind: "text"; text: string }
-  /** `ms`: how long it lasted, measured here while it streamed; unknown in a history. */
-  | { kind: "reasoning"; text: string; ms?: number; since?: number }
+  | { kind: "reasoning"; text: string }
   | ToolBlock
   /** A consulted bot whose call is not on screen. */
   | { kind: "delegated"; turn: Turn }
@@ -242,28 +241,17 @@ function findTool(turn: Turn, callId: string): ToolBlock | undefined {
   return turn.blocks.findLast((b): b is ToolBlock => b.kind === "tool" && b.callId === callId);
 }
 
-/** The reasoning that was going on is over: its duration is what elapsed since its first words. */
-function closeReasoning(turn: Turn) {
-  const last = turn.blocks.at(-1);
-  if (last?.kind === "reasoning" && last.since !== undefined) {
-    last.ms = Math.round(performance.now() - last.since);
-    last.since = undefined;
-  }
-}
-
 function append(turn: Turn, kind: "text" | "reasoning", text: string) {
   const last = turn.blocks.at(-1);
   if (last?.kind === kind && !turn.cut) last.text += text;
   else {
-    closeReasoning(turn);
-    turn.blocks.push(kind === "reasoning" ? { kind, text, since: performance.now() } : { kind, text });
+    turn.blocks.push({ kind, text });
   }
   turn.cut = false;
 }
 
 /** Nothing can be waited for once a turn is over. */
 function end(turn: Turn, status: Turn["status"]) {
-  closeReasoning(turn);
   turn.status = status;
   settle(turn);
 }
@@ -331,7 +319,6 @@ function applyToTurn(t: Transcript, turn: Turn, event: Event) {
     case "tool_call_requested":
       // A reflection may have shown it through its permission request.
       if (findTool(turn, event.call.id)) break;
-      closeReasoning(turn);
       turn.blocks.push({
         kind: "tool",
         callId: event.call.id,

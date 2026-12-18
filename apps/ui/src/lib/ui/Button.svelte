@@ -16,7 +16,7 @@
     children,
     ...rest
   }: HTMLButtonAttributes & {
-    /** "secondary" is the old name of "standard". */
+    /** "secondary" is the old name of "standard"; "ghost" is gone: every button is a key. */
     variant?: "primary" | "standard" | "secondary" | "selected" | "success" | "danger" | "ghost";
     small?: boolean;
     block?: boolean;
@@ -32,7 +32,7 @@
 
 <button
   {type}
-  class="key {variant === 'secondary' ? 'standard' : variant} {extra}"
+  class="key {variant === 'secondary' || variant === 'ghost' ? 'standard' : variant} {extra}"
   class:small
   class:block
   class:square
@@ -114,21 +114,6 @@
     --bg-hover: var(--key-selected-bg-hover);
     --edge: var(--accent-border);
     --ink: var(--key-selected-text);
-  }
-  /* Tertiary: no key, no lip, nothing to press. */
-  .ghost {
-    --bg: transparent;
-    --bg-hover: var(--surface-2);
-    --edge: transparent;
-    --ink: var(--text-2);
-    --lip: none;
-    --lip-pressed: none;
-  }
-  .ghost:hover:not(:disabled) {
-    color: var(--text-1);
-  }
-  .ghost:active:not(:disabled) {
-    transform: none;
   }
   .small {
     position: relative;

@@ -91,7 +91,7 @@
       <Button onclick={copy}>{t("copy")}</Button>
       <p class="muted">{t("valid", { time: countdown(left) })}</p>
     {/if}
-    <Button variant="ghost" onclick={onclose}>{t("close")}</Button>
+    <Button onclick={onclose}>{t("close")}</Button>
   </div>
 </Card>
 

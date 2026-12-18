@@ -9,6 +9,7 @@
     confirm,
     EmptyState,
     Modal,
+    PixelIcon,
     PageHeader,
     showError,
     Spinner,
@@ -213,7 +214,7 @@
   <div class="footer" {@attach clearance}>
     <div class="column">
       {#if !pinned}
-        <div class="latest"><Button small onclick={toLatest}>↓ {t("latest")}</Button></div>
+        <div class="latest"><Button small onclick={toLatest}><PixelIcon name="down" /> {t("latest")}</Button></div>
       {/if}
       {#if session.status !== "open"}
         <div class="offline" role="status">

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import Button from "./Button.svelte";
-  import Icon from "./Icon.svelte";
+  import PixelIcon from "./PixelIcon.svelte";
   import { t } from "./messages";
   import { showError } from "./toast.svelte";
 
@@ -26,13 +26,6 @@
 </script>
 
 <Button small onclick={copy}>
-  {#if copied}<span class="ok"><Icon name="check" size={12} /></span>{/if}
+  <PixelIcon name={copied ? "ok" : "copy"} />
   {copied ? t("copied") : t("copy")}
 </Button>
-
-<style>
-  .ok {
-    display: flex;
-    color: var(--accent);
-  }
-</style>

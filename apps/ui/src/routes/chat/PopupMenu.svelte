@@ -69,7 +69,7 @@
   {#if head ?? !wide}
     <div class="head">
       <span>{label}</span>
-      <Button small variant="ghost" onclick={onclose}>{words("close")}</Button>
+      <Button small onclick={onclose}>{words("close")}</Button>
     </div>
   {/if}
   {@render children()}

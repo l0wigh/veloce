@@ -108,7 +108,7 @@
     {/if}
 
     {#if chosen}
-      <div><Button variant="ghost" small onclick={reset}>{t("use_default")}</Button></div>
+      <div><Button small onclick={reset}>{t("use_default")}</Button></div>
     {/if}
   {/if}
 </section>
