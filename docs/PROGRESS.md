@@ -626,3 +626,12 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Done:** version 0.6.2; `topbar-0.6.2` (floating island, companions at 12 px in the calls bar, compaction shown) fast-forwarded into `master`.
 - **Verified:** cargo check, svelte-check, build on this commit (light validation asked by the user).
 - **Not verified:** no cargo test and no e2e on this version (`reconnect.spec.ts` is known to be obsolete); nothing looked at on screen.
+
+## 2026-12-18 — 0.6.3: two-island sidebar, learning cartridges
+- **Island title (`59dddda`, `61d62ff`):** no hover background at all on the island title (it stuck after a tap on phones and looked like a second background).
+- **Calls bar (`d0a8652`):** companions side by side with a 3 px gap, no overlap.
+- **Sidebar and cartridge (`b6cd535`):** desktop sidebar (>= 800 px) as two islands (identity, + New chat, navigation / recent chats in mini-LCD frames with running and approval dots, processes and update at the bottom), folded rail likewise (52 px kept). `Event::Learned` now also carries `tool`, `subject` (whole) and `result` (`serde(default)`); new `LearnedCard.svelte` (memory / skill / improvement, drawer with Copy, one-shot sparkles only for live events, off with reduced motion); `learned.ts` reads the old summary format. Not done: learned events are still not journaled (lost after F5, backlog); "new skill" vs "skill updated" not distinguishable; 6 px gap between cartridges not applied.
+
+## 2026-12-18 — Prepare version 0.6.3
+- **Verified:** cargo check, svelte-check, build on this commit (light validation asked by the user).
+- **Not verified:** no cargo test, no e2e; nothing looked at on screen, mobile included.
