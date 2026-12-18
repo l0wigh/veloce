@@ -2,6 +2,7 @@
 import type { JsonValue } from "../../lib/proto/serde_json/JsonValue";
 import { copyOf, REFUSED, type ToolBlock, type Turn, type Awaited } from "../../lib/stores/transcript";
 import { t } from "./messages";
+import { baseName } from "./toolkit";
 
 /** The tool, and the argument that says what it works on. */
 const TOOLS = {
@@ -40,7 +41,9 @@ export interface Described {
 }
 
 export function describe(name: string, args: JsonValue): Described {
-  const tool = Object.hasOwn(TOOLS, name) ? (name as keyof typeof TOOLS) : null;
+  // An MCP name (`mcp__veloce__read`) is the same tool.
+  const base = baseName(name);
+  const tool = Object.hasOwn(TOOLS, base) ? (base as keyof typeof TOOLS) : null;
   const object = args && typeof args === "object" && !Array.isArray(args) ? args : {};
   const string = (key: string) => {
     const value = object[key];
@@ -106,7 +109,8 @@ export function lastChange(turn: Turn): string | null {
     if (block.kind === "delegated") found = lastChange(block.turn) ?? found;
     if (block.kind !== "tool") continue;
     if (block.delegated) found = lastChange(block.delegated) ?? found;
-    if ((block.name === "write" || block.name === "edit") && block.result?.isError === false) {
+    const base = baseName(block.name);
+    if ((base === "write" || base === "edit") && block.result?.isError === false) {
       found = block.callId;
     }
   }

@@ -2,10 +2,10 @@
   import type { Snippet } from "svelte";
   import { bots } from "../../lib/stores";
   import { copyOf, type ToolBlock, type Turn } from "../../lib/stores/transcript";
-  import { Avatar, Spinner } from "../../lib/ui";
+  import { Avatar } from "../../lib/ui";
   import { asks, lastAction } from "./calls";
   import { lasted } from "./format";
-  import Disclosure from "./Disclosure.svelte";
+  import Cartouche from "./Cartouche.svelte";
   import { t } from "./messages";
   import { botLabel, status } from "./tools";
 
@@ -29,52 +29,35 @@
       ? lasted(turn.endedAt - turn.startedAt)
       : "",
   );
-  const state = $derived(
-    turn.status === "error" ? "failed" : turn.status === "cancelled" ? "stopped" : "done",
-  );
+  const state = $derived(running || away ? "running" : turn.status === "error" ? "error" : "done");
 </script>
 
-<Disclosure alert={turn.status === "error"}>
-  {#snippet summary()}
-    <span class="mini">
-      <Avatar bot={copyOf(turn.bot)?.bot ?? turn.bot} look={known ? undefined : turn.look} size={12} />
-    </span>
-    <strong>{copyOf(turn.bot) ? botLabel(turn.bot) : t("consulted", { bot: turn.bot })}</strong>
-    {#if asks(turn)}<span class="dot" aria-hidden="true"></span>{/if}
-    <span class="last">{lastAction(turn)}</span>
+<Cartouche
+  family="collab"
+  label={copyOf(turn.bot) ? botLabel(turn.bot) : t("consulted", { bot: turn.bot })}
+  summary={lastAction(turn)}
+  {state}
+>
+  {#snippet lcd()}
+    <Avatar bot={copyOf(turn.bot)?.bot ?? turn.bot} look={known ? undefined : turn.look} size={12} />
   {/snippet}
   {#snippet aside()}
+    {#if asks(turn)}<span class="dot" aria-hidden="true"></span>{/if}
     {#if ticket !== undefined}<span class="ticket mono">#{ticket}</span>{/if}
     {#if away}
-      <Spinner size={12} />
       <span>{t("status_background")}</span>
     {:else if running}
-      <Spinner size={12} />
       <span>{t("status_running")}</span>
-    {:else}
-      <span class="state {state}">{t(`status_${state}`)}{took ? ` · ${took}` : ""}</span>
+    {:else if turn.status === "cancelled"}
+      <span>{t("status_stopped")}{took ? ` · ${took}` : ""}</span>
+    {:else if took}
+      <span>{took}</span>
     {/if}
   {/snippet}
   {@render children()}
-</Disclosure>
+</Cartouche>
 
 <style>
-  .mini {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    width: var(--mini-chip);
-    height: var(--mini-chip);
-    border: 1px solid var(--line-strong);
-    border-radius: 5px;
-    background: var(--card);
-  }
-  strong {
-    flex-shrink: 0;
-    color: var(--text-1);
-    font-weight: 600;
-  }
   .dot {
     flex-shrink: 0;
     width: var(--pill-dot);
@@ -82,20 +65,7 @@
     border-radius: var(--radius-pill);
     background: var(--accent-warn);
   }
-  .last {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
   .ticket {
     color: var(--text-2);
-  }
-  .state.done {
-    color: var(--accent-text);
-  }
-  .state.failed {
-    color: var(--danger);
   }
 </style>

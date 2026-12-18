@@ -1,13 +1,15 @@
 <script lang="ts">
-  import { ui } from "../../lib/stores";
-  import type { ToolBlock } from "../../lib/stores/transcript";
-  import { Button, CopyButton, PixelIcon, ScrollX, Spinner } from "../../lib/ui";
+  import { untrack } from "svelte";
+  import { bots, ui } from "../../lib/stores";
+  import { copyOf, type ToolBlock } from "../../lib/stores/transcript";
+  import { Avatar, Button, CopyButton, PixelIcon, ScrollX } from "../../lib/ui";
   import { parts } from "../permissions/input";
   import ToolInput from "../permissions/ToolInput.svelte";
   import { visible } from "../permissions/visible";
-  import Disclosure from "./Disclosure.svelte";
+  import Cartouche from "./Cartouche.svelte";
   import { t } from "./messages";
-  import { describe, status, title } from "./tools";
+  import { baseName, cleanText, lookOf } from "./toolkit";
+  import { describe, status, title, type ToolStatus } from "./tools";
 
   /**
    * `delegated`: the call is shown by the exchange that follows it, so only
@@ -29,7 +31,28 @@
     if (progress === "refused") return { name: "cross", label: "checked_refused" } as const;
     return { name: "question", label: "checked_no" } as const;
   }
-  const alert = $derived(progress === "failed" || progress === "refused");
+  const look = $derived(lookOf(baseName(block.name)));
+  const STATES = {
+    running: "running",
+    background: "running",
+    waiting: "idle",
+    done: "done",
+    failed: "error",
+    refused: "denied",
+    stopped: "idle",
+  } as const satisfies Record<ToolStatus, string>;
+  /** The consulted bot, drawn in the mini-screen when it still exists. */
+  const bot = $derived.by(() => {
+    if (described.tool !== "ask" || !described.bot) return null;
+    const name = copyOf(described.bot)?.bot ?? described.bot;
+    return bots.names.includes(name) ? name : null;
+  });
+  /**
+   * Celebrated only when seen live: the call had no result yet and the turn
+   * was running when it appeared. Never after a reload nor in an old history.
+   */
+  const liveAtMount = untrack(() => !block.result && !block.background?.answer && running);
+  const celebrate = $derived(look.celebrate && liveAtMount && progress === "done");
   /** What a key can copy: the new text of a file, or the command; with the lines added and removed. */
   const copyable = $derived.by(() => {
     const found = parts(block.name, block.args);
@@ -50,13 +73,21 @@
 </script>
 
 {#if !delegated}
-<Disclosure bind:open {alert} plain>
-  {#snippet summary()}
-    {#if progress === "running" || progress === "background"}
-      <span class="state"><Spinner size={13} /></span>
+<Cartouche
+  family={look.family}
+  variant={look.variant}
+  label={title(described)}
+  summary={visible(cleanText(described.target))}
+  state={STATES[progress]}
+  {celebrate}
+  bind:open
+>
+  {#snippet lcd()}
+    {#if bot}
+      <Avatar {bot} size={12} />
+    {:else}
+      <PixelIcon name={look.icon} />
     {/if}
-    <strong class="title">{title(described)}</strong>
-    {#if described.target}<span class="target mono">{visible(described.target)}</span>{/if}
   {/snippet}
   {#snippet aside()}
     {#if block.background}<span class="ticket mono">#{block.background.ticket}</span>{/if}
@@ -66,32 +97,32 @@
         <PixelIcon name={mark.name} />
       </span>
     {/if}
-    <span class="pill {progress}">{t(`status_${progress}`)}</span>
+    {#if progress === "waiting" || progress === "background" || progress === "stopped"}
+      <span class="status {progress}">{t(`status_${progress}`)}</span>
+    {/if}
   {/snippet}
-  <!-- Built only when asked for: results can be large. -->
-  {#if open}
-    <div class="details">
-      {#if block.judged}
-        <p class="muted">{t("checker_said", { reason: visible(block.judged.reason) })}</p>
-      {/if}
-      {#if copyable}
-        <div class="head">
-          <span class="mono counts">{copyable.counts}</span>
-          <CopyButton text={copyable.text} />
-        </div>
-      {/if}
-      <ScrollX><ToolInput name={block.name} args={block.args} /></ScrollX>
-      {#if result}
-        <div>
-          <div class="label">{t(block.background && block.name === "ask" ? "answer" : "result")}</div>
-          <ScrollX>
-            <pre class:error={result.isError}>{visible(result.content) || t("no_output")}</pre>
-          </ScrollX>
-        </div>
-      {/if}
-    </div>
-  {/if}
-</Disclosure>
+  <!-- Built only when opened: results can be large. -->
+  <div class="details">
+    {#if block.judged}
+      <p class="muted">{t("checker_said", { reason: visible(block.judged.reason) })}</p>
+    {/if}
+    {#if copyable}
+      <div class="head">
+        <span class="mono counts">{copyable.counts}</span>
+        <CopyButton text={copyable.text} />
+      </div>
+    {/if}
+    <ScrollX><ToolInput name={block.name} args={block.args} /></ScrollX>
+    {#if result}
+      <div>
+        <div class="label">{t(block.background && described.tool === "ask" ? "answer" : "result")}</div>
+        <ScrollX>
+          <pre class:error={result.isError}>{visible(result.content) || t("no_output")}</pre>
+        </ScrollX>
+      </div>
+    {/if}
+  </div>
+</Cartouche>
 {/if}
 {#if progress === "waiting"}
   <div>
@@ -102,24 +133,6 @@
 {/if}
 
 <style>
-  .state {
-    display: flex;
-    flex-shrink: 0;
-  }
-  .title {
-    min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-    color: var(--text-1);
-    font-weight: 600;
-  }
-  .target {
-    min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
   .ticket {
     color: var(--text-2);
   }
@@ -136,36 +149,14 @@
   .note.cross {
     color: var(--danger);
   }
-  /* The mock-up's .pill: 6px radius, a soft tone. */
-  .pill {
-    padding: 2px 7px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-xs);
-    background: var(--card);
-    color: var(--text-2);
-    font-size: var(--text-2xs);
-    font-weight: 600;
+  .status {
+    color: var(--text-3);
     white-space: nowrap;
   }
-  .pill.done {
-    border-color: transparent;
-    background: var(--accent-soft);
-    color: var(--accent-text);
-  }
-  .pill.running,
-  .pill.background {
-    color: var(--accent-text);
-  }
-  .pill.waiting {
-    border-color: transparent;
-    background: var(--accent-warn-soft);
+  /* A request for consent: the only amber line. */
+  .status.waiting {
     color: var(--accent-warn);
-  }
-  .pill.failed,
-  .pill.refused {
-    border-color: transparent;
-    background: var(--danger-soft);
-    color: var(--danger);
+    font-weight: 600;
   }
   .details {
     display: flex;

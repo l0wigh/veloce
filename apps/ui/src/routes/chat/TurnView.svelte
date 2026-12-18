@@ -1,19 +1,20 @@
 <script lang="ts">
   import type { AvatarState } from "../../lib/avatar/look";
   import { copyOf, type Awaited, type ToolBlock, type Turn } from "../../lib/stores/transcript";
-  import { Avatar, BotFrame, Chip, Markdown, Spinner } from "../../lib/ui";
+  import { Avatar, BotFrame, Chip, CopyButton, Markdown, PixelIcon, ScrollX, Spinner } from "../../lib/ui";
   import { visible } from "../permissions/visible";
   import ArchivedCall from "./ArchivedCall.svelte";
   import { questionOf, type Asked } from "./calls";
+  import Cartouche from "./Cartouche.svelte";
   import { cost, tokens, truncated } from "./format";
-  import LearnedCard from "./LearnedCard.svelte";
-  import { learnedCall, readLearned } from "./learned";
+  import { readLearned, type Kind } from "./learned";
   import MessageActions from "./MessageActions.svelte";
   import { t } from "./messages";
   import Reasoning from "./Reasoning.svelte";
   import ToolTrace from "./ToolTrace.svelte";
   import Self from "./TurnView.svelte";
-  import { awaitedLabel, botLabel } from "./tools";
+  import { baseName, cleanText, lookOf } from "./toolkit";
+  import { awaitedLabel, botLabel, describe, title } from "./tools";
 
   /**
    * `nested`: what a consulted bot did; once over, it is folded on one line.
@@ -40,6 +41,8 @@
   const avatar = $derived<AvatarState>(
     turn.status === "error" ? "error" : !running ? "idle" : waiting ? "permission" : "stream",
   );
+  /** The tool that taught it, for a lesson drawn from the reflection. */
+  const TAUGHT: Record<Kind, string> = { memory: "memory_save", skill: "skill_write", upgrade: "bot_configure" };
   const used = $derived(turn.usage && tokens(turn.usage));
   const written = $derived(
     turn.blocks
@@ -85,9 +88,6 @@
         {/if}
       {:else if block.kind === "reasoning"}
         <Reasoning text={block.text} live={running && i === turn.blocks.length - 1} />
-      {:else if block.kind === "tool" && !block.delegated && !block.permission?.waiting && learnedCall(block)}
-        {@const learned = learnedCall(block)!}
-        <LearnedCard kind={learned.kind} title={learned.subject} detail={learned.subject} result={learned.result} live={running} />
       {:else if block.kind === "tool"}
         <ToolTrace {block} {running} delegated={!!block.delegated} />
         {#if block.delegated}
@@ -97,13 +97,23 @@
         <Self turn={block.turn} nested ask={{ from: turn.bot }} />
       {:else if block.kind === "learned"}
         {@const learned = readLearned(block)}
-        <LearnedCard
-          kind={learned.kind}
-          title={learned.subject}
-          detail={learned.subject}
-          result={learned.result}
-          live={block.live}
-        />
+        {@const tool = block.tool ?? TAUGHT[learned.kind]}
+        {@const look = lookOf(baseName(tool))}
+        <Cartouche
+          family={look.family}
+          variant={look.variant}
+          label={title(describe(tool, {}))}
+          summary={visible(cleanText(learned.subject))}
+          state="done"
+          celebrate={!!block.live}
+        >
+          {#snippet lcd()}<PixelIcon name={look.icon} />{/snippet}
+          <div class="learned">
+            {#if learned.subject}<ScrollX><pre>{visible(learned.subject)}</pre></ScrollX>{/if}
+            {#if learned.result}<p>{visible(learned.result)}</p>{/if}
+            <CopyButton text={[learned.subject, learned.result].filter(Boolean).join("\n")} />
+          </div>
+        </Cartouche>
       {:else if block.kind === "compacted"}
         <p class="divider">{t("compacted", { n: block.messages })}</p>
       {:else if block.kind === "warning"}
@@ -170,6 +180,32 @@
     flex-direction: column;
     gap: 10px;
     min-width: 0;
+  }
+  /* Cartridges that follow each other sit 6px apart, not 10. */
+  .blocks > :global(.cartouche + .cartouche) {
+    margin-top: -4px;
+  }
+  .learned {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-2);
+    padding: var(--space-2) 10px 10px;
+    color: var(--text-2);
+    font-size: var(--text-xs);
+  }
+  .learned :global(.scroll-x) {
+    width: 100%;
+  }
+  .learned pre {
+    margin: 0;
+    font-family: var(--font-mono);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .learned p {
+    margin: 0;
+    overflow-wrap: anywhere;
   }
   /* An exchange, opened: its steps hang on one thin rail. */
   .rail {

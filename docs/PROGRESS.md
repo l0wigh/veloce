@@ -640,3 +640,11 @@ One entry per completed step. Reference plan: [PLAN.md](PLAN.md).
 - **Cartridge for direct calls:** a successful `memory_save` / `skill_write` tool call (not delegated, not waiting for approval) is drawn as a `LearnedCard` instead of a `ToolTrace` (`learnedCall` in `routes/chat/learned.ts`). Tool blocks are in the history, so these cards survive F5; the reflection's `Learned` events still do not (backlog).
 - **Folded rail:** gap to the panel like the open sidebar, 36 px square keys, active tab and current chat filled emerald.
 - **Verified:** cargo check, svelte-check, build. **Not verified:** no test, nothing looked at on screen.
+
+## 2026-12-18 — 0.6.5: Pixel cartridges for every tool, sidebar polish
+- **One component for the thread:** `routes/chat/Cartouche.svelte` draws every tool call (`ToolTrace`), every call to another bot (`ArchivedCall`) and the reflection's `Learned` events. `LearnedCard.svelte` and `learnedCall` are gone. States: running (calm pixel bars), done, error / refused (coral); drawer with the details and Copy.
+- **Registry:** `routes/chat/toolkit.ts` maps the 24 tools (and a fallback) to 8 colour families (`--tool-*` tokens, both themes), a 16×16 pixel icon (`tool-*` in `PixelIcon`), a variant (`danger` for `memory_forget` / `bot_retire`, `quiet` for `pass`) and a live-only celebration (`memory_save`, `skill_write`, `bot_create`, `bot_configure`). `baseName` folds MCP names (`mcp__veloce__read` reads as "Read a file", also in `lastChange`); `cleanText` drops raw tool names left in old texts.
+- **Celebration:** played once, only when the result arrives live (`liveAtMount` captured with `untrack`), never after F5; off under reduced motion.
+- **Sidebar:** folded rail 56 px (`--sidebar-rail`), the selected chat square no longer clipped (island padding 6 px + 3 px list padding); no hover backgrounds; active tab tint 12 % dark / 10 % light; status dot shown in the rail; compact Processes / Update keys.
+- **Kept:** `Reasoning` unchanged; `ask` / `subagent` data and F5 rehydration unchanged; a cancelled bot call still says "Not finished".
+- **Verified:** svelte-check, UI build. **Not verified:** no test, nothing looked at on screen.

@@ -252,7 +252,6 @@
   .collapsed nav li .label,
   .collapsed .recent-title,
   .collapsed .title,
-  .collapsed .mark,
   .collapsed .tools {
     display: none;
   }
@@ -294,13 +293,20 @@
     background: color-mix(in srgb, var(--accent) 32%, transparent);
     color: var(--accent-text);
   }
+  /* No background on hover: only the ink brightens. */
   nav li a:hover {
-    background: var(--surface-2);
     color: var(--text-1);
+  }
+  /* The active tab's tint: 12% emerald at night, 10% by day. */
+  nav {
+    --tab-on: color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+  :global(:root[data-theme="daylight"]) nav {
+    --tab-on: color-mix(in srgb, var(--accent) 10%, transparent);
   }
   nav li a[aria-current="true"] {
     border-color: var(--accent-border);
-    background: var(--accent-soft);
+    background: var(--tab-on);
     box-shadow: var(--tab-bevel);
     color: var(--accent-text);
   }
@@ -361,18 +367,29 @@
     transition: background-color var(--dur-fast) ease;
   }
   .recent a:hover {
-    background: var(--surface-2);
     color: var(--text-1);
+  }
+  /* The list scrolls and clips: the focus ring is drawn inside the row. */
+  .recent a:focus-visible {
+    outline-offset: -2px;
   }
   .recent a[aria-current="true"] {
     border-color: var(--border);
     background: var(--island-raised);
     color: var(--text-1);
   }
+  /* Rail 56px − 2×1 border − 2×6 island padding = 42px for the list;
+     − 2×3 list padding = 36px: the square, its border and its inset bevel
+     fit with 3px to spare on every side, even when scrolled to an end. */
+  .collapsed .island.bottom {
+    padding: var(--space-2) 6px;
+  }
   .collapsed .recent {
     align-items: center;
+    padding: 3px;
   }
   .collapsed .recent a {
+    position: relative;
     justify-content: center;
     width: 36px;
     min-height: 36px;
@@ -416,6 +433,14 @@
     background: var(--accent);
     opacity: 0.8;
   }
+  /* In the rail, the mark sits in the square's corner, inside its edges. */
+  .collapsed .mark {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    margin: 0;
+    box-shadow: 0 0 0 1.5px var(--island-bg);
+  }
   .tools {
     display: flex;
     flex-direction: column;
@@ -424,7 +449,8 @@
   .tools:not(:empty) {
     padding-top: var(--space-2);
   }
-  .tools :global(.key) {
+  /* Compact keys: beats the 40px of Button's .block. */
+  .tools :global(.key.block) {
     min-height: var(--touch-sm);
     border-radius: 9px;
     font-size: var(--text-xs);

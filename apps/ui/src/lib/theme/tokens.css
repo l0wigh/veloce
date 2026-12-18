@@ -51,7 +51,7 @@
   --sidebar-width: 268px;
   --shell-gap: 10px;
   --column-width: 780px;
-  --sidebar-rail: 52px;
+  --sidebar-rail: 56px;
   --dock-side: 16px;
   --dock-bottom: 12px;
   --dock-clearance: 96px;
@@ -180,6 +180,15 @@
   --learn-memory: #10b981;
   --learn-skill: #06b6d4;
   --learn-upgrade: #8b7cf6;
+  /* Tool cartridges, one colour per family; never amber (permissions only). */
+  --tool-files: #5b9cf6;
+  --tool-exec: #2dd4bf;
+  --tool-web: #38bdf8;
+  --tool-memory: #10b981;
+  --tool-skill: #06b6d4;
+  --tool-collab: #818cf8;
+  --tool-bots: #a78bfa;
+  --tool-other: #9ca3b2;
   --accent-warn-soft: rgb(245 158 11 / 0.14);
   --danger: #f43f5e;
   --danger-strong: #be123c;
@@ -291,6 +300,14 @@
   --learn-memory: #059669;
   --learn-skill: #0891b2;
   --learn-upgrade: #6d5ce7;
+  --tool-files: #2563eb;
+  --tool-exec: #0d9488;
+  --tool-web: #0284c7;
+  --tool-memory: #059669;
+  --tool-skill: #0891b2;
+  --tool-collab: #4f46e5;
+  --tool-bots: #7c3aed;
+  --tool-other: #4e5566;
   --accent-warn-soft: rgb(180 83 9 / 0.11);
   --danger: #e11d48;
   --danger-strong: #be123c;
