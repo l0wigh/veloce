@@ -199,10 +199,11 @@
     color: var(--text-3);
     transform: rotate(-90deg);
   }
-  /* The chips overlap; each one is ringed with the colour of the bar. */
+  /* The chips sit side by side: overlapping frames looked like a rendering bug. */
   .avatars {
     display: inline-flex;
     align-items: center;
+    gap: 3px;
     flex-shrink: 0;
   }
   .mini {
@@ -215,9 +216,5 @@
     border: 1px solid var(--line-strong);
     border-radius: 5px;
     background: var(--card);
-  }
-  .avatars > .mini + .mini {
-    margin-left: -4px;
-    box-shadow: -1px 0 0 1px var(--card);
   }
 </style>
