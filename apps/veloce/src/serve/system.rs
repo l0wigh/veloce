@@ -9,10 +9,10 @@ use veloce_core::hub::Hub;
 use veloce_core::limits::{DEFAULT_STEPS, Limits, MAX_SET_STEPS, microusd};
 use veloce_core::team::expand_home;
 use veloce_memory::UsageFilter;
-use veloce_proto::{FsEntry, FsListing, ServerInfo};
+use veloce_proto::{Completion, FsEntry, FsListing, ServerInfo, SkillInfo};
 
 use super::rpc::{Client, Outcome, Params, reply, unknown};
-use super::{bots, conv, devices, processes, push, updates};
+use super::{bots, complete, conv, devices, processes, push, updates};
 use crate::usage;
 
 /// Version of the protocol described in `docs/PROTOCOL.md`.
@@ -29,6 +29,8 @@ pub const METHODS: &[&str] = &[
     "spending.get",
     "spending.set",
     "fs.list",
+    "fs.complete",
+    "skill.list",
 ];
 
 pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
@@ -39,6 +41,12 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
         "spending.get" => reply(spending(&hub)?),
         "spending.set" => reply(set_spending(&hub, p.0)?),
         "fs.list" => reply(fs_list(&hub, p.optional_text("path")?)?),
+        "fs.complete" => reply(fs_complete(&hub, p.conversation()?, p.text("query")?)?),
+        "skill.list" => reply(skill_list(
+            &hub,
+            p.text("bot")?,
+            p.optional_number("conversation")?,
+        )?),
         _ => unknown(method),
     }
 }
@@ -86,6 +94,38 @@ fn fs_list(hub: &Hub, path: Option<&str>) -> Result<FsListing> {
             tree.list(folder.as_deref().unwrap_or(&tree.home))
         }
     }
+}
+
+/// `fs.complete`: paths to suggest under the folder of the conversation, or
+/// the default folder. A folder that cannot be read gives nothing, as does any
+/// path that is missing or refused.
+fn fs_complete(hub: &Hub, conversation: i64, query: &str) -> Result<Vec<Completion>> {
+    let folder = hub.conversation(conversation)?.folder;
+    let root = match folder {
+        Some(folder) => PathBuf::from(folder),
+        None => default_folder(hub)?,
+    };
+    let walk = complete::Walk::new(&root, &hub.team().global);
+    Ok(walk.map_or_else(Vec::new, |walk| walk.complete(query)))
+}
+
+/// `skill.list`: what `bot` can load. With `conversation`, the skills of its
+/// project folder are there too.
+fn skill_list(hub: &Hub, bot: &str, conversation: Option<i64>) -> Result<Vec<SkillInfo>> {
+    let folder = match conversation {
+        Some(id) => hub.conversation(id)?.folder,
+        None => None,
+    };
+    let team = hub.team().in_folder(folder.as_deref())?;
+    Ok(team
+        .skills_of(bot)?
+        .into_iter()
+        .map(|s| SkillInfo {
+            name: s.name,
+            description: s.description,
+            builtin: s.core,
+        })
+        .collect())
 }
 
 /// What may be browsed; both paths are canonical.
@@ -275,6 +315,89 @@ mod tests {
         assert!(spending(&hub).unwrap()["error"].is_string());
         assert_eq!(spending(&hub).unwrap()["max_steps"], 200);
         std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    /// A hub with bot `a` (tool `skills`) and bot `b` (without), and a project
+    /// folder that has one skill and some files.
+    fn project(test: &str) -> (Hub, PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!("veloce-sys-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (home, work) = (root.join("home"), root.join("work"));
+        for dir in ["home/bots", "work/src", "work/.veloce/skills/deploy"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        std::fs::write(home.join("config.toml"), "[providers.m]\nkind='mock'\n").unwrap();
+        for (name, tool) in [("a", "skills"), ("b", "read")] {
+            let spec = format!("name='{name}'\nprovider='m'\nmodel='m'\ntools=['{tool}']\n");
+            std::fs::write(home.join(format!("bots/{name}.toml")), spec).unwrap();
+        }
+        let skill = "---\nname: deploy\ndescription: Ship the app\n---\nSteps.";
+        std::fs::write(work.join(".veloce/skills/deploy/SKILL.md"), skill).unwrap();
+        std::fs::write(work.join("src/main.rs"), "").unwrap();
+        std::fs::write(work.join(".env"), "SECRET=1").unwrap();
+        let mut team = veloce_core::Team::new(home, None, None);
+        team.attachments = veloce_core::Attachments::new(root.join("cache"));
+        team.open_store().unwrap();
+        let work = work.canonicalize().unwrap();
+        (Hub::new(team), work, root)
+    }
+
+    #[test]
+    fn completes_under_the_folder_of_the_conversation() {
+        let (hub, work, root) = project("complete");
+        let id = hub.create("a", work.to_str()).unwrap().id;
+        let paths = |query: &str| -> Vec<String> {
+            let found = fs_complete(&hub, id, query).unwrap();
+            found.into_iter().map(|c| c.path).collect()
+        };
+        assert_eq!(paths(""), ["src/"]);
+        assert_eq!(paths("src/"), ["src/main.rs"]);
+        assert_eq!(paths("main"), ["src/main.rs"]);
+        for refused in ["../", ".env", ".veloce/", "src/../../", "/etc/"] {
+            assert!(paths(refused).is_empty(), "{refused}");
+        }
+        assert_eq!(paths("gone/"), paths(".veloce/"));
+        assert!(fs_complete(&hub, id + 100, "").is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn completion_and_skills_come_with_the_right_of_fs_list() {
+        let (hub, _, root) = project("rights");
+        // The right of a device is the list of methods the server announces.
+        let hello = hello(&hub).unwrap();
+        for method in ["fs.list", "fs.complete", "skill.list"] {
+            assert!(hello.capabilities.iter().any(|c| c == method), "{method}");
+        }
+        assert!(METHODS.contains(&"fs.complete") && METHODS.contains(&"fs.list"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn lists_the_skills_a_bot_can_load() {
+        let (hub, work, root) = project("skills");
+        let id = hub.create("a", work.to_str()).unwrap().id;
+        let names = |bot: &str, conversation: Option<i64>| -> Vec<(String, bool)> {
+            let list = skill_list(&hub, bot, conversation).unwrap();
+            list.into_iter().map(|s| (s.name, s.builtin)).collect()
+        };
+        let builtin = |name: &str| (name.to_owned(), true);
+        let core = [
+            builtin("veloce-basics"),
+            builtin("veloce-team"),
+            builtin("veloce-memory"),
+            builtin("veloce-docs"),
+        ];
+        let with = names("a", Some(id));
+        assert_eq!(with[..4], core);
+        assert_eq!(with[4..], [("deploy".to_owned(), false)]);
+        let described = skill_list(&hub, "a", Some(id)).unwrap();
+        assert_eq!(described[4].description, "Ship the app");
+        // Outside the project, and for a bot without the `skills` tool: the built-ins.
+        assert_eq!(names("a", None), core);
+        assert_eq!(names("b", Some(id)), core);
+        assert!(skill_list(&hub, "nobody", None).is_err());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

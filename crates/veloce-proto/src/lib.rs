@@ -762,6 +762,27 @@ pub struct FsListing {
     pub entries: Vec<FsEntry>,
 }
 
+/// One suggestion of `fs.complete`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
+pub struct Completion {
+    /// Relative to the root, with `/` separators; a folder ends with `/`.
+    pub path: String,
+    pub dir: bool,
+}
+
+/// One skill of `skill.list`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(test, ts(export))]
+pub struct SkillInfo {
+    pub name: String,
+    pub description: String,
+    /// Built into the binary.
+    pub builtin: bool,
+}
+
 /// Result of `turn.undo`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]

@@ -163,6 +163,14 @@ impl Team {
         }
     }
 
+    /// The skills `bot` can load, as its own turns see them.
+    pub fn skills_of(&self, bot: &str) -> Result<Vec<skills::Skill>, ConfigError> {
+        let config = self.config()?;
+        let has = config.bot(bot)?.tools.iter().any(|t| t == "skills");
+        let library = (has && self.store.is_some()).then(|| self.skills());
+        Ok(visible(library.as_ref()))
+    }
+
     /// Scopes visible to a bot.
     pub fn scopes(&self, bot: &str) -> Vec<String> {
         let project = self.folder_name().map(|f| format!("project:{f}"));
@@ -284,6 +292,10 @@ impl Team {
             Some((skills, _)) => skills.index(),
             None => skills::core_index(),
         };
+        agent.skills = visible(library.as_ref().map(|(skills, _)| skills))
+            .into_iter()
+            .map(|s| s.name)
+            .collect();
         agent
             .system
             .push_str(&format!("\nSkills (read one with skill_load):{index}"));
@@ -352,6 +364,11 @@ impl Team {
 /// The bounds of `shell`: the configured one, and for a command waited for,
 /// what the bridge of a `claude-code` bot can hold, with room for a permission
 /// waited for 10 minutes and more.
+/// What a bot can load: everything with the `skills` tool, else the built-ins.
+fn visible(library: Option<&Skills>) -> Vec<skills::Skill> {
+    library.map_or_else(skills::core_list, Skills::list)
+}
+
 fn limits(configured: Option<u64>) -> Limits {
     let held = veloce_providers::TOOL_WAIT.saturating_sub(Duration::from_secs(900));
     let longest = configured.map_or(Limits::default().background, Duration::from_secs);

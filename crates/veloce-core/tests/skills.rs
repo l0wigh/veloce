@@ -124,6 +124,59 @@ async fn a_written_skill_is_indexed_then_loaded_and_can_be_rolled_back() {
     assert!(skills.load("deploy").unwrap().contains("step one"));
 }
 
+/// The user texts of a request, parts told apart.
+fn user_parts(request: &Request) -> Vec<Vec<String>> {
+    request
+        .messages
+        .iter()
+        .filter(|m| m.role == veloce_proto::Role::User)
+        .map(|m| {
+            m.content
+                .iter()
+                .filter_map(|p| match p {
+                    ContentPart::Text { text } => Some(text.clone()),
+                    _ => None,
+                })
+                .collect()
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_slash_skill_is_told_to_the_model_only() {
+    let (team, script) = team("slash", "");
+    let dir = team.skills().project.unwrap().join("skills/deploy");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("SKILL.md"), "---\ndescription: Ship\n---\nSteps").unwrap();
+    let line = |name: &str| {
+        format!("The user asks you to follow the skill `{name}`: load it with skill_load first.")
+    };
+    let mut handle = Session::from_team(team, "a").unwrap().spawn();
+    say(&mut handle, "/deploy to prod").await;
+    say(&mut handle, "/deployment is not one").await;
+    say(&mut handle, "see /deploy later").await;
+    say(&mut handle, "/veloce-basics").await;
+    say(&mut handle, "/nothing").await;
+    say(&mut handle, "/").await;
+
+    let requests = script.requests.lock().unwrap().clone();
+    let last = user_parts(requests.last().unwrap());
+    let expected: Vec<Vec<String>> = vec![
+        vec!["/deploy to prod".into(), line("deploy")],
+        vec!["/deployment is not one".into()],
+        vec!["see /deploy later".into()],
+        vec!["/veloce-basics".into(), line("veloce-basics")],
+        vec!["/nothing".into()],
+        vec!["/".into()],
+    ];
+    assert_eq!(last, expected);
+    // Each send of the history gives the model the same thing.
+    let first = user_parts(&requests[0]);
+    assert_eq!(first, expected[..1]);
+    let second = user_parts(&requests[1]);
+    assert_eq!(second[..2], expected[..2]);
+}
+
 #[tokio::test]
 async fn reflection_records_a_skill_every_n_messages() {
     let (team, script) = team("reflect", "reflect_every=2\n");
