@@ -132,3 +132,93 @@ for (const name of THEMES) {
     }
   });
 }
+
+// ---------------------------------------------------------------- the judge's mark
+type Verdict = "sure" | "unsure" | "refused";
+const MARKS = {
+  sure: { rects: "check", label: "Checked automatically", color: "--accent-text" },
+  unsure: { rects: "question", label: "Automatic check: not sure", color: "--accent-warn" },
+  refused: { rects: "cross", label: "Automatic check: not sure, then refused", color: "--danger" },
+} as const;
+
+/** A page whose first tool call is told judged as `verdict` (the judge is not run here). */
+async function judged(page: Page, verdict: Verdict) {
+  await page.context().routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((raw) => server.send(raw));
+    server.onMessage((raw) => {
+      const m = JSON.parse(String(raw));
+      const e = m.params;
+      if (m.method === "event" && e?.type === "tool_result" && verdict === "refused") {
+        e.content = "refused by policy: not sure";
+        e.is_error = true;
+        return ws.send(JSON.stringify(m));
+      }
+      if (m.method === "event" && e?.type === "tool_call_requested") {
+        ws.send(raw as string);
+        const { conversation, id } = e;
+        const call_id = e.call.id;
+        const reason = "the command only reads";
+        const event = { type: "judged", id, call_id, allowed: verdict === "sure", reason };
+        return ws.send(JSON.stringify({ jsonrpc: "2.0", method: "event", params: { conversation, ...event } }));
+      }
+      ws.send(raw as string);
+    });
+  });
+}
+
+const ICONS: Record<string, string[]> = {};
+for (const name of THEMES) {
+  for (const [verdict, mark] of Object.entries(MARKS) as [Verdict, (typeof MARKS)[Verdict]][]) {
+    test(`${name}: the judge's ${verdict} mark is a pixel icon that never covers the title`, async ({ veloce, browsers }) => {
+      await veloce.install({ atlas: bot("atlas", "yolo") });
+      for (const device of [DESKTOP, PHONE]) {
+        const page = await browsers.paired(device);
+        await judged(page, verdict);
+        await newConversation(page, "atlas");
+        await theme(page, name);
+        await page.getByRole("textbox", { name: "Message atlas" }).fill(`!call write ${JSON.stringify({ path: "a-rather-long-name-of-a-file-in-some/deep/folder/for-the-title.txt", content: "a" })}`);
+        await page.getByRole("button", { name: "Send" }).click();
+        const icon = page.getByRole("img", { name: mark.label });
+        await expect(icon).toHaveCount(1);
+        await expect(page.getByText("Checked automatically")).toHaveCount(0);
+        await expect(icon).toHaveAttribute("title", mark.label);
+        const got = await icon.evaluate((el, token) => {
+          const svg = el.querySelector("svg")!;
+          const probe = document.createElement("i");
+          probe.style.color = `var(${token})`;
+          document.body.append(probe);
+          const want = getComputedStyle(probe).color;
+          probe.remove();
+          return { n: svg.querySelectorAll("rect").length, paths: svg.querySelectorAll("path").length, w: svg.getBoundingClientRect().width, color: getComputedStyle(svg).color, want, fill: getComputedStyle(svg.querySelector("rect")!).fill };
+        }, mark.color);
+        expect(got.paths).toBe(0);
+        expect(got.n).toBeGreaterThan(4);
+        expect(got.w).toBe(16);
+        expect(got.color).toBe(got.want);
+        expect(got.fill).toBe(got.want);
+        ICONS[`${verdict}`] = [String(got.n)];
+        // Title, mark and state never overlap, and nothing overflows the line.
+        const line = icon.locator("xpath=ancestor::summary");
+        await expect(line.locator(".pill")).toBeVisible();
+        const b = await line.evaluate((s) => {
+          const r = (e: Element | null) => e?.getBoundingClientRect();
+          const box = (e: Element | null) => { const x = r(e)!; return [x.left, x.right]; };
+          return {
+            title: box(s.querySelector(".title")),
+            target: box(s.querySelector(".target")),
+            note: box(s.querySelector(".note")),
+            pill: box(s.querySelector(".pill")),
+            line: box(s),
+            titleCut: (s.querySelector(".title") as HTMLElement).scrollWidth > (s.querySelector(".title") as HTMLElement).clientWidth,
+          };
+        });
+        for (const [a, c] of [["title", "note"], ["title", "pill"], ["target", "note"], ["note", "pill"]] as const) {
+          expect(b[a][1], `${a} before ${c} (${device.viewport!.width})`).toBeLessThanOrEqual(b[c][0] + 0.5);
+        }
+        expect(b.pill[1]).toBeLessThanOrEqual(b.line[1] + 0.5);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      }
+    });
+  }
+}

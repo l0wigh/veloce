@@ -1,7 +1,7 @@
 <script lang="ts">
   import { ui } from "../../lib/stores";
   import type { ToolBlock } from "../../lib/stores/transcript";
-  import { Button, CopyButton, ScrollX, Spinner } from "../../lib/ui";
+  import { Button, CopyButton, PixelIcon, ScrollX, Spinner } from "../../lib/ui";
   import { parts } from "../permissions/input";
   import ToolInput from "../permissions/ToolInput.svelte";
   import { visible } from "../permissions/visible";
@@ -23,6 +23,12 @@
   let open = $state(false);
   const described = $derived(describe(block.name, block.args));
   const progress = $derived(status(block, running));
+  /** The judge's verdict as a pixel mark: sure, unsure, unsure and then refused. */
+  function checkMark(allowed: boolean, progress: string) {
+    if (allowed) return { name: "check", label: "checked_ok" } as const;
+    if (progress === "refused") return { name: "cross", label: "checked_refused" } as const;
+    return { name: "question", label: "checked_no" } as const;
+  }
   const alert = $derived(progress === "failed" || progress === "refused");
   /** What a key can copy: the new text of a file, or the command; with the lines added and removed. */
   const copyable = $derived.by(() => {
@@ -54,7 +60,12 @@
   {/snippet}
   {#snippet aside()}
     {#if block.background}<span class="ticket mono">#{block.background.ticket}</span>{/if}
-    {#if block.judged}<span class="note">{t(block.judged.allowed ? "checked_ok" : "checked_no")}</span>{/if}
+    {#if block.judged}
+      {@const mark = checkMark(block.judged.allowed, progress)}
+      <span class="note {mark.name}" role="img" aria-label={t(mark.label)} title={t(mark.label)}>
+        <PixelIcon name={mark.name} />
+      </span>
+    {/if}
     <span class="pill {progress}">{t(`status_${progress}`)}</span>
   {/snippet}
   <!-- Built only when asked for: results can be large. -->
@@ -96,7 +107,10 @@
     flex-shrink: 0;
   }
   .title {
-    flex-shrink: 0;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
     color: var(--text-1);
     font-weight: 600;
   }
@@ -110,8 +124,17 @@
     color: var(--text-2);
   }
   .note {
-    color: var(--text-3);
-    white-space: nowrap;
+    display: flex;
+    flex-shrink: 0;
+  }
+  .note.check {
+    color: var(--accent-text);
+  }
+  .note.question {
+    color: var(--accent-warn);
+  }
+  .note.cross {
+    color: var(--danger);
   }
   /* The mock-up's .pill: 6px radius, a soft tone. */
   .pill {
