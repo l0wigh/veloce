@@ -681,3 +681,8 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 - **Verified:** full pass on the block 3 code: fmt, cargo test 641 (1 ignored), svelte-check 0, vitest 292, e2e 118 (2 ignored), UI build; the block 3 binary has run on the human's server since 19/12 21:26.
 - **Not verified:** step 12, real use with a stdio server, an HTTP server with a fixed token and a real model (postponed by the human); a real OAuth provider; `ask_user` on two devices and offline; the ceiling with subagents and a real subscription limit for goals. The release binary is 22.6 MB, about 4.5 MB more than measured with `rmcp` alone: not looked into.
 - **Known limits:** "Waiting for your answer" is only fixed in the UI (the answer is written at the end of the turn); `mcp.delete` does not clean bots of other projects; an "Always allow" rule applies from the next turn.
+
+## 2026-12-19 — 0.8.1: goal card in the thread
+0.8.0 was not published; 0.8.1 ships it with this change. Code in `a04a1e5`, `cba3f8b`.
+- The "Goal reached" card no longer sticks to the bottom: it is anchored in the thread by counting turns from the objective (`goals.ts`), and scrolls with it. Pixel tick; pixel confetti (`Confetti.svelte`) only when the goal ends live, not on reload nor with reduced motion.
+- **Verified:** full test pass on the release commit (see `ops/full-tests/summary`).
