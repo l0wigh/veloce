@@ -180,6 +180,9 @@ async fn stop_kills_the_whole_group_and_keeps_the_output() {
             .any(|e| matches!(e, Event::AskSent { command: Some(command), .. } if command == line)),
         "{arriving:#?}"
     );
+    // The pid file can be there before "begun" is read from the pipe: let the
+    // reader catch up, or the kept output is sometimes empty.
+    tokio::time::sleep(Duration::from_millis(300)).await;
     hub.cancel(id).await.unwrap();
     while !window.events.recv().await.unwrap().ends_turn() {}
     assert!(gone(&f.folder.join("pid")).await);

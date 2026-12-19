@@ -310,11 +310,11 @@ impl Manager {
                 old.close().await;
             }
         }
-        if let Some((when, error)) = &state.failed {
-            if state.spec.as_ref() == Some(spec) && when.elapsed() < self.inner.options.retry_after
-            {
-                return Err(error.clone());
-            }
+        if let Some((when, error)) = &state.failed
+            && state.spec.as_ref() == Some(spec)
+            && when.elapsed() < self.inner.options.retry_after
+        {
+            return Err(error.clone());
         }
         state.spec = Some(spec.clone());
         match self.start(spec, dir).await {
@@ -381,10 +381,11 @@ impl Manager {
                 ));
             }
             Ok(Err(e)) => {
-                if spec.oauth.is_some() && crate::is_refusal(&e) {
-                    if let (Some(dir), Some(url)) = (&self.inner.oauth_dir, &spec.url) {
-                        crate::oauth::FileStore::new(dir, &spec.name, url).mark_reconnect();
-                    }
+                if spec.oauth.is_some()
+                    && crate::is_refusal(&e)
+                    && let (Some(dir), Some(url)) = (&self.inner.oauth_dir, &spec.url)
+                {
+                    crate::oauth::FileStore::new(dir, &spec.name, url).mark_reconnect();
                 }
                 return Err(crate::http_error(spec, &e));
             }
@@ -639,11 +640,11 @@ impl Manager {
             let dead = conn.peer.is_transport_closed();
             let idle = conn.in_flight.load(Ordering::SeqCst) == 0
                 && conn.last_used.lock().unwrap().elapsed() >= self.inner.options.idle;
-            if dead || idle {
-                if let Some(conn) = state.conn.take() {
-                    conn.close().await;
-                    self.changed(&key.0);
-                }
+            if (dead || idle)
+                && let Some(conn) = state.conn.take()
+            {
+                conn.close().await;
+                self.changed(&key.0);
             }
         }
     }

@@ -147,16 +147,16 @@ pub(crate) fn is_refusal(error: &(dyn std::error::Error + 'static)) -> bool {
     type Http = StreamableHttpError<reqwest::Error>;
     let mut current = Some(error);
     while let Some(e) = current {
-        if let Some(http) = e.downcast_ref::<Http>() {
-            if matches!(
+        if let Some(http) = e.downcast_ref::<Http>()
+            && matches!(
                 http,
                 Http::AuthRequired(_)
                     | Http::Auth(
                         AuthError::AuthorizationRequired | AuthError::TokenRefreshRejected(_)
                     )
-            ) {
-                return true;
-            }
+            )
+        {
+            return true;
         }
         current = e.source();
     }

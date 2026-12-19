@@ -22,10 +22,8 @@ pub fn render(result: CallToolResult, max_output: usize) -> Result<String, Strin
         }
     }
     let mut text = parts.join("\n");
-    if !has_text {
-        if let Some(value) = &result.structured_content {
-            text = value.to_string();
-        }
+    if !has_text && let Some(value) = &result.structured_content {
+        text = value.to_string();
     }
     let text = truncate_to(text, max_output);
     if result.is_error == Some(true) {
