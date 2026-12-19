@@ -663,3 +663,12 @@ Plan: `specs/0.7.0-plan.md`, in three blocks, each closed by a full test pass.
 - **Known limits:** an 0.7.0 export does not import into 0.6.x; image and plan files are not exported ("Image no longer available" after import); a plan abandoned by turning the mode on again shows nothing; a change made on another device shows at the next event or after F5; an `ask` with `wait: false` still running at approval may write.
 - **Not verified:** nothing tried with a real model (end of turn after `present_plan` first), nothing looked at on screen, a `deny` rule on `read` applied to `show_image`, a real `export`/`import`, whether a bot starts with `veloce.md` and then opens the right document.
 - **Generated TypeScript types:** `Event.ts` had been edited by hand in `b6cd535`, and every `cargo test` silently rewrote `apps/ui/src/lib/proto/`. Now committed as generated (`02cdde9`), and `cargo test` no longer writes there: `bindings::the_typescript_bindings_are_up_to_date` fails on a differing, missing or orphan file, or a type left out of the list; `UPDATE_BINDINGS=1 cargo test -p veloce-proto bindings` rewrites them. Verified: cargo test 468 (37 export tests replaced by one), svelte-check 0, vitest 210/210, e2e 83/83.
+
+## 2026-12-19 — 0.7.1: plan mode without lock, violet focus
+- **Plan mode toggle:** the "Plan" key is gone from the composer. Plan mode is a checkable "Plan mode" line in the + menu, or `/plan`: alone it toggles, `/plan text` turns it on, then sends the text.
+- **Violet focus:** no pill, no permanent border. In plan mode only the focus ring of the message box changes (`--plan-focus`, soft violet, light and dark themes) and the placeholder.
+- **No lock on the server:** `TOOLS`, `offered`, `allows` and `REFUSED` are removed from `plan.rs`, and `Policy::reads_only` from `veloce-policy`. All tools are offered and the permissions of the active profile apply, as outside plan mode.
+- **Instruction instead:** `NOTE` now tells the bot not to implement anything and not to change the project. `present_plan` is still offered only in plan mode.
+- **Docs:** `docs/llm/veloce-tools.md` updated (no lock, active profile, do not implement).
+- **Verified:** TODO
+- **Not verified:** nothing tried with a real model.
