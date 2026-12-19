@@ -670,5 +670,5 @@ Plan: `specs/0.7.0-plan.md`, in three blocks, each closed by a full test pass.
 - **No lock on the server:** `TOOLS`, `offered`, `allows` and `REFUSED` are removed from `plan.rs`, and `Policy::reads_only` from `veloce-policy`. All tools are offered and the permissions of the active profile apply, as outside plan mode.
 - **Instruction instead:** `NOTE` now tells the bot not to implement anything and not to change the project. `present_plan` is still offered only in plan mode.
 - **Docs:** `docs/llm/veloce-tools.md` updated (no lock, active profile, do not implement).
-- **Verified:** TODO
+- **Verified:** full pass on `9ae2677`: fmt, clippy, cargo test 469, svelte-check 0, vitest, e2e 85/85, musl release build (`veloce 0.7.1`); screenshots of the composer checked by the human.
 - **Not verified:** nothing tried with a real model.
