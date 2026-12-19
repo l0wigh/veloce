@@ -3,6 +3,7 @@ import { untrack } from "svelte";
 import type { Conversation } from "../proto/Conversation";
 import type { Effort } from "../proto/Effort";
 import type { Event } from "../proto/Event";
+import type { Reply } from "../proto/Reply";
 import type { RpcClient } from "../rpc/client";
 import type { Notification } from "../rpc/methods";
 import {
@@ -90,7 +91,13 @@ export class ChatStore {
       const opened = await this.client.call("conversation.open", { conversation: id });
       // Forgotten meanwhile.
       if (!this.views[id]) return;
-      const fresh = fromHistory(opened.conversation.bot, opened.history, opened.traces, opened.notes);
+      const fresh = fromHistory(
+        opened.conversation.bot,
+        opened.history,
+        opened.traces,
+        opened.notes,
+        opened.questions,
+      );
       const state = opened.conversation.state;
       fresh.started = Object.fromEntries((opened.running ?? []).map((r) => [r.call_id, r.started_ms]));
       fresh.running = state === "running" || state === "permission";
@@ -119,6 +126,11 @@ export class ChatStore {
     await this.client.call("message.send", { conversation: id, text, reasoning, attachments });
   }
 
+  /** The replies appear through the `user_message` event, as a message does. */
+  async reply(id: number, callId: string, replies: Reply[]) {
+    await this.client.call("question.answer", { conversation: id, id: callId, replies });
+  }
+
   async cancel(id: number) {
     await this.client.call("turn.cancel", { conversation: id });
   }
@@ -127,12 +139,16 @@ export class ChatStore {
     return this.client.call("turn.undo", { conversation: id });
   }
 
-  /** `false`: the request was no longer waiting. */
-  async answer(id: number, callId: string, allow: boolean) {
+  /**
+   * `false`: the request was no longer waiting. `always`: allowing also writes
+   * a rule, for a tool of an MCP server; the request stays pending if it fails.
+   */
+  async answer(id: number, callId: string, allow: boolean, always = false) {
     const matched = await this.client.call("permission.answer", {
       conversation: id,
       call_id: callId,
       allow,
+      ...(always ? { always } : {}),
     });
     if (this.views[id]) answered(this.views[id], callId);
     return matched;
@@ -146,6 +162,9 @@ export class ChatStore {
       // The plan is the conversation's, not a turn's.
       if (event.type === "plan" && view.conversation) {
         view.conversation = { ...view.conversation, plan_state: event.plan ?? undefined };
+      } else if (event.type === "goal" && view.conversation) {
+        // Likewise the goal.
+        view.conversation = { ...view.conversation, goal_state: event.goal ?? undefined };
       } else apply(view, event as Event);
     } else if (n.method === "lagged" || n.method === "closed") {
       // Reopen; a deleted conversation then ends with an error.

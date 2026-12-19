@@ -167,6 +167,29 @@ mod program_tests {
     }
 
     #[test]
+    fn the_built_in_question_tool_of_claude_code_is_off() {
+        let request = Request {
+            model: "m".into(),
+            system: String::new(),
+            messages: Vec::new(),
+            max_tokens: None,
+            reasoning: None,
+            tools: Vec::new(),
+            session: None,
+        };
+        let path = Path::new("/nowhere");
+        for bridge in [None, Some((Path::new("v"), Path::new("s")))] {
+            let built = command("claude", path, path, &request, bridge, TOOL_WAIT, None);
+            let args: Vec<_> = built.as_std().get_args().collect();
+            let at = |flag: &str| args.iter().position(|a| *a == OsStr::new(flag));
+            // No built-in tool at all, and this one named as refused.
+            assert_eq!(args[at("--tools").unwrap() + 1], OsStr::new(""));
+            let refused = at("--disallowedTools").expect("AskUserQuestion is not refused");
+            assert_eq!(args[refused + 1], OsStr::new("AskUserQuestion"));
+        }
+    }
+
+    #[test]
     fn the_mark_of_a_replaced_binary_is_not_part_of_its_path() {
         let path = Path::new("/home/x/.local/bin/veloce");
         assert_eq!(unmarked("/home/x/.local/bin/veloce (deleted)".into()), path);
@@ -294,7 +317,9 @@ fn entries(message: &Message) -> Vec<Value> {
                 &format!(" call_id=\"{call_id}\" is_error=\"{is_error}\""),
                 &escape(content),
             ))),
-            ContentPart::Answer { .. } => {
+            ContentPart::Answer { .. }
+            | ContentPart::Replies { .. }
+            | ContentPart::GoalNudge(_) => {
                 out.extend(crate::answer_of(part).map(block));
             }
             // Signed for the API call that produced it: it cannot be replayed.
@@ -419,6 +444,9 @@ fn command(
         // No built-in tools, other MCP servers, hooks, skills or settings. Not
         // `--bare`, which ignores the subscription.
         .args(["--tools", "", "--strict-mcp-config"])
+        // `--tools ""` already leaves none; the built-in question tool must not
+        // short-circuit `ask_user` whatever the program does with that option.
+        .args(["--disallowedTools", "AskUserQuestion"])
         .args(["--setting-sources", "", "--disable-slash-commands"])
         .arg("--no-session-persistence")
         .current_dir(workdir)

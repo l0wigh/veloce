@@ -42,6 +42,16 @@ pub struct Call {
 pub trait Tool: Send + Sync {
     fn def(&self) -> ToolDef;
     fn access(&self, args: &Value, context: &Context) -> Result<Access, String>;
+    /// The tool says it changes nothing (MCP `readOnlyHint`). It can only
+    /// restrict, as in plan mode: it never allows anything.
+    fn read_only(&self) -> bool {
+        false
+    }
+    /// The tool comes from outside Veloce (an MCP server): plan mode only
+    /// offers it when it is [`Self::read_only`].
+    fn external(&self) -> bool {
+        false
+    }
     fn run(&self, call: Call, context: Context) -> BoxFuture<'static, Result<String, String>>;
 }
 
@@ -80,11 +90,16 @@ fn arg<'a>(args: &'a Value, name: &str) -> Result<&'a str, String> {
 
 /// Keeps the start and the end: errors often come last.
 pub fn truncate(text: String) -> String {
-    if text.len() <= MAX_OUTPUT {
+    truncate_to(text, MAX_OUTPUT)
+}
+
+/// Like [`truncate`], for a size of `max` bytes.
+pub fn truncate_to(text: String, max: usize) -> String {
+    if text.len() <= max {
         return text;
     }
-    let start = text.floor_char_boundary(MAX_OUTPUT / 2);
-    let end = text.ceil_char_boundary(text.len() - MAX_OUTPUT / 2);
+    let start = text.floor_char_boundary(max / 2);
+    let end = text.ceil_char_boundary(text.len() - max / 2);
     format!(
         "{}\n[… {} bytes cut …]\n{}",
         &text[..start],

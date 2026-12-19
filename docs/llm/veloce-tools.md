@@ -14,6 +14,9 @@ The tools, as named after `-`, in `--tools` and in the protocol, and what each g
 | `memory` | `memory_save`, `memory_search`, `memory_forget` |
 | `skills` | `skill_write`, and `skill_load` for all skills |
 
+Tools of the MCP servers a bot may use (`mcp = [...]` in its file) join these as
+`mcp__<server>__<tool>`, under the same policy: see `veloce-mcp.md`. They are not in `tools`.
+
 Always present: `skill_load` for the built-in `veloce-*` skills, and `doc_read` (lists and
 reads the shared documents). When relevant: `recall`
 (old messages), `send` and `pass` (rooms), `bot_create`, `bot_configure`, `bot_list`,
@@ -59,12 +62,53 @@ A message that starts with `/name`, `name` being a skill the bot can load (the b
 load that skill. The web interface offers them after `/`, and files of the folder after `@`
 (this only inserts the path into the text).
 
+## Asking the user (`ask_user`)
+`ask_user(questions)` is for the bot of a conversation only (not the bots it consults, not its
+subagents), with or without plan mode. Use it when a decision is the user's: an ambiguous choice,
+a preference, a risky action. Not for "shall I continue?". It takes 1 to 5 questions, each with a
+`title`, a `kind` (`single`, `multi`, `confirm`, `text`, `number`) and, as needed, `options` (2 to 8
+for `single` and `multi`, each with a unique `label`, a `description`, a `preview`), `recommended`
+(your advice: shown to the user, never chosen for them), `other`, `min`/`max`, `unit`, `optional`.
+A malformed call is refused with the reason: correct it and call again.
+- The turn ends as soon as the questions are shown. The answers come as the user's next message,
+  one per question, under the title of the question. `(skipped)` is a question they left out.
+  `(the user lets you decide: take the recommended choice if any)` is "decide for me": do so.
+- One series per turn: a second `ask_user`, or one with `present_plan` or `plan_done`, is refused.
+- If the user writes a message instead of answering, the series stays without an answer: read the
+  message, and ask again only if you still need to.
+
+## Goal mode (`goal_done`)
+Only the human starts a goal, for a conversation (`/goal <objective>` or the "Goal" line of the +
+menu, which opens a window with the limits: turns, optional spending cap in dollars, optional
+duration). The objective is sent as their message. From then on Veloce starts a new turn each time
+yours ends, with no human message: a line of the form "Keep working toward the goal: <objective>.
+Turn 4 of 20. When it is done, call `goal_done` with a report. If a decision is the user's, call
+`ask_user`." (with the spending and the time when a cap or a duration is set). That line is not
+something the user wrote: the judge of the `smart` profile reads the objective as the request.
+- `goal_done(report)` is offered only while a goal runs, and only to the bot of the conversation
+  (not the bots it consults, not its subagents). It ends the turn and the loop; the human confirms
+  that the goal is reached, or answers and the loop starts again. Call it when the work is done
+  and checked, not before.
+- A tool call in each turn is expected: two turns in a row without a tool call and without
+  `goal_done` stop the goal. Three errors in a row stop it too.
+- `ask_user` pauses the loop until the human answers; a permission request pauses it as it
+  pauses any turn. Nothing is stopped.
+- A message of the human during the goal is read at the next turn, and the loop goes on.
+- The goal stops at its turn limit (20 unless set), its duration, or its spending cap (counted
+  over you, the bots you consult and your subagents; a subscription such as `claude-code` counts
+  for nothing). When the quota of a subscription is reached it pauses, and the human resumes it.
+  Stop, in the interface or on the turn, ends it. A restart of the server pauses a running goal;
+  Veloce never resumes one by itself.
+- Not available in plan mode, nor with a plan to review, nor while another goal runs.
+
 ## Plan mode
 Only the human turns it on or off, for a conversation (the "Plan mode" line of the + menu, or
 `/plan`); a bot cannot. While it is on:
 - There is no lock. Plan mode is an instruction sent with each message ("do not implement
   anything and do not change the project") plus the `present_plan` tool. All your usual tools
   stay, and a call follows the permissions of the active profile, exactly as outside plan mode.
+  The tools of MCP servers are the exception: only those that declare themselves read-only
+  (`readOnlyHint`) are offered, and a call to another is refused.
   Do not develop: explore, then present the plan. The bots it consults and its subagents get
   the same instruction.
 - The bot explores, then calls `present_plan(title, plan)` once (Markdown, 20 000 characters at

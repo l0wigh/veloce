@@ -359,8 +359,10 @@
     font-weight: 500;
     cursor: pointer;
   }
-  .trigger:hover:enabled {
-    background: var(--surface-1);
+  @media (hover: hover) and (pointer: fine) {
+    .trigger:hover:enabled {
+      background: var(--surface-1);
+    }
   }
   .trigger:disabled {
     opacity: 0.5;

@@ -160,7 +160,9 @@ fn push_message(out: &mut Vec<Value>, message: &Message) {
             ContentPart::Text { .. }
             | ContentPart::Image { .. }
             | ContentPart::File(_)
-            | ContentPart::Answer { .. } => {}
+            | ContentPart::Answer { .. }
+            | ContentPart::Replies { .. }
+            | ContentPart::GoalNudge(_) => {}
         }
     }
     let typed = || {

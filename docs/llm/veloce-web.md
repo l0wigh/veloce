@@ -16,6 +16,8 @@ running after logout.
   expires.
 - Only the hosts `127.0.0.1`, `localhost`, `[::1]` (with the port) and that of `public_url` are
   accepted. `serve` reads `public_url` when it starts.
+- Settings also holds the MCP servers (add, test, sign in, which bots may use them): see
+  `veloce-mcp.md`. An OAuth sign-in comes back to `<public_url>/api/mcp/oauth/callback`.
 - A paired device can do all that the interface does: approve tool calls, create bots, store API
   keys. Treat it like a login to the machine.
 - With no bot, the interface starts a first-run assistant (provider, key, model, bot).

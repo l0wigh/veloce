@@ -9,16 +9,21 @@
     onclose,
     plan,
     ontoggleplan,
+    goal,
+    ongoal,
   }: {
     onattach: () => void;
     onclose: () => void;
     /** Plan mode on or off; `undefined` when this server cannot switch it. */
     plan?: boolean;
     ontoggleplan: () => void;
+    /** Can start a goal now; `undefined` when this server has none. */
+    goal?: boolean;
+    ongoal: () => void;
   } = $props();
 </script>
 
-<PopupMenu label={t("add")} {onclose}>
+<PopupMenu label={t("add_menu")} {onclose}>
   <div class="items">
     <button type="button" class="item" onclick={onattach}>
       <PixelIcon name="clip" />
@@ -32,8 +37,15 @@
         aria-checked={plan}
         onclick={ontoggleplan}
       >
-        <span class="tick" aria-hidden="true">{plan ? "✓" : ""}</span>
+        <span class="glyph"><PixelIcon name="plan" /></span>
         {t("plan_menu")}
+        {#if plan}<span class="tick" aria-hidden="true"><PixelIcon name="check" /></span>{/if}
+      </button>
+    {/if}
+    {#if goal !== undefined}
+      <button type="button" class="item" disabled={!goal} onclick={ongoal}>
+        <span class="glyph"><PixelIcon name="goal" /></span>
+        {t("goal_menu")}
       </button>
     {/if}
   </div>
@@ -59,13 +71,25 @@
     text-align: left;
     cursor: pointer;
   }
-  .item:hover {
-    background: var(--card-hover);
+  @media (hover: hover) and (pointer: fine) {
+    .item:hover:not(:disabled) {
+      background: var(--card-hover);
+    }
   }
-  /* The width of an icon, so the labels line up. */
-  .tick {
+  .item:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .glyph {
+    display: inline-flex;
     width: 16px;
-    text-align: center;
+    justify-content: center;
+    color: var(--accent-text);
+  }
+  /* Plan mode on: a tick at the end of the line. */
+  .tick {
+    display: inline-flex;
+    margin-left: auto;
     color: var(--accent-text);
   }
   @media (pointer: coarse) {

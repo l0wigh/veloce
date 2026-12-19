@@ -12,11 +12,16 @@
   import { t } from "./messages";
   import PlanCard from "./PlanCard.svelte";
   import type { Card } from "./plans";
+  import QuestionCard from "./QuestionCard.svelte";
+  import { GOAL_DONE } from "./goals";
+  import { ASK, type Series } from "./questions";
   import Reasoning from "./Reasoning.svelte";
   import { shownImage } from "./shown";
   import ShownImage from "./ShownImage.svelte";
   import ToolTrace from "./ToolTrace.svelte";
   import Self from "./TurnView.svelte";
+  import McpLine from "./McpLine.svelte";
+  import { mcpNotice } from "./mcpNotice";
   import { baseName, cleanText, lookOf } from "./toolkit";
   import { awaitedLabel, botLabel, describe, title } from "./tools";
 
@@ -32,6 +37,7 @@
     ask,
     call,
     plan,
+    asked,
   }: {
     turn: Turn;
     nested?: boolean;
@@ -41,6 +47,8 @@
     call?: ToolBlock;
     /** The plan and report cards of the thread, by call id; `running`: a turn is under way. */
     plan?: { id: number; cards: Map<string, Card>; running: boolean };
+    /** The series of `ask_user` of the thread, by call id: they are cards, not tool calls. */
+    asked?: { id: number; series: Map<string, Series>; running: boolean };
   } = $props();
 
   const running = $derived(turn.status === "running");
@@ -98,8 +106,15 @@
       {:else if block.kind === "tool"}
         {@const image = shownImage(block)}
         {@const planned = plan?.cards.get(block.callId)}
+        {@const series = block.name === ASK ? asked?.series.get(block.callId) : undefined}
         {#if planned && plan}
           <PlanCard card={planned} id={plan.id} running={plan.running} />
+        {:else if series && asked}
+          <QuestionCard {series} id={asked.id} bot={turn.bot} running={asked.running} />
+        {:else if block.name === GOAL_DONE}
+          <!-- The report is the card of the goal, below the turn. -->
+        {:else if block.name === ASK && !block.result}
+          <!-- Still being written: the card comes with the result of the call. -->
         {:else if image}
           <ShownImage {image} />
         {:else}
@@ -132,7 +147,12 @@
       {:else if block.kind === "compacted"}
         <p class="divider">{t("compacted", { n: block.messages })}</p>
       {:else if block.kind === "warning"}
-        <p class="notice">{t("warning")} : {visible(block.message)}</p>
+        {@const mcp = mcpNotice(block.message)}
+        {#if mcp}
+          <McpLine notice={mcp} />
+        {:else}
+          <p class="notice">{t("warning")} : {visible(block.message)}</p>
+        {/if}
       {:else}
         <p class="notice error" role="alert">
           <strong>{t("failed_turn")}</strong><br />{visible(block.message)}

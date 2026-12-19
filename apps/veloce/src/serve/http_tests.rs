@@ -11,13 +11,13 @@ use veloce_core::team::Team;
 
 use super::*;
 
-const TOKEN: &str = "0123456789abcdef0123456789abcdef";
-const PUBLIC: &str = "https://veloce.example.org";
+pub(super) const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+pub(super) const PUBLIC: &str = "https://veloce.example.org";
 
-struct Running {
-    server: Arc<Server>,
-    port: u16,
-    folder: std::path::PathBuf,
+pub(super) struct Running {
+    pub(super) server: Arc<Server>,
+    pub(super) port: u16,
+    pub(super) folder: std::path::PathBuf,
 }
 
 impl Drop for Running {
@@ -27,6 +27,10 @@ impl Drop for Running {
 }
 
 async fn start(name: &str) -> Running {
+    start_with(name, Some(PUBLIC)).await
+}
+
+pub(super) async fn start_with(name: &str, public_url: Option<&str>) -> Running {
     let folder = std::env::temp_dir().join(format!("veloce-http-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let mut team = Team::new(folder.clone(), None, None);
@@ -37,10 +41,11 @@ async fn start(name: &str) -> Running {
     let server = Arc::new(Server {
         hub: Arc::new(Hub::new(team)),
         token: TOKEN.to_owned(),
-        public_url: Some(PUBLIC.to_owned()),
+        public_url: public_url.map(str::to_owned),
         address: Some(address),
         notices: broadcast::channel(16).0,
         push: super::super::push::Push::idle(),
+        oauth: Default::default(),
         updates: super::super::updates::Updates::new(None, broadcast::channel(16).0),
     });
     tokio::spawn(accept(listener, server.clone()));
@@ -52,12 +57,12 @@ async fn start(name: &str) -> Running {
 }
 
 impl Running {
-    fn host(&self) -> String {
+    pub(super) fn host(&self) -> String {
         format!("127.0.0.1:{}", self.port)
     }
 
     /// The whole response to a request sent as is.
-    async fn raw(&self, request: &str) -> String {
+    pub(super) async fn raw(&self, request: &str) -> String {
         let mut stream = TcpStream::connect(("127.0.0.1", self.port)).await.unwrap();
         stream.write_all(request.as_bytes()).await.unwrap();
         let mut response = Vec::new();
@@ -68,7 +73,7 @@ impl Running {
         String::from_utf8_lossy(&response).into_owned()
     }
 
-    async fn get(&self, path: &str, headers: &str) -> String {
+    pub(super) async fn get(&self, path: &str, headers: &str) -> String {
         let host = self.host();
         self.raw(&format!(
             "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n{headers}\r\n"
@@ -86,7 +91,7 @@ impl Running {
         .await
     }
 
-    async fn socket(
+    pub(super) async fn socket(
         &self,
         path: &str,
         headers: &[(&'static str, String)],
@@ -99,7 +104,9 @@ impl Running {
     }
 }
 
-async fn next<S: AsyncRead + AsyncWrite + Unpin>(socket: &mut WebSocketStream<S>) -> Frame {
+pub(super) async fn next<S: AsyncRead + AsyncWrite + Unpin>(
+    socket: &mut WebSocketStream<S>,
+) -> Frame {
     loop {
         let frame = timeout(Duration::from_secs(5), socket.next()).await;
         match frame.unwrap().expect("socket closed").unwrap() {
@@ -109,11 +116,13 @@ async fn next<S: AsyncRead + AsyncWrite + Unpin>(socket: &mut WebSocketStream<S>
     }
 }
 
-async fn json_of<S: AsyncRead + AsyncWrite + Unpin>(socket: &mut WebSocketStream<S>) -> Value {
+pub(super) async fn json_of<S: AsyncRead + AsyncWrite + Unpin>(
+    socket: &mut WebSocketStream<S>,
+) -> Value {
     serde_json::from_str(next(socket).await.to_text().unwrap()).unwrap()
 }
 
-fn status(response: &str) -> u16 {
+pub(super) fn status(response: &str) -> u16 {
     response.split(' ').nth(1).unwrap().parse().unwrap()
 }
 

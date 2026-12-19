@@ -26,6 +26,7 @@ fn bot() -> BotSpec {
         light_model: None,
         reflect_every: None,
         judge_model: None,
+        mcp: Vec::new(),
         reasoning: None,
         appearance: None,
     }

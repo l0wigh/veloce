@@ -7,6 +7,7 @@
   } from "../../lib/ui";
   import { install } from "./install.svelte";
   import { t } from "./messages";
+  import McpServers from "./McpServers.svelte";
   import Notifications from "./Notifications.svelte";
   import Providers from "./Providers.svelte";
   import Spending from "./Spending.svelte";
@@ -74,6 +75,7 @@
   <Notifications />
 
   <Providers />
+  <McpServers />
   <Usage />
   <Spending />
 

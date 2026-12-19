@@ -4,11 +4,19 @@
     label,
     hint,
     disabled = false,
-  }: { checked?: boolean; label: string; hint?: string; disabled?: boolean } = $props();
+    onchange,
+  }: {
+    checked?: boolean;
+    label: string;
+    hint?: string;
+    disabled?: boolean;
+    /** After the person ticked or cleared it. */
+    onchange?: (checked: boolean) => void;
+  } = $props();
 </script>
 
 <label>
-  <input type="checkbox" bind:checked {disabled} />
+  <input type="checkbox" bind:checked {disabled} onchange={() => onchange?.(checked)} />
   <span>
     {label}
     {#if hint}<small>{hint}</small>{/if}

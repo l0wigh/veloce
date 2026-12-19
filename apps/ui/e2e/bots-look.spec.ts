@@ -70,6 +70,7 @@ test("the default companion comes from the name; the editor measures as the mock
   // The same name gives the same companion, another name another one.
   const a = await drawing(page);
   await page.reload();
+  await expect(page.locator(".cell").first()).toBeVisible();
   expect(await drawing(page)).toEqual(a);
   await page.goto("/bots/coder");
   await expect(page.getByTestId("appearance")).toBeVisible();

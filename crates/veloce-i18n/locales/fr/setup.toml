@@ -80,3 +80,15 @@ project = "{name} appartient à un projet : lecture seule ici, modifier plutôt 
 parent = "le créateur d'un bot ne peut être ni choisi ni modifié"
 child = "{name} a été créé par un autre bot : il ne peut pas être autorisé à créer des bots"
 persona_taken = "le fichier de personnalité {name} existe déjà : choisir un autre nom de bot"
+
+[setup.mcp]
+exists = "un serveur MCP nommé {name} existe déjà"
+unknown = "aucun serveur MCP nommé {name}"
+stale = "ce serveur a été modifié ailleurs : le recharger avant d'enregistrer"
+bad_config = "la déclaration de ce serveur n'est pas valide : {error}"
+invalid_file = "le changement rendrait config.toml illisible ({error}) : rien n'a été écrit"
+bad_url = "l'adresse doit être http(s), sans nom ni mot de passe"
+too_long = "une valeur de ce serveur est trop longue, ou il a trop d'arguments (64 au plus, 4096 caractères chacun)"
+secret_unused = "la variable {var} n'est pas nommée par ce serveur (env_from, bearer_env ou client_secret_env)"
+bad_file = "config.toml n'a pas la forme attendue pour les serveurs MCP"
+draft = "indiquer le serveur à tester : un nom, ou une déclaration"

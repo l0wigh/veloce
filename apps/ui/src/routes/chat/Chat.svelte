@@ -21,6 +21,8 @@
   import type { Undone } from "../../lib/proto/Undone";
   import { visible } from "../permissions/visible";
   import CallsBar from "./CallsBar.svelte";
+  import GoalBar from "./GoalBar.svelte";
+  import { waitsForAnswer } from "./goals";
   import Composer from "./Composer.svelte";
   import { compaction } from "../../lib/ui/compact";
   import { carriesFiles } from "./files";
@@ -282,6 +284,14 @@
         {#if view && !view.error}
           {#key id}<CallsBar items={view.items} />{/key}
         {/if}
+        {#if conversation && view && !view.error}
+          <GoalBar
+            {id}
+            {bot}
+            goal={conversation.goal_state}
+            awaiting={waitsForAnswer(conversation.awaiting_answer, running)}
+          />
+        {/if}
         {#if conversation && !view.error && session.can("message.send")}
           <Composer
             bind:this={composer}
@@ -291,6 +301,7 @@
             reasoning={conversation.reasoning}
             model={chosen(conversation)}
             plan={conversation.plan ?? false}
+            goal={["running", "paused", "reported"].includes(conversation.goal_state?.phase ?? "")}
             onsent={toLatest}
           />
         {/if}

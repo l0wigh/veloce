@@ -1,8 +1,10 @@
 <script lang="ts">
-  import { conversations } from "../../lib/stores";
-  import { Button, Card, Chip, Markdown, showError } from "../../lib/ui";
+  import { conversations, session } from "../../lib/stores";
+  import { Button, Card, Chip, Markdown, PixelIcon, showError } from "../../lib/ui";
   import { visible } from "../permissions/visible";
   import Disclosure from "./Disclosure.svelte";
+  import GoalWindow from "./GoalWindow.svelte";
+  import { goalFree } from "./goals";
   import MessageActions from "./MessageActions.svelte";
   import { t } from "./messages";
   import type { Card as PlanCardData } from "./plans";
@@ -25,6 +27,10 @@
       busy = false;
     }
   }
+
+  /** "Approve as goal": only where the server has goals, and none is under way. */
+  const canGoal = $derived(session.can("goal.start") && goalFree(conversations.get(id)?.goal_state));
+  let goalWindow = $state(false);
 
   const standing = $derived(card.kind === "plan" ? card.standing : null);
   const title = $derived(card.kind === "plan" ? visible(card.title) || t("plan_card") : t("plan_report"));
@@ -79,6 +85,11 @@
         >
           {t("plan_approve")}
         </Button>
+        {#if canGoal}
+          <Button small disabled={running} onclick={() => (goalWindow = true)}>
+            <span class="goal"><PixelIcon name="goal" /></span>{t("plan_approve_goal")}
+          </Button>
+        {/if}
       {:else if card.kind === "report" && card.closable}
         <Button small variant="primary" {busy} disabled={running} onclick={() => decide(() => conversations.finishPlan(id))}>
           {t("plan_finish")}
@@ -87,6 +98,16 @@
       <MessageActions text={card.text} />
     </div>
   </section>
+{/if}
+
+{#if goalWindow && card.kind === "plan"}
+  <GoalWindow
+    {id}
+    objective={t("goal_plan_objective", { title: visible(card.title) || t("plan_card") })}
+    planVersion={card.version}
+    onclose={() => (goalWindow = false)}
+    onstarted={() => (goalWindow = false)}
+  />
 {/if}
 
 <style>
@@ -133,6 +154,11 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  /* Emerald, as the goal everywhere: never amber. */
+  .goal {
+    display: inline-flex;
+    color: var(--accent-text);
   }
   .keys {
     display: flex;

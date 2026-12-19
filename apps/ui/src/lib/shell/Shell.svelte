@@ -294,8 +294,10 @@
     color: var(--accent-text);
   }
   /* No background on hover: only the ink brightens. */
-  nav li a:hover {
-    color: var(--text-1);
+  @media (hover: hover) and (pointer: fine) {
+    nav li a:hover {
+      color: var(--text-1);
+    }
   }
   /* The active tab's tint: 12% emerald at night, 10% by day. */
   nav {
@@ -366,8 +368,10 @@
     font-size: var(--text-sm);
     transition: background-color var(--dur-fast) ease;
   }
-  .recent a:hover {
-    color: var(--text-1);
+  @media (hover: hover) and (pointer: fine) {
+    .recent a:hover {
+      color: var(--text-1);
+    }
   }
   /* The list scrolls and clips: the focus ring is drawn inside the row. */
   .recent a:focus-visible {
@@ -570,9 +574,11 @@
         color var(--dur-fast) ease,
         transform var(--dur-press) ease-out;
     }
-    nav li a:hover {
-      background: none;
-      color: var(--text-1);
+    @media (hover: hover) and (pointer: fine) {
+      nav li a:hover {
+        background: none;
+        color: var(--text-1);
+      }
     }
     nav li a:active {
       transform: translateY(var(--press-depth));

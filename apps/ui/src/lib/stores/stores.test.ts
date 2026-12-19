@@ -54,6 +54,25 @@ describe("ChatStore", () => {
     expect(chats.views[4].items).toEqual([]);
   });
 
+  it("keeps the goal in the conversation too, and draws the nudge in the thread", async () => {
+    const { chats, socket } = setup();
+    chats.open(4);
+    socket().reply("conversation.open", opened);
+    await settle();
+    const goal = { objective: "o", phase: "running", turn: 2, max_turns: 20, spent_microusd: 0 };
+    socket().notify("event", { conversation: 4, type: "goal", goal });
+    expect(chats.views[4].conversation?.goal_state).toEqual(goal);
+    expect(chats.views[4].items).toEqual([]);
+    socket().notify("event", {
+      conversation: 4,
+      type: "nudged",
+      nudge: { turn: 2, max_turns: 20, text: "t" },
+    });
+    expect(chats.views[4].items.map((i) => i.kind)).toEqual(["nudge"]);
+    socket().notify("event", { conversation: 4, type: "goal", goal: null });
+    expect(chats.views[4].conversation?.goal_state).toBeUndefined();
+  });
+
   it("reopens after lagged and after a reconnection", async () => {
     const { chats, client, socket } = setup();
     chats.open(4);
@@ -133,6 +152,23 @@ describe("ChatStore", () => {
     expect(chats.pending).toEqual([]);
   });
 
+  it("asks to allow a tool for good only when told so", async () => {
+    const { chats, socket } = setup();
+    chats.open(4);
+    socket().reply("conversation.open", opened);
+    await settle();
+    socket().notify("event", asked);
+    const answer = chats.answer(4, "a", true, true);
+    expect(socket().sent.at(-1)?.params).toEqual({
+      conversation: 4,
+      call_id: "a",
+      allow: true,
+      always: true,
+    });
+    socket().reply("permission.answer", true);
+    await expect(answer).resolves.toBe(true);
+  });
+
   it("says why a conversation cannot be opened", async () => {
     const { chats, socket } = setup();
     chats.open(9);
@@ -151,6 +187,38 @@ describe("ConversationStore", () => {
     await settle();
     expect(conversations.state(4)).toBe("permission");
     expect(chats.views[4]).toBeDefined();
+  });
+});
+
+describe("ConversationStore, questions that wait", () => {
+  it("follows the activity: set when the turn ends, cleared when a message leaves", async () => {
+    const { chats, conversations, socket } = setup();
+    socket().reply("conversation.list", [conversation]);
+    await settle();
+    socket().reply("activity.subscribe", []);
+    await settle();
+    expect(conversations.get(4)?.awaiting_answer).toBeFalsy();
+
+    chats.open(4);
+    socket().reply("conversation.open", opened);
+    await settle();
+    socket().notify("activity", { conversation: 4, state: "idle", awaiting_answer: true });
+    expect(conversations.get(4)?.awaiting_answer).toBe(true);
+    // The open view reads the same flag.
+    expect(chats.views[4].conversation?.awaiting_answer).toBe(true);
+
+    socket().notify("activity", { conversation: 4, state: "running" });
+    expect(conversations.get(4)?.awaiting_answer).toBe(false);
+    expect(chats.views[4].conversation?.awaiting_answer).toBe(false);
+  });
+
+  it("reads it from the activity of a conversation open on the server", async () => {
+    const { conversations, socket } = setup();
+    socket().reply("conversation.list", [{ ...conversation, awaiting_answer: false }]);
+    await settle();
+    socket().reply("activity.subscribe", [{ conversation: 4, state: "idle", awaiting_answer: true }]);
+    await settle();
+    expect(conversations.get(4)?.awaiting_answer).toBe(true);
   });
 });
 

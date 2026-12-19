@@ -400,3 +400,98 @@ fn the_plan_state_is_kept_changed_in_one_step_and_exported() {
     let old: Dump = serde_json::from_value(old).unwrap();
     assert!(old.plans.is_empty());
 }
+
+#[test]
+fn the_goal_state_is_kept_and_a_restart_pauses_the_running_ones() {
+    use veloce_proto::{GoalPhase, GoalReason, GoalState};
+    let dir = scratch("goal-state");
+    let path = dir.join("source.db");
+    // A database from before the goal: it gains the column.
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE conversations(id INTEGER PRIMARY KEY, bot TEXT NOT NULL, folder TEXT,
+                 title TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL DEFAULT 0);
+             INSERT INTO conversations(bot, title) VALUES ('a', 'one'), ('a', 'two'), ('a', 'three');",
+        )
+        .unwrap();
+    let store = Store::open(&path).unwrap();
+    let goal = |phase| GoalState {
+        objective: "Move the tests".into(),
+        phase,
+        reason: None,
+        turn: 3,
+        max_turns: 20,
+        cap_microusd: Some(5_000_000),
+        spent_microusd: 380_000,
+        priced_calls: 4,
+        unpriced_calls: 0,
+        cost_partial: false,
+        max_minutes: None,
+        started_ms: 1,
+        elapsed_ms: 2,
+        report: None,
+        errors: 0,
+        idle_turns: 0,
+        from_plan: false,
+    };
+    assert_eq!(store.goal_state(1).unwrap(), None);
+    assert!(store.goal_state(9).unwrap().is_none());
+    assert!(store.change_goal_state(9, Ok).is_err());
+    // A refusal leaves it alone.
+    store
+        .change_goal_state(1, |_| Ok(Some(goal(GoalPhase::Running))))
+        .unwrap();
+    assert!(
+        store
+            .change_goal_state(1, |_| Err("no".to_owned()))
+            .is_err()
+    );
+    assert_eq!(store.goal_state(1).unwrap(), Some(goal(GoalPhase::Running)));
+    store
+        .change_goal_state(2, |_| Ok(Some(goal(GoalPhase::Reported))))
+        .unwrap();
+    // The conversation carries it, in the list too.
+    let listed = store.conversations().unwrap();
+    let of = |id| {
+        listed
+            .iter()
+            .find(|c| c.id == id)
+            .unwrap()
+            .goal_state
+            .clone()
+    };
+    assert_eq!(of(1), Some(goal(GoalPhase::Running)));
+    assert_eq!(of(3), None);
+
+    // Only the running one is paused, with its count intact.
+    assert_eq!(store.pause_running_goals().unwrap(), [1]);
+    let paused = store.goal_state(1).unwrap().unwrap();
+    assert_eq!(
+        (paused.phase, paused.reason),
+        (GoalPhase::Paused, Some(GoalReason::Restart))
+    );
+    assert_eq!((paused.turn, paused.spent_microusd), (3, 380_000));
+    assert_eq!(
+        store.goal_state(2).unwrap(),
+        Some(goal(GoalPhase::Reported))
+    );
+    assert!(store.pause_running_goals().unwrap().is_empty());
+    // Not exported with the conversation: an imported goal is no goal.
+    let dump = store.dump().unwrap();
+    assert!(
+        !serde_json::to_string(&dump)
+            .unwrap()
+            .contains("Move the tests")
+    );
+    // A state this version cannot read is no goal.
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute(
+            "UPDATE conversations SET goal_state = '{\"phase\":\"later\"}' WHERE id = 3",
+            [],
+        )
+        .unwrap();
+    assert_eq!(store.goal_state(3).unwrap(), None);
+    assert!(store.pause_running_goals().unwrap().is_empty());
+}

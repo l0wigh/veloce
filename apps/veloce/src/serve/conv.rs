@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use anyhow::Context as _;
 use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use veloce_core::attachments::is_id;
@@ -26,12 +27,17 @@ pub const METHODS: &[&str] = &[
     "conversation.set_plan",
     "plan.approve",
     "plan.finish",
+    "goal.start",
+    "goal.stop",
+    "goal.resume",
+    "goal.close",
     "conversation.set_model",
     "conversation.delete",
     "message.send",
     "turn.cancel",
     "turn.undo",
     "permission.answer",
+    "question.answer",
     "activity.subscribe",
 ];
 
@@ -68,6 +74,8 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
             Ok(Reply {
                 result: json!({"conversation": opened.conversation, "summary": opened.summary,
                                "history": opened.history, "traces": opened.traces, "notes": opened.notes,
+                               "questions": veloce_core::questions::series(&opened.history).into_iter()
+                                   .map(|s| json!({"call_id": s.call_id, "questions": s.questions})).collect::<Vec<_>>(),
                                "running": opened.started.iter().map(|(call_id, started_ms)| json!({"call_id": call_id, "started_ms": started_ms})).collect::<Vec<_>>()}),
                 after: opened.replay.into_iter().map(|e| event(id, e)).collect(),
             })
@@ -87,6 +95,41 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
             reply(hub.approve_plan(p.conversation()?, version).await?)
         }
         "plan.finish" => reply(hub.finish_plan(p.conversation()?)?),
+        "goal.start" => {
+            let max_turns = match p.optional_number("max_turns")? {
+                Some(n) => {
+                    u32::try_from(n).map_err(|_| anyhow::anyhow!("`max_turns` is invalid"))?
+                }
+                None => veloce_core::goal::DEFAULT_TURNS,
+            };
+            let cap: Option<f64> = p.parsed("cap_usd")?;
+            let minutes = match p.optional_number("max_minutes")? {
+                Some(n) => Some(
+                    u32::try_from(n).map_err(|_| anyhow::anyhow!("`max_minutes` is invalid"))?,
+                ),
+                None => None,
+            };
+            let plan_version = match p.optional_number("plan_version")? {
+                Some(n) => Some(
+                    u32::try_from(n).map_err(|_| anyhow::anyhow!("`plan_version` is invalid"))?,
+                ),
+                None => None,
+            };
+            reply(
+                hub.start_goal(
+                    p.conversation()?,
+                    p.text("objective")?.to_owned(),
+                    max_turns,
+                    cap,
+                    minutes,
+                    plan_version,
+                )
+                .await?,
+            )
+        }
+        "goal.stop" => reply(hub.stop_goal(p.conversation()?).await?),
+        "goal.resume" => reply(hub.resume_goal(p.conversation()?).await?),
+        "goal.close" => reply(hub.close_goal(p.conversation()?)?),
         "conversation.delete" => {
             let id = p.conversation()?;
             hub.delete_conversation(id).await?;
@@ -103,6 +146,16 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
             }
             let text = p.text("text")?.to_owned();
             hub.send_with(p.conversation()?, text, reasoning, attachments)
+                .await?;
+            reply(Value::Null)
+        }
+        "question.answer" => {
+            let replies: Vec<veloce_proto::Reply> = p
+                .parsed("replies")?
+                .ok_or_else(|| anyhow::anyhow!("`replies` is required"))?;
+            let reasoning: Option<Effort> = p.parsed("reasoning")?;
+            let call = p.text("id")?.to_owned();
+            hub.answer_questions(p.conversation()?, call, replies, reasoning)
                 .await?;
             reply(Value::Null)
         }
@@ -127,7 +180,17 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
         "permission.answer" => {
             let allow = p.flag("allow")?;
             let call = p.text("call_id")?.to_owned();
-            reply(hub.answer(p.conversation()?, call, allow).await?)
+            let id = p.conversation()?;
+            // "Always allow": the rule is written before the answer, from the
+            // name the server announced for this request. If it cannot be
+            // written, the request stays pending.
+            if allow && p.optional_flag("always")? {
+                let tool = hub
+                    .pending_tool(id, &call)
+                    .context("no such request is waiting")?;
+                crate::setup::allow_tool(&hub.team().global, &tool)?;
+            }
+            reply(hub.answer(id, call, allow).await?)
         }
         _ => unknown(method),
     }
@@ -173,6 +236,8 @@ fn caught_up(busy: &BTreeSet<i64>, now: Vec<Activity>) -> Vec<Activity> {
         .map(|&conversation| Activity {
             conversation,
             state: ConversationState::Idle,
+            awaiting_answer: false,
+            goal: None,
         });
     closed.collect::<Vec<_>>().into_iter().chain(now).collect()
 }
@@ -220,6 +285,88 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn a_goal_is_started_stopped_and_closed_by_the_methods() {
+        let home = std::env::temp_dir().join(format!("veloce-conv-goal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("bots")).unwrap();
+        std::fs::write(
+            home.join("config.toml"),
+            "[providers.mock]\nkind = \"mock\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            home.join("bots/a.toml"),
+            "name='a'\nprovider='mock'\nmodel='m'\n",
+        )
+        .unwrap();
+        let cache = home.join("cache");
+        let mut team = Team::new(home, None, None);
+        team.attachments = veloce_core::Attachments::new(cache);
+        team.open_store().unwrap();
+        let server = Server {
+            hub: Arc::new(Hub::new(team)),
+            token: String::new(),
+            public_url: None,
+            address: None,
+            notices: broadcast::channel(1).0,
+            push: super::super::push::Push::idle(),
+            oauth: Default::default(),
+            updates: super::super::updates::Updates::new(None, broadcast::channel(1).0),
+        };
+        let mut client = Client::new(Arc::new(server), mpsc::channel(1).0, None);
+        let mut ask = async |method: &str, params: Value| {
+            call(&mut client, method, Params(&params))
+                .await
+                .map(|r| r.result)
+                .map_err(|e| e.message)
+        };
+        for method in ["goal.start", "goal.stop", "goal.resume", "goal.close"] {
+            assert!(METHODS.contains(&method), "{method}");
+        }
+        let id = ask("conversation.create", json!({"bot": "a"}))
+            .await
+            .unwrap()["id"]
+            .clone();
+        // Limits are checked before anything starts.
+        for bad in [
+            json!({"conversation": id, "objective": "  "}),
+            json!({"conversation": id, "objective": "go", "max_turns": 0}),
+            json!({"conversation": id, "objective": "go", "max_turns": -3}),
+            json!({"conversation": id, "objective": "go", "cap_usd": 0}),
+            json!({"conversation": id, "objective": "go", "cap_usd": "5"}),
+            json!({"conversation": id, "objective": "go", "max_minutes": 2}),
+            // From a plan: one that was never proposed, and an invalid version.
+            json!({"conversation": id, "objective": "go", "plan_version": 1}),
+            json!({"conversation": id, "objective": "go", "plan_version": -1}),
+        ] {
+            assert!(ask("goal.start", bad.clone()).await.is_err(), "{bad}");
+        }
+        assert!(ask("goal.stop", json!({"conversation": id})).await.is_err());
+        let started = ask(
+            "goal.start",
+            json!({"conversation": id, "objective": "Move the tests", "cap_usd": 5, "max_minutes": 60}),
+        )
+        .await
+        .unwrap();
+        let goal = &started["goal_state"];
+        assert_eq!(goal["objective"], "Move the tests");
+        // Twenty turns when none are given.
+        assert_eq!(
+            (&goal["max_turns"], &goal["cap_microusd"]),
+            (&json!(20), &json!(5_000_000))
+        );
+        assert_eq!(goal["max_minutes"], 60);
+        let stopped = ask("goal.stop", json!({"conversation": id})).await.unwrap();
+        assert_eq!(stopped["goal_state"]["phase"], "stopped");
+        assert_eq!(stopped["goal_state"]["reason"], "stop");
+        assert!(
+            ask("goal.close", json!({"conversation": id}))
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
     async fn the_model_of_a_conversation_is_checked() {
         let home = std::env::temp_dir().join(format!("veloce-conv-model-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
@@ -247,6 +394,7 @@ mod tests {
             address: None,
             notices: broadcast::channel(1).0,
             push: super::super::push::Push::idle(),
+            oauth: Default::default(),
             updates: super::super::updates::Updates::new(None, broadcast::channel(1).0),
         };
         let mut client = Client::new(Arc::new(server), mpsc::channel(1).0, None);
@@ -298,6 +446,8 @@ mod tests {
         let at = |conversation, state| Activity {
             conversation,
             state,
+            awaiting_answer: false,
+            goal: None,
         };
         let mut busy = BTreeSet::new();
         note(&mut busy, at(1, ConversationState::Running));
@@ -311,5 +461,132 @@ mod tests {
                 at(2, ConversationState::Running)
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn questions_are_answered_through_the_rpc() {
+        assert!(METHODS.contains(&"question.answer"));
+        let home =
+            std::env::temp_dir().join(format!("veloce-conv-questions-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("bots")).unwrap();
+        std::fs::write(
+            home.join("config.toml"),
+            "[providers.mock]\nkind = \"mock\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            home.join("bots/a.toml"),
+            "name='a'\nprovider='mock'\nmodel='m'\n",
+        )
+        .unwrap();
+        let cache = home.join("cache");
+        let mut team = Team::new(home, None, None);
+        team.attachments = veloce_core::Attachments::new(cache);
+        team.open_store().unwrap();
+        let server = Server {
+            hub: Arc::new(Hub::new(team)),
+            token: String::new(),
+            public_url: None,
+            address: None,
+            notices: broadcast::channel(1).0,
+            push: super::super::push::Push::idle(),
+            oauth: Default::default(),
+            updates: super::super::updates::Updates::new(None, broadcast::channel(1).0),
+        };
+        let mut client = Client::new(Arc::new(server), mpsc::channel(1).0, None);
+        let mut ask = async |method: &str, params: Value| {
+            call(&mut client, method, Params(&params))
+                .await
+                .map(|r| r.result)
+                .map_err(|e| e.message)
+        };
+        let id = ask("conversation.create", json!({"bot": "a"}))
+            .await
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap();
+        // Until the turn is over and the state read again.
+        async fn settled(
+            ask: &mut impl AsyncFnMut(&str, Value) -> Result<Value, String>,
+            id: i64,
+            awaiting: bool,
+        ) -> Value {
+            for _ in 0..500 {
+                let list = ask("conversation.list", json!({})).await.unwrap();
+                let it = list
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|c| c["id"] == id)
+                    .unwrap()
+                    .clone();
+                let idle = it["state"].is_null() || it["state"] == "idle";
+                if idle && it["awaiting_answer"].as_bool().unwrap_or(false) == awaiting {
+                    return it;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+            panic!("the conversation never settled");
+        }
+        let series = json!({"questions": [
+            {"title": "Format?", "kind": "single", "options": ["CSV", "JSON"]},
+            {"title": "Rows?", "kind": "number", "min": 1, "max": 9, "optional": true},
+        ]});
+        let text = format!("!call ask_user {series}");
+        ask("message.send", json!({"conversation": id, "text": text}))
+            .await
+            .unwrap();
+        settled(&mut ask, id, true).await;
+        let history = ask("conversation.open", json!({"conversation": id}))
+            .await
+            .unwrap();
+        let call_id = history["history"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|m| m["content"].as_array().unwrap())
+            .find(|p| p["type"] == "tool_call")
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        let good = json!([{"type": "choices", "selected": ["CSV"]}, {"type": "skipped"}]);
+        let answer = |call: &str, replies: Value| json!({"conversation": id, "id": call, "replies": replies});
+        // Refused, with a clear reason: unknown id, replies that do not fit.
+        let e = ask("question.answer", answer("nope", good.clone()))
+            .await
+            .unwrap_err();
+        assert!(e.contains("do not exist"), "{e}");
+        let wrong = json!([{"type": "choices", "selected": ["XML"]}, {"type": "skipped"}]);
+        let e = ask("question.answer", answer(&call_id, wrong))
+            .await
+            .unwrap_err();
+        assert!(e.contains("XML"), "{e}");
+        let e = ask("question.answer", answer(&call_id, json!("not a list")))
+            .await
+            .unwrap_err();
+        assert!(e.contains("replies"), "{e}");
+        let e = ask(
+            "question.answer",
+            json!({"conversation": id, "id": call_id}),
+        )
+        .await
+        .unwrap_err();
+        assert!(e.contains("replies"), "{e}");
+        settled(&mut ask, id, true).await;
+
+        // Accepted: what `message.send` returns.
+        let sent = ask("question.answer", answer(&call_id, good.clone()))
+            .await
+            .unwrap();
+        assert_eq!(sent, Value::Null);
+        settled(&mut ask, id, false).await;
+        // Answered already: refused, with the reason.
+        let e = ask("question.answer", answer(&call_id, good))
+            .await
+            .unwrap_err();
+        assert!(e.contains("already answered"), "{e}");
     }
 }

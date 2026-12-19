@@ -68,6 +68,8 @@
   --key-square: 40px;
   --key-square-sm: 30px;
   --bar-height: 38px;
+  /* The folded line of the bars above the prompt: a cartouche row (42px) less the 2px of the frame. */
+  --bar-line: 40px;
   --key-icon: 34px;
   --key-send-width: 42px;
   --radius-send: 9px;
@@ -189,6 +191,7 @@
   --tool-collab: #818cf8;
   --tool-bots: #a78bfa;
   --tool-other: #9ca3b2;
+  --tool-external: #a3e635;
   --accent-warn-soft: rgb(245 158 11 / 0.14);
   --danger: #f43f5e;
   --danger-strong: #be123c;
@@ -316,6 +319,7 @@
   --tool-collab: #4f46e5;
   --tool-bots: #7c3aed;
   --tool-other: #4e5566;
+  --tool-external: #4d7c0f;
   --accent-warn-soft: rgb(180 83 9 / 0.11);
   --danger: #e11d48;
   --danger-strong: #be123c;

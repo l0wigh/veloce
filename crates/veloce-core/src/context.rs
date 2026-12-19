@@ -230,6 +230,8 @@ impl Archive {
                     ContentPart::Answer { bot, content, .. } => {
                         format!("answer of bot {bot}: {}", clip(content))
                     }
+                    ContentPart::Replies { text, .. } => ends(text),
+                    ContentPart::GoalNudge(nudge) => ends(&nudge.text),
                     ContentPart::Reasoning(_) | ContentPart::File(_) => continue,
                 };
                 let role = match message.role {

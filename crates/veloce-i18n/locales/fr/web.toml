@@ -41,3 +41,14 @@ finish = "Gardez veloce lancé après déconnexion, vérifiez, puis connectez vo
 [web.caddy]
 paste = "1. Ports 80 et 443 ouverts, {domain} pointant vers cette machine. Ajoutez ensuite ceci à la fin\n   de /etc/caddy/Caddyfile (veloce n'y écrit rien ; installez d'abord Caddy au besoin) :"
 reload = "2. Rechargez Caddy, qui obtient le certificat tout seul :"
+
+[web.oauth]
+done = "Connexion à {name} réussie. Vous pouvez fermer cet onglet."
+denied = "La connexion à {name} a été refusée. Vous pouvez fermer cet onglet."
+invalid = "Ce lien a expiré ou est inconnu. Recommencez depuis Réglages dans Veloce."
+failed = "La connexion à {name} n'a pas abouti. Le journal de Veloce dit pourquoi. Vous pouvez fermer cet onglet."
+no_address = "Veloce ne connaît pas sa propre adresse ici : connectez-vous depuis l'interface web."
+too_many = "Trop de connexions sont en cours : attendez quelques minutes."
+bad_paste = "Ce n'est pas l'adresse vers laquelle votre navigateur a été renvoyé après la connexion."
+denied_rpc = "Le fournisseur a refusé la connexion."
+revoke_failed = "Jetons supprimés ici ; la révocation chez le fournisseur a échoué ({why}) : révoquez l'accès sur son site."

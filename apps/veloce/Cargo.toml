@@ -8,6 +8,7 @@ veloce-i18n.workspace = true
 veloce-proto.workspace = true
 veloce-policy.workspace = true
 veloce-core.workspace = true
+veloce-mcp.workspace = true
 veloce-providers.workspace = true
 veloce-memory.workspace = true
 anyhow.workspace = true

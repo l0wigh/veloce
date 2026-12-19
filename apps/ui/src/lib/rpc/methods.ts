@@ -11,6 +11,8 @@ import type { FsListing } from "../proto/FsListing";
 import type { Message } from "../proto/Message";
 import type { Note } from "../proto/Note";
 import type { Pairing } from "../proto/Pairing";
+import type { Question } from "../proto/Question";
+import type { Reply } from "../proto/Reply";
 import type { ProviderInfo } from "../proto/ProviderInfo";
 import type { ProcessInfo } from "../proto/ProcessInfo";
 import type { ServerInfo } from "../proto/ServerInfo";
@@ -18,6 +20,9 @@ import type { SkillInfo } from "../proto/SkillInfo";
 import type { Trace } from "../proto/Trace";
 import type { Undone } from "../proto/Undone";
 import type { UpdateStatus } from "../proto/UpdateStatus";
+import type {
+  McpAuthorize, McpDeclaration, McpEditable, McpOauth, McpServerInfo, McpState, McpTestResult,
+} from "./mcp";
 
 export interface UsageTotals {
   calls: number;
@@ -49,6 +54,8 @@ export interface Opened {
   notes?: Note[];
   /** When the calls to other bots of the replayed events began; absent from an older server. */
   running?: { call_id: string; started_ms: number }[];
+  /** Every series of `ask_user` of `history`, as the server understood it; absent from an older server. */
+  questions?: { call_id: string; questions: Question[] }[];
 }
 
 /** `spending.get`. A limit is `null` when there is none. */
@@ -110,15 +117,41 @@ export interface Methods {
   "conversation.set_plan": M<{ conversation: number; plan: boolean }, Conversation>;
   "plan.approve": M<{ conversation: number; version: number }, Conversation>;
   "plan.finish": M<{ conversation: number }, Conversation>;
+  /**
+   * The objective is also the human's first message. Refused in plan mode, during a turn, or with a goal under way.
+   * `plan_version`: carries out the plan proposed in that version, approved by this same call.
+   */
+  "goal.start": M<
+    {
+      conversation: number;
+      objective: string;
+      max_turns?: number;
+      cap_usd?: number;
+      max_minutes?: number;
+      plan_version?: number;
+    },
+    Conversation
+  >;
+  "goal.stop": M<{ conversation: number }, Conversation>;
+  "goal.resume": M<{ conversation: number }, Conversation>;
+  "goal.close": M<{ conversation: number }, Conversation>;
   "conversation.delete": M<{ conversation: number }, null>;
   "activity.subscribe": M<None, Activity[]>;
   "message.send": M<
     { conversation: number; text: string; reasoning?: Effort; attachments?: string[] },
     null
   >;
+  /** `id`: the call of the series. Refused if it is answered, left aside, or a turn is running. */
+  "question.answer": M<
+    { conversation: number; id: string; replies: Reply[]; reasoning?: Effort },
+    null
+  >;
   "turn.cancel": M<{ conversation: number }, null>;
   "turn.undo": M<{ conversation: number }, Undone>;
-  "permission.answer": M<{ conversation: number; call_id: string; allow: boolean }, boolean>;
+  "permission.answer": M<
+    { conversation: number; call_id: string; allow: boolean; always?: boolean },
+    boolean
+  >;
   "pairing.create": M<None, Pairing>;
   "device.list": M<None, Device[]>;
   "device.rename": M<{ id: number; name: string }, Device>;
@@ -142,6 +175,23 @@ export interface Methods {
   "process.stop": M<{ process: number }, null>;
   "process.restart": M<{ process: number }, null>;
   "process.clear": M<{ process: number }, null>;
+  "mcp.list": M<None, { servers: McpServerInfo[] }>;
+  "mcp.get": M<{ name: string }, McpEditable>;
+  /** No `revision`: a new server, refused if the name exists. A stale one is refused. */
+  "mcp.save": M<
+    { name: string; config: McpDeclaration; secrets?: Record<string, string>; revision?: string },
+    McpEditable
+  >;
+  /** A draft (`config`) or a saved server (`name`); nothing is written. */
+  "mcp.test": M<
+    { name?: string; config?: McpDeclaration; secrets?: Record<string, string> },
+    McpTestResult
+  >;
+  "mcp.delete": M<{ name: string }, { bots: string[]; revocation: string; message?: string }>;
+  "mcp.enable": M<{ server: string; bot: string; on: boolean }, { bot: string; mcp: string[] }>;
+  "mcp.oauth.start": M<{ name: string }, McpAuthorize>;
+  "mcp.oauth.logout": M<{ name: string }, { revocation: string; message?: string }>;
+  "mcp.oauth.paste": M<{ name: string; url: string }, { oauth: McpOauth }>;
 }
 
 export type MethodName = keyof Methods;
@@ -156,4 +206,5 @@ export type Notification =
   | { method: "processes"; params: { processes: ProcessInfo[] } }
   | { method: "device_paired"; params: { device: Device } }
   | { method: "presence_asked"; params: { conversation: number; ask: number } }
-  | { method: "device_revoked"; params: { id: number } };
+  | { method: "device_revoked"; params: { id: number } }
+  | { method: "mcp.state"; params: McpState };

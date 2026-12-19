@@ -58,3 +58,16 @@ local_only = "pas d'adresse publique : seul cet ordinateur peut se connecter (po
 not_https = "l'adresse publique {url} n'est pas en https : la connexion n'est pas chiffrée ; voyez `veloce web caddy --domain …`"
 public_ok = "l'adresse publique répond : {url}"
 public_failed = "{url}/health ne répond pas ({error}) : vérifiez le nom de domaine, nginx et le certificat, puis redémarrez `veloce serve`"
+
+[doctor.mcp]
+line = "serveur MCP {name} : {detail}"
+command_ok = "commande `{command}` trouvée"
+command_missing = "commande `{command}` introuvable dans le PATH"
+url_refused = "adresse refusée : {error}"
+vars_missing = "variables absentes : {names}"
+oauth_no_public_url = "OAuth sans [web] public_url (il faudra coller l'adresse de retour)"
+oauth_connected = "connecté"
+oauth_reconnect = "connexion à renouveler : se reconnecter dans Réglages"
+oauth_not_connected = "pas encore connecté"
+used = "utilisé par {bots}"
+unused = "utilisé par aucun bot"

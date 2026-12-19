@@ -131,6 +131,10 @@ pub(crate) fn answer_of(part: &veloce_proto::ContentPart) -> Option<String> {
             Some(_) => job_text(*ticket, content, *is_error),
             None => answer_text(bot, *ticket, content, *is_error),
         }),
+        // The human's replies to `ask_user`: their words, as the server wrote them.
+        veloce_proto::ContentPart::Replies { text, .. } => Some(text.clone()),
+        // The line that starts a turn of a goal, as the server wrote it.
+        veloce_proto::ContentPart::GoalNudge(nudge) => Some(nudge.text.clone()),
         _ => None,
     }
 }
@@ -192,4 +196,33 @@ pub(crate) async fn check_status(
         status: status.as_u16(),
         body: body.chars().take(500).collect(),
     })
+}
+
+#[cfg(test)]
+mod replies_tests {
+    use serde_json::json;
+    use veloce_proto::{ContentPart, Message, Reply, Role};
+
+    const TEXT: &str = "Answers to your questions:\n\n1. Format?\nCSV";
+
+    fn human() -> Message {
+        Message {
+            role: Role::User,
+            content: vec![ContentPart::Replies {
+                call_id: "c1".into(),
+                replies: vec![Reply::Skipped],
+                text: TEXT.into(),
+            }],
+        }
+    }
+
+    /// What the human answered to `ask_user` is read as their own words,
+    /// whatever the provider: no frame that says it is not from the user.
+    #[test]
+    fn replies_are_text_for_every_provider() {
+        assert_eq!(super::answer_of(&human().content[0]).as_deref(), Some(TEXT));
+        assert_eq!(super::lines(&human()), TEXT);
+        let content = super::user_content(&human(), |t| json!({"text": t}), |u| json!(u));
+        assert_eq!(content, Some(json!(TEXT)));
+    }
 }

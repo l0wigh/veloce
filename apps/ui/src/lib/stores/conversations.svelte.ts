@@ -2,6 +2,7 @@
 import type { Conversation } from "../proto/Conversation";
 import type { ConversationState } from "../proto/ConversationState";
 import type { Effort } from "../proto/Effort";
+import type { GoalPhase } from "../proto/GoalPhase";
 import type { RpcClient } from "../rpc/client";
 import type { Notification } from "../rpc/methods";
 import type { ModelChoice } from "../ui/models";
@@ -83,6 +84,34 @@ export class ConversationStore {
     this.replace(await this.client.call("plan.finish", { conversation: id }));
   }
 
+  /**
+   * The human gives the bot a goal; `objective` is also their first message.
+   * `planVersion`: the goal carries out that proposed plan, which the server approves with the start.
+   */
+  async startGoal(
+    id: number,
+    objective: string,
+    limits: { max_turns: number; cap_usd?: number; max_minutes?: number },
+    planVersion?: number,
+  ) {
+    const plan = planVersion === undefined ? {} : { plan_version: planVersion };
+    this.replace(await this.client.call("goal.start", { conversation: id, objective, ...limits, ...plan }));
+  }
+
+  async stopGoal(id: number) {
+    this.replace(await this.client.call("goal.stop", { conversation: id }));
+  }
+
+  /** After a pause (subscription limit, restart): never automatic. */
+  async resumeGoal(id: number) {
+    this.replace(await this.client.call("goal.resume", { conversation: id }));
+  }
+
+  /** The human confirms the goal the bot reported on. */
+  async closeGoal(id: number) {
+    this.replace(await this.client.call("goal.close", { conversation: id }));
+  }
+
   async remove(id: number) {
     // Forgotten first, so that `closed` does not reopen it.
     this.chats.forget(id);
@@ -113,13 +142,37 @@ export class ConversationStore {
     if (!this.client.can("activity.subscribe")) return;
     const activities = await this.client.call("activity.subscribe").catch(() => []);
     this.states = {};
-    for (const a of activities) this.set(a.conversation, a.state);
+    for (const a of activities) this.set(a.conversation, a.state, a.awaiting_answer, a.goal);
   }
 
-  private set(id: number, state: ConversationState) {
+  private set(id: number, state: ConversationState, awaiting?: boolean, goal?: GoalPhase) {
     this.states[id] = state;
+    this.markAwaiting(id, awaiting);
+    this.markGoal(id, goal);
     // The details of a request only come with the conversation's events.
     if (state === "permission") this.chats.open(id);
+  }
+
+  /** Questions wait or not: the list shows it before the next refresh. */
+  private markAwaiting(id: number, awaiting = false) {
+    const c = this.get(id);
+    if (!c || !!c.awaiting_answer === awaiting) return;
+    const next = { ...c, awaiting_answer: awaiting };
+    this.list = this.list.map((l) => (l.id === id ? next : l));
+    const view = this.chats.views[id];
+    if (view?.conversation) view.conversation = { ...view.conversation, awaiting_answer: awaiting };
+  }
+
+  /** Where the goal stands, ahead of the next refresh of the list. */
+  private markGoal(id: number, phase?: GoalPhase) {
+    const c = this.get(id);
+    if (!c?.goal_state || !phase || c.goal_state.phase === phase) return;
+    const next = { ...c, goal_state: { ...c.goal_state, phase } };
+    this.list = this.list.map((l) => (l.id === id ? next : l));
+    const view = this.chats.views[id];
+    if (view?.conversation?.goal_state) {
+      view.conversation = { ...view.conversation, goal_state: { ...view.conversation.goal_state, phase } };
+    }
   }
 
   /** The list again, and the open conversation with it. */
@@ -140,7 +193,7 @@ export class ConversationStore {
     if (n.method === "conversations_deleted") {
       n.params.conversations.forEach((id) => this.drop(id));
     } else if (n.method === "activity") {
-      this.set(n.params.conversation, n.params.state);
+      this.set(n.params.conversation, n.params.state, n.params.awaiting_answer, n.params.goal);
       if (n.params.state === "idle" || !this.get(n.params.conversation)) this.soon();
     } else if (n.method === "closed") {
       this.soon();
@@ -148,7 +201,7 @@ export class ConversationStore {
       const type = n.params.type;
       // The mode itself may have changed with the plan (approved from another device).
       if (type === "plan") void this.mirror(n.params.conversation);
-      if (["user_message", "message_end", "cancelled", "error"].includes(type)) this.soon();
+      if (["user_message", "message_end", "cancelled", "error", "goal"].includes(type)) this.soon();
     }
   }
 }

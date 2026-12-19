@@ -627,7 +627,7 @@ where
 }
 
 /// A query or a file name, percent-encoded.
-fn percent_decode(text: &str) -> String {
+pub(super) fn percent_decode(text: &str) -> String {
     let mut bytes = Vec::with_capacity(text.len());
     let mut rest = text.as_bytes();
     while let [first, tail @ ..] = rest {
@@ -781,6 +781,22 @@ async fn download(
     response
 }
 
+/// The return of an OAuth provider. The browser comes from another site: no
+/// cookie, no `Origin`. The `state` of the query is the only proof; the page
+/// says what happened in fixed words.
+async fn callback(context: &Context, query: Option<&str>) -> Answer {
+    let back = super::mcp::Back::parse(query.unwrap_or_default());
+    let done = super::mcp::complete(&context.server, None, &back).await;
+    let (status, html) = super::mcp::page(&done);
+    let status = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST);
+    let mut response = answer(status, "text/html; charset=utf-8", html);
+    let no_store = HeaderValue::from_static("no-store");
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, no_store);
+    response
+}
+
 /// Answers one request.
 async fn respond<B>(
     context: &Context,
@@ -816,6 +832,10 @@ where
             }
         }
         "/api/attachments" => refusal(StatusCode::METHOD_NOT_ALLOWED, "method not allowed"),
+        super::mcp::CALLBACK if request.method() == Method::GET => {
+            callback(context, request.uri().query()).await
+        }
+        super::mcp::CALLBACK => refusal(StatusCode::METHOD_NOT_ALLOWED, "method not allowed"),
         _ if !read => refusal(StatusCode::METHOD_NOT_ALLOWED, "method not allowed"),
         "/health" => data(StatusCode::OK, json!({"veloce": env!("CARGO_PKG_VERSION")})),
         "/api/session" => session(context, request.headers()),
@@ -887,3 +907,7 @@ pub async fn listen(server: Arc<Server>, address: SocketAddr) -> Result<()> {
 #[cfg(test)]
 #[path = "http_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "mcp_tests.rs"]
+mod mcp_tests;

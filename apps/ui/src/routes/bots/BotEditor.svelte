@@ -10,6 +10,7 @@
   } from "./form";
   import { t } from "./messages";
   import AppearanceEditor from "./AppearanceEditor.svelte";
+  import McpChoice from "./McpChoice.svelte";
   import ModelPicker from "./ModelPicker.svelte";
   import PolicyPicker from "./PolicyPicker.svelte";
 
@@ -202,6 +203,10 @@
             <Checkbox label={tool} checked disabled />
           {/each}
         </fieldset>
+      </Card>
+
+      <Card>
+        <McpChoice bind:chosen={form.mcp} disabled={readonly} />
       </Card>
 
       <Card>

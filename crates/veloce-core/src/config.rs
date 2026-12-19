@@ -16,6 +16,7 @@ use veloce_providers::{
     OpencodeZen, Provider, ProviderError, list_priced,
 };
 
+use crate::mcp_config::McpServer;
 use crate::pricing::{self, Pricing};
 
 const ANTHROPIC_URL: &str = "https://api.anthropic.com";
@@ -72,6 +73,10 @@ pub enum ConfigError {
     CutWithoutAll { path: PathBuf, tool: String },
     #[error("{}", veloce_i18n::t!("core.config.unknown_bot", name = .0))]
     UnknownBot(String),
+    #[error("{}", veloce_i18n::t!("core.config.invalid_mcp", name = .name, reason = .reason))]
+    InvalidMcp { name: String, reason: String },
+    #[error("{}", veloce_i18n::t!("core.config.unknown_mcp", bot = .bot, server = .server))]
+    UnknownMcp { bot: String, server: String },
     #[error("{}", veloce_i18n::t!("core.config.unknown_provider", name = .0))]
     UnknownProvider(String),
     #[error("{}", veloce_i18n::t!("core.config.unknown_persona", name = .0))]
@@ -220,6 +225,8 @@ struct GlobalFile {
     web: WebConfig,
     #[serde(default)]
     shell: ShellConfig,
+    #[serde(default)]
+    mcp: BTreeMap<String, McpServer>,
 }
 
 #[derive(Debug, Default)]
@@ -235,6 +242,8 @@ pub struct Config {
     pub web: WebConfig,
     /// `[shell] max_timeout`, in seconds; global config only.
     pub shell_max_timeout: Option<u64>,
+    /// `[mcp.<name>]`; global config only.
+    pub mcp: BTreeMap<String, McpServer>,
     default_folder: Option<PathBuf>,
     /// By increasing order of priority.
     roots: Vec<PathBuf>,
@@ -484,6 +493,21 @@ pub fn bot_text(bot: &BotSpec) -> Result<String, ConfigError> {
     toml::to_string(&bot).map_err(|e| ConfigError::Tool(e.to_string()))
 }
 
+/// Checks the text of a global `config.toml` as `Config::load` would, without
+/// reading anything else: what a write must pass before it replaces the file.
+pub fn check_global_text(path: &Path, text: &str) -> Result<(), ConfigError> {
+    let parsed: GlobalFile = parse(path, text)?;
+    for (name, server) in &parsed.mcp {
+        server
+            .check(name)
+            .map_err(|reason| ConfigError::InvalidMcp {
+                name: name.clone(),
+                reason,
+            })?;
+    }
+    Ok(())
+}
+
 impl Config {
     pub fn load(global: &Path, project: Option<&Path>) -> Result<Self, ConfigError> {
         let mut config = Config {
@@ -501,6 +525,15 @@ impl Config {
             config.web = parsed.web;
             config.shell_max_timeout = parsed.shell.max_timeout.map(Into::into);
             config.update = parsed.update;
+            for (name, server) in &parsed.mcp {
+                server
+                    .check(name)
+                    .map_err(|reason| ConfigError::InvalidMcp {
+                        name: name.clone(),
+                        reason,
+                    })?;
+            }
+            config.mcp = parsed.mcp;
             config.default_folder = parsed.default_folder;
         }
 
@@ -543,6 +576,7 @@ impl Config {
     /// Writes a new bot and its persona into `root`, without overwriting anything.
     pub fn create_bot(&self, root: &Path, bot: &BotSpec, persona: &str) -> Result<(), ConfigError> {
         valid_name(&bot.name)?;
+        self.check_mcp(bot)?;
         if self.bots.contains_key(&bot.name) {
             return Err(ConfigError::Exists(bot.name.clone()));
         }
@@ -642,6 +676,7 @@ impl Config {
 
     /// Rewrites the definition of an existing bot, and its persona if given.
     pub fn update_bot(&self, bot: &BotSpec, persona: Option<&str>) -> Result<(), ConfigError> {
+        self.check_mcp(bot)?;
         let file = self.bot_file(&bot.name)?;
         let mut bot = bot.clone();
         let write = |path: &Path, text: &str| {
@@ -729,10 +764,25 @@ impl Config {
         }
     }
 
+    /// A bot to use: its MCP servers must all be declared.
     pub fn bot(&self, name: &str) -> Result<&BotSpec, ConfigError> {
-        self.bots
+        let bot = self
+            .bots
             .get(name)
-            .ok_or_else(|| ConfigError::UnknownBot(name.to_owned()))
+            .ok_or_else(|| ConfigError::UnknownBot(name.to_owned()))?;
+        self.check_mcp(bot)?;
+        Ok(bot)
+    }
+
+    /// Fails on the first server of the bot that `[mcp]` does not declare.
+    pub fn check_mcp(&self, bot: &BotSpec) -> Result<(), ConfigError> {
+        match bot.mcp.iter().find(|s| !self.mcp.contains_key(*s)) {
+            Some(server) => Err(ConfigError::UnknownMcp {
+                bot: bot.name.clone(),
+                server: server.clone(),
+            }),
+            None => Ok(()),
+        }
     }
 
     pub fn persona(&self, bot: &BotSpec) -> Result<String, ConfigError> {

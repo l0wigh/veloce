@@ -466,3 +466,45 @@ async fn a_cancelled_turn_kills_the_waiting_run() {
     server.kill().unwrap();
     server.wait().unwrap();
 }
+
+#[tokio::test]
+async fn the_tools_of_an_mcp_server_go_through_the_bridge_under_their_own_names() {
+    let fake = Fake::new("external");
+    let long = format!("mcp__srv__{}_1a2b3c", "z".repeat(40));
+    std::fs::write(fake.0.join("names"), format!("mcp__srv__echo {long}\n")).unwrap();
+    let provider = fake.provider();
+    let with_tools = |messages: Vec<Message>| {
+        let mut asked = request(messages);
+        asked.tools = ["mcp__srv__echo", &long, "read"]
+            .iter()
+            .map(|name| ToolDef {
+                name: (*name).into(),
+                description: format!("{name} from a server"),
+                schema: json!({"type": "object", "properties": {"text": {"type": "string"}}}),
+            })
+            .collect();
+        asked
+    };
+    let collect = |request: Request| {
+        let stream = provider.stream(request);
+        async move { stream.map(Result::unwrap).collect::<Vec<Chunk>>().await }
+    };
+    let asked = calls(&collect(with_tools(hello())).await);
+    // Neither the prefix of the bridge nor anything else is left on the names.
+    assert_eq!(asked[0].name, "mcp__srv__echo");
+    assert_eq!(asked[1].name, long);
+    assert_eq!(asked[0].arguments, json!({"path": "a.txt"}));
+    let second = collect(with_tools(answered(hello(), &asked, "result"))).await;
+    assert_eq!(second[0], Chunk::Text("finished".into()));
+    let answers = fake.answers(&fake.pids()[0]);
+    let listed: Vec<&str> = answers[2]["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(listed, ["mcp__srv__echo", long.as_str(), "read"]);
+    // Both calls reached us by name and got their result.
+    assert_eq!(answers[3]["result"]["content"][0]["text"], "result 0");
+    assert_eq!(answers[4]["result"]["isError"], true);
+}

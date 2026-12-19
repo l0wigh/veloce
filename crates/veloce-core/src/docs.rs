@@ -17,6 +17,10 @@ pub const REFERENCE: &[(&str, &str)] = &[
         include_str!("../../../docs/llm/veloce-tools.md"),
     ),
     (
+        "veloce-mcp.md",
+        include_str!("../../../docs/llm/veloce-mcp.md"),
+    ),
+    (
         "veloce-cli.md",
         include_str!("../../../docs/llm/veloce-cli.md"),
     ),
@@ -131,7 +135,7 @@ mod tests {
 
         assert_eq!(
             read(&root, None, 1, 9).unwrap(),
-            "a.md\nveloce-cli.md\nveloce-config.md\nveloce-protocol.md\nveloce-tools.md\nveloce-web.md\nveloce.md"
+            "a.md\nveloce-cli.md\nveloce-config.md\nveloce-mcp.md\nveloce-protocol.md\nveloce-tools.md\nveloce-web.md\nveloce.md"
         );
         assert_eq!(read(&root, Some("a.md"), 2, 1).unwrap(), "two");
         let outside = root.join("config.toml");

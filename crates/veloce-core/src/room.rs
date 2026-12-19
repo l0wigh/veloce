@@ -268,7 +268,8 @@ impl Room {
                         self.post(HUMAN, text);
                     }
                     Command::Cancel => self.queue.clear(),
-                    Command::Permission { .. } => {}
+                    // Rooms have no `ask_user`: no series to reply to.
+                    Command::Permission { .. } | Command::Replies { .. } | Command::GoalResume => {}
                 }
             }
             if self.max_turns.is_some_and(|max| self.turns >= max) {

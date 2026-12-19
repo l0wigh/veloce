@@ -88,6 +88,12 @@ export function commandEntries(query: string, detail: string): Entry[] {
   return "plan".startsWith(q) ? [{ kind: "skill", insert: "/plan", label: "plan", detail }] : [];
 }
 
+/** `/goal`, likewise: the command of the message field, which opens the start window. */
+export function goalEntries(query: string, detail: string): Entry[] {
+  const q = plain(query);
+  return "goal".startsWith(q) ? [{ kind: "skill", insert: "/goal", label: "goal", detail }] : [];
+}
+
 /**
  * `/plan` and what follows, if the message starts with the command: the mode is
  * turned on, then the rest (maybe nothing) is what is sent.

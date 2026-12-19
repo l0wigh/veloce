@@ -337,6 +337,8 @@ mod tests {
         Event::UserMessage {
             text: text.into(),
             attachments: Vec::new(),
+            call_id: None,
+            replies: Vec::new(),
         }
     }
 

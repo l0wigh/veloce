@@ -21,6 +21,8 @@ export interface Form {
   persona: string;
   reasoning: Effort | undefined;
   tools: string[];
+  /** The MCP servers of `config.toml` the bot may use. */
+  mcp: string[];
   policy: Profile;
   canCreateBots: boolean;
   maxTokens: string;
@@ -61,6 +63,7 @@ export function toForm(spec: BotSpec, persona = ""): Form {
     persona,
     reasoning: spec.reasoning,
     tools: [...spec.tools],
+    mcp: [...(spec.mcp ?? [])],
     policy: spec.policy,
     canCreateBots: spec.can_create_bots,
     maxTokens: text(spec.max_tokens),
@@ -86,6 +89,8 @@ export function toSpec(form: Form, base: BotSpec): BotSpec {
     model: form.model.trim(),
     reasoning: form.reasoning,
     tools: [...form.tools],
+    // Not added to a bot that has none and wants none.
+    ...(base.mcp !== undefined || form.mcp.length ? { mcp: [...form.mcp] } : {}),
     policy: form.policy,
     can_create_bots: form.canCreateBots,
     max_tokens: number(form.maxTokens),

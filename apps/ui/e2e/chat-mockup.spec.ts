@@ -405,9 +405,84 @@ for (const [device, options] of [["desktop", DESKTOP], ["phone", PHONE]] as cons
   });
 }
 
+// ---- the goal bar and the calls bar, stacked
+for (const [device, options] of [["phone", PHONE], ["desktop", { viewport: { width: 1000, height: 800 } }]] as const) {
+  test(`${device}: the goal bar and the calls bar are one frame each, stacked, the height of a cartouche row`, async ({
+    veloce,
+    browsers,
+  }) => {
+    test.setTimeout(90_000);
+    const fake = await service();
+    try {
+    await veloce.install(BOTS, withService(fake.url));
+    const page = await browsers.paired(options);
+    await newConversation(page, "lead");
+    await say(page, "lead", "/goal go");
+    await page.getByRole("dialog", { name: "Start the goal" }).getByRole("button", { name: "Start", exact: true }).click();
+    const goal = page.getByRole("region", { name: "Goal", exact: true });
+    const calls = page.getByRole("region", { name: "Calls to other bots under way" });
+    await expect(goal).toBeVisible();
+    await expect(calls).toBeVisible();
+    const m = (loc: ReturnType<Page["locator"]>) =>
+      loc.evaluate((e) => {
+        const r = e.getBoundingClientRect();
+        return { x: r.x, y: r.y, w: r.width, h: r.height, over: e.scrollWidth > e.clientWidth };
+      });
+    // The cartouche of the thread (the call to orion), its row.
+    const row = page.locator(".cartouche.collab > button.row").first();
+    await expect(row).toBeVisible();
+    const rowBox = await m(row);
+    const g = await m(goal);
+    const c = await m(calls);
+    expect(Math.abs(g.h - rowBox.h)).toBeLessThanOrEqual(2);
+    expect(Math.abs(c.h - rowBox.h)).toBeLessThanOrEqual(2);
+    expect(g.h).toBe(c.h);
+    expect(g.w).toBe(c.w);
+    expect(g.x).toBe(c.x);
+    expect(g.over || c.over).toBe(false);
+    console.log(device, "row", rowBox.h, "goal", g.h, "calls", c.h, "width", g.w);
+    // One frame: the panel and the line have the same bordered parent.
+    const one = (r: ReturnType<Page["locator"]>) =>
+      r.evaluate((f) => {
+        const line = f.querySelector(".line")!;
+        const panel = f.querySelector(".panel, [role=dialog]");
+        return line.parentElement === f && (!panel || panel.closest(".frame") === f) && getComputedStyle(f).borderTopWidth === "1px";
+      });
+    expect(await one(goal)).toBe(true);
+    expect(await one(calls)).toBe(true);
+
+    // Both unfolded: neither covers the other, and the thread keeps the rest.
+    await expect(page.getByRole("dialog", { name: "Your permission is needed" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await goal.getByRole("button", { name: /Goal.*Turn/ }).click();
+    await calls.locator("button.main").first().click();
+    const dialog = calls.getByRole("dialog", { name: "Calls to other bots" });
+    await expect(dialog).toBeVisible();
+    const g2 = await m(goal);
+    const c2 = await m(calls);
+    expect(g2.w).toBe(c2.w);
+    expect(c2.y + c2.h).toBeLessThanOrEqual(g2.y + 0.5);
+    expect(g2.y).toBeGreaterThanOrEqual(0);
+    const d = await m(dialog);
+    expect(d.h).toBeLessThanOrEqual(options.viewport!.height * 0.6 + 0.5);
+    expect(await page.evaluate(() => document.body.scrollWidth <= document.body.clientWidth)).toBe(true);
+    // The arrow of the folded goal line: that of the cartouche, same size (the calls bar shows
+    // a "View" key instead while a request waits).
+    await calls.locator("button.main").first().click();
+    await expect(dialog).toHaveCount(0);
+    const arrow = await goal.locator(".up svg").evaluate((e) => e.getBoundingClientRect().width);
+    const rowArrow = await row.locator(".chev svg").evaluate((e) => e.getBoundingClientRect().width);
+    expect(arrow).toBe(rowArrow);
+    } finally {
+      fake.close();
+    }
+  });
+}
+
+
 // -------------------------------------------------------------------- the calls
 
-const BAR = `[role="status"][aria-label="Calls to other bots under way"]`;
+const BAR = `[role="region"][aria-label="Calls to other bots under way"]`;
 
 for (const [device, options] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
   test(`${device}: the calls bar, its card and the folded exchanges`, async ({ veloce, browsers }) => {
@@ -426,19 +501,19 @@ for (const [device, options] of [["desktop", DESKTOP], ["phone", PHONE]] as cons
       for (const name of THEMES) {
         await theme(page, name);
         await settle(page);
-        // One line of 36 to 40px, a row that does not wrap, with 3 calls and a request.
+        // One line of the height of a cartouche's row (42px), a row that does not wrap,
+        // with 3 calls and a request.
         const bar = (await box(page, BAR))!;
-        expect(bar.h).toBeGreaterThanOrEqual(36);
-        expect(bar.h).toBeLessThanOrEqual(40);
-        if (device === "desktop") near(bar.h, 38);
-        expect(bar.css.flexDirection).toBe("row");
-        expect(bar.css.flexWrap).toBe("nowrap");
-        expect(bar.css.alignItems).toBe("center");
+        near(bar.h, 42);
+        const line = (await box(page, `${BAR} .line`))!;
+        expect(line.css.flexDirection).toBe("row");
+        expect(line.css.flexWrap).toBe("nowrap");
+        expect(line.css.alignItems).toBe("center");
         expect(bar.css.borderTopLeftRadius).toBe("11px");
         // One filet of 1px, the same colour on all four sides: no thick amber edge.
         uniform(bar, 1);
         expect(bar.css.outlineStyle).toBe("none");
-        near(px(bar.css.paddingLeft), 10);
+        near(px(line.css.paddingLeft), 10);
         expect(bar.css.boxShadow).not.toBe("none");
 
         // The chips sit side by side, 3px apart: no overlap, no ring.
@@ -462,11 +537,11 @@ for (const [device, options] of [["desktop", DESKTOP], ["phone", PHONE]] as cons
         const preview = (await box(page, `${BAR} .text`))!;
         expect(preview.css.whiteSpace).toBe("nowrap");
         expect(preview.css.textOverflow).toBe("ellipsis");
-        const see = (await box(page, `${BAR} > button:not(.main)`))!;
+        const see = (await box(page, `${BAR} .line > button:not(.main)`))!;
         near(see.h, 30);
         expect(see.css.boxShadow).toMatch(/0px 2px 0px 0px/);
         expect(see.x + see.w).toBeLessThanOrEqual(bar.x + bar.w);
-        if (device === "desktop") await pressing(page, `${BAR} > button:not(.main)`, /0px 0\.5px 0px 0px/);
+        if (device === "desktop") await pressing(page, `${BAR} .line > button:not(.main)`, /0px 0\.5px 0px 0px/);
 
         // 8px above the prompt, as wide as it.
         const form = (await box(page, "form"))!;
@@ -480,21 +555,38 @@ for (const [device, options] of [["desktop", DESKTOP], ["phone", PHONE]] as cons
       // A single bar, never stacked.
       await expect(page.locator(BAR)).toHaveCount(1);
 
-      // The list: a floating card of 14px, rows of 44px, the request first.
+      // The list: a panel in the same frame as the line (one border, one radius), rows of 44px,
+      // the request first.
       await page.getByRole("button", { name: /1 approval/ }).click();
       const card = page.getByRole("dialog", { name: "Calls to other bots" });
       await expect(card).toBeVisible();
       for (const name of THEMES) {
         await theme(page, name);
         await settle(page);
-        const c = (await box(page, `[role="dialog"][aria-label="Calls to other bots"]`))!;
-        expect(c.css.borderTopLeftRadius).toBe("14px");
-        uniform(c, 1);
+        const c = (await box(page, `${BAR} [role="dialog"][aria-label="Calls to other bots"]`))!;
+        const frame = (await box(page, BAR))!;
+        expect(frame.css.borderTopLeftRadius).toBe("11px");
+        uniform(frame, 1);
+        // No frame of its own: no border, and inside the frame, above the line.
+        expect(c.css.borderTopWidth).toBe("0px");
+        expect(c.x).toBeGreaterThanOrEqual(frame.x);
+        expect(c.x + c.w).toBeLessThanOrEqual(frame.x + frame.w);
+        expect(c.y).toBeGreaterThanOrEqual(frame.y);
+        expect(c.h).toBeLessThanOrEqual(780 * 0.6 + 0.5);
         const rows = await boxes(page, `[role="dialog"][aria-label="Calls to other bots"] ul button`);
         expect(rows).toHaveLength(3);
         for (const row of rows) expect(row.h).toBeGreaterThanOrEqual(44);
-        const bar = (await box(page, BAR))!;
-        expect(c.y + c.h).toBeLessThanOrEqual(bar.y);
+        const line = (await box(page, `${BAR} .line`))!;
+        expect(c.y + c.h).toBeLessThanOrEqual(line.y);
+        near(line.h, 40);
+        // The panel and the line share the same bordered parent.
+        const same = await page.evaluate((sel) => {
+          const f = document.querySelector(sel)!;
+          return (
+            f.querySelector('[role="dialog"]')!.closest(".frame") === f && f.querySelector(".line")!.parentElement === f
+          );
+        }, BAR);
+        expect(same).toBe(true);
         if (device === "phone") expect(c.x).toBeGreaterThanOrEqual(0);
       }
       await expect(card.locator("ul button").first()).toContainText("Needs you");
@@ -524,7 +616,7 @@ for (const [device, options] of [["desktop", DESKTOP], ["phone", PHONE]] as cons
       await page.keyboard.press("Escape");
       await expect(page.getByText("Done · archived in the thread")).toBeVisible({ timeout: 45_000 });
       const done = (await box(page, BAR))!;
-      expect(done.h).toBeLessThanOrEqual(40);
+      near(done.h, 42);
       uniform(done, 1);
       await expect(page.locator(BAR)).toBeHidden({ timeout: 10_000 });
       await expect(page.getByText("lead is finished.")).toBeVisible({ timeout: 45_000 });
@@ -711,7 +803,7 @@ test("phone 390×600: the Model and Add popups stay off the edges and above the 
     await check("Model", "model");
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Add", exact: true }).click();
-    await check("Add", "plus");
+    await check("Options", "plus");
   } finally {
     fake.close();
   }

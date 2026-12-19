@@ -40,6 +40,10 @@ reflect_every: number | null,
  */
 judge_model: string | null, 
 /**
+ * MCP servers of `config.toml` (`[mcp.<name>]`) this bot may use. None by default.
+ */
+mcp?: Array<string>, 
+/**
  * How hard the model thinks; absent, the model's own default.
  */
 reasoning?: Effort, 

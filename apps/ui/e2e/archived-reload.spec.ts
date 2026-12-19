@@ -10,7 +10,7 @@ import { newConversation, say } from "./helpers";
 import { bot, DESKTOP, expect, MOCK, PHONE, test } from "./veloce";
 
 const FOLDED = ".cartouche.collab";
-const BAR = `[role="status"][aria-label="Calls to other bots under way"]`;
+const BAR = `[role="region"][aria-label="Calls to other bots under way"]`;
 const ASK_LINE = ".cartouche:not(.collab)";
 
 /**

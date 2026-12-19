@@ -70,9 +70,11 @@
   summary::-webkit-details-marker {
     display: none;
   }
-  summary:hover {
-    background: var(--card-hover);
-    color: var(--text-1);
+  @media (hover: hover) and (pointer: fine) {
+    summary:hover {
+      background: var(--card-hover);
+      color: var(--text-1);
+    }
   }
   .left {
     display: flex;

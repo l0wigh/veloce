@@ -54,7 +54,9 @@ fn contents(messages: &[Message]) -> Vec<Value> {
                 ContentPart::File(_) => continue,
                 ContentPart::Text { text } if text.is_empty() => continue,
                 ContentPart::Text { text } => json!({"text": text}),
-                ContentPart::Answer { .. } => {
+                ContentPart::Answer { .. }
+                | ContentPart::Replies { .. }
+                | ContentPart::GoalNudge(_) => {
                     json!({"text": crate::answer_of(part).unwrap_or_default()})
                 }
                 ContentPart::Image {

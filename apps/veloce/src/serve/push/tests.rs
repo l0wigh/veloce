@@ -2,6 +2,7 @@ use aws_lc_rs::agreement;
 use futures::future::{BoxFuture, FutureExt};
 
 use super::*;
+use veloce_proto::GoalReason;
 
 /// Keeps what would have left; nothing does.
 #[derive(Default)]
@@ -117,6 +118,26 @@ async fn sends_each_event_once_per_device_unless_a_window_answers() {
     assert_eq!(text("fr", Notable::PlanReady), "Plan prêt à relire");
     assert_eq!(text("fr", Notable::ReportReady), "Bilan du plan prêt");
     assert_eq!(text("en", Notable::PlanReady), "Plan ready for review");
+    // Questions for the human replace the notice of the end of the turn.
+    assert_eq!(text("fr", Notable::Questions), "Te pose une question");
+    assert_eq!(text("en", Notable::Questions), "Asks you a question");
+    // A goal: told once, when it ends, with the reason.
+    assert_eq!(
+        text("fr", Notable::GoalStopped(GoalReason::Cap)),
+        "Objectif arrêté : plafond de dépense atteint"
+    );
+    assert_eq!(
+        text("en", Notable::GoalStopped(GoalReason::NoProgress)),
+        "Goal stopped: no progress"
+    );
+    assert_eq!(
+        text("fr", Notable::GoalReported),
+        "Objectif atteint : confirme la fin"
+    );
+    assert_eq!(
+        text("en", Notable::GoalPaused),
+        "Goal paused: the subscription limit is reached"
+    );
 
     // A window that says it shows the conversation: silence.
     let mut asked = setup.notices.subscribe();

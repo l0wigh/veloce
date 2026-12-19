@@ -593,7 +593,16 @@ fn server(listen: std::net::SocketAddr, stdio: bool) -> Result<()> {
     team.open_store()?;
     let token = serve::token(&team.global)?;
     let token_file = team.global.join("serve.token");
+    let mcp = team.mcp.clone();
     let hub = std::sync::Arc::new(Hub::new(team));
+    // A goal that ran when the server stopped never starts again by itself.
+    match hub.pause_goals() {
+        Ok(paused) if !paused.is_empty() => {
+            eprintln!("goals paused until resumed: conversations {paused:?}");
+        }
+        Ok(_) => {}
+        Err(e) => eprintln!("goals not paused: {e}"),
+    }
     // Several threads: a slow tool must not freeze the other windows.
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -607,6 +616,8 @@ fn server(listen: std::net::SocketAddr, stdio: bool) -> Result<()> {
             serve::listen(hub, listen, token).await
         }
     });
+    // The MCP servers do not outlive Veloce.
+    runtime.block_on(mcp.shutdown());
     // As in `block_on`.
     runtime.shutdown_timeout(Duration::from_millis(100));
     result

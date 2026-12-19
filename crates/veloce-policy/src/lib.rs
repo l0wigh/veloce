@@ -31,6 +31,13 @@ pub enum Access {
     Remember(String),
     /// Write a skill, which will guide the following turns.
     Learn(String),
+    /// A tool of an MCP server. `tool` is the name the server gives it; rules
+    /// match it as their pattern. The tool is called `mcp__<server>__<tool>`
+    /// for the rules, which may also name the whole server, `mcp__<server>`.
+    External {
+        server: String,
+        tool: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -201,6 +208,8 @@ impl Policy {
     pub fn needs_human(&self, tool: &str, access: &Access) -> bool {
         let subject = self.subject(access);
         self.matches(tool, &subject, Action::Ask)
+            || matches!(access, Access::External { server, .. }
+                if self.matches(&format!("mcp__{server}"), &subject, Action::Ask))
             || matches!(access, Access::Keep(_)) && self.matches(KEEP, &subject, Action::Ask)
             || matches!(access, Access::Write(p) if is_config(p))
     }
@@ -244,6 +253,7 @@ impl Policy {
             | Access::Manage(s)
             | Access::Remember(s)
             | Access::Learn(s) => s.clone(),
+            Access::External { tool, .. } => tool.clone(),
         }
     }
 
@@ -259,8 +269,14 @@ impl Policy {
             }
         }
         // The names whose `deny` and `ask` rules apply, and whose `allow` ones do.
+        // A tool of an MCP server is also covered by the rules of its server.
+        let server = match access {
+            Access::External { server, .. } => format!("mcp__{server}"),
+            _ => String::new(),
+        };
         let (guarded, granting) = match access {
             Access::Keep(_) => ([tool, KEEP], KEEP),
+            Access::External { .. } => ([tool, server.as_str()], tool),
             _ => ([tool, tool], tool),
         };
         let ruled = |action| guarded.iter().any(|t| self.matches(t, &subject, action));
@@ -273,7 +289,10 @@ impl Policy {
         // An `allow` rule does not cover a compound command.
         let simple = !matches!(access, Access::Shell(c) | Access::Keep(c)
             if c.contains(SHELL_META));
-        if simple && self.matches(granting, &subject, Action::Allow) {
+        let granted = self.matches(granting, &subject, Action::Allow)
+            || matches!(access, Access::External { .. })
+                && self.matches(&server, &subject, Action::Allow);
+        if simple && granted {
             return Decision::Allow;
         }
         if self.profile == Profile::Yolo {
@@ -313,6 +332,9 @@ impl Policy {
             Access::Remember(_) => Decision::Ask("long-term memory".into()),
             Access::Learn(_) if self.profile >= Profile::Auto => Decision::Allow,
             Access::Learn(_) => Decision::Ask("strict profile".into()),
+            // `smart` asks the judge, which is the agent's part; the others
+            // ask the human. A `readOnlyHint` allows nothing.
+            Access::External { .. } => Decision::Ask("MCP server tool".into()),
         }
     }
 }
@@ -400,5 +422,170 @@ mod tests {
         ] {
             assert!(!policy.is_read_only(line), "{line}");
         }
+    }
+
+    fn mcp(server: &str, tool: &str) -> Access {
+        Access::External {
+            server: server.into(),
+            tool: tool.into(),
+        }
+    }
+
+    fn rule_on(tool: &str, pattern: &str, action: &str) -> String {
+        format!("[[rules]]\ntool='{tool}'\npattern='{pattern}'\naction='{action}'\n")
+    }
+
+    const ISSUE: &str = "mcp__github__create_issue";
+
+    #[test]
+    fn an_mcp_tool_follows_the_profile() {
+        let call = mcp("github", "create_issue");
+        assert_eq!(
+            policy(Profile::Yolo, "").evaluate(ISSUE, &call),
+            Decision::Allow
+        );
+        for profile in [Profile::Smart, Profile::Auto, Profile::Strict] {
+            let decision = policy(profile, "").evaluate(ISSUE, &call);
+            assert!(matches!(decision, Decision::Ask(_)), "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn an_mcp_tool_is_asked_whatever_it_claims_to_read() {
+        // Nothing of the tool is known to the policy but its name: no hint opens it.
+        let call = mcp("github", "get_issue");
+        let decision = policy(Profile::Auto, "").evaluate("mcp__github__get_issue", &call);
+        assert!(matches!(decision, Decision::Ask(_)));
+    }
+
+    #[test]
+    fn a_rule_on_one_tool() {
+        let call = mcp("github", "create_issue");
+        let other = mcp("github", "list_issues");
+        let allow = policy(Profile::Strict, &rule_on(ISSUE, "*", "allow"));
+        assert_eq!(allow.evaluate(ISSUE, &call), Decision::Allow);
+        assert!(matches!(
+            allow.evaluate("mcp__github__list_issues", &other),
+            Decision::Ask(_)
+        ));
+        let deny = policy(Profile::Yolo, &rule_on(ISSUE, "*", "deny"));
+        assert!(matches!(deny.evaluate(ISSUE, &call), Decision::Deny(_)));
+        assert_eq!(
+            deny.evaluate("mcp__github__list_issues", &other),
+            Decision::Allow
+        );
+    }
+
+    #[test]
+    fn a_rule_on_a_whole_server() {
+        let call = mcp("github", "create_issue");
+        let other_server = mcp("docs", "create_issue");
+        let allow = policy(Profile::Strict, &rule_on("mcp__github", "*", "allow"));
+        assert_eq!(allow.evaluate(ISSUE, &call), Decision::Allow);
+        assert!(matches!(
+            allow.evaluate("mcp__docs__create_issue", &other_server),
+            Decision::Ask(_)
+        ));
+        // The pattern is the name the server gave.
+        let some = policy(Profile::Strict, &rule_on("mcp__github", "get_*", "allow"));
+        assert_eq!(
+            some.evaluate("mcp__github__get_issue", &mcp("github", "get_issue")),
+            Decision::Allow
+        );
+        assert!(matches!(some.evaluate(ISSUE, &call), Decision::Ask(_)));
+        let deny = policy(Profile::Yolo, &rule_on("mcp__github", "*", "deny"));
+        assert!(matches!(deny.evaluate(ISSUE, &call), Decision::Deny(_)));
+        assert_eq!(
+            deny.evaluate("mcp__docs__create_issue", &other_server),
+            Decision::Allow
+        );
+    }
+
+    #[test]
+    fn an_ask_rule_forces_the_human_even_in_yolo() {
+        let call = mcp("github", "create_issue");
+        for tool in [ISSUE, "mcp__github"] {
+            let rules = rule_on(tool, "*", "ask") + &rule_on(ISSUE, "*", "allow");
+            let policy = policy(Profile::Yolo, &rules);
+            assert!(matches!(policy.evaluate(ISSUE, &call), Decision::Ask(_)));
+            assert!(policy.needs_human(ISSUE, &call));
+        }
+        assert!(!policy(Profile::Smart, "").needs_human(ISSUE, &call));
+    }
+
+    #[test]
+    fn deny_beats_allow_for_mcp() {
+        let call = mcp("github", "create_issue");
+        let rules = [
+            (
+                rule_on(ISSUE, "*", "allow"),
+                rule_on("mcp__github", "*", "deny"),
+            ),
+            (
+                rule_on("mcp__github", "*", "allow"),
+                rule_on(ISSUE, "*", "deny"),
+            ),
+            (rule_on(ISSUE, "*", "deny"), rule_on(ISSUE, "*", "allow")),
+        ];
+        for (a, b) in rules {
+            for profile in [Profile::Yolo, Profile::Strict] {
+                let decision = policy(profile, &(a.clone() + &b)).evaluate(ISSUE, &call);
+                assert!(matches!(decision, Decision::Deny(_)), "{a}{b}");
+            }
+        }
+    }
+
+    #[test]
+    fn rules_of_other_tools_do_not_reach_mcp_and_the_reverse() {
+        let call = mcp("github", "create_issue");
+        // `allow` on shell or on a name that only looks alike grants nothing.
+        for tool in ["shell", "mcp__git", "mcp__github__create"] {
+            let policy = policy(Profile::Strict, &rule_on(tool, "*", "allow"));
+            assert!(
+                matches!(policy.evaluate(ISSUE, &call), Decision::Ask(_)),
+                "{tool}"
+            );
+        }
+        // And a server rule does not touch a built-in tool.
+        let policy = policy(Profile::Strict, &rule_on("mcp__github", "*", "allow"));
+        assert!(matches!(
+            policy.evaluate("shell", &Access::Shell("make".into())),
+            Decision::Ask(_)
+        ));
+    }
+
+    #[test]
+    fn other_tools_are_unchanged() {
+        let policy = policy(Profile::Auto, "");
+        let ws = PathBuf::from("/nowhere/project/a.txt");
+        assert_eq!(
+            policy.evaluate("read", &Access::Read(ws.clone())),
+            Decision::Allow
+        );
+        assert_eq!(
+            policy.evaluate("write", &Access::Write(ws)),
+            Decision::Allow
+        );
+        assert!(matches!(
+            policy.evaluate("http_fetch", &Access::Network("https://x".into())),
+            Decision::Ask(_)
+        ));
+        assert_eq!(
+            policy.evaluate("doc_read", &Access::Talk(String::new())),
+            Decision::Allow
+        );
+        assert!(matches!(
+            policy.evaluate("shell", &Access::Shell("make".into())),
+            Decision::Ask(_)
+        ));
+        assert!(matches!(
+            self::policy(Profile::Strict, "")
+                .evaluate("write", &Access::Write("/nowhere/project/b".into())),
+            Decision::Ask(_)
+        ));
+        assert_eq!(
+            self::policy(Profile::Yolo, "").evaluate("shell", &Access::Shell("make".into())),
+            Decision::Allow
+        );
     }
 }

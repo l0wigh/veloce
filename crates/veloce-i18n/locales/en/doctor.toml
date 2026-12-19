@@ -58,3 +58,16 @@ local_only = "no public address: only this computer can connect (for a phone: `v
 not_https = "public address {url} is not https: the connection is not encrypted; see `veloce web caddy --domain …`"
 public_ok = "public address answering: {url}"
 public_failed = "{url}/health does not answer ({error}): check the domain name, nginx and the certificate, then restart `veloce serve`"
+
+[doctor.mcp]
+line = "MCP server {name}: {detail}"
+command_ok = "command `{command}` found"
+command_missing = "command `{command}` not found on PATH"
+url_refused = "address refused: {error}"
+vars_missing = "variables not set: {names}"
+oauth_no_public_url = "OAuth without [web] public_url (the sign-in address will have to be pasted)"
+oauth_connected = "signed in"
+oauth_reconnect = "sign-in to renew: reconnect in Settings"
+oauth_not_connected = "not signed in yet"
+used = "used by {bots}"
+unused = "used by no bot"

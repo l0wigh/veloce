@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use tokio::sync::{Barrier, Semaphore};
 use veloce_core::{Handle, Session, Store, Team};
 use veloce_proto::{Command, ContentPart, Event, Message, ToolCall, Usage};
-use veloce_providers::{Chunk, ChunkStream, Provider, ProviderError, Request};
+use veloce_providers::{Chunk, ChunkStream, ClaudeError, Provider, ProviderError, Request};
 
 /// What a bot answers to one request.
 pub enum Reply {
@@ -23,6 +23,8 @@ pub enum Reply {
     /// A text whose second half waits for the test.
     Halves(&'static str, &'static str, Arc<Semaphore>),
     Fail,
+    /// The quota of the subscription.
+    Limit,
 }
 
 /// What a reply waits for.
@@ -122,6 +124,11 @@ impl Provider for Script {
                 Reply::Text(text) => vec![Ok(Chunk::Text(text.into()))],
                 Reply::Halves(..) => unreachable!("streamed above"),
                 Reply::Fail => return vec![Err(ProviderError::Stream("broken".into()))],
+                Reply::Limit => {
+                    return vec![Err(ProviderError::Claude(ClaudeError::Limit(
+                        "quota".into(),
+                    )))];
+                }
             };
             chunks.push(Ok(done()));
             chunks

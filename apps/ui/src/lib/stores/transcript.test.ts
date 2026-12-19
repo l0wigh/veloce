@@ -823,3 +823,37 @@ describe("notes of the turns, read back", () => {
     }
   });
 });
+
+describe("the goal nudges", () => {
+  const nudge = { turn: 2, max_turns: 20, text: "Keep working toward the goal" };
+  const asText = (text: string): Message => ({ role: "user", content: [{ type: "text", text }] });
+  const said = (text: string): Message => ({ role: "assistant", content: [{ type: "text", text }] });
+  const nudged: Message = { role: "user", content: [{ type: "goal_nudge", ...nudge }] };
+
+  it("is a thin line from the history, never a message of the human", () => {
+    const back = fromHistory("coder", [asText("migrate"), said("on it"), nudged, said("done one")]);
+    expect(back.items.map((i) => i.kind)).toEqual(["user", "turn", "nudge", "turn"]);
+    expect(back.items[2]).toMatchObject({ kind: "nudge", nudge });
+    // A new turn follows it: the reply does not go on with the one above.
+    expect((back.items[1] as Turn).blocks).toHaveLength(1);
+    expect(back.items.filter((i) => i.kind === "user")).toHaveLength(1);
+  });
+
+  it("is a thin line from the live events, and keeps the conversation busy", () => {
+    const t = empty("coder");
+    apply(t, { type: "user_message", text: "migrate" });
+    apply(t, { type: "message_start", id: 1, bot: "coder" });
+    apply(t, end(1));
+    apply(t, { type: "nudged", nudge });
+    expect(t.items.map((i) => i.kind)).toEqual(["user", "turn", "nudge"]);
+    expect(t.running).toBe(true);
+    apply(t, { type: "message_start", id: 2, bot: "coder" });
+    expect(t.items.map((i) => i.kind)).toEqual(["user", "turn", "nudge", "turn"]);
+  });
+
+  it("leaves the state of the goal to the conversation", () => {
+    const t = empty("coder");
+    apply(t, { type: "goal", goal: null });
+    expect(t.items).toEqual([]);
+  });
+});

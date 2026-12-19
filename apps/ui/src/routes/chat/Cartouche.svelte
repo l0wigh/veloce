@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { untrack } from "svelte";
-  import { PixelIcon } from "../../lib/ui";
+  import { BusyBars, PixelIcon } from "../../lib/ui";
   import { t } from "./messages";
   import type { Family, Variant } from "./toolkit";
 
@@ -59,7 +59,7 @@
   </span>
   {@render aside?.()}
   {#if status === "running"}
-    <span class="busy" aria-hidden="true"><i></i><i></i><i></i></span>
+    <BusyBars />
   {:else if status === "error"}
     <span class="status icon" role="img" aria-label={t("cartouche_error")} title={t("cartouche_error")}
       ><PixelIcon name="cross" /></span
@@ -134,6 +134,9 @@
   }
   .other {
     --tool-color: var(--tool-other);
+  }
+  .external {
+    --tool-color: var(--tool-external);
   }
   .cartouche.quiet {
     --tool-color: var(--tool-other);
@@ -222,38 +225,6 @@
     transform: rotate(180deg);
   }
 
-  /* Running: three square pixel bars, breathing calmly. */
-  .busy {
-    display: inline-flex;
-    flex-shrink: 0;
-    align-items: flex-end;
-    gap: 2px;
-    height: 10px;
-  }
-  .busy i {
-    width: 3px;
-    height: 3px;
-    background: var(--tool-color);
-    animation: busy 1.2s ease-in-out infinite;
-  }
-  .busy i:nth-child(2) {
-    animation-delay: 0.2s;
-  }
-  .busy i:nth-child(3) {
-    animation-delay: 0.4s;
-  }
-  @keyframes busy {
-    0%,
-    100% {
-      height: 3px;
-      opacity: 0.5;
-    }
-    50% {
-      height: 9px;
-      opacity: 1;
-    }
-  }
-
   .drawer {
     display: flex;
     flex-direction: column;
@@ -325,8 +296,7 @@
   }
 
   :global(:root[data-motion="reduced"]) .live,
-  :global(:root[data-motion="reduced"]) .spark,
-  :global(:root[data-motion="reduced"]) .busy i {
+  :global(:root[data-motion="reduced"]) .spark {
     animation: none;
   }
   :global(:root[data-motion="reduced"]) .spark {
@@ -334,8 +304,7 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .live,
-    .spark,
-    .busy i {
+    .spark {
       animation: none;
     }
     .spark {

@@ -1,3 +1,4 @@
+export { default as BusyBars } from "./BusyBars.svelte";
 export { default as Button } from "./Button.svelte";
 export { default as BotFrame } from "./BotFrame.svelte";
 export { default as Card } from "./Card.svelte";

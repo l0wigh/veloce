@@ -13,6 +13,7 @@ veloce-providers = { path = "crates/veloce-providers" }
 veloce-core = { path = "crates/veloce-core" }
 veloce-policy = { path = "crates/veloce-policy" }
 veloce-tools = { path = "crates/veloce-tools" }
+veloce-mcp = { path = "crates/veloce-mcp" }
 veloce-memory = { path = "crates/veloce-memory" }
 anyhow = "1"
 getrandom = "0.3"

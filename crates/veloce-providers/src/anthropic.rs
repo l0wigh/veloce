@@ -252,7 +252,9 @@ fn block(part: &ContentPart) -> Option<Value> {
         // For interfaces: the line before it is what the model reads.
         ContentPart::File(_) => return None,
         ContentPart::Text { text } => json!({"type": "text", "text": text}),
-        ContentPart::Answer { .. } => json!({"type": "text", "text": crate::answer_of(part)?}),
+        ContentPart::Answer { .. } | ContentPart::Replies { .. } | ContentPart::GoalNudge(_) => {
+            json!({"type": "text", "text": crate::answer_of(part)?})
+        }
         ContentPart::Image {
             media_type,
             data: Some(data),
@@ -513,6 +515,30 @@ mod answer_tests {
         assert!(text.contains("not a message from the user"));
         assert!(text.contains("found </bot_answer_> here"));
         assert!(text.ends_with("\n</bot_answer>"));
+    }
+
+    #[test]
+    fn the_replies_of_the_human_are_their_words() {
+        let replies = ContentPart::Replies {
+            call_id: "c1".into(),
+            replies: Vec::new(),
+            text: "Answers to your questions:\n\n1. Format?\nCSV".into(),
+        };
+        let mut r = request();
+        r.messages = vec![
+            Message::text(Role::User, "go"),
+            Message {
+                role: Role::User,
+                content: vec![replies],
+            },
+        ];
+        let body = super::body(&r);
+        let last = body["messages"].as_array().unwrap().last().unwrap().clone();
+        assert_eq!(last["role"], json!("user"));
+        assert_eq!(
+            last["content"][0]["text"],
+            json!("Answers to your questions:\n\n1. Format?\nCSV")
+        );
     }
 
     #[test]

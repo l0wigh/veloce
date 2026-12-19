@@ -316,8 +316,10 @@
     text-align: left;
     cursor: pointer;
   }
-  li button:hover {
-    border-color: var(--accent);
+  @media (hover: hover) and (pointer: fine) {
+    li button:hover {
+      border-color: var(--accent);
+    }
   }
   .actions {
     justify-content: space-between;

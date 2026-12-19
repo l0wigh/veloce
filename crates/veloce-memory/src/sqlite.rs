@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
-use veloce_proto::{ContentPart, Conversation, Effort, Event, Message, PlanState, Role, Trace};
+use veloce_proto::{
+    ContentPart, Conversation, Effort, Event, GoalState, Message, PlanState, Role, Trace,
+};
 
 use crate::usage::Sum;
 use crate::{Memory, MemoryStore, Result};
@@ -20,7 +22,9 @@ CREATE TABLE IF NOT EXISTS conversations(
     model TEXT,
     plan INTEGER NOT NULL DEFAULT 0,
     -- JSON of a `PlanState`: where the plan stands. NULL without a plan.
-    plan_state TEXT);
+    plan_state TEXT,
+    -- JSON of a `GoalState`: the goal given to the bot. NULL without one.
+    goal_state TEXT);
 CREATE TABLE IF NOT EXISTS messages(
     id INTEGER PRIMARY KEY,
     conv TEXT NOT NULL,
@@ -146,7 +150,23 @@ const SELECT: &str = "SELECT c.id, c.bot, c.folder, c.title, c.updated, c.reason
        AND json_extract(p.value, '$.type') = 'text'
        AND trim(json_extract(p.value, '$.text')) <> ''
        AND json_extract(p.value, '$.text') NOT LIKE 'Attached file: /%'
-     ORDER BY m.id DESC LIMIT 1)
+     ORDER BY m.id DESC LIMIT 1),
+    -- A series of `ask_user` that succeeded after the last message of the human
+    -- (`ask_user` ends the turn, so nothing but its result can follow).
+    EXISTS (SELECT 1 FROM messages m, json_each(m.body, '$.content') p
+     WHERE m.conv = 'chat#' || c.id AND m.active = 1
+       AND m.id > COALESCE((SELECT u.id FROM messages u
+                            WHERE u.conv = m.conv AND u.active = 1
+                              AND json_extract(u.body, '$.role') = 'user'
+                            ORDER BY u.id DESC LIMIT 1), 0)
+       AND json_extract(p.value, '$.type') = 'tool_call'
+       AND json_extract(p.value, '$.name') = 'ask_user'
+       AND EXISTS (SELECT 1 FROM messages r, json_each(r.body, '$.content') q
+                   WHERE r.conv = m.conv AND r.active = 1 AND r.id > m.id
+                     AND json_extract(q.value, '$.type') = 'tool_result'
+                     AND json_extract(q.value, '$.call_id') = json_extract(p.value, '$.id')
+                     AND NOT json_extract(q.value, '$.is_error'))),
+    c.goal_state
     FROM conversations c";
 
 /// On one line.
@@ -179,6 +199,11 @@ fn conversation(row: &Row) -> rusqlite::Result<Conversation> {
             .and_then(|s| serde_json::from_str(&s).ok()),
         preview: row.get::<_, Option<String>>(10)?.and_then(|t| preview(&t)),
         state: None,
+        awaiting_answer: row.get(11)?,
+        // A state this version cannot read is no goal.
+        goal_state: row
+            .get::<_, Option<String>>(12)?
+            .and_then(|s| serde_json::from_str(&s).ok()),
     })
 }
 
@@ -190,6 +215,7 @@ fn upgrade(db: &Connection) -> rusqlite::Result<()> {
         ("model", "TEXT"),
         ("plan", "INTEGER NOT NULL DEFAULT 0"),
         ("plan_state", "TEXT"),
+        ("goal_state", "TEXT"),
     ] {
         let present = || {
             db.query_row(
@@ -249,7 +275,7 @@ pub(crate) fn searchable(message: &Message) -> String {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter(|p| p["type"] != "reasoning")
+                .filter(|p| p["type"] != "reasoning" && p["type"] != "goal_nudge")
                 .filter_map(|p| {
                     // Found again with its author: it is not the user's.
                     if p["type"] == "answer" {
@@ -436,11 +462,82 @@ impl Store {
         id: i64,
         change: impl FnOnce(Option<PlanState>) -> Result<Option<PlanState>>,
     ) -> Result<Option<PlanState>> {
+        self.change_state("plan_state", id, change)
+    }
+
+    /// Where the goal of a conversation stands, if it has one.
+    pub fn goal_state(&self, id: i64) -> Result<Option<GoalState>> {
+        let body: Option<Option<String>> = self
+            .lock()
+            .query_row(
+                "SELECT goal_state FROM conversations WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(text)?;
+        Ok(body.flatten().and_then(|s| serde_json::from_str(&s).ok()))
+    }
+
+    /// Like [`Self::change_plan_state`], for the goal.
+    pub fn change_goal_state(
+        &self,
+        id: i64,
+        change: impl FnOnce(Option<GoalState>) -> Result<Option<GoalState>>,
+    ) -> Result<Option<GoalState>> {
+        self.change_state("goal_state", id, change)
+    }
+
+    /// A server that starts again: no goal runs anymore. Those that were
+    /// running are paused, to be resumed by the human. Returns their
+    /// conversations.
+    pub fn pause_running_goals(&self) -> Result<Vec<i64>> {
+        let mut db = self.lock();
+        let tx = db.transaction().map_err(text)?;
+        let rows: Vec<(i64, String)> = {
+            let mut query = tx
+                .prepare(
+                    "SELECT id, goal_state FROM conversations
+                     WHERE json_valid(goal_state)
+                       AND json_extract(goal_state, '$.phase') = 'running'",
+                )
+                .map_err(text)?;
+            query
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map_err(text)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(text)?
+        };
+        let mut paused = Vec::new();
+        for (id, body) in rows {
+            let Ok(mut goal) = serde_json::from_str::<GoalState>(&body) else {
+                continue;
+            };
+            goal.phase = veloce_proto::GoalPhase::Paused;
+            goal.reason = Some(veloce_proto::GoalReason::Restart);
+            let body = serde_json::to_string(&goal).map_err(|e| e.to_string())?;
+            tx.execute(
+                "UPDATE conversations SET goal_state = ?1 WHERE id = ?2",
+                params![body, id],
+            )
+            .map_err(text)?;
+            paused.push(id);
+        }
+        tx.commit().map_err(text)?;
+        Ok(paused)
+    }
+
+    fn change_state<T: serde::Serialize + serde::de::DeserializeOwned>(
+        &self,
+        column: &str,
+        id: i64,
+        change: impl FnOnce(Option<T>) -> Result<Option<T>>,
+    ) -> Result<Option<T>> {
         let mut db = self.lock();
         let tx = db.transaction().map_err(text)?;
         let current: Option<Option<String>> = tx
             .query_row(
-                "SELECT plan_state FROM conversations WHERE id = ?1",
+                &format!("SELECT {column} FROM conversations WHERE id = ?1"),
                 [id],
                 |r| r.get(0),
             )
@@ -457,7 +554,7 @@ impl Store {
             .transpose()
             .map_err(|e| e.to_string())?;
         tx.execute(
-            "UPDATE conversations SET plan_state = ?1 WHERE id = ?2",
+            &format!("UPDATE conversations SET {column} = ?1 WHERE id = ?2"),
             params![body, id],
         )
         .map_err(text)?;

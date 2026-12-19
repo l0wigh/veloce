@@ -7,6 +7,8 @@
   import { PixelIcon, showError, Spinner, toasts, Button, type ModelChoice } from "../../lib/ui";
   import AddMenu from "./AddMenu.svelte";
   import AttachmentList from "./AttachmentList.svelte";
+  import GoalWindow from "./GoalWindow.svelte";
+  import { goalCommand } from "./goals";
   import { pasted } from "./files";
   import { floating } from "./floating.svelte";
   import { sends } from "./keys";
@@ -14,6 +16,7 @@
   import {
     botEntries,
     commandEntries,
+    goalEntries,
     fileEntries,
     planCommand,
     insert,
@@ -33,6 +36,7 @@
     reasoning,
     model,
     plan = false,
+    goal,
     onsent,
   }: {
     id: number;
@@ -41,6 +45,8 @@
     reasoning?: Effort;
     /** Plan mode is on for this conversation. */
     plan?: boolean;
+    /** A goal is under way (running, paused or reported): another cannot start. */
+    goal?: boolean;
     /** The conversation's own; without it, the bot's. */
     model?: ModelChoice;
     onsent: () => void;
@@ -69,6 +75,9 @@
   let expanded = $state(false);
   const connected = $derived(session.status === "open");
   const canPlan = $derived(session.can("conversation.set_plan"));
+  const canGoal = $derived(session.can("goal.start"));
+  /** The start window is open, with what was typed after `/goal`. */
+  let goalWindow = $state<string | null>(null);
   const files = $derived(draftFiles.of(id));
   // Sending waits for the uploads; a failed one is removed by hand, never dropped unsaid.
   const ready = $derived(
@@ -119,9 +128,10 @@
     if (at.kind === "slash") {
       return [
         ...(canPlan ? commandEntries(at.query, t("plan_command")) : []),
+        ...(canGoal ? goalEntries(at.query, t("goal_command")) : []),
         ...(session.can("skill.list")
           ? skillEntries(
-              skills.filter((s) => !canPlan || s.name !== "plan"),
+              skills.filter((s) => (!canPlan || s.name !== "plan") && (!canGoal || s.name !== "goal")),
               at.query,
             )
           : []),
@@ -224,6 +234,13 @@
     const sent = [...files];
     try {
       let body = text.trim();
+      // `/goal`: never sent; the start window opens with the objective.
+      const goalAsked = canGoal ? goalCommand(body) : null;
+      if (goalAsked) {
+        menu = null;
+        goalWindow = goalAsked.rest;
+        return;
+      }
       // `/plan`: the mode first, then what follows it, if anything.
       const command = canPlan ? planCommand(body) : null;
       if (command) {
@@ -292,6 +309,7 @@
   {/if}
   <textarea
     bind:this={area}
+    data-composer
     bind:value={() => text, (v) => draftFiles.setText(id, v)}
     {@attach grow}
     rows="1"
@@ -387,6 +405,11 @@
   {#if menu === "add"}
     <AddMenu
       plan={canPlan ? plan : undefined}
+      goal={canGoal ? !goal : undefined}
+      ongoal={() => {
+        menu = null;
+        goalWindow = goalCommand(text)?.rest ?? text.trim();
+      }}
       ontoggleplan={() => {
         menu = null;
         conversations.setPlan(id, !plan).catch(showError);
@@ -399,6 +422,19 @@
     />
   {/if}
 </form>
+
+{#if goalWindow !== null}
+  <GoalWindow
+    {id}
+    objective={goalWindow}
+    onclose={() => (goalWindow = null)}
+    onstarted={() => {
+      goalWindow = null;
+      draftFiles.setText(id, "");
+      onsent();
+    }}
+  />
+{/if}
 
 <style>
   /* The island of the mock-up: radius 16, a strong filet, the floating shadow. The

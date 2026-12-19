@@ -9,7 +9,7 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use veloce_proto::{Envelope, Event};
 
-use super::{Notice, Server, bots, conv, devices, processes, push, system, updates};
+use super::{Notice, Server, bots, conv, devices, mcp, processes, push, system, updates};
 
 /// The first words of the methods that `conv::call` answers.
 const CONV_DOMAINS: &[&str] = &[
@@ -19,6 +19,8 @@ const CONV_DOMAINS: &[&str] = &[
     "permission",
     "activity",
     "plan",
+    "goal",
+    "question",
 ];
 
 #[cfg(test)]
@@ -112,6 +114,16 @@ impl<'a> Params<'a> {
                 .as_i64()
                 .map(Some)
                 .with_context(|| format!("`{key}`: integer or null")),
+        }
+    }
+
+    /// A flag that may be missing.
+    pub fn optional_flag(&self, key: &str) -> anyhow::Result<bool> {
+        match &self.0[key] {
+            Value::Null => Ok(false),
+            value => value
+                .as_bool()
+                .with_context(|| format!("`{key}`: boolean or null")),
         }
     }
 
@@ -235,6 +247,7 @@ impl Client {
                 "presence_asked",
                 json!({"conversation": conversation, "ask": ask}),
             )),
+            Notice::McpState(state) => Heard::Send(notification("mcp.state", state)),
             Notice::Processes(list) => {
                 Heard::Send(notification("processes", json!({"processes": list})))
             }
@@ -250,6 +263,7 @@ impl Client {
             Some("update") => updates::call(self, method, p).await,
             Some("process") => processes::call(self, method, p).await,
             Some("push") => push::call(self, method, p).await,
+            Some("mcp") => mcp::call(self, method, p).await,
             _ => system::call(self, method, p).await,
         }
     }

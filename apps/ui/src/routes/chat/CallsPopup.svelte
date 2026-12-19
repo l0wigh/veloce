@@ -5,7 +5,6 @@
   import { askedOf, delegatedTurns, type Call } from "./calls";
   import CallsList from "./CallsList.svelte";
   import { t } from "./messages";
-  import PopupMenu from "./PopupMenu.svelte";
   import TurnView from "./TurnView.svelte";
   import { botLabel } from "./tools";
 
@@ -33,19 +32,52 @@
     chosen === null ? undefined : (chosen ?? start ?? (calls.length === 1 ? calls[0].key : undefined)),
   );
   // A call that just ended is no longer in `calls`, but stays readable.
+  const opener = document.activeElement as HTMLElement | null;
+
+  /** As the prompt's cards: Escape or a tap outside folds it, the focus goes back. */
+  const attach = (node: HTMLElement) => {
+    const outside = (e: Event) => {
+      const target = e.target as Element;
+      if (!target.closest?.("[data-popup-key]") && !node.parentElement?.closest(".frame")?.contains(target)) onclose();
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const active = document.activeElement;
+      if (active !== document.body && !active?.closest("[data-popup-key]")) return;
+      onclose();
+    };
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("keydown", escape);
+      const active = document.activeElement;
+      if (opener?.isConnected && (active === document.body || node.contains(active))) {
+        opener.focus({ preventScroll: true });
+      }
+    };
+  };
+
   const shown = $derived(key ? delegatedTurns(items).find((turn) => turn.key === key) : undefined);
 </script>
 
-<PopupMenu label={t("calls_title")} {onclose} wide head={false}>
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<div
+  class="popup"
+  role="dialog"
+  aria-label={t("calls_title")}
+  tabindex="-1"
+  {@attach attach}
+  onkeydown={(e) => {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    onclose();
+  }}
+>
   <div class="head">
     {#if shown && calls.length > 1}
-      <Button
-        icon
-       
-        aria-label={t("calls_back")}
-        title={t("calls_back")}
-        onclick={() => (chosen = null)}
-      >
+      <Button icon aria-label={t("calls_back")} title={t("calls_back")} onclick={() => (chosen = null)}>
         <PixelIcon name="back" />
       </Button>
     {/if}
@@ -55,16 +87,6 @@
       </span>
     {/if}
     <strong>{shown ? botLabel(shown.bot) : `${t("calls_title")} (${calls.length})`}</strong>
-    <span class="gap"></span>
-    <Button
-      icon
-     
-      aria-label={t("calls_close")}
-      title={t("calls_close")}
-      onclick={onclose}
-    >
-      <PixelIcon name="close" />
-    </Button>
   </div>
   <div class="body">
     {#if shown}
@@ -73,16 +95,24 @@
       <CallsList {calls} onopen={(call) => (chosen = call.key)} />
     {/if}
   </div>
-</PopupMenu>
+</div>
 
 <style>
+  .popup {
+    display: flex;
+    flex-direction: column;
+    max-height: var(--popup-max-height);
+  }
+  .popup:focus {
+    outline: none;
+  }
   .head {
     display: flex;
     align-items: center;
     flex-shrink: 0;
     gap: var(--space-2);
     height: 40px;
-    padding: 0 10px 0 var(--space-3);
+    padding: 0 var(--space-3);
     border-bottom: 1px solid var(--line);
     font-size: var(--text-ui);
   }
@@ -95,9 +125,6 @@
     border: 1px solid var(--line-strong);
     border-radius: 5px;
     background: var(--card);
-  }
-  .gap {
-    flex: 1;
   }
   .body {
     min-height: 0;

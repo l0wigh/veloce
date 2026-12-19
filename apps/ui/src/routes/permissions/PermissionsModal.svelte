@@ -10,6 +10,7 @@
     Avatar, BotFrame, Button, Chip, Modal, showError, toasts, Notice,
   } from "../../lib/ui";
   import { botLabel, describe, title } from "../chat/tools";
+  import { externalName } from "../chat/toolkit";
   import { missing } from "./input";
   import { t } from "./messages";
   import { judgeOf, keyOf, pick, remaining } from "./queue";
@@ -49,6 +50,8 @@
       : (current?.summary ?? ""),
   );
 
+  /** A tool of an MCP server: its server is named, and it can be allowed for good. */
+  const external = $derived(current ? externalName(current.name) : null);
   const details = $derived(current ? missing(current.name, current.args) : "complete");
 
   // A waiting request opens the window, even one that left and came back: a
@@ -105,11 +108,11 @@
     };
   };
 
-  async function answer(allow: boolean) {
+  async function answer(allow: boolean, always = false) {
     if (!current || !armed || sending) return;
     sending = true;
     try {
-      if (!(await chats.answer(current.conversation, current.callId, allow))) {
+      if (!(await chats.answer(current.conversation, current.callId, allow, always))) {
         toasts.show(t("gone"));
       }
     } catch (e) {
@@ -149,6 +152,9 @@
             <div class="label">{t("target")}</div>
             <pre>{visible(target, true)}</pre>
           </div>
+          {#if external}
+            <p class="muted small">{t("server_note", { server: visible(external.server, true) })}</p>
+          {/if}
           <ToolInput name={current.name} args={current.args} />
           {#if details !== "complete"}
             <Notice tone="danger" role="alert">
@@ -189,6 +195,20 @@
           {t("allow")}
         </Button>
       </div>
+      {#if external && session.can("permission.answer")}
+        <div class="always">
+          <Button
+            block
+            disabled={!armed || !seen || details === "refuse" || sending || session.status !== "open"}
+            onclick={() => answer(true, true)}
+          >
+            {t("always")}
+          </Button>
+          <p class="muted small">
+            {t("always_hint", { tool: visible(title(describe(current.name, current.args)), true) })}
+          </p>
+        </div>
+      {/if}
     {/key}
   </Modal>
   </div>
@@ -256,6 +276,12 @@
     color: var(--accent-warn);
     font-size: var(--text-sm);
     font-weight: 600;
+  }
+  .always {
+    margin-top: var(--space-3);
+  }
+  .always p {
+    margin-top: var(--space-1);
   }
   .buttons {
     display: grid;

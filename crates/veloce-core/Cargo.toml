@@ -9,6 +9,7 @@ veloce-proto.workspace = true
 veloce-providers.workspace = true
 veloce-policy.workspace = true
 veloce-tools.workspace = true
+veloce-mcp.workspace = true
 veloce-memory.workspace = true
 futures.workspace = true
 libc.workspace = true

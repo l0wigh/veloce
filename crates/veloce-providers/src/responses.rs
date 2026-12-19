@@ -138,6 +138,8 @@ fn push_items(out: &mut Vec<Value>, message: &Message) {
             | ContentPart::Image { .. }
             | ContentPart::File(_)
             | ContentPart::Answer { .. }
+            | ContentPart::Replies { .. }
+            | ContentPart::GoalNudge(_)
             | ContentPart::Reasoning(_) => {}
         }
     }

@@ -224,8 +224,10 @@
     height: var(--touch-target);
     transform: translateY(-50%);
   }
-  .half:hover:not(:disabled) {
-    background: var(--key-bg-hover);
+  @media (hover: hover) and (pointer: fine) {
+    .half:hover:not(:disabled) {
+      background: var(--key-bg-hover);
+    }
   }
   .half[aria-expanded="true"] {
     background: var(--key-selected-bg);

@@ -23,6 +23,13 @@
   } = $props();
 
   const title = $derived(c.title || t("untitled"));
+  /** Questions wait: after a turn under way or a request for permission, which come first. */
+  const awaiting = $derived(!!c.awaiting_answer && state === "idle");
+  /** A goal that runs or is paused gives way to questions and to a request for permission. */
+  const aside = $derived(!awaiting && state !== "permission");
+  const goal = $derived(aside ? c.goal_state : undefined);
+  const running = $derived(goal?.phase === "running");
+  const paused = $derived(goal?.phase === "paused");
   const folder = $derived(
     c.folder && c.folder !== session.info?.default_folder
       ? folderName(c.folder)
@@ -30,7 +37,7 @@
   );
 </script>
 
-<ListRow href="/c/{c.id}">
+<ListRow href="/c/{c.id}" accent={awaiting || running}>
   {#snippet leading()}
     <BotFrame size="lg" bot={c.bot}>
       <Avatar
@@ -45,8 +52,22 @@
     {#if c.updated_at}<span class="date">{relativeDate(c.updated_at, now)}</span>{/if}
   </span>
   <span class="meta" title={c.folder}>{c.bot} · {folder}</span>
-  {#if c.preview}<span class="preview">{c.preview}</span>{/if}
-  {#if state !== "idle"}
+  {#if awaiting}
+    <span class="preview asking">{t("asks", { bot: c.bot })}</span>
+  {:else if goal && running}
+    <span class="preview">{t("goal_turn", { n: goal.turn, max: goal.max_turns })}{c.preview ? ` · ${c.preview}` : ""}</span>
+  {:else if goal && paused}
+    <span class="preview">{t("goal_paused_why", { why: t(goal.reason === "subscription" ? "goal_why_subscription" : "goal_why_restart") })}</span>
+  {:else if c.preview}
+    <span class="preview">{c.preview}</span>
+  {/if}
+  {#if awaiting}
+    <span class="state"><Chip tone="ok">{t("awaiting")}</Chip></span>
+  {:else if running}
+    <span class="state"><Chip tone="ok">{t("goal_running")}</Chip></span>
+  {:else if paused}
+    <span class="state"><Chip>{t("goal_paused")}</Chip></span>
+  {:else if state !== "idle"}
     <span class="state">
       <Chip tone={state === "permission" ? "accent" : "ok"}>{t(state)}</Chip>
     </span>
@@ -98,6 +119,9 @@
   .preview {
     color: var(--text-2);
     font-size: var(--text-sm);
+  }
+  .asking {
+    color: var(--text-1);
   }
   .state {
     margin-top: var(--space-1);

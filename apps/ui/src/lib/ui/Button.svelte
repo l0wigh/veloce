@@ -95,8 +95,10 @@
     height: var(--touch-target);
     transform: translate(-50%, -50%);
   }
-  .key:hover:not(:disabled) {
-    background-color: var(--bg-hover);
+  @media (hover: hover) and (pointer: fine) {
+    .key:hover:not(:disabled) {
+      background-color: var(--bg-hover);
+    }
   }
   .key:active:not(:disabled) {
     transform: translateY(var(--press-depth));

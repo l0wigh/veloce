@@ -52,12 +52,16 @@ pub struct Team {
     /// Processes that outlive turns; absent where nothing could show or stop
     /// them, and `keep` is then refused.
     pub processes: Option<Arc<Processes>>,
+    /// The MCP servers, shared by every conversation and bot of this team
+    /// (its clones). `shutdown` it when Veloce stops.
+    pub mcp: veloce_mcp::Manager,
 }
 
 /// Rights that a called bot cannot exceed.
 #[derive(Clone)]
 pub(crate) struct Ceiling {
     tools: Vec<String>,
+    mcp: Vec<String>,
     profile: Profile,
 }
 
@@ -81,6 +85,8 @@ pub fn expand_home(folder: &str) -> PathBuf {
 
 impl Team {
     pub fn new(global: PathBuf, project: Option<PathBuf>, folder: Option<PathBuf>) -> Self {
+        // Tokens of the servers signed in by OAuth: private, under `mcp/oauth`.
+        let tokens = global.join("mcp").join("oauth");
         Self {
             global,
             project,
@@ -90,6 +96,10 @@ impl Team {
             store: None,
             attachments: Attachments::from_env(),
             processes: None,
+            // Variables of `env_from` / `bearer_env`: those given from the interface
+            // or `~/.veloce/env`, then the environment.
+            mcp: veloce_mcp::Manager::new(veloce_mcp::Options::default(), crate::config::secret)
+                .with_oauth_dir(tokens),
         }
     }
 
@@ -235,6 +245,7 @@ impl Team {
         if let Some(ceiling) = ceiling {
             bot.policy = bot.policy.min(ceiling.profile);
             names.retain(|n| ceiling.tools.contains(n));
+            bot.mcp.retain(|n| ceiling.mcp.contains(n));
             bot.can_create_bots = false;
         }
         let persona = config.persona(&bot)?;
@@ -324,6 +335,7 @@ impl Team {
                 from: bot.name.clone(),
                 ceiling: Ceiling {
                     tools: names.clone(),
+                    mcp: bot.mcp.clone(),
                     profile: bot.policy,
                 },
                 depth,
@@ -344,6 +356,7 @@ impl Team {
                     team: self.clone(),
                     parent: BotSpec {
                         policy: bot.policy,
+                        mcp: bot.mcp.clone(),
                         ..configured.clone()
                     },
                     kind,
@@ -364,6 +377,13 @@ impl Team {
                 attachments: self.attachments.clone(),
             }));
         }
+        agent.mcp = crate::mcp::Servers::new(
+            &self.mcp,
+            &config,
+            &bot.mcp,
+            &self.global,
+            &context.workspace,
+        );
         agent = agent.with_tools(tools, policy, context);
         Ok(agent)
     }
@@ -943,6 +963,7 @@ fn configure(config: &Config, parent: &BotSpec, args: &Value) -> Result<String, 
         (bot.light_model, bot.judge_model, bot.context_window) = (None, None, None);
     }
     bot.policy = bot.policy.min(parent.policy);
+    bot.mcp.retain(|n| parent.mcp.contains(n));
     config
         .update_bot(&bot, args["persona"].as_str())
         .map_err(|e| e.to_string())?;
@@ -986,6 +1007,7 @@ fn create(team: &Team, config: &Config, parent: &BotSpec, args: &Value) -> Resul
         light_model: parent.light_model.clone(),
         reflect_every: parent.reflect_every,
         judge_model: parent.judge_model.clone(),
+        mcp: parent.mcp.clone(),
         reasoning: None,
         appearance: None,
     };
@@ -1001,8 +1023,48 @@ fn create(team: &Team, config: &Config, parent: &BotSpec, args: &Value) -> Resul
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// A team whose bot `a` has the servers `x` and `y`.
+    pub(crate) fn team_with_servers(test: &str) -> Team {
+        let home = std::env::temp_dir().join(format!("veloce-team-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("bots")).unwrap();
+        std::fs::write(
+            home.join("config.toml"),
+            "[providers.s]\nkind='mock'\n[mcp.x]\ncommand='x'\n[mcp.y]\ncommand='y'\n",
+        )
+        .unwrap();
+        std::fs::write(
+            home.join("bots/a.toml"),
+            "name='a'\nprovider='s'\nmodel='m'\nmcp=['x','y']\n",
+        )
+        .unwrap();
+        Team::new(home.clone(), None, Some(home))
+    }
+
+    #[test]
+    fn a_called_bot_has_at_most_the_servers_of_its_caller() {
+        let team = team_with_servers("ceiling");
+        let own = team.build("a", &Link::default(), None, 0).unwrap();
+        assert_eq!(own.bot.mcp, ["x", "y"]);
+        let ceiling = Ceiling {
+            tools: Vec::new(),
+            mcp: vec!["y".into(), "z".into()],
+            profile: Profile::Strict,
+        };
+        let called = team
+            .build("a", &Link::default(), Some(&ceiling), 1)
+            .unwrap();
+        assert_eq!(called.bot.mcp, ["y"]);
+        let none = Ceiling {
+            mcp: Vec::new(),
+            ..ceiling
+        };
+        let called = team.build("a", &Link::default(), Some(&none), 1).unwrap();
+        assert!(called.bot.mcp.is_empty());
+    }
 
     #[test]
     fn a_command_waited_for_fits_in_the_wait_of_the_bridge() {

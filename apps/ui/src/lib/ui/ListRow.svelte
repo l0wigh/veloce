@@ -6,18 +6,21 @@
   // the text, and what is at the end. With `href`, the whole body is a link.
   let {
     href,
+    accent = false,
     leading,
     children,
     trailing,
   }: {
     href?: string;
+    /** Something waits for the human here: a soft green outline. */
+    accent?: boolean;
     leading?: Snippet;
     children: Snippet;
     trailing?: Snippet;
   } = $props();
 </script>
 
-<li>
+<li class:accent>
   {#if href}
     <a {href} onclick={router.follow}>
       {@render leading?.()}
@@ -42,8 +45,13 @@
     border-radius: var(--radius-md);
     padding-right: var(--space-2);
   }
-  li:hover {
-    border-color: var(--border-strong);
+  @media (hover: hover) and (pointer: fine) {
+    li:hover {
+      border-color: var(--border-strong);
+    }
+  }
+  li.accent {
+    border-color: var(--accent-border);
   }
   a,
   .body {

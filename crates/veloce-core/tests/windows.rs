@@ -178,6 +178,8 @@ async fn the_other_windows_learn_of_the_attached_files() {
     let event = Event::UserMessage {
         text: "see".into(),
         attachments: vec![file],
+        call_id: None,
+        replies: Vec::new(),
     };
     assert!(seen.contains(&event), "{seen:?}");
 }

@@ -12,6 +12,10 @@ mod complete;
 mod conv;
 pub mod devices;
 mod http;
+mod mcp;
+mod mcp_servers;
+#[cfg(test)]
+mod mcp_servers_tests;
 mod processes;
 mod push;
 mod rpc;
@@ -49,6 +53,8 @@ pub enum Notice {
         conversation: i64,
         ask: u64,
     },
+    /// Where the sign-in of an MCP server stands, after each change.
+    McpState(serde_json::Value),
 }
 
 /// State shared by all the connections.
@@ -63,6 +69,8 @@ pub struct Server {
     pub notices: broadcast::Sender<Notice>,
     pub updates: Arc<Updates>,
     pub push: Arc<push::Push>,
+    /// The OAuth sign-ins under way (`mcp.oauth.*`).
+    pub oauth: mcp::StateStore,
 }
 
 impl Server {
@@ -85,6 +93,7 @@ impl Server {
             Arc::new(push::Internet::new()?),
         );
         Ok(Arc::new(Self {
+            oauth: mcp::StateStore::default(),
             push,
             hub,
             token,
@@ -121,6 +130,7 @@ pub async fn listen(hub: Arc<Hub>, address: SocketAddr, token: String) -> Result
     let server = Server::new(hub, token, Some(address), Some(system))?;
     server.updates.start();
     processes::watch(&server.hub, server.notices.clone());
+    mcp::watch(&server);
     server.push.clone().watch(server.hub.notices());
     let hub = server.hub.clone();
     // Kept processes are in groups of their own: no signal reaches them.

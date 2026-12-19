@@ -64,7 +64,8 @@ async fn a_bot_without_any_tool_still_gets_the_built_in_skills_only() {
     }
     assert!(!request.system.contains("custom-skill"));
     let tools: Vec<&str> = request.tools.iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(tools, ["doc_read", "skill_load"]);
+    // `ask_user` changes nothing: the bot of a conversation always has it.
+    assert_eq!(tools, ["doc_read", "skill_load", "ask_user"]);
 }
 
 #[test]

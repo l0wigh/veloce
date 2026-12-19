@@ -2,7 +2,7 @@
 import type { JsonValue } from "../../lib/proto/serde_json/JsonValue";
 import { copyOf, REFUSED, type ToolBlock, type Turn, type Awaited } from "../../lib/stores/transcript";
 import { t } from "./messages";
-import { baseName } from "./toolkit";
+import { baseName, externalName } from "./toolkit";
 
 /** The tool, and the argument that says what it works on. */
 const TOOLS = {
@@ -38,6 +38,8 @@ export interface Described {
   target: string;
   /** The consulted bot, for `ask`. */
   bot: string;
+  /** The tool of an MCP server of the user, as the server calls it. */
+  external: { server: string; tool: string } | null;
 }
 
 export function describe(name: string, args: JsonValue): Described {
@@ -49,7 +51,14 @@ export function describe(name: string, args: JsonValue): Described {
     const value = object[key];
     return typeof value === "string" ? value : "";
   };
-  return { tool, name, target: tool ? string(TOOLS[tool]) : "", bot: string("bot") };
+  const external = tool ? null : externalName(name);
+  // What a tool of a server works on is not known: the first text it was given.
+  const first = () => {
+    const found = Object.values(object).find((v) => typeof v === "string" && v !== "");
+    return typeof found === "string" ? found : "";
+  };
+  const target = tool ? string(TOOLS[tool]) : external ? first() : "";
+  return { tool, name, target, bot: string("bot"), external };
 }
 
 /** The name shown for a bot or one of its subagents. */
@@ -65,9 +74,15 @@ export function awaitedLabel(awaited: Awaited): string {
 }
 
 export function title(d: Described): string {
+  if (d.external) return externalTitle(d.external);
   if (!d.tool) return t("tool_other", { name: d.name || "?" });
   if (d.tool === "ask") return t("tool_ask", { bot: d.bot || "?" });
   return t(`tool_${d.tool}`);
+}
+
+/** "github › create_issue": the server, then the tool as the server calls it. */
+export function externalTitle(external: { server: string; tool: string }): string {
+  return `${external.server} \u203a ${external.tool}`;
 }
 
 export type ToolStatus =

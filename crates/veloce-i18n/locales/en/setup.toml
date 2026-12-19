@@ -80,3 +80,15 @@ project = "{name} belongs to a project: it can only be read here, edit its files
 parent = "who created a bot cannot be chosen or changed"
 child = "{name} was created by another bot: it cannot be allowed to create bots"
 persona_taken = "the personality file {name} already exists: choose another bot name"
+
+[setup.mcp]
+exists = "an MCP server named {name} already exists"
+unknown = "no MCP server named {name}"
+stale = "this server was changed elsewhere: reload it before saving"
+bad_config = "this server declaration is not valid: {error}"
+invalid_file = "the change would make config.toml unreadable ({error}): nothing was written"
+bad_url = "the address must be http(s), without a name or password in it"
+too_long = "a value of this server is too long, or it has too many arguments (64 at most, 4096 characters each)"
+secret_unused = "the variable {var} is not named by this server (env_from, bearer_env or client_secret_env)"
+bad_file = "config.toml does not have the shape expected for MCP servers"
+draft = "give the server to test: a name, or a declaration"

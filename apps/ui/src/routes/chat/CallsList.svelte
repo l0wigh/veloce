@@ -63,8 +63,10 @@
     text-align: left;
     cursor: pointer;
   }
-  button:hover {
-    background: var(--card-hover);
+  @media (hover: hover) and (pointer: fine) {
+    button:hover {
+      background: var(--card-hover);
+    }
   }
   .left,
   .right {

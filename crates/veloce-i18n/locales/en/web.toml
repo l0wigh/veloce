@@ -41,3 +41,14 @@ finish = "Keep veloce running after you log out, check, then connect your phone:
 [web.caddy]
 paste = "1. Ports 80 and 443 open, {domain} pointing to this machine. Then add this at the end of\n   /etc/caddy/Caddyfile (veloce writes nothing there; install Caddy first if needed):"
 reload = "2. Reload Caddy, which gets the certificate by itself:"
+
+[web.oauth]
+done = "Signed in to {name}. You can close this tab."
+denied = "The sign-in to {name} was refused. You can close this tab."
+invalid = "This link has expired or is unknown. Start again from Settings in Veloce."
+failed = "The sign-in to {name} did not work. The Veloce log says why. You can close this tab."
+no_address = "Veloce does not know its own address here: sign in from the web interface."
+too_many = "Too many sign-ins are under way: wait a few minutes."
+bad_paste = "This is not the address your browser was sent back to after signing in."
+denied_rpc = "The provider refused the sign-in."
+revoke_failed = "Tokens deleted here; the revocation at the provider failed ({why}): revoke the access on its site."

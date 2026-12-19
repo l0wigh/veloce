@@ -11,8 +11,8 @@ use tokio::sync::mpsc;
 use veloce_memory::{Store, UsageRow};
 use veloce_policy::{Access, Decision, Policy, turn_id};
 use veloce_proto::{
-    BotSpec, ContentPart, Effort, Event, Message, PlanPhase, PlanState, ProcessState, Profile,
-    Role, ToolCall, Usage,
+    BotSpec, ContentPart, Effort, Event, Message, Nudge, PlanPhase, PlanState, ProcessState,
+    Profile, Role, ToolCall, Usage,
 };
 use veloce_providers::{Chunk, Provider, Request};
 use veloce_tools::{Call, Context, Monitor, Order, Owner, Processes, Tool, run_shell, truncate};
@@ -21,11 +21,13 @@ use crate::attachments::Attachments;
 use crate::pricing::{self, Pricing};
 
 use crate::context::{self, Archive, Lightening, RECALL, recall_def, session_of};
+use crate::goal;
 use crate::judge::{Case, deny, judge};
 use crate::later::{Asks, Consultation, JOB, Job, Place, Source};
 use crate::limits;
 use crate::plan;
 use crate::plan_file;
+use crate::questions;
 use crate::session::Inbox;
 use crate::skills;
 use crate::team::{ASK, Delegate, Team};
@@ -128,6 +130,8 @@ pub struct Agent {
     pub(crate) system: String,
     pub(crate) provider: Arc<dyn Provider>,
     pub(crate) tools: Vec<Arc<dyn Tool>>,
+    /// MCP servers of the bot: their tools join `tools` at each turn.
+    pub(crate) mcp: Option<crate::mcp::Servers>,
     pub(crate) guard: Option<(Policy, Context)>,
     pub(crate) history: Vec<Message>,
     /// Present for conversations that are kept.
@@ -171,6 +175,14 @@ pub struct Agent {
     /// `present_plan` or `plan_done` was called: the turn ends after this step,
     /// and the model is not called again.
     halt: AtomicBool,
+    /// Where the goal of the conversation is kept: only the bot of a
+    /// conversation has it, not the bots called on nor the copies.
+    pub(crate) goal_slot: Option<goal::Slot>,
+    /// What the goal has spent, while a turn of it runs: lent to the bots
+    /// called on and to the copies, which count in the same cap.
+    pub(crate) goal_meter: Option<Arc<goal::Meter>>,
+    /// What the turn did that decides what follows it, for a goal.
+    pub(crate) facts: Mutex<goal::Facts>,
     /// Turn of the requesting bot: `undo` then reverts all the work at once.
     checkpoint: Option<String>,
     tally: Arc<Mutex<Tally>>,
@@ -288,7 +300,11 @@ impl Agent {
             skills: Vec::new(),
             plan: Arc::default(),
             plan_slot: None,
+            mcp: None,
             halt: AtomicBool::new(false),
+            goal_slot: None,
+            goal_meter: None,
+            facts: Mutex::default(),
             checkpoint: None,
             tally: Arc::default(),
             state: Turn::default(),
@@ -348,9 +364,11 @@ impl Agent {
         let attachments = self.attachments.take();
         let plan = self.plan.clone();
         let slot = self.plan_slot.take();
+        let goal_slot = self.goal_slot.take();
         *self = fresh;
         self.plan = plan;
         self.plan_slot = slot;
+        self.goal_slot = goal_slot;
         self.attachments = attachments;
         self.origin = origin;
         self.history = history;
@@ -363,7 +381,31 @@ impl Agent {
 
     /// Adds the message that `respond` will answer.
     pub(crate) fn begin(&mut self, input: String, attachments: &[String]) {
-        let content = self.parts(input, attachments);
+        self.begin_with(input, attachments, None, None);
+    }
+
+    /// [`Self::begin`] with the replies to a series of `ask_user`, which are
+    /// the whole message: the call and the text the model reads.
+    pub(crate) fn begin_with(
+        &mut self,
+        input: String,
+        attachments: &[String],
+        replies: Option<(String, Vec<veloce_proto::Reply>)>,
+        nudge: Option<Nudge>,
+    ) {
+        let mut content = self.parts(input.clone(), attachments);
+        if let Some((call_id, replies)) = replies {
+            content = vec![ContentPart::Replies {
+                call_id,
+                replies,
+                text: input,
+            }];
+        }
+        // The line of a goal is the whole message.
+        if let Some(nudge) = nudge {
+            content = vec![ContentPart::GoalNudge(nudge)];
+        }
+        *goal::Facts::lock(&self.facts) = goal::Facts::default();
         self.history.push(Message {
             role: Role::User,
             content,
@@ -460,6 +502,20 @@ impl Agent {
         }
     }
 
+    /// Reads the tools of the MCP servers of the bot, starting them if need be.
+    /// A server that does not answer is left out and said in one line.
+    async fn refresh_mcp(&mut self, events: &mpsc::Sender<Event>) {
+        let Some(mcp) = self.mcp.clone() else {
+            return;
+        };
+        let (tools, lines) = mcp.tools().await;
+        self.tools.retain(|t| !t.external());
+        self.tools.extend(tools);
+        for message in lines {
+            let _ = events.send(Event::Warning { message }).await;
+        }
+    }
+
     /// Agentic loop: model, tools, model… until an answer without any call,
     /// with no ask left unanswered.
     async fn steps(
@@ -475,6 +531,7 @@ impl Agent {
         };
         let _ = events.send(start).await;
         let checkpoint = self.checkpoint.clone().unwrap_or_else(turn_id);
+        self.refresh_mcp(events).await;
         let mut total = Usage::default();
         // In the background: the prices are only read once a call has ended.
         if let (Some(_), Some(pricing)) = (&self.ledger, &self.pricing) {
@@ -545,8 +602,35 @@ impl Agent {
             if let Some(attachments) = &self.attachments {
                 attachments.load(&mut messages);
             }
-            let mut tools: Vec<_> = self.tools.iter().map(|t| t.def()).collect();
+            // Read at each step: the human may stop the goal meanwhile.
+            let goal = self.goal_slot.as_ref().and_then(goal::Slot::running);
+            if let Some(goal) = &goal
+                && let Some(last) = messages.last_mut().filter(|m| {
+                    m.role == Role::User
+                        && !m
+                            .content
+                            .iter()
+                            .any(|p| matches!(p, ContentPart::GoalNudge(_)))
+                })
+            {
+                last.content.push(ContentPart::Text {
+                    text: goal::note(goal),
+                });
+            }
+            // In plan mode a tool from outside is only offered if it says it
+            // changes nothing.
+            let mut tools: Vec<_> = self
+                .tools
+                .iter()
+                .filter(|t| !plan || !t.external() || t.read_only())
+                .map(|t| t.def())
+                .collect();
             if self.plan_slot.is_some() {
+                tools.push(questions::def());
+                // A goal from a plan is reported by `plan_done`.
+                if goal.as_ref().is_some_and(|g| !g.from_plan) {
+                    tools.push(goal::done_def());
+                }
                 if plan {
                     tools.push(plan::present_def());
                 }
@@ -601,6 +685,14 @@ impl Agent {
                         break stop_reason;
                     }
                     Some(Err(e)) => {
+                        if matches!(
+                            e,
+                            veloce_providers::ProviderError::Claude(
+                                veloce_providers::ClaudeError::Limit(_)
+                            )
+                        ) {
+                            goal::Facts::lock(&self.facts).subscription = true;
+                        }
                         // A delegated turn's error also goes back to the calling model.
                         let message = if self.checkpoint.is_some() {
                             veloce_i18n::in_english(|| e.to_string())
@@ -650,6 +742,11 @@ impl Agent {
             }
             let last = step + 1 == max_steps;
             if !calls.is_empty() {
+                let made = u32::try_from(calls.len()).unwrap_or(u32::MAX);
+                {
+                    let mut facts = goal::Facts::lock(&self.facts);
+                    facts.calls = facts.calls.saturating_add(made);
+                }
                 self.run_calls(id, &calls, &checkpoint, events, &desk).await;
                 self.state.close();
                 // A plan or a report was given to the human: the turn ends
@@ -897,6 +994,9 @@ impl Agent {
         // The same date for the price, which may depend on the hour, and the row.
         row.created = pricing::now();
         row.cost_microusd = self.pricing.as_ref().and_then(|p| p.cost(model, &row));
+        if let Some(meter) = &self.goal_meter {
+            meter.charge(row.cost_microusd);
+        }
         match row.cost_microusd {
             Some(cost) => {
                 (spent.microusd, spent.priced) = (cost, 1);
@@ -915,6 +1015,14 @@ impl Agent {
     /// Why no model call may start: a spending limit is reached. Never for a
     /// provider whose calls are not billed by the token (`claude-code`).
     fn limit_reached(&self) -> Option<String> {
+        // The cap of the goal covers every branch of the turn, whoever pays.
+        if let Some(reason) = self.goal_meter.as_ref().and_then(|m| m.reached()) {
+            return Some(if self.checkpoint.is_some() {
+                veloce_i18n::in_english(|| reason)
+            } else {
+                reason
+            });
+        }
         self.pricing.as_ref()?;
         let (global, ledger) = (self.limits.as_ref()?, self.ledger.as_ref()?);
         let reached = || limits::reached(global, ledger, self.turn_spent.load(Ordering::Relaxed));
@@ -1141,6 +1249,14 @@ impl Agent {
         if (call.name == plan::PRESENT || call.name == plan::DONE) && self.plan_slot.is_some() {
             return self.plan_call(call, events).await;
         }
+        // The report of a goal is for the human to read: no permission is asked.
+        if call.name == goal::DONE && self.goal_slot.is_some() {
+            return self.goal_done_call(call, events).await;
+        }
+        // The questions are the human's to answer: no permission is asked.
+        if call.name == questions::ASK && self.plan_slot.is_some() {
+            return self.ask_user_call(call, events).await;
+        }
         let (policy, context) = self.guard.as_ref().ok_or_else(unknown)?;
         // What the user attached to this conversation is theirs to show.
         let mut policy = policy.clone();
@@ -1152,6 +1268,10 @@ impl Agent {
             .iter()
             .find(|t| t.def().name == call.name)
             .ok_or_else(unknown)?;
+        // A call that came after the tool was withdrawn.
+        if tool.external() && !tool.read_only() && self.plan.load(Ordering::SeqCst) {
+            return Err(format!("{} is not available in plan mode", call.name));
+        }
         let access = tool.access(&call.arguments, context)?;
         // Refused before anyone is asked.
         if matches!(access, Access::Keep(_)) && self.copy_of.is_some() {
@@ -1172,13 +1292,18 @@ impl Agent {
         };
         let decision = policy.evaluate(rules, &access);
         let judged = policy.profile() == Profile::Smart && !policy.needs_human(rules, &access);
+        // What an MCP server says of its own tool goes to the judge as such.
+        let described = match &access {
+            Access::External { server, .. } => Some((server.clone(), tool.def().description)),
+            _ => None,
+        };
         match decision {
             Decision::Allow => {}
             Decision::Deny(reason) => return Err(format!("refused by policy: {reason}")),
             Decision::Ask(reason)
                 if judged
                     && self
-                        .judge(id, call, &context, &reason, checkpoint, events)
+                        .judge(id, call, &context, &reason, described, checkpoint, events)
                         .await => {}
             Decision::Ask(reason) => {
                 let summary = match &access {
@@ -1195,6 +1320,7 @@ impl Agent {
                     | Access::Manage(s)
                     | Access::Remember(s)
                     | Access::Learn(s) => s.clone(),
+                    Access::External { server, tool } => format!("{server} · {tool}"),
                 };
                 // A reflection does not announce its calls: without this, what
                 // would be written could not be read before allowing it.
@@ -1255,6 +1381,71 @@ impl Agent {
             turn: checkpoint.to_owned(),
         };
         tool.run(call, context).await
+    }
+
+    /// `ask_user`. Ends the turn once it succeeds; a second one in the turn is
+    /// refused, as is one after `present_plan` or `plan_done`, and the other
+    /// way round.
+    async fn ask_user_call(
+        &self,
+        call: &ToolCall,
+        events: &mpsc::Sender<Event>,
+    ) -> Result<String, String> {
+        if self.halt.load(Ordering::SeqCst) {
+            return Err(
+                "`ask_user`, `present_plan` or `plan_done` was already called in this turn: \
+                 stop here and wait for the user"
+                    .into(),
+            );
+        }
+        let questions = questions::parse(&call.arguments)?;
+        self.halt.store(true, Ordering::SeqCst);
+        goal::Facts::lock(&self.facts).asked = true;
+        let _ = events
+            .send(Event::Questions {
+                call_id: call.id.clone(),
+                questions,
+            })
+            .await;
+        Ok(questions::SHOWN.into())
+    }
+
+    /// `goal_done`. Ends the turn once it succeeds; the loop stops with the
+    /// report, which the human reads and confirms or answers.
+    async fn goal_done_call(
+        &self,
+        call: &ToolCall,
+        _events: &mpsc::Sender<Event>,
+    ) -> Result<String, String> {
+        if self.halt.load(Ordering::SeqCst) {
+            return Err(
+                "`ask_user`, `goal_done`, `present_plan` or `plan_done` was already called in \
+                 this turn: stop here and wait for the user"
+                    .into(),
+            );
+        }
+        let report = call.arguments["report"]
+            .as_str()
+            .map(str::trim)
+            .filter(|r| !r.is_empty())
+            .ok_or("argument `report` (text) required")?;
+        if report.chars().count() > goal::MAX_REPORT {
+            return Err(format!(
+                "the report is too long ({} characters at most): shorten it",
+                goal::MAX_REPORT
+            ));
+        }
+        let running = self.goal_slot.as_ref().and_then(goal::Slot::running);
+        match running {
+            None => return Err("`goal_done` is only available while a goal is in progress".into()),
+            Some(g) if g.from_plan => {
+                return Err("this goal comes from a plan: report with `plan_done`".into());
+            }
+            Some(_) => {}
+        }
+        goal::Facts::lock(&self.facts).report = Some(report.to_owned());
+        self.halt.store(true, Ordering::SeqCst);
+        Ok("Report shown to the user. Stop here and wait for their answer.".into())
     }
 
     /// `present_plan` and `plan_done`. Each ends the turn once it succeeds; a
@@ -1363,6 +1554,17 @@ impl Agent {
                 _ => Ok(Some(kept)),
             }
         })?;
+        // One report ends both: the goal started from this plan reports with it.
+        if !proposing
+            && self
+                .goal_slot
+                .as_ref()
+                .and_then(goal::Slot::running)
+                .is_some_and(|g| g.from_plan)
+        {
+            let report = call.arguments["report"].as_str().unwrap_or_default().trim();
+            goal::Facts::lock(&self.facts).report = Some(report.to_owned());
+        }
         self.halt.store(true, Ordering::SeqCst);
         let _ = events.send(Event::Plan { plan: Some(state) }).await;
         Ok(result)
@@ -1419,6 +1621,12 @@ impl Agent {
             return asked.clone();
         }
         let start = self.history.iter().rposition(|m| m.role == Role::User);
+        // The line of a goal is no request of the human: the objective is.
+        let objective = self
+            .goal_slot
+            .as_ref()
+            .and_then(goal::Slot::get)
+            .map(|g| g.objective);
         self.history[start.unwrap_or(self.history.len())..]
             .iter()
             .chain(&self.state.done)
@@ -1427,6 +1635,9 @@ impl Agent {
             .filter_map(|p| match p {
                 ContentPart::Text { text } => Some(text.clone()),
                 ContentPart::Image { name, .. } => Some(format!("[image: {name}]")),
+                // The human's answers to the questions of the bot: their words.
+                ContentPart::Replies { text, .. } => Some(text.clone()),
+                ContentPart::GoalNudge(_) => objective.clone(),
                 _ => None,
             })
             .collect::<Vec<_>>()
@@ -1440,6 +1651,7 @@ impl Agent {
         call: &ToolCall,
         context: &Context,
         concern: &str,
+        described: Option<(String, String)>,
         turn: &str,
         events: &mpsc::Sender<Event>,
     ) -> bool {
@@ -1454,6 +1666,7 @@ impl Agent {
             arguments: &call.arguments,
             concern,
             request: self.request(),
+            described: described.as_ref().map(|(s, d)| (s.as_str(), d.as_str())),
         };
         let mut spent = Usage::default();
         // Past a limit the judge is not asked, and nothing is allowed for it.

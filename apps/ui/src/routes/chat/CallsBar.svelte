@@ -3,8 +3,9 @@
   import type { Item } from "../../lib/stores/transcript";
   import { prefs } from "../../lib/stores/prefs.svelte";
   import { copyOf } from "../../lib/stores/transcript";
-  import { Avatar, Button, Icon } from "../../lib/ui";
+  import { Avatar, Button, Icon, PixelIcon } from "../../lib/ui";
   import { activeCalls, approvals, barOf, barText, ended, lastAction, running, type Call } from "./calls";
+  import BarFrame from "./BarFrame.svelte";
   import CallsPopup from "./CallsPopup.svelte";
   import { floating } from "./floating.svelte";
   import { t } from "./messages";
@@ -73,8 +74,13 @@
 </script>
 
 {#if bar}
-  <div class="calls">
-    <div class="bar" class:waiting={bar.kind === "waiting"} role="status" aria-label={t("calls_stack")}>
+  <BarFrame {open} role="region" aria-label={t("calls_stack")}>
+    {#snippet panel()}
+      {#if open && bar.kind !== "done"}
+        <CallsPopup {items} calls={active} {start} onclose={() => show(false)} />
+      {/if}
+    {/snippet}
+    <div class="line" role="status">
       {#if bar.kind === "done"}
         <span class="main static">
           <Icon name="check" size={14} />
@@ -107,44 +113,17 @@
           {/if}
           <span class="sep" aria-hidden="true">·</span>
           <span class="text">{bar.kind === "many" ? `${botLabel(bar.lead.bot)} · ` : ""}{lastAction(bar.lead.turn)}</span>
-          {#if bar.kind !== "waiting"}<span class="up" aria-hidden="true"><Icon name="chevron" size={12} /></span>{/if}
+          {#if bar.kind !== "waiting"}<span class="up" class:open aria-hidden="true"><PixelIcon name="down" /></span>{/if}
         </button>
         {#if bar.kind === "waiting"}
           <Button small data-popup-key onclick={() => see(bar.lead.key)}>{t("calls_see")}</Button>
         {/if}
       {/if}
     </div>
-    {#if open && bar.kind !== "done"}
-      <CallsPopup {items} calls={active} {start} onclose={() => show(false)} />
-    {/if}
-  </div>
+  </BarFrame>
 {/if}
 
 <style>
-  .calls {
-    position: relative;
-  }
-  /* The mock-up's pill: one line of 38px, one filet of 1px all around, whatever
-     the state: only the dot and the words tell that it waits. */
-  .bar {
-    display: flex;
-    flex-direction: row;
-    flex-wrap: nowrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
-    height: var(--bar-height);
-    padding: 0 10px;
-    border: 1px solid var(--line-strong);
-    border-radius: var(--radius-bar);
-    background: var(--card);
-    box-shadow: var(--float-shadow);
-    font-size: var(--text-xs);
-    transition: background-color var(--dur-fast) ease;
-  }
-  .bar:hover {
-    background: var(--card-hover);
-  }
   .main {
     display: flex;
     flex: 1;
@@ -193,11 +172,16 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  /* The panel opens above the line: folded, the arrow points up; open, down. */
   .up {
     display: flex;
     flex-shrink: 0;
-    color: var(--text-3);
-    transform: rotate(-90deg);
+    color: var(--text-2);
+    transform: rotate(180deg);
+    transition: transform var(--dur-fast) ease;
+  }
+  .up.open {
+    transform: none;
   }
   /* The chips sit side by side: overlapping frames looked like a rendering bug. */
   .avatars {

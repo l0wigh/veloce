@@ -51,11 +51,14 @@ receive
 printf '{"type":"system","subtype":"init","mcp_servers":[{"name":"veloce","status":"connected"}]}\n'
 
 start
+# The tools it calls: `read` and `write`, or the two names of a file `names`.
+first=read second=write
+[ -f "$dir/names" ] && read -r first second < "$dir/names"
 call=0
 for arguments in '{"path":"a.txt"}' '{"path":"b.txt","content":"new"}'; do
     call=$((call + 1))
-    name=read
-    [ $call = 2 ] && name=write
+    name=$first
+    [ $call = 2 ] && name=$second
     event "{\"type\":\"content_block_start\",\"index\":$call,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_$$_$call\",\"name\":\"mcp__veloce__$name\",\"input\":{}}}"
     event "{\"type\":\"content_block_delta\",\"index\":$call,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"${arguments//\"/\\\"}\"}}"
     event "{\"type\":\"content_block_stop\",\"index\":$call}"
@@ -64,15 +67,15 @@ end tool_use
 
 if [ -f "$dir/reverse" ]; then
     # Both at once, the second first.
-    send "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"write\",\"arguments\":{\"path\":\"b.txt\",\"content\":\"new\"},\"_meta\":{\"claudecode/toolUseId\":\"toolu_$$_2\"}}}"
-    send "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"read\",\"arguments\":{\"path\":\"a.txt\"},\"_meta\":{\"claudecode/toolUseId\":\"toolu_$$_1\"}}}"
+    send "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"$second\",\"arguments\":{\"path\":\"b.txt\",\"content\":\"new\"},\"_meta\":{\"claudecode/toolUseId\":\"toolu_$$_2\"}}}"
+    send "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"$first\",\"arguments\":{\"path\":\"a.txt\"},\"_meta\":{\"claudecode/toolUseId\":\"toolu_$$_1\"}}}"
     receive || exit 1
     receive || exit 1
 else
     # One after the other, as Claude Code does.
-    send "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"read\",\"arguments\":{\"path\":\"a.txt\"},\"_meta\":{\"claudecode/toolUseId\":\"toolu_$$_1\"}}}"
+    send "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"$first\",\"arguments\":{\"path\":\"a.txt\"},\"_meta\":{\"claudecode/toolUseId\":\"toolu_$$_1\"}}}"
     receive || exit 1
-    send "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"write\",\"arguments\":{\"path\":\"b.txt\",\"content\":\"new\"},\"_meta\":{\"claudecode/toolUseId\":\"toolu_$$_2\"}}}"
+    send "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"$second\",\"arguments\":{\"path\":\"b.txt\",\"content\":\"new\"},\"_meta\":{\"claudecode/toolUseId\":\"toolu_$$_2\"}}}"
     receive || exit 1
 fi
 

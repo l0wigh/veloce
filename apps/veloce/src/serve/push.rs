@@ -76,17 +76,31 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 fn text(lang: &str, what: Notable) -> String {
+    let word = |key: &str| {
+        veloce_i18n::embedded(lang)
+            .remove(key)
+            .or_else(|| veloce_i18n::embedded(veloce_i18n::DEFAULT_LANG).remove(key))
+            .unwrap_or_default()
+    };
     let key = match what {
         Notable::Permission => "push.permission",
         Notable::Finished => "push.finished",
         Notable::Failed => "push.failed",
         Notable::PlanReady => "push.plan_ready",
         Notable::ReportReady => "push.report_ready",
+        Notable::Questions => "push.questions",
+        Notable::GoalReported => "push.goal_reported",
+        Notable::GoalPaused => "push.goal_paused",
+        Notable::GoalStopped(reason) => {
+            let reason = serde_json::to_value(reason)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_default();
+            return word("push.goal_stopped")
+                .replace("{reason}", &word(&format!("push.goal_reason_{reason}")));
+        }
     };
-    veloce_i18n::embedded(lang)
-        .remove(key)
-        .or_else(|| veloce_i18n::embedded(veloce_i18n::DEFAULT_LANG).remove(key))
-        .unwrap_or_default()
+    word(key)
 }
 
 impl Push {

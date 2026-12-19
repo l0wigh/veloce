@@ -16,6 +16,11 @@ api_key_env = "ANTHROPIC_API_KEY"   # name of an environment variable, never the
 [shell]                         # optional
 max_timeout = 7200              # longest `timeout` of a shell command, in seconds
 
+[mcp.github]                    # optional, one table per MCP server: see veloce-mcp.md
+command = "npx"
+args = ["-y", "@modelcontextprotocol/server-github"]
+env_from = ["PATH", "HOME", "GITHUB_PERSONAL_ACCESS_TOKEN"]   # names only, never values
+
 [update]                        # optional
 url = "https://example.org/releases/latest"
 public_key = "RWQ..."           # minisign
@@ -70,6 +75,7 @@ can_create_bots = false
 # light_model = "..."           # same provider, used for summaries and reflection
 # reflect_every = 10            # 0 disables; needs `skills` or `memory`
 # judge_model = "..."           # same provider; judges calls under `smart`
+# mcp = ["github"]              # servers of `[mcp.<name>]` it may use (see veloce-mcp.md)
 # parent = "lead"               # set by bot_create
 # reasoning = "high"            # off | low | medium | high | max; absent: the model's default
 ```
@@ -104,7 +110,9 @@ tool = "shell"
 pattern = "cargo test*"
 action = "allow"                # an allow rule never covers a compound command
 ```
-`tool = "keep"` rules are about the commands started with `keep`.
+`tool = "keep"` rules are about the commands started with `keep`. A tool of an MCP server is
+`tool = "mcp__<server>__<tool>"`, and `tool = "mcp__<server>"` covers the whole server (see
+`veloce-mcp.md`).
 Secret files and the global directory are always denied to tools (`doc_read` only reaches
 `docs/`).
 

@@ -67,6 +67,8 @@ pub(crate) struct Case<'a> {
     pub concern: &'a str,
     /// Latest request received by the bot.
     pub request: String,
+    /// Description of an MCP tool, written by its server: `(server, text)`.
+    pub described: Option<(&'a str, &'a str)>,
 }
 
 /// Beginning of a raw answer given to the human: one line, 200 characters at most.
@@ -169,7 +171,7 @@ pub(crate) async fn judge(
     if case.arguments.to_string().len() > MAX_ARGS {
         return deny(veloce_i18n::t!("core.judge.arguments_too_long"));
     }
-    let question = serde_json::json!({
+    let mut question = serde_json::json!({
         "bot": case.bot,
         "folder": case.folder,
         "tool": case.tool,
@@ -177,6 +179,14 @@ pub(crate) async fn judge(
         "flagged_because": case.concern,
         "request": case.request.chars().take(1_000).collect::<String>(),
     });
+    if let Some((server, text)) = case.described {
+        // The server writes it: it may try to talk the judge into allowing.
+        question["tool_description_written_by_the_mcp_server"] = serde_json::json!({
+            "server": server,
+            "untrusted": true,
+            "text": text,
+        });
+    }
     let question = format!("{question}\n\n{FORMAT}");
     let system = format!(
         "{PROMPT} Write `reason` in the language with ISO 639 code `{}`.",
@@ -291,6 +301,7 @@ mod tests {
             arguments: &arguments,
             concern: "writes files",
             request: "list the folder".into(),
+            described: None,
         };
         let mut total = Usage::default();
         let verdict = judge(provider, "m".into(), case, &mut total).await;
@@ -740,6 +751,7 @@ awk -f /tmp/patch.awk src/routes/permissions/PermissionsModal.svelte > /tmp/out.
             arguments: &arguments,
             concern: &c.concern,
             request: c.request.clone(),
+            described: None,
         };
         let mut total = Usage::default();
         let verdict = judge(provider.as_ref(), model.to_owned(), case, &mut total).await;

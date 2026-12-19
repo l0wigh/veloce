@@ -7,12 +7,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use tokio::sync::{Notify, mpsc};
 use veloce_memory::chat_key;
 use veloce_policy::Policy;
-use veloce_proto::{BotSpec, Command, Conversation, Effort, Event};
+use veloce_proto::{BotSpec, Command, Conversation, Effort, Event, Nudge};
 use veloce_providers::Provider;
 use veloce_tools::{Context, Tool};
 
 use crate::agent::Agent;
 use crate::config::{self, ConfigError};
+use crate::goal;
 use crate::team::Team;
 
 /// For each turn whose end the hub has not seen, oldest first: the id of the
@@ -52,9 +53,24 @@ pub(crate) struct Incoming {
     pub text: String,
     reasoning: Option<Effort>,
     pub attachments: Vec<String>,
+    /// Replies to a series of `ask_user`: `text` is what the model reads of them.
+    replies: Option<(String, Vec<veloce_proto::Reply>)>,
+    /// The line of a goal, which is the whole message.
+    nudge: Option<Nudge>,
 }
 
 impl Incoming {
+    /// The turn of a goal that the server starts by itself.
+    fn nudged(nudge: Nudge, reasoning: Option<Effort>) -> Self {
+        Self {
+            text: String::new(),
+            reasoning,
+            attachments: Vec::new(),
+            replies: None,
+            nudge: Some(nudge),
+        }
+    }
+
     fn from(command: Command) -> Option<Self> {
         match command {
             Command::SendMessage {
@@ -65,6 +81,20 @@ impl Incoming {
                 text,
                 reasoning,
                 attachments,
+                replies: None,
+                nudge: None,
+            }),
+            Command::Replies {
+                call_id,
+                replies,
+                text,
+                reasoning,
+            } => Some(Self {
+                text,
+                reasoning,
+                attachments: Vec::new(),
+                replies: Some((call_id, replies)),
+                nudge: None,
             }),
             _ => None,
         }
@@ -72,8 +102,11 @@ impl Incoming {
 
     /// Several messages as one: the texts apart, all the files, and the level
     /// of the last one.
-    fn merged(messages: Vec<Self>) -> Option<Self> {
+    fn merged(mut messages: Vec<Self>) -> Option<Self> {
         let reasoning = messages.last()?.reasoning;
+        // Replies are only ever sent to an idle conversation, so they come
+        // first: they stay a message of their own.
+        let replies = messages.iter_mut().find_map(|m| m.replies.take());
         let (texts, files): (Vec<_>, Vec<_>) = messages
             .into_iter()
             .map(|m| (m.text, m.attachments))
@@ -83,6 +116,8 @@ impl Incoming {
             text: texts.join("\n\n"),
             reasoning,
             attachments: files.concat(),
+            replies,
+            nudge: None,
         })
     }
 }
@@ -207,6 +242,7 @@ impl Session {
         agent.plan.store(conversation.plan, Ordering::SeqCst);
         if let Some(store) = &team.store {
             agent.plan_slot = Some(crate::plan::Slot::new(store.clone(), conversation.id));
+            agent.goal_slot = Some(goal::Slot::new(store.clone(), conversation.id));
             agent
                 .attach(store.clone(), chat_key(conversation.id))
                 .map_err(|e| {
@@ -227,6 +263,12 @@ impl Session {
     /// Plan mode of the agent, for the hub to change between two steps.
     pub(crate) fn plan(&self) -> Arc<AtomicBool> {
         self.agent.plan.clone()
+    }
+
+    /// The line of the turn that resumes a goal, if one runs.
+    fn resumed(&self) -> Option<Nudge> {
+        let goal = self.agent.goal_slot.as_ref()?.running()?;
+        Some(goal::nudge(&goal))
     }
 
     pub(crate) fn marks(&self) -> Marks {
@@ -277,6 +319,10 @@ impl Session {
             let message = match next.take() {
                 Some(message) => message,
                 None => match commands.recv().await {
+                    Some(Command::GoalResume) => match self.resumed() {
+                        Some(nudge) => Incoming::nudged(nudge, self.agent.turn_reasoning),
+                        None => continue,
+                    },
                     // `Cancel` and `Permission` outside a turn are meaningless.
                     Some(command) => match Incoming::from(command) {
                         Some(message) => message,
@@ -286,6 +332,16 @@ impl Session {
                 },
             };
 
+            // Stopped meanwhile (the human, between two turns): nothing starts.
+            if message.nudge.is_some()
+                && self
+                    .agent
+                    .goal_slot
+                    .as_ref()
+                    .is_none_or(|slot| slot.running().is_none())
+            {
+                continue;
+            }
             let id = self.next_id;
             self.next_id += 1;
             self.refresh();
@@ -295,10 +351,51 @@ impl Session {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .push_back(self.agent.stored());
-            self.agent.begin(message.text, &message.attachments);
-            let pending = Pending::Inbox(&inbox);
-            let Some(end) = drive(&mut self.agent, id, &mut commands, &events, pending).await
-            else {
+            if let Some(nudge) = &message.nudge {
+                let nudged = Event::Nudged {
+                    nudge: nudge.clone(),
+                };
+                if events.send(nudged).await.is_err() {
+                    return;
+                }
+            }
+            self.agent.begin_with(
+                message.text,
+                &message.attachments,
+                message.replies,
+                message.nudge,
+            );
+            // A turn under a goal counts, and spends from the goal's cap.
+            let goal = self.agent.goal_slot.as_ref().and_then(goal::begin);
+            self.agent.goal_meter = goal.as_ref().map(|g| Arc::new(goal::Meter::of(g)));
+            if let Some(goal) = &goal {
+                let told = Event::Goal {
+                    goal: Some(goal.clone()),
+                };
+                if events.send(told).await.is_err() {
+                    return;
+                }
+            }
+            let (started, mut timed_out) = (tokio::time::Instant::now(), false);
+            let end = {
+                let pending = Pending::Inbox(&inbox);
+                let driven = drive(&mut self.agent, id, &mut commands, &events, pending);
+                match goal.as_ref().and_then(goal::remaining) {
+                    // The time of the goal is over: the turn stops as with Stop.
+                    Some(left) => {
+                        tokio::pin!(driven);
+                        tokio::select! {
+                            end = &mut driven => end,
+                            () = tokio::time::sleep(left) => {
+                                timed_out = true;
+                                Some(Event::Cancelled { id })
+                            }
+                        }
+                    }
+                    None => driven.await,
+                }
+            };
+            let Some(end) = end else {
                 return;
             };
             // A partial answer stays in the history; a turn with nothing leaves it.
@@ -309,10 +406,32 @@ impl Session {
             if let Some(message) = outcome.warning {
                 let _ = events.send(Event::Warning { message }).await;
             }
+            // What follows, for a goal: told before the end of the turn, so that
+            // whoever sees the end knows the goal's state.
+            let settled = match (&self.agent.goal_slot, &self.agent.goal_meter) {
+                (Some(slot), Some(meter)) => {
+                    let facts = std::mem::take(&mut *goal::Facts::lock(&self.agent.facts));
+                    Some(goal::settle(
+                        slot,
+                        meter,
+                        started.elapsed(),
+                        &end,
+                        &facts,
+                        timed_out,
+                    ))
+                }
+                _ => None,
+            };
+            if let Some(goal) = settled.as_ref().and_then(|s| s.goal.clone()) {
+                let _ = events.send(Event::Goal { goal: Some(goal) }).await;
+            }
             // Sent before the end of the turn, not read yet.
             while let Ok(command) = commands.try_recv() {
                 inbox.push(command);
             }
+            // A message of the human takes the next turn, and the goal goes on
+            // after it.
+            let nudge = settled.and_then(|s| s.nudge).filter(|_| inbox.is_empty());
             if events.send(end).await.is_err() {
                 return;
             }
@@ -325,6 +444,9 @@ impl Session {
                 let _ = events.send(merged).await;
             }
             next = Incoming::merged(waiting);
+            if let (None, Some(nudge)) = (&next, nudge) {
+                next = Some(Incoming::nudged(nudge, self.agent.turn_reasoning));
+            }
         }
     }
 }

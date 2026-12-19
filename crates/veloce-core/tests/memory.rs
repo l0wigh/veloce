@@ -292,7 +292,8 @@ async fn without_a_folder_the_default_one_is_used() {
             "skill_load",
             "subagent",
             "show_image",
-            "job"
+            "job",
+            "ask_user"
         ]
     );
     let real = default.canonicalize().unwrap();

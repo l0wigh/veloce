@@ -6,6 +6,9 @@ import type { Event } from "../proto/Event";
 import type { JsonValue } from "../proto/serde_json/JsonValue";
 import type { Message } from "../proto/Message";
 import type { Note } from "../proto/Note";
+import type { Nudge } from "../proto/Nudge";
+import type { Question } from "../proto/Question";
+import type { Reply } from "../proto/Reply";
 import type { Trace } from "../proto/Trace";
 import type { Usage } from "../proto/Usage";
 
@@ -94,9 +97,17 @@ export interface SentFile {
   missing?: boolean;
 }
 
+/** The replies of the human to a series of `ask_user`, in place of a typed message. */
+export interface Replied {
+  callId: string;
+  replies: Reply[];
+}
+
 export type Item =
-  | { kind: "user"; key: string; text: string; files?: SentFile[]; live?: boolean }
+  | { kind: "user"; key: string; text: string; files?: SentFile[]; live?: boolean; replied?: Replied }
   | Turn
+  /** The line that starts a turn of a goal: not a message of the human. */
+  | { kind: "nudge"; key: string; nudge: Nudge }
   | { kind: "warning" | "error"; key: string; message: string };
 
 export interface Transcript {
@@ -107,6 +118,8 @@ export interface Transcript {
   next: number;
   /** When calls to other bots began, as told by the server; by call id. */
   started?: Record<string, number>;
+  /** The series of `ask_user` as the server understood them; by call id. */
+  questions?: Record<string, Question[]>;
 }
 
 export function empty(bot = ""): Transcript {
@@ -149,7 +162,7 @@ function sentFile(part: ContentPart): SentFile | null {
   return missing ? { name: missing[1], image: false, missing: true } : null;
 }
 
-function userItem(t: Transcript, text: string, files: SentFile[]): Item {
+function userItem(t: Transcript, text: string, files: SentFile[]): Item & { kind: "user" } {
   return { kind: "user", key: key(t), text, ...(files.length ? { files } : {}) };
 }
 
@@ -162,8 +175,10 @@ export function fromHistory(
   history: Message[],
   traces: Trace[] = [],
   notes: Note[] = [],
+  questions: { call_id: string; questions: Question[] }[] = [],
 ): Transcript {
   const t = empty(bot);
+  if (questions.length) t.questions = Object.fromEntries(questions.map((q) => [q.call_id, q.questions]));
   let turn: Turn | null = null;
   // The turn each message went into, for the notes that hang on it.
   const owners: (Turn | null)[] = [];
@@ -173,12 +188,26 @@ export function fromHistory(
     // starts a message, the files that follow it are its own.
     const meanwhile: { text: string; files: SentFile[] }[] = [];
     if (message.role === "user") {
+      const nudge = message.content.find((p) => p.type === "goal_nudge");
+      if (nudge?.type === "goal_nudge") {
+        const { type: _, ...line } = nudge;
+        t.items.push({ kind: "nudge", key: key(t), nudge: line });
+        turn = null;
+        continue;
+      }
       let text = "";
       const files: SentFile[] = [];
       message.content.forEach((part, i) => {
         if (!addFile(files, part, message.content[i - 1]) && part.type === "text") text += part.text;
       });
-      t.items.push(userItem(t, text, files));
+      const item = userItem(t, text, files);
+      const replied = message.content.find((p) => p.type === "replies");
+      // The text of the replies is for the model: they are drawn from the replies.
+      if (replied?.type === "replies") {
+        item.replied = { callId: replied.call_id, replies: replied.replies };
+        item.text = replied.text;
+      }
+      t.items.push(item);
       turn = null;
       continue;
     }
@@ -571,12 +600,28 @@ export function apply(t: Transcript, event: Event) {
         size: a.size,
         image: a.media_type.startsWith("image/"),
       }));
-      t.items.push({ ...userItem(t, event.text, files), live: true } as Item);
+      const item = { ...userItem(t, event.text, files), live: true };
+      if (event.call_id && event.replies?.length) {
+        item.replied = { callId: event.call_id, replies: event.replies };
+      }
+      t.items.push(item);
       t.running = true;
       return;
     }
     // The state of the plan belongs to the conversation, not to a turn.
     case "plan":
+    // The goal likewise: the conversation keeps it.
+    case "goal":
+      return;
+    // The line that starts a turn of the goal; the loop keeps the conversation busy.
+    case "nudged":
+      t.items.push({ kind: "nudge", key: key(t), nudge: event.nudge });
+      t.running = true;
+      return;
+    // The card is drawn from the call and its result; the questions are what
+    // the server understood of the call.
+    case "questions":
+      (t.questions ??= {})[event.call_id] = event.questions;
       return;
     case "idle":
       t.running = false;

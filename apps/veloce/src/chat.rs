@@ -110,6 +110,84 @@ fn sanitize(text: &str) -> String {
         .collect()
 }
 
+/// A series of questions as numbered text. The human answers with a message.
+fn questions_text(questions: &[veloce_proto::Question]) -> String {
+    use veloce_proto::{Preset, QuestionKind};
+    let mut out = format!(
+        "\n{}\n",
+        t!("app.chat.questions_title", n = questions.len())
+    );
+    for (i, q) in questions.iter().enumerate() {
+        let optional = if q.optional {
+            format!(" {}", t!("app.chat.question_optional"))
+        } else {
+            String::new()
+        };
+        out.push_str(&format!("\n{}. {}{optional}\n", i + 1, sanitize(&q.title)));
+        if let Some(context) = &q.context {
+            out.push_str(&format!(
+                "   {}\n",
+                sanitize(context).replace('\n', "\n   ")
+            ));
+        }
+        for (n, o) in q.options.iter().enumerate() {
+            let advised = q.recommended.as_deref() == Some(o.label.as_str());
+            let mark = if advised {
+                format!(" {}", t!("app.chat.question_recommended"))
+            } else {
+                String::new()
+            };
+            let note = o
+                .description
+                .as_deref()
+                .map_or(String::new(), |d| format!(" — {}", sanitize(d)));
+            out.push_str(&format!(
+                "   {}) {}{mark}{note}\n",
+                n + 1,
+                sanitize(&o.label)
+            ));
+        }
+        if q.other {
+            out.push_str(&format!("   *) {}\n", t!("app.chat.question_other")));
+        }
+        let hint = match q.kind {
+            QuestionKind::Single => None,
+            QuestionKind::Multi => Some(t!(
+                "app.chat.question_multi",
+                min = q.min.unwrap_or(0.0),
+                max = q.max.unwrap_or(0.0)
+            )),
+            QuestionKind::Confirm => {
+                let advised = q.recommended.as_deref().map_or(String::new(), |r| {
+                    format!(" ({r} {})", t!("app.chat.question_recommended"))
+                });
+                Some(format!("{}{advised}", t!("app.chat.question_confirm")))
+            }
+            QuestionKind::Text => Some(t!("app.chat.question_text")),
+            QuestionKind::Number => {
+                let unit = q.unit.as_deref().map_or(String::new(), |u| format!(" {u}"));
+                let bounds = match (q.min, q.max) {
+                    (Some(a), Some(b)) => format!(" ({a}–{b}{unit})"),
+                    _ if !unit.is_empty() => format!(" ({})", unit.trim()),
+                    _ => String::new(),
+                };
+                let default = match &q.default {
+                    Some(Preset::Number(d)) => format!(" [{d}]"),
+                    _ => String::new(),
+                };
+                Some(t!(
+                    "app.chat.question_number",
+                    bounds = format!("{bounds}{default}")
+                ))
+            }
+        };
+        if let Some(hint) = hint {
+            out.push_str(&format!("   ({hint})\n"));
+        }
+    }
+    out
+}
+
 fn render(event: &Event, conversation: Option<i64>, json: bool) -> Result<()> {
     let mut out = std::io::stdout().lock();
     if json {
@@ -276,7 +354,10 @@ fn render(event: &Event, conversation: Option<i64>, json: bool) -> Result<()> {
             Event::Compacting { .. } => {}
             // The plan is the business of the web interface; the result of
             // `present_plan` is shown as any other.
-            Event::Plan { .. } => {}
+            // The goal mode is for the web interface.
+            Event::Plan { .. } | Event::Goal { .. } | Event::Nudged { .. } => {}
+            // The questions of `ask_user`, as text: the answer is a message.
+            Event::Questions { questions, .. } => write!(out, "{}", questions_text(questions))?,
             Event::Compacted { messages, .. } => {
                 writeln!(out, "{}", t!("app.chat.compacted", messages = messages))?
             }
@@ -481,4 +562,35 @@ pub async fn run(session: Session, conversation: i64, json: bool) -> Result<Exit
         bail!(t!("app.chat.turn_failed"));
     }
     Ok(Exit::Quit)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_series_is_numbered_text_to_answer_with_a_message() {
+        let questions = veloce_core::questions::parse(&json!({"questions": [
+            {"title": "Which format?", "kind": "single", "recommended": "JSON",
+             "options": [{"label": "CSV", "description": "for Excel"}, {"label": "JSON"}]},
+            {"title": "Colours?", "kind": "multi", "options": ["a", "b"], "optional": true},
+            {"title": "Rows?", "kind": "number", "unit": "rows", "min": 1, "max": 9, "default": 5},
+        ]}))
+        .unwrap();
+        let text = veloce_i18n::in_english(|| questions_text(&questions));
+        for line in [
+            "3 question(s) for you",
+            "1. Which format?\n",
+            "   1) CSV — for Excel\n",
+            "   2) JSON (recommended)\n",
+            "   *) or your own answer\n",
+            "2. Colours? (optional)\n",
+            "(several choices, from 0 to 3)",
+            "(a number (1–9 rows) [5])",
+        ] {
+            assert!(text.contains(line), "`{line}` is not in:\n{text}");
+        }
+    }
 }

@@ -69,6 +69,13 @@ export const t = messages(
     tool_memory: "Remember things",
     tool_skills: "Learn new skills",
 
+    mcp: "MCP servers",
+    mcp_hint: "Servers that give it more tools. A bot only gets the ones ticked here.",
+    mcp_none: "No MCP server is declared yet.",
+    mcp_manage: "Manage the servers",
+    mcp_unknown: "no longer declared",
+    mcp_failed: "The list of servers could not be read: {error}",
+
     policy: "When does it ask you first?",
     policy_strict: "Almost always",
     policy_strict_text:
@@ -201,6 +208,13 @@ export const t = messages(
     tool_subagent: "Lancer des copies de lui-même sur des sous-tâches",
     tool_memory: "Retenir des informations",
     tool_skills: "Apprendre de nouveaux savoir-faire",
+
+    mcp: "Serveurs MCP",
+    mcp_hint: "Des serveurs qui lui donnent plus d'outils. Un bot n'a que ceux qui sont cochés ici.",
+    mcp_none: "Aucun serveur MCP n'est encore déclaré.",
+    mcp_manage: "Gérer les serveurs",
+    mcp_unknown: "n'existe plus",
+    mcp_failed: "La liste des serveurs n'a pas pu être lue : {error}",
 
     policy: "Quand vous demande-t-il avant d'agir ?",
     policy_strict: "Presque toujours",

@@ -280,6 +280,87 @@ async fn bot_create_refuses_escalation() {
 }
 
 #[tokio::test]
+async fn a_created_bot_has_only_the_servers_of_its_creator() {
+    let (team, script, home) = team(
+        "create-mcp",
+        &[
+            ("boss", "tools=['read']\ncan_create_bots=true\nmcp=['a']\n"),
+            ("free", "tools=['read']\ncan_create_bots=true\n"),
+        ],
+    );
+    std::fs::write(
+        home.join("config.toml"),
+        "[providers.s]\nkind='mock'\n[mcp.a]\ncommand='x'\n[mcp.b]\ncommand='y'\n",
+    )
+    .unwrap();
+    let child = |name: &str| json!({"name": name, "persona": "p", "tools": ["read"]});
+    script.plan(
+        "boss",
+        [Step::Call("bot_create", child("kid")), Step::Say("ok")],
+    );
+    script.plan(
+        "free",
+        [Step::Call("bot_create", child("solo")), Step::Say("ok")],
+    );
+    for name in ["boss", "free"] {
+        let mut session = Session::from_team(team.clone(), name).unwrap().spawn();
+        send(&session, "go").await;
+        while !session.events.recv().await.unwrap().ends_turn() {}
+    }
+    let config = team.config().unwrap();
+    assert_eq!(config.bot("kid").unwrap().mcp, ["a"]);
+    assert!(config.bot("solo").unwrap().mcp.is_empty());
+}
+
+/// `mcp` given in the arguments of `bot_create` or `bot_configure` is not an
+/// argument: a server the creator does not have is never given.
+#[tokio::test]
+async fn bot_create_cannot_give_a_server_its_creator_lacks() {
+    let (team, script, home) = team(
+        "create-mcp-asked",
+        &[("boss", "tools=['read']\ncan_create_bots=true\nmcp=['a']\n")],
+    );
+    std::fs::write(
+        home.join("config.toml"),
+        "[providers.s]\nkind='mock'\n[mcp.a]\ncommand='x'\n[mcp.b]\ncommand='y'\n",
+    )
+    .unwrap();
+    let create = json!({"name": "kid", "persona": "p", "tools": ["read"], "mcp": ["b", "a"]});
+    script.plan("boss", [Step::Call("bot_create", create), Step::Say("ok")]);
+    let mut session = Session::from_team(team.clone(), "boss").unwrap().spawn();
+    send(&session, "go").await;
+    while !session.events.recv().await.unwrap().ends_turn() {}
+    let kid = team.config().unwrap().bot("kid").unwrap().clone();
+    assert_eq!(kid.mcp, ["a"]);
+    let text = std::fs::read_to_string(home.join("bots/kid.toml")).unwrap();
+    assert!(!text.contains("'b'") && !text.contains("\"b\""), "{text}");
+}
+
+#[tokio::test]
+async fn bot_configure_cannot_give_a_server_its_creator_lacks() {
+    let (team, script, home) = team(
+        "configure-mcp-asked",
+        &[
+            ("boss", "tools=['read']\ncan_create_bots=true\nmcp=['a']\n"),
+            ("kid", "parent='boss'\npersona='p'\nmcp=['a']\n"),
+        ],
+    );
+    std::fs::write(
+        home.join("config.toml"),
+        "[providers.s]\nkind='mock'\n[mcp.a]\ncommand='x'\n[mcp.b]\ncommand='y'\n",
+    )
+    .unwrap();
+    let args = json!({"name": "kid", "model": "m2", "mcp": ["b", "a"]});
+    script.plan("boss", [Step::Call("bot_configure", args), Step::Say("ok")]);
+    let mut session = Session::from_team(team.clone(), "boss").unwrap().spawn();
+    send(&session, "go").await;
+    while !session.events.recv().await.unwrap().ends_turn() {}
+    let kid = team.config().unwrap().bot("kid").unwrap().clone();
+    assert_eq!(kid.model, "m2");
+    assert_eq!(kid.mcp, ["a"]);
+}
+
+#[tokio::test]
 async fn persona_is_reloaded_without_losing_history() {
     let (team, script, home) = team("reload", &[("a", "persona='p'\n")]);
     std::fs::create_dir_all(home.join("personas")).unwrap();

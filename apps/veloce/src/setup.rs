@@ -1,5 +1,6 @@
 //! Providers and bots, set up from the command line: veloce writes the files.
 
+use std::collections::BTreeMap;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -9,6 +10,7 @@ use inquire::{MultiSelect, Password, PasswordDisplayMode, Select, Text};
 use toml_edit::{DocumentMut, Item, Table, value};
 pub use veloce_core::config::TOOLS;
 use veloce_core::config::{self, ProviderKind, built_in_providers};
+use veloce_core::mcp_config::McpServer;
 use veloce_core::{Config, Team};
 use veloce_i18n::t;
 use veloce_proto::{BotSpec, Effort, Profile, ProviderInfo};
@@ -52,9 +54,9 @@ fn key_variable(var: &str) -> bool {
         && !["PATH", "HOME", "SHELL", "EDITOR", "USER"].contains(&var)
 }
 
-/// Writes a key in the env file and makes it usable at once. Nothing that could
-/// add another line to the file gets through, and no message quotes the key.
-pub fn store_key(global: &Path, var: &str, key: &str) -> Result<PathBuf> {
+/// What `store_key` accepts, without writing: the variable and the key as
+/// they would be kept.
+pub fn check_key<'a>(var: &str, key: &'a str) -> Result<&'a str> {
     ensure!(key_variable(var), t!("setup.key.bad_variable", var = var));
     ensure!(!key.contains(['\n', '\r']), t!("setup.key.bad"));
     let key = key.trim_matches([' ', '\t']);
@@ -63,7 +65,19 @@ pub fn store_key(global: &Path, var: &str, key: &str) -> Result<PathBuf> {
         key.len() <= MAX_KEY && key.chars().all(|c| c.is_ascii_graphic()),
         t!("setup.key.bad")
     );
+    Ok(key)
+}
+
+/// Writes a key in the env file and makes it usable at once. Nothing that could
+/// add another line to the file gets through, and no message quotes the key.
+pub fn store_key(global: &Path, var: &str, key: &str) -> Result<PathBuf> {
+    let key = check_key(var, key)?;
     let _lock = FILES.lock().unwrap_or_else(|e| e.into_inner());
+    store_checked(global, var, key)
+}
+
+/// `store_key` for a caller that holds `FILES` and has checked the key.
+fn store_checked(global: &Path, var: &str, key: &str) -> Result<PathBuf> {
     crate::envfile::set(global, var, key)?;
     config::set_secret(var, key);
     Ok(global.join("env"))
@@ -278,6 +292,7 @@ pub fn new_bot(team: &Team, new: New) -> Result<()> {
         tools,
         policy: new.policy.unwrap_or_default(),
         judge_model: None,
+        mcp: Vec::new(),
         reasoning: None,
         appearance: None,
         can_create_bots: false,
@@ -741,6 +756,63 @@ pub fn remove_provider(name: &str) -> Result<()> {
 mod tests {
     use super::*;
 
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("veloce-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn always_allow_adds_one_rule_for_the_tool_and_nothing_wider() {
+        use veloce_policy::{Access, Decision, Policy};
+        use veloce_proto::Profile;
+        let dir = scratch("allow-a");
+        let path = dir.join("policy.toml");
+        let old = "# mine\n[[rules]]\ntool = \"shell\"\npattern = \"rm *\"\naction = \"deny\"\n";
+        std::fs::write(&path, old).unwrap();
+        assert!(allow_tool(&dir, "mcp__github__create_issue").unwrap());
+        // Once is enough, and what was there stays.
+        assert!(!allow_tool(&dir, "mcp__github__create_issue").unwrap());
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with(old), "{text}");
+        assert_eq!(text.matches("[[rules]]").count(), 2);
+        let mut policy = Policy::new(Profile::Auto, dir.clone(), "/nowhere".into());
+        policy.add_rules(&text, true).unwrap();
+        let access = |tool: &str| Access::External {
+            server: "github".into(),
+            tool: tool.into(),
+        };
+        assert_eq!(
+            policy.evaluate("mcp__github__create_issue", &access("create_issue")),
+            Decision::Allow
+        );
+        // Not the other tools of the server.
+        assert!(matches!(
+            policy.evaluate("mcp__github__delete_repo", &access("delete_repo")),
+            Decision::Ask(_)
+        ));
+        // Without a file: the file is created, private.
+        let other = scratch("allow-b");
+        assert!(allow_tool(&other, "mcp__a__b").unwrap());
+        assert!(other.join("policy.toml").is_file());
+    }
+
+    #[test]
+    fn always_allow_refuses_what_is_not_an_external_tool() {
+        let dir = scratch("allow-c");
+        for name in [
+            "shell",
+            "mcp__veloce__read",
+            "mcp__github",
+            "mcp____x",
+            "mcp__a__",
+        ] {
+            assert!(allow_tool(&dir, name).is_err(), "{name}");
+        }
+        assert!(!dir.join("policy.toml").exists());
+    }
+
     #[test]
     fn the_interface_offers_the_same_tools() {
         let names = |source: &str, after: &str| -> Vec<String> {
@@ -772,4 +844,317 @@ mod tests {
         assert!(list(&["all", "read"]).is_err());
         assert!(list(&["-shell"]).is_err());
     }
+}
+
+// ---- MCP servers: `[mcp.<name>]` of config.toml, and `mcp = [...]` of the bots ----
+
+/// Most arguments of a server, and the longest value of one.
+const MCP_ARGS_MAX: usize = 64;
+const MCP_VALUE_MAX: usize = 4096;
+
+/// Writes `text` to `path` so that nobody reads half of it: a file aside, with
+/// the permissions of the old one (private if there is none), then `rename`.
+pub(crate) fn write_atomic(path: &Path, text: &str) -> Result<()> {
+    use std::io::Write as _;
+    let dir = path.parent().context("no folder")?;
+    std::fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    let mode = {
+        use std::os::unix::fs::PermissionsExt as _;
+        path.metadata()
+            .map_or(0o600, |meta| meta.permissions().mode() & 0o777)
+    };
+    let staged = dir.join(format!(
+        ".{}.new-{}",
+        path.file_name().unwrap_or_default().to_string_lossy(),
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&staged);
+    let written = (|| -> Result<()> {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, mode);
+        let mut file = options.open(&staged)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            // The umask may have taken some of it away.
+            file.set_permissions(std::fs::Permissions::from_mode(mode))?;
+        }
+        std::fs::rename(&staged, path)?;
+        Ok(())
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&staged);
+    }
+    written
+}
+
+/// What the human gave for a server that the file format cannot check.
+pub(crate) fn check_mcp_server(name: &str, server: &McpServer) -> Result<()> {
+    let bad = |error: String| anyhow::anyhow!(t!("setup.mcp.bad_config", error = error));
+    server.check(name).map_err(bad)?;
+    if let Some(url) = &server.url {
+        ensure!(
+            url.len() <= MCP_VALUE_MAX
+                && reqwest::Url::parse(url).is_ok_and(|u| {
+                    u.host_str().is_some() && u.username().is_empty() && u.password().is_none()
+                }),
+            t!("setup.mcp.bad_url")
+        );
+        veloce_mcp::check_url(url).map_err(bad)?;
+    }
+    veloce_mcp::check_globs(&server.allow_tools).map_err(bad)?;
+    veloce_mcp::check_globs(&server.deny_tools).map_err(bad)?;
+    let long = |text: &String| text.len() > MCP_VALUE_MAX;
+    let too_long = server.args.len() > MCP_ARGS_MAX
+        || server.args.iter().any(long)
+        || server.command.as_ref().is_some_and(long)
+        || server.env.iter().any(|(k, v)| long(k) || long(v))
+        || server
+            .allow_tools
+            .iter()
+            .chain(&server.deny_tools)
+            .any(long)
+        || server.scopes.iter().any(long)
+        || server.client_id.as_ref().is_some_and(long);
+    ensure!(!too_long, t!("setup.mcp.too_long"));
+    Ok(())
+}
+
+/// Short fingerprint of the text of `[mcp.<name>]` as the file holds it: a
+/// change made by hand in the meantime shows as another one.
+fn mcp_revision(document: &DocumentMut, name: &str) -> Option<String> {
+    let item = document.get("mcp")?.as_table_like()?.get(name)?;
+    let digest = aws_lc_rs::digest::digest(
+        &aws_lc_rs::digest::SHA256,
+        item.to_string().trim().as_bytes(),
+    );
+    Some(
+        digest.as_ref()[..8]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+    )
+}
+
+/// Revision of every `[mcp.*]` table of the global config.
+pub fn mcp_revisions(global: &Path) -> Result<BTreeMap<String, String>> {
+    let document = read_config(&global.join("config.toml"))?;
+    let names: Vec<String> = document
+        .get("mcp")
+        .and_then(Item::as_table_like)
+        .map(|t| t.iter().map(|(k, _)| k.to_owned()).collect())
+        .unwrap_or_default();
+    Ok(names
+        .into_iter()
+        .filter_map(|n| mcp_revision(&document, &n).map(|r| (n, r)))
+        .collect())
+}
+
+fn mcp_table_like(document: &mut DocumentMut) -> Result<&mut dyn toml_edit::TableLike> {
+    document
+        .entry("mcp")
+        .or_insert_with(|| {
+            let mut table = Table::new();
+            table.set_implicit(true);
+            Item::Table(table)
+        })
+        .as_table_like_mut()
+        .context(t!("setup.mcp.bad_file"))
+}
+
+/// Writes `[mcp.<name>]` and the secrets it needs. `revision` is the one the
+/// caller read before: `None` creates (and refuses a name that exists). The
+/// secrets go first, then the file, once the result has been checked: a
+/// refused write leaves the file as it was. Returns the new revision.
+pub fn save_mcp(
+    global: &Path,
+    name: &str,
+    server: &McpServer,
+    secrets: &BTreeMap<String, String>,
+    revision: Option<&str>,
+) -> Result<String> {
+    check_mcp_server(name, server)?;
+    let wanted = server.variables();
+    for (var, key) in secrets {
+        ensure!(
+            wanted.contains(&var.as_str()),
+            t!("setup.mcp.secret_unused", var = var)
+        );
+        check_key(var, key)?;
+    }
+    let _lock = FILES.lock().unwrap_or_else(|e| e.into_inner());
+    let path = global.join("config.toml");
+    let mut document = read_config(&path)?;
+    match (revision, mcp_revision(&document, name)) {
+        (None, Some(_)) => bail!(t!("setup.mcp.exists", name = name)),
+        (Some(_), None) => bail!(t!("setup.mcp.unknown", name = name)),
+        (Some(asked), Some(current)) if asked != current => bail!(t!("setup.mcp.stale")),
+        _ => {}
+    }
+    let text = server.toml_text().map_err(|e| anyhow::anyhow!(e))?;
+    let mut table = text.parse::<DocumentMut>()?.into_table();
+    // Positions mean something only inside the document they come from.
+    table.set_position(None);
+    for (_, child) in table.iter_mut() {
+        if let Some(sub) = child.as_table_mut() {
+            sub.set_position(None);
+        }
+    }
+    let mcp = mcp_table_like(&mut document)?;
+    if let Some(old) = mcp.get(name).and_then(Item::as_table) {
+        // The header stays where it was, with the comments above it.
+        *table.decor_mut() = old.decor().clone();
+        table.set_position(old.position());
+    }
+    mcp.insert(name, Item::Table(table));
+    let text = document.to_string();
+    veloce_core::config::check_global_text(&path, &text)
+        .map_err(|e| anyhow::anyhow!(t!("setup.mcp.invalid_file", error = e)))?;
+    let written: DocumentMut = text.parse()?;
+    let new_revision = mcp_revision(&written, name).context(t!("setup.mcp.bad_file"))?;
+    for (var, key) in secrets {
+        store_checked(global, var, check_key(var, key)?)?;
+    }
+    write_atomic(&path, &text)?;
+    Ok(new_revision)
+}
+
+/// Adds or removes `server` in the `mcp = [...]` of a bot file, and nothing
+/// else in it. Returns whether the file changed. For a caller holding `FILES`.
+fn set_bot_mcp(file: &Path, server: &str, on: bool) -> Result<bool> {
+    let mut document = read_config(file)?;
+    let listed = document
+        .get("mcp")
+        .and_then(Item::as_array)
+        .is_some_and(|a| a.iter().any(|v| v.as_str() == Some(server)));
+    if listed == on {
+        return Ok(false);
+    }
+    if on {
+        let item = document
+            .entry("mcp")
+            .or_insert_with(|| value(toml_edit::Array::new()));
+        item.as_array_mut()
+            .context(t!("setup.mcp.bad_file"))?
+            .push(server);
+    } else {
+        let array = document
+            .get_mut("mcp")
+            .and_then(Item::as_array_mut)
+            .context(t!("setup.mcp.bad_file"))?;
+        array.retain(|v| v.as_str() != Some(server));
+        if array.is_empty() {
+            document.remove("mcp");
+        }
+    }
+    write_atomic(file, &document.to_string())?;
+    Ok(true)
+}
+
+/// `mcp.enable`: gives a bot a server, or takes it away.
+pub fn enable_mcp(config: &Config, bot: &str, server: &str, on: bool) -> Result<()> {
+    if on {
+        ensure!(
+            config.mcp.contains_key(server),
+            t!("setup.mcp.unknown", name = server)
+        );
+    }
+    // Not `config.bot()`: a bot that names a server no longer declared must
+    // still be fixable.
+    let file = config.bot_file(bot)?;
+    let _lock = FILES.lock().unwrap_or_else(|e| e.into_inner());
+    set_bot_mcp(&file, server, on)?;
+    Ok(())
+}
+
+/// "Always allow" on the request of an MCP tool: adds `allow` for exactly this
+/// tool (every argument) to the `policy.toml` of the user. The server is never
+/// covered, and nothing else than an external tool: the name must be
+/// `mcp__<server>__<tool>`, and not the bridge of the Claude Code provider.
+/// `false` if the rule was already there.
+pub fn allow_tool(global: &Path, name: &str) -> Result<bool> {
+    use toml_edit::{ArrayOfTables, Item, Table, value};
+    let external = name
+        .strip_prefix("mcp__")
+        .and_then(|rest| rest.split_once("__"))
+        .is_some_and(|(server, tool)| !server.is_empty() && server != "veloce" && !tool.is_empty());
+    ensure!(external, "`{name}` is not a tool of an MCP server");
+    let _lock = FILES.lock().unwrap_or_else(|e| e.into_inner());
+    let path = global.join("policy.toml");
+    let mut document = read_config(&path)?;
+    let known = |rule: &toml_edit::Table| {
+        rule.get("tool").and_then(Item::as_str) == Some(name)
+            && rule.get("pattern").and_then(Item::as_str) == Some("*")
+            && rule.get("action").and_then(Item::as_str) == Some("allow")
+    };
+    let already = match document.get("rules") {
+        Some(Item::ArrayOfTables(rules)) => rules.iter().any(known),
+        Some(Item::Value(toml_edit::Value::Array(rules))) => rules.iter().any(|r| {
+            r.as_inline_table()
+                .is_some_and(|t| known(&t.clone().into_table()))
+        }),
+        _ => false,
+    };
+    if already {
+        return Ok(false);
+    }
+    let mut rule = Table::new();
+    rule["tool"] = value(name);
+    rule["pattern"] = value("*");
+    rule["action"] = value("allow");
+    match document.get_mut("rules") {
+        Some(Item::ArrayOfTables(rules)) => rules.push(rule),
+        Some(Item::Value(toml_edit::Value::Array(rules))) => rules.push(rule.into_inline_table()),
+        Some(_) => bail!("`rules` in policy.toml is not a list"),
+        None => {
+            let mut rules = ArrayOfTables::new();
+            rules.push(rule);
+            document["rules"] = Item::ArrayOfTables(rules);
+        }
+    }
+    write_atomic(&path, &document.to_string())?;
+    Ok(true)
+}
+
+/// `mcp.delete`: takes the server out of the bots that name it (global and of
+/// the project), then drops its table. The bots go first: a bot that names a
+/// server the config does not declare does not load. Returns their names.
+pub fn delete_mcp(global: &Path, project: Option<&Path>, name: &str) -> Result<Vec<String>> {
+    let _lock = FILES.lock().unwrap_or_else(|e| e.into_inner());
+    let path = global.join("config.toml");
+    let mut document = read_config(&path)?;
+    ensure!(
+        mcp_revision(&document, name).is_some(),
+        t!("setup.mcp.unknown", name = name)
+    );
+    // Bots are read from the files, not from `Config`: a bot that does not load
+    // must not stop the others from being cleaned.
+    let mut cleaned = Vec::new();
+    for root in std::iter::once(global).chain(project) {
+        let Ok(entries) = std::fs::read_dir(root.join("bots")) else {
+            continue;
+        };
+        let mut files: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        files.sort();
+        for file in files
+            .into_iter()
+            .filter(|f| f.extension().is_some_and(|e| e == "toml"))
+        {
+            if set_bot_mcp(&file, name, false)? {
+                let bot = file.file_stem().unwrap_or_default().to_string_lossy();
+                cleaned.push(bot.into_owned());
+            }
+        }
+    }
+    mcp_table_like(&mut document)?.remove(name);
+    let text = document.to_string();
+    veloce_core::config::check_global_text(&path, &text)
+        .map_err(|e| anyhow::anyhow!(t!("setup.mcp.invalid_file", error = e)))?;
+    write_atomic(&path, &text)?;
+    Ok(cleaned)
 }

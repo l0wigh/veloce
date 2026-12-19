@@ -104,7 +104,7 @@ fn model_name(model: &str) -> bool {
 }
 
 /// Declared by a project rather than by the global folder.
-fn of_project(config: &Config, team: &Team, name: &str) -> Result<bool> {
+pub(super) fn of_project(config: &Config, team: &Team, name: &str) -> Result<bool> {
     Ok(!config.bot_file(name)?.starts_with(team.global.join("bots")))
 }
 
@@ -390,6 +390,7 @@ mod tests {
             address: None,
             notices: tokio::sync::broadcast::channel(1).0,
             push: super::super::push::Push::idle(),
+            oauth: Default::default(),
             updates: super::super::updates::Updates::new(
                 None,
                 tokio::sync::broadcast::channel(1).0,

@@ -140,6 +140,138 @@ pub enum ContentPart {
     /// Reference to another uploaded file, right after the `text` line that
     /// gives its copy to the model. Only interfaces read it.
     File(Attachment),
+    /// What the human answered to a series of `ask_user`, in a message of
+    /// theirs: one reply per question, in order.
+    Replies {
+        /// The `ask_user` call that asked.
+        call_id: String,
+        replies: Vec<Reply>,
+        /// What the model reads: each question, then the reply. Written by the
+        /// server, which knows the questions.
+        #[serde(default)]
+        text: String,
+    },
+    /// The line that starts a turn of a goal, written by the server. Never
+    /// something the human wrote.
+    GoalNudge(Nudge),
+}
+
+/// What a question of `ask_user` asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum QuestionKind {
+    /// One option.
+    Single,
+    /// Several options.
+    Multi,
+    /// Yes or no.
+    Confirm,
+    Text,
+    Number,
+}
+
+/// An option of a `single` or `multi` question.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct QuestionOption {
+    /// Unique in its question.
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub description: Option<String>,
+    /// Markdown or code, shown beside the option.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub preview: Option<String>,
+}
+
+/// A value proposed in a field.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(untagged)]
+pub enum Preset {
+    Number(f64),
+    Text(String),
+}
+
+/// One question of a series asked by `ask_user`, as the server checked it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Question {
+    pub title: String,
+    /// Label of the question, 12 characters at most.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub header: Option<String>,
+    /// Markdown, may hold code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub context: Option<String>,
+    pub kind: QuestionKind,
+    /// 2 to 8 for `single` and `multi`, none for the others.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(optional, as = "Option<Vec<QuestionOption>>"))]
+    pub options: Vec<QuestionOption>,
+    /// Highlighted, never selected: the label of an option, or `yes` / `no`
+    /// for `confirm`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub recommended: Option<String>,
+    /// A free answer besides the options (`single` and `multi`).
+    #[serde(default)]
+    pub other: bool,
+    /// `multi`: fewest and most choices; `number`: bounds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub min: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub max: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub unit: Option<String>,
+    /// `text`: a long answer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(optional, as = "Option<bool>"))]
+    pub long: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub default: Option<Preset>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub placeholder: Option<String>,
+    /// May be skipped.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(optional, as = "Option<bool>"))]
+    pub optional: bool,
+}
+
+/// The human's reply to one question.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Reply {
+    /// `single` or `multi`: labels of the options, and the free answer.
+    Choices {
+        selected: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        other: Option<String>,
+    },
+    Text {
+        text: String,
+    },
+    Number {
+        value: f64,
+    },
+    Confirm {
+        yes: bool,
+    },
+    /// Only for an optional question.
+    Skipped,
+    /// "Decide for me", allowed on any question.
+    Delegated,
 }
 
 /// A file uploaded by an interface, to be given by its id to `message.send`.
@@ -294,6 +426,10 @@ pub struct BotSpec {
     /// falls back to `light_model`, then `model`.
     #[serde(default)]
     pub judge_model: Option<String>,
+    /// MCP servers of `config.toml` (`[mcp.<name>]`) this bot may use. None by default.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(optional, as = "Option<Vec<String>>"))]
+    pub mcp: Vec<String>,
     /// How hard the model thinks; absent, the model's own default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
@@ -385,6 +521,132 @@ pub struct PlanState {
     pub phase: PlanPhase,
 }
 
+/// Where the goal of a conversation stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub enum GoalPhase {
+    /// The server starts a new turn each time one ends.
+    Running,
+    /// Nothing runs until the human resumes it: see `reason`.
+    Paused,
+    /// The bot called `goal_done`; the human confirms the end or answers.
+    Reported,
+    /// Ended by a limit, an error or the human: see `reason`.
+    Stopped,
+    /// The human confirmed the end.
+    Done,
+}
+
+/// Why a goal is paused or stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum GoalReason {
+    /// Stopped: the turns are used up.
+    Turns,
+    /// Stopped: the time is used up.
+    Time,
+    /// Stopped: the spending cap is reached.
+    Cap,
+    /// Stopped: three errors in a row.
+    Errors,
+    /// Stopped: two turns in a row without a tool call or `goal_done`.
+    NoProgress,
+    /// Stopped by the human.
+    Stop,
+    /// Paused: the quota of the subscription is reached.
+    Subscription,
+    /// Paused: the server restarted.
+    Restart,
+}
+
+/// The goal of a conversation: what was asked, the limits and the count so far.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct GoalState {
+    /// What the human asked; also their first message.
+    pub objective: String,
+    pub phase: GoalPhase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub reason: Option<GoalReason>,
+    /// Turns begun while the goal ran, this one included.
+    pub turn: u32,
+    pub max_turns: u32,
+    /// Millionths of a dollar; absent, no cap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, type = "number"))]
+    pub cap_microusd: Option<u64>,
+    /// Millionths of a dollar spent since the start, by the bot, its copies
+    /// and the bots it called on. A subscription counts for nothing.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub spent_microusd: u64,
+    /// Model calls with a price, and without: none priced means a subscription.
+    #[serde(default)]
+    pub priced_calls: u32,
+    #[serde(default)]
+    pub unpriced_calls: u32,
+    /// Some calls had a price and others did not: the latter are not in
+    /// `spent_microusd`.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional, as = "Option<bool>"))]
+    pub cost_partial: bool,
+    /// Working time allowed; absent, no limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub max_minutes: Option<u32>,
+    /// Unix time in milliseconds of the start.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub started_ms: u64,
+    /// Working time so far, in milliseconds: the time the human takes to
+    /// answer does not count.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub elapsed_ms: u64,
+    /// What the bot said with `goal_done`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub report: Option<String>,
+    /// Errors in a row, and turns in a row without a tool call: the counts
+    /// behind two of the stops.
+    #[serde(default)]
+    pub errors: u32,
+    #[serde(default)]
+    pub idle_turns: u32,
+    /// Started from an approved plan: `plan_done` reports on both, and
+    /// `goal_done` is not offered.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(optional, as = "Option<bool>"))]
+    pub from_plan: bool,
+}
+
+/// The line that starts a turn of a goal: said to the model, shown to the
+/// human as a thin line, never as a message of theirs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Nudge {
+    /// The turn it starts, and the turns allowed.
+    pub turn: u32,
+    pub max_turns: u32,
+    /// Spent so far and the cap, in millionths of a dollar, when a cap is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, type = "number"))]
+    pub spent_microusd: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, type = "number"))]
+    pub cap_microusd: Option<u64>,
+    /// Working time so far and the limit, in minutes, when a limit is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub elapsed_minutes: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub max_minutes: Option<u32>,
+    /// What the model reads.
+    #[serde(default)]
+    pub text: String,
+}
+
 /// Conversation thread with a bot.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -416,6 +678,11 @@ pub struct Conversation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub plan_state: Option<PlanState>,
+    /// The goal given to the bot, until the human closes its card by starting
+    /// another or starting over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub goal_state: Option<GoalState>,
     /// With `model`, overrides the bot's provider and model for this conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
@@ -427,6 +694,11 @@ pub struct Conversation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub state: Option<ConversationState>,
+    /// The last series of `ask_user` waits for the human: no message of theirs
+    /// came after it. Read from the history.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(optional, as = "Option<bool>"))]
+    pub awaiting_answer: bool,
 }
 
 /// Command or event tied to its conversation: this is what travels
@@ -456,10 +728,23 @@ pub enum Command {
         #[cfg_attr(test, ts(optional, as = "Option<Vec<String>>"))]
         attachments: Vec<String>,
     },
+    /// Replies to the series of `ask_user` `call_id`, checked by the hub;
+    /// `text` is what the model reads of them.
+    Replies {
+        call_id: String,
+        replies: Vec<Reply>,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        reasoning: Option<Effort>,
+    },
     /// Answer to `PermissionAsked`.
     Permission { call_id: String, allow: bool },
     /// Interrupts the current turn; pauses a room.
     Cancel,
+    /// The human resumes the goal that was paused: the session starts the
+    /// next turn of the goal by itself, with its line.
+    GoalResume,
 }
 
 /// Core → interface. A turn ends with `MessageEnd`, `Cancelled` or `Error`.
@@ -595,6 +880,14 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         #[cfg_attr(test, ts(optional, as = "Option<Vec<Attachment>>"))]
         attachments: Vec<Attachment>,
+        /// The series of `ask_user` that `replies` answer: `text` is then
+        /// what the model reads of them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        call_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[cfg_attr(test, ts(optional, as = "Option<Vec<Reply>>"))]
+        replies: Vec<Reply>,
     },
     /// `count` messages sent will not have a turn of their own: turn `id`
     /// reads them, between two tool steps or merged with its first message.
@@ -622,6 +915,21 @@ pub enum Event {
     /// when the bot proposes or reports, and when the human approves or closes.
     Plan {
         plan: Option<PlanState>,
+    },
+    /// The goal of the conversation changed (`None`: no goal anymore). Sent
+    /// when it starts, pauses, resumes, ends, and at each turn.
+    Goal {
+        goal: Option<GoalState>,
+    },
+    /// The server starts a turn of the goal by itself, with this line.
+    Nudged {
+        nudge: Nudge,
+    },
+    /// The bot asked questions with `ask_user`: the turn ends here, and the
+    /// human answers with `question.answer` or with a message.
+    Questions {
+        call_id: String,
+        questions: Vec<Question>,
     },
     /// Problem that does not interrupt the turn.
     Warning {
@@ -659,6 +967,14 @@ pub struct Activity {
     #[cfg_attr(test, ts(type = "number"))]
     pub conversation: i64,
     pub state: ConversationState,
+    /// Where the goal stands, if the conversation has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub goal: Option<GoalPhase>,
+    /// The last turn asked questions (`ask_user`) that wait for the human.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional, as = "Option<bool>"))]
+    pub awaiting_answer: bool,
 }
 
 /// Where a process started with `keep` stands.
@@ -886,6 +1202,11 @@ mod bindings {
             Effort,
             Profile,
             ContentPart,
+            QuestionKind,
+            QuestionOption,
+            Preset,
+            Question,
+            Reply,
             Attachment,
             Message,
             Trace,
@@ -898,6 +1219,10 @@ mod bindings {
             Usage,
             PlanPhase,
             PlanState,
+            GoalPhase,
+            GoalReason,
+            GoalState,
+            Nudge,
             Conversation,
             Envelope<Dummy>,
             Command,

@@ -11,13 +11,15 @@ use tokio::sync::{broadcast, mpsc};
 use veloce_memory::{UsageRow, chat_key};
 use veloce_policy::Checkpoints;
 use veloce_proto::{
-    Activity, Command, ContentPart, Conversation, ConversationState, Effort, Event, Message, Note,
-    PlanPhase, PlanState, Trace, Undone,
+    Activity, Command, ContentPart, Conversation, ConversationState, Effort, Event, GoalPhase,
+    GoalReason, GoalState, Message, Note, PlanPhase, PlanState, Reply, Trace, Undone,
 };
 use veloce_tools::{Doomed, Processes, Removal};
 
 use crate::config::ConfigError;
+use crate::goal;
 use crate::journal::Journal;
+use crate::questions::{self, Standing};
 use crate::session::{Handle, Marks, Session};
 use crate::team::Team;
 
@@ -38,6 +40,15 @@ pub enum Notable {
     PlanReady,
     /// The bot reported on the plan, which waits for the human to close it.
     ReportReady,
+    /// The bot asked questions with `ask_user`, which wait for the human.
+    Questions,
+    /// The bot reported that the goal is reached: the human confirms.
+    GoalReported,
+    /// The goal ended on its own, for this reason (never the human's Stop).
+    GoalStopped(GoalReason),
+    /// The goal waits for the human to resume it (the quota of the
+    /// subscription is reached).
+    GoalPaused,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,8 +71,11 @@ struct Live {
     marks: Marks,
     /// Plan mode, the one the agent reads at each step.
     plan: Arc<AtomicBool>,
-    /// A plan or a report was announced during the turn under way.
+    /// A plan, a report or questions were announced during the turn under way.
     plan_told: AtomicBool,
+    /// The end, the report or the pause of a goal was announced: the end of
+    /// the turn that carried it has nothing more to tell.
+    goal_told: AtomicBool,
     activity: broadcast::Sender<Activity>,
     /// To keep what consulted bots did and how they look.
     team: Team,
@@ -77,6 +91,13 @@ struct Status {
     journal: Journal,
     /// Last state published.
     told: Option<ConversationState>,
+    /// Whether the last state published said that questions wait.
+    told_awaiting: bool,
+    /// A series of `ask_user` was shown and nothing was sent since.
+    awaiting: bool,
+    /// Where the goal stands.
+    goal: Option<GoalPhase>,
+    told_goal: Option<GoalPhase>,
     /// First and last event of each call served by a consulted bot, in
     /// milliseconds: the journal does not date what it holds.
     spans: HashMap<String, (u64, u64)>,
@@ -86,11 +107,18 @@ impl Status {
     fn state(&self) -> ConversationState {
         if self.pending.is_some() {
             ConversationState::Permission
-        } else if self.turns > 0 {
+        } else if self.turns > 0 || (self.goal == Some(GoalPhase::Running) && !self.awaiting) {
+            // A goal that runs starts its turns by itself: the conversation is
+            // not idle between two, only while it waits for the human.
             ConversationState::Running
         } else {
             ConversationState::Idle
         }
+    }
+
+    /// Questions wait for the human: only once the turn that asked is over.
+    fn awaiting_answer(&self) -> bool {
+        self.awaiting && self.state() == ConversationState::Idle
     }
 }
 
@@ -210,8 +238,30 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
         } else {
             false
         };
+        // While a goal runs, each turn ends without a word: the loop goes on.
+        // Read from the events, in order: the session is ahead of this task.
+        let goal_over = if event.ends_turn() {
+            live.goal_told.swap(false, Ordering::SeqCst)
+                || lock(&live.status).goal == Some(GoalPhase::Running)
+        } else {
+            false
+        };
         let what = match &event {
             _ if asking.is_some() => Some(Notable::Permission),
+            Event::Goal { goal: Some(g) } => {
+                let what = match (g.phase, g.reason) {
+                    (GoalPhase::Reported, _) => Some(Notable::GoalReported),
+                    (GoalPhase::Stopped, Some(reason)) if reason != GoalReason::Stop => {
+                        Some(Notable::GoalStopped(reason))
+                    }
+                    (GoalPhase::Paused, _) => Some(Notable::GoalPaused),
+                    _ => None,
+                };
+                if what.is_some() {
+                    live.goal_told.store(true, Ordering::SeqCst);
+                }
+                what
+            }
             Event::Plan { plan: Some(p) } if p.phase == PlanPhase::Proposed => {
                 live.plan_told.store(true, Ordering::SeqCst);
                 Some(Notable::PlanReady)
@@ -220,8 +270,13 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
                 live.plan_told.store(true, Ordering::SeqCst);
                 Some(Notable::ReportReady)
             }
-            Event::MessageEnd { .. } if planned => None,
+            Event::Questions { .. } => {
+                live.plan_told.store(true, Ordering::SeqCst);
+                Some(Notable::Questions)
+            }
+            Event::MessageEnd { .. } if planned || goal_over => None,
             Event::MessageEnd { .. } => Some(Notable::Finished),
+            Event::Error { .. } if goal_over => None,
             Event::Error { .. } => Some(Notable::Failed),
             _ => None,
         };
@@ -247,6 +302,15 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
         live.update(|s| {
             if let Some(call_id) = asking {
                 s.pending = Some((call_id, event.clone()));
+            }
+            if matches!(event, Event::Questions { .. }) {
+                s.awaiting = true;
+            }
+            match &event {
+                Event::Goal { goal } => s.goal = goal.as_ref().map(|g| g.phase),
+                // The session starts a turn by itself.
+                Event::Nudged { .. } => s.turns += 1,
+                _ => {}
             }
             // These messages will not have a turn of their own.
             if let Event::Absorbed { count, .. } = event {
@@ -379,18 +443,37 @@ impl Live {
         let mut status = lock(&self.status);
         let done = change(&mut status);
         let state = status.state();
-        if status.told.unwrap_or(ConversationState::Idle) != state {
+        let awaiting = status.awaiting_answer();
+        let goal = status.goal;
+        if status.told.unwrap_or(ConversationState::Idle) != state
+            || status.told_awaiting != awaiting
+            || status.told_goal != goal
+        {
             status.told = Some(state);
-            self.publish(state);
+            status.told_awaiting = awaiting;
+            status.told_goal = goal;
+            self.publish(state, awaiting, goal);
         }
         done
     }
 
-    fn publish(&self, state: ConversationState) {
+    fn publish(&self, state: ConversationState, awaiting_answer: bool, goal: Option<GoalPhase>) {
         // Nobody subscribed is not an error.
         let _ = self.activity.send(Activity {
             conversation: self.id,
             state,
+            awaiting_answer,
+            goal,
+        });
+    }
+
+    /// Tells the windows that the goal changed. Nothing is kept: a window that
+    /// opens reads the state with the conversation.
+    fn tell_goal(&self, goal: Option<GoalState>) {
+        self.update(|s| {
+            s.goal = goal.as_ref().map(|g| g.phase);
+            // Nobody listening is not an error.
+            let _ = self.events.send(Event::Goal { goal });
         });
     }
 
@@ -427,9 +510,12 @@ impl Live {
 /// A conversation closed while it was working is no longer doing anything.
 impl Drop for Live {
     fn drop(&mut self) {
-        let told = lock(&self.status).told;
+        let (told, goal) = {
+            let status = lock(&self.status);
+            (status.told, status.goal)
+        };
         if told.is_some_and(|s| s != ConversationState::Idle) {
-            self.publish(ConversationState::Idle);
+            self.publish(ConversationState::Idle, false, goal);
         }
     }
 }
@@ -585,6 +671,28 @@ impl Hub {
         }
         if before.is_some() && store.plan_state(id).map_err(Self::memory)?.is_none() {
             live.iter().for_each(|live| live.tell_plan(None));
+            // A goal that carries out the plan has nothing left to carry out.
+            let stopped = store
+                .change_goal_state(id, |state| match state {
+                    Some(mut g)
+                        if g.from_plan
+                            && matches!(g.phase, GoalPhase::Running | GoalPhase::Paused) =>
+                    {
+                        g.phase = GoalPhase::Stopped;
+                        g.reason = Some(GoalReason::Stop);
+                        Ok(Some(g))
+                    }
+                    other => Ok(other),
+                })
+                .map_err(Self::memory)?;
+            if let (Some(live), Some(g)) = (&live, stopped)
+                && g.phase == GoalPhase::Stopped
+                && g.reason == Some(GoalReason::Stop)
+                && g.from_plan
+            {
+                live.tell_goal(Some(g));
+                let _ = live.commands.try_send(Command::Cancel);
+            }
         }
         self.conversation(id)
     }
@@ -648,7 +756,289 @@ impl Hub {
         if let Some(live) = lock(&self.open).get(&id) {
             live.tell_plan(None);
         }
+        // One confirmation for both: the goal that reported with this plan.
+        let closed = store
+            .change_goal_state(id, |state| match state {
+                Some(mut g) if g.from_plan && g.phase == GoalPhase::Reported => {
+                    g.phase = GoalPhase::Done;
+                    Ok(Some(g))
+                }
+                other => Ok(other),
+            })
+            .map_err(Self::memory)?;
+        if let Some(live) = lock(&self.open).get(&id) {
+            live.tell_goal(closed);
+        }
         self.conversation(id)
+    }
+
+    /// The human gives the bot a goal: `objective` is sent as their message,
+    /// and the server starts a new turn each time one ends, until the bot
+    /// reports with `goal_done` or a limit is reached. Refused in plan mode or
+    /// with a plan to review, while a turn runs, and while another goal is
+    /// running, paused or reported.
+    ///
+    /// With `plan_version`, the goal carries out the plan proposed in that
+    /// version: it is approved and the goal starts in this one operation, and
+    /// if either fails nothing is left half done. One report, `plan_done`, ends
+    /// both.
+    pub async fn start_goal(
+        &self,
+        id: i64,
+        objective: String,
+        max_turns: u32,
+        cap_usd: Option<f64>,
+        max_minutes: Option<u32>,
+        plan_version: Option<u32>,
+    ) -> Result<Conversation, ConfigError> {
+        let objective = objective.trim().to_owned();
+        let refuse = |message: String| Err(Self::memory(message));
+        if objective.is_empty() {
+            return refuse(veloce_i18n::t!("core.hub.goal_empty"));
+        }
+        if objective.chars().count() > goal::MAX_OBJECTIVE {
+            return refuse(veloce_i18n::t!(
+                "core.hub.goal_long",
+                max = goal::MAX_OBJECTIVE
+            ));
+        }
+        if !(1..=goal::MAX_TURNS).contains(&max_turns) {
+            return refuse(veloce_i18n::t!(
+                "core.hub.goal_turns",
+                max = goal::MAX_TURNS
+            ));
+        }
+        let cap_microusd = match cap_usd {
+            Some(cap) => match crate::limits::microusd(cap).filter(|m| *m > 0) {
+                Some(micro) => Some(micro),
+                None => return refuse(veloce_i18n::t!("core.hub.goal_cap")),
+            },
+            None => None,
+        };
+        if max_minutes.is_some_and(|m| !(goal::MIN_MINUTES..=goal::MAX_MINUTES).contains(&m)) {
+            return refuse(veloce_i18n::t!(
+                "core.hub.goal_minutes",
+                min = goal::MIN_MINUTES,
+                max = goal::MAX_MINUTES
+            ));
+        }
+        let (live, conversation) = self.live(id)?;
+        match plan_version {
+            Some(version) => match &conversation.plan_state {
+                Some(p) if p.phase == PlanPhase::Proposed && p.version == version => {}
+                Some(_) => {
+                    return refuse(veloce_i18n::t!("core.hub.plan_stale", version = version));
+                }
+                None => return refuse(veloce_i18n::t!("core.hub.plan_none")),
+            },
+            None => {
+                if conversation.plan
+                    || conversation
+                        .plan_state
+                        .as_ref()
+                        .is_some_and(|p| p.phase == PlanPhase::Proposed)
+                {
+                    return refuse(veloce_i18n::t!("core.hub.goal_plan"));
+                }
+            }
+        }
+        if live.state() != ConversationState::Idle {
+            return refuse(veloce_i18n::t!("core.hub.goal_busy"));
+        }
+        let store = self.team.store()?;
+        let fresh = GoalState {
+            objective: objective.clone(),
+            phase: GoalPhase::Running,
+            reason: None,
+            turn: 0,
+            max_turns,
+            cap_microusd,
+            spent_microusd: 0,
+            priced_calls: 0,
+            unpriced_calls: 0,
+            cost_partial: false,
+            max_minutes,
+            started_ms: now_ms(),
+            elapsed_ms: 0,
+            report: None,
+            errors: 0,
+            idle_turns: 0,
+            from_plan: plan_version.is_some(),
+        };
+        let before = store
+            .change_goal_state(id, |current| match current {
+                Some(g)
+                    if matches!(
+                        g.phase,
+                        GoalPhase::Running | GoalPhase::Paused | GoalPhase::Reported
+                    ) =>
+                {
+                    Err(veloce_i18n::t!("core.hub.goal_exists"))
+                }
+                other => {
+                    // The old card goes; its turns stay in the history.
+                    drop(other);
+                    Ok(Some(fresh.clone()))
+                }
+            })
+            .map_err(Self::memory)?;
+        // The plan is approved with the goal: the same state as `approve_plan`.
+        let approved = match plan_version {
+            Some(version) => {
+                let approved = store
+                    .change_plan_state(id, |state| match state {
+                        Some(p) if p.phase == PlanPhase::Proposed && p.version == version => {
+                            Ok(Some(PlanState {
+                                phase: PlanPhase::Approved,
+                                ..p
+                            }))
+                        }
+                        Some(_) => Err(veloce_i18n::t!("core.hub.plan_stale", version = version)),
+                        None => Err(veloce_i18n::t!("core.hub.plan_none")),
+                    })
+                    .map_err(Self::memory);
+                match approved {
+                    Ok(Some(a)) => Some(a),
+                    other => {
+                        let _ =
+                            store.change_goal_state(id, |_| Ok(conversation.goal_state.clone()));
+                        return Err(other.err().unwrap_or_else(|| {
+                            Self::memory(veloce_i18n::t!("core.hub.plan_none"))
+                        }));
+                    }
+                }
+            }
+            None => None,
+        };
+        if let Some(a) = &approved {
+            let _ = store.set_plan(id, false);
+            live.plan.store(false, Ordering::SeqCst);
+            live.tell_plan(Some(a.clone()));
+        }
+        live.tell_goal(before);
+        if let Err(e) = self.send(id, objective, None).await {
+            // Nothing started: no goal, and the plan stays to approve.
+            let _ = store.change_goal_state(id, |_| Ok(conversation.goal_state.clone()));
+            live.tell_goal(conversation.goal_state);
+            if let Some(a) = approved {
+                let back = PlanState {
+                    phase: PlanPhase::Proposed,
+                    ..a
+                };
+                // The mode first: turning it on erases the plan.
+                let _ = store.set_plan(id, true);
+                let _ = store.change_plan_state(id, |_| Ok(Some(back.clone())));
+                live.plan.store(true, Ordering::SeqCst);
+                live.tell_plan(Some(back));
+            }
+            return Err(e);
+        }
+        self.conversation(id)
+    }
+
+    /// The human stops the goal, running or paused. A turn under way is
+    /// cancelled, as with Stop.
+    pub async fn stop_goal(&self, id: i64) -> Result<Conversation, ConfigError> {
+        let (live, _) = self.live(id)?;
+        let stopped = self
+            .team
+            .store()?
+            .change_goal_state(id, |state| match state {
+                Some(mut g) if matches!(g.phase, GoalPhase::Running | GoalPhase::Paused) => {
+                    g.phase = GoalPhase::Stopped;
+                    g.reason = Some(GoalReason::Stop);
+                    Ok(Some(g))
+                }
+                Some(_) => Err(veloce_i18n::t!("core.hub.goal_not_active")),
+                None => Err(veloce_i18n::t!("core.hub.goal_none")),
+            })
+            .map_err(Self::memory)?;
+        live.tell_goal(stopped);
+        if live.state() != ConversationState::Idle {
+            let _ = live.commands.send(Command::Cancel).await;
+        }
+        self.conversation(id)
+    }
+
+    /// The human resumes the goal that paused (the quota of the subscription,
+    /// a restart of the server): a new turn starts at once.
+    pub async fn resume_goal(&self, id: i64) -> Result<Conversation, ConfigError> {
+        let (live, _) = self.live(id)?;
+        if live.state() != ConversationState::Idle {
+            return Err(Self::memory(veloce_i18n::t!("core.hub.goal_busy")));
+        }
+        let room = live
+            .commands
+            .reserve()
+            .await
+            .map_err(|_| Self::memory(veloce_i18n::t!("core.hub.conversation_stopped")))?;
+        let closed = lock(&self.folders);
+        if *closed {
+            return Err(Self::memory(veloce_i18n::t!("core.hub.updating")));
+        }
+        let resumed = self
+            .team
+            .store()?
+            .change_goal_state(id, |state| match state {
+                Some(mut g) if g.phase == GoalPhase::Paused => {
+                    g.phase = GoalPhase::Running;
+                    g.reason = None;
+                    g.errors = 0;
+                    g.idle_turns = 0;
+                    Ok(Some(g))
+                }
+                Some(_) => Err(veloce_i18n::t!("core.hub.goal_not_paused")),
+                None => Err(veloce_i18n::t!("core.hub.goal_none")),
+            })
+            .map_err(Self::memory)?;
+        // The conversation is not idle from now: the session starts the turn.
+        live.tell_goal(resumed);
+        room.send(Command::GoalResume);
+        drop(closed);
+        self.conversation(id)
+    }
+
+    /// The human confirms that the goal the bot reported is reached. Nothing
+    /// is sent to the bot.
+    pub fn close_goal(&self, id: i64) -> Result<Conversation, ConfigError> {
+        let store = self.team.store()?;
+        let closed = store
+            .change_goal_state(id, |state| match state {
+                Some(mut g) if g.phase == GoalPhase::Reported => {
+                    g.phase = GoalPhase::Done;
+                    Ok(Some(g))
+                }
+                Some(_) => Err(veloce_i18n::t!("core.hub.goal_not_reported")),
+                None => Err(veloce_i18n::t!("core.hub.goal_none")),
+            })
+            .map_err(Self::memory)?;
+        // Confirmed once: the plan it reported with is closed too.
+        if closed.as_ref().is_some_and(|g| g.from_plan) {
+            let plan = store
+                .change_plan_state(id, |state| match state {
+                    Some(p) if p.phase == PlanPhase::Reported => Ok(None),
+                    other => Ok(other),
+                })
+                .map_err(Self::memory)?;
+            if plan.is_none()
+                && let Some(live) = lock(&self.open).get(&id)
+            {
+                live.tell_plan(None);
+            }
+        }
+        if let Some(live) = lock(&self.open).get(&id) {
+            live.tell_goal(closed);
+        }
+        self.conversation(id)
+    }
+
+    /// A server that starts again: the goals that were running wait for the
+    /// human, who resumes them. Called once, before any conversation opens.
+    pub fn pause_goals(&self) -> Result<Vec<i64>, ConfigError> {
+        self.team
+            .store()?
+            .pause_running_goals()
+            .map_err(Self::memory)
     }
 
     /// Changes of state of the open conversations.
@@ -666,9 +1056,14 @@ impl Hub {
         let mut all: Vec<Activity> = lock(&self.open)
             .values()
             .filter(|live| !live.commands.is_closed())
-            .map(|live| Activity {
-                conversation: live.id,
-                state: live.state(),
+            .map(|live| {
+                let status = lock(&live.status);
+                Activity {
+                    conversation: live.id,
+                    state: status.state(),
+                    awaiting_answer: status.awaiting_answer(),
+                    goal: status.goal,
+                }
             })
             .collect();
         all.sort_by_key(|a| a.conversation);
@@ -803,6 +1198,7 @@ impl Hub {
         let session = Session::resume(team, &conversation)?;
         let marks = session.marks();
         let plan = session.plan();
+        let goal = conversation.goal_state.as_ref().map(|g| g.phase);
         let Handle { commands, events } = session.spawn();
         let live = Arc::new(Live {
             id,
@@ -811,10 +1207,17 @@ impl Hub {
             folder: conversation.folder.clone(),
             commands,
             events: broadcast::channel(1024).0,
-            status: Mutex::default(),
+            status: Mutex::new(Status {
+                awaiting: conversation.awaiting_answer,
+                told_awaiting: conversation.awaiting_answer,
+                goal,
+                told_goal: goal,
+                ..Status::default()
+            }),
             marks,
             plan,
             plan_told: AtomicBool::new(false),
+            goal_told: AtomicBool::new(false),
             activity: self.activity.clone(),
             team: self.team.clone(),
         });
@@ -901,6 +1304,38 @@ impl Hub {
         reasoning: Option<Effort>,
         attachments: Vec<String>,
     ) -> Result<(), ConfigError> {
+        self.dispatch(id, text, reasoning, attachments, None).await
+    }
+
+    /// The human answers the series of `ask_user` `call_id`, as their next
+    /// message. Refused if the series is unknown, no longer waiting (answered
+    /// from another window, or a message came after it), if a turn is running,
+    /// or if the replies do not fit the questions.
+    pub async fn answer_questions(
+        &self,
+        id: i64,
+        call_id: String,
+        replies: Vec<Reply>,
+        reasoning: Option<Effort>,
+    ) -> Result<(), ConfigError> {
+        self.dispatch(
+            id,
+            String::new(),
+            reasoning,
+            Vec::new(),
+            Some((call_id, replies)),
+        )
+        .await
+    }
+
+    async fn dispatch(
+        &self,
+        id: i64,
+        mut text: String,
+        reasoning: Option<Effort>,
+        attachments: Vec<String>,
+        mut replies: Option<(String, Vec<Reply>)>,
+    ) -> Result<(), ConfigError> {
         let (live, conversation) = self.live(id)?;
         let reasoning = reasoning.or(conversation.reasoning);
         // Reserved first: a caller that gives up must not leave a turn counted.
@@ -914,15 +1349,23 @@ impl Hub {
             .iter()
             .filter_map(|id| Some(self.team.attachments.get(id)?.0))
             .collect();
-        let shown = Event::UserMessage {
-            text: text.clone(),
-            attachments: files,
-        };
+        let shown_files = files;
         let closed = lock(&self.folders);
         // Refused before the turn is counted, kept or shown.
         if *closed {
             return Err(Self::memory(veloce_i18n::t!("core.hub.updating")));
         }
+        // Checked under the lock that counts the turn: of two windows that
+        // answer at once, the second finds a turn running.
+        if let Some((call_id, replies)) = &replies {
+            text = self.checked_replies(id, &live, call_id, replies)?;
+        }
+        let shown = Event::UserMessage {
+            text: text.clone(),
+            attachments: shown_files,
+            call_id: replies.as_ref().map(|(call_id, _)| call_id.clone()),
+            replies: replies.as_ref().map(|(_, r)| r.clone()).unwrap_or_default(),
+        };
         // The human answers a report: the plan is back under way.
         if conversation
             .plan_state
@@ -940,24 +1383,104 @@ impl Hub {
             });
             live.tell_plan(back.map_err(Self::memory)?);
         }
+        // The human answers a report: the goal is back under way, with a turn
+        // more if it was the last.
+        if conversation
+            .goal_state
+            .as_ref()
+            .is_some_and(|g| g.phase == GoalPhase::Reported)
+        {
+            let store = self.team.store()?;
+            let back = store.change_goal_state(id, |state| {
+                Ok(state.map(|mut g| {
+                    if g.phase == GoalPhase::Reported {
+                        g.phase = GoalPhase::Running;
+                        g.errors = 0;
+                        g.idle_turns = 0;
+                        g.max_turns = g.max_turns.max(g.turn + 1);
+                    }
+                    g
+                }))
+            });
+            live.tell_goal(back.map_err(Self::memory)?);
+        }
         // Sent under the lock: the journal keeps the messages in their order.
         live.update(|s| {
             s.turns += 1;
+            s.awaiting = false;
             s.journal.push(&shown);
             let _ = live.events.send(shown);
-            room.send(Command::SendMessage {
-                text,
-                reasoning,
-                attachments,
+            room.send(match replies.take() {
+                Some((call_id, replies)) => Command::Replies {
+                    call_id,
+                    replies,
+                    text,
+                    reasoning,
+                },
+                None => Command::SendMessage {
+                    text,
+                    reasoning,
+                    attachments,
+                },
             });
         });
         Ok(())
+    }
+
+    /// The text the model will read of `replies`, if they answer the series
+    /// `call_id`, which must be the one that waits.
+    fn checked_replies(
+        &self,
+        id: i64,
+        live: &Live,
+        call_id: &str,
+        replies: &[Reply],
+    ) -> Result<String, ConfigError> {
+        let refuse = |key: String| Err(Self::memory(key));
+        if live.state() != ConversationState::Idle {
+            return refuse(veloce_i18n::t!("core.hub.questions_busy"));
+        }
+        let (_, saved) = self
+            .team
+            .store()?
+            .load(&chat_key(id))
+            .map_err(Self::memory)?;
+        let history: Vec<Message> = saved.into_iter().map(|(_, m)| m).collect();
+        let Some(series) = questions::find(&history, call_id) else {
+            return refuse(veloce_i18n::t!("core.hub.questions_unknown"));
+        };
+        match series.standing {
+            Standing::Pending => {}
+            Standing::Answered => return refuse(veloce_i18n::t!("core.hub.questions_answered")),
+            Standing::Unanswered => return refuse(veloce_i18n::t!("core.hub.questions_stale")),
+        }
+        questions::check_replies(&series.questions, replies).map_err(|reason| {
+            Self::memory(veloce_i18n::t!(
+                "core.hub.questions_invalid",
+                reason = reason
+            ))
+        })?;
+        Ok(questions::readable(&series.questions, replies))
     }
 
     pub async fn cancel(&self, id: i64) -> Result<(), ConfigError> {
         let (live, _) = self.live(id)?;
         let _ = live.commands.send(Command::Cancel).await;
         Ok(())
+    }
+
+    /// The name of the tool a pending request is about (`mcp__github__create_issue`),
+    /// or `None` if no such request waits. Read from what the server itself
+    /// announced, never from the caller.
+    pub fn pending_tool(&self, id: i64, call_id: &str) -> Option<String> {
+        let live = self.open.lock().unwrap().get(&id).cloned()?;
+        let status = lock(&live.status);
+        match &status.pending {
+            Some((pending, Event::PermissionAsked { summary, .. })) if pending == call_id => {
+                summary.split(' ').next().map(str::to_owned)
+            }
+            _ => None,
+        }
     }
 
     /// `false` if this request is no longer pending.

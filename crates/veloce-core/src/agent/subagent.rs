@@ -125,6 +125,7 @@ impl Agent {
         other.checkpoint = Some(checkpoint.to_owned());
         other.issued = self.issued.clone();
         other.turn_spent = self.turn_spent.clone();
+        other.goal_meter = self.goal_meter.clone();
         other.max_steps = self.max_steps;
         other.crew = self.crew.clone();
         // The mode is lent: whoever is called on works in plan mode too, and
@@ -211,5 +212,20 @@ impl Agent {
         Ok(format!(
             "#{ticket} sent to {name}; its answer will come to you, do not wait or ask again"
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::team::{Link, tests::team_with_servers};
+
+    #[test]
+    fn a_copy_has_at_most_the_servers_of_its_parent() {
+        let team = team_with_servers("copy");
+        let parent = team.build("a", &Link::default(), None, 0).unwrap();
+        assert_eq!(parent.copy(&team).unwrap().bot.mcp, ["x", "y"]);
+        let mut fewer = parent;
+        fewer.bot.mcp = vec!["y".into()];
+        assert_eq!(fewer.copy(&team).unwrap().bot.mcp, ["y"]);
     }
 }

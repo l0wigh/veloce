@@ -2,7 +2,7 @@
 // and whether a call that went through is worth a small celebration live.
 import type { PixelIconName } from "../../lib/ui/PixelIcon.svelte";
 
-export type Family = "files" | "exec" | "web" | "memory" | "skill" | "collab" | "bots" | "other";
+export type Family = "files" | "exec" | "web" | "memory" | "skill" | "collab" | "bots" | "external" | "other";
 /** `danger`: forgetting, deleting (coral, never celebrated). `quiet`: `pass`, faded. */
 export type Variant = "normal" | "danger" | "quiet";
 
@@ -48,15 +48,30 @@ const LOOKS: Record<string, ToolLook> = {
 };
 
 const OTHER = look("other", "tool-other");
+const EXTERNAL = look("external", "tool-external");
+
+/** The server and the tool of an MCP server declared by the user: `mcp__github__create_issue`. */
+export function externalName(name: string): { server: string; tool: string } | null {
+  // A server is named with a-z, 0-9 and `-`; the tool may hold `__` itself.
+  const m = /^mcp__([a-z0-9-]+)__(.+)$/.exec(name);
+  return m && m[1] !== BRIDGE ? { server: m[1], tool: m[2] } : null;
+}
 
 /** Any tool, MCP ones included; an unknown one falls back to "other". */
 export function lookOf(name: string): ToolLook {
-  return Object.hasOwn(LOOKS, name) ? LOOKS[name] : OTHER;
+  if (Object.hasOwn(LOOKS, name)) return LOOKS[name];
+  return externalName(name) ? EXTERNAL : OTHER;
 }
 
-/** Folds MCP names (`mcp__server__tool`) to the tool, so `mcp__veloce__read` looks like `read`. */
+/** The server that gives Claude Code the tools of Veloce. */
+const BRIDGE = "veloce";
+
+/**
+ * Folds the names of the bridge (`mcp__veloce__read`) to the tool, so it looks
+ * like `read`. The tools of a server of the user keep their whole name.
+ */
 export function baseName(name: string): string {
-  const m = /^mcp__[^_]+(?:_[^_]+)*__(.+)$/.exec(name);
+  const m = /^mcp__veloce__(.+)$/.exec(name);
   return m ? m[1] : name;
 }
 

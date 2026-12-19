@@ -34,6 +34,10 @@ export const t = messages(
       "The details of this request could not be loaded here. If you are not sure, deny it.",
     read_all: "Scroll to the end to be able to allow.",
     allow: "Allow",
+    always: "Always allow",
+    always_hint:
+      "Adds a rule to policy.toml: {tool} will no longer ask, whatever it is given. The other tools of the server still ask.",
+    server_note: "A tool of the MCP server {server}. What it does is up to that server.",
     deny: "Deny",
     more_one: "{n} more request is waiting",
     more_other: "{n} more requests are waiting",
@@ -72,6 +76,10 @@ export const t = messages(
       "Le détail de cette demande n'a pas pu être chargé ici. En cas de doute, refusez.",
     read_all: "Faites défiler jusqu'à la fin pour pouvoir autoriser.",
     allow: "Autoriser",
+    always: "Toujours autoriser",
+    always_hint:
+      "Ajoute une règle à policy.toml : {tool} ne demandera plus rien, quels que soient ses arguments. Les autres outils du serveur demandent toujours.",
+    server_note: "Un outil du serveur MCP {server}. Ce qu'il fait dépend de ce serveur.",
     deny: "Refuser",
     more_one: "{n} autre demande attend",
     more_other: "{n} autres demandes attendent",

@@ -160,8 +160,10 @@
     cursor: pointer;
     overflow-wrap: anywhere;
   }
-  li button:hover {
-    background: var(--surface-2);
+  @media (hover: hover) and (pointer: fine) {
+    li button:hover {
+      background: var(--surface-2);
+    }
   }
   .none {
     padding: var(--space-2);

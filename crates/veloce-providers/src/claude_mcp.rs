@@ -154,3 +154,77 @@ pub(crate) async fn serve(
         () = reader => {}
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::net::UnixStream;
+
+    /// The socket of the bridge speaks MCP and nothing else: no `mcp.*` method
+    /// of the web interface (nor any other RPC) answers there, and a tool call
+    /// by such a name is only an unknown tool.
+    #[tokio::test]
+    async fn the_bridge_exposes_no_rpc_of_the_interface() {
+        let (socket, listener) = Socket::bind().unwrap();
+        let path = socket.path();
+        let tool = ToolDef {
+            name: "read".into(),
+            description: "d".into(),
+            schema: json!({"type": "object"}),
+        };
+        let (calls, mut seen) = mpsc::unbounded_channel();
+        tokio::spawn(serve(socket, listener, vec![tool], calls));
+        let stream = UnixStream::connect(path).await.unwrap();
+        let (read, mut write) = stream.into_split();
+        let mut lines = BufReader::new(read).lines();
+        let methods = [
+            "mcp.list",
+            "mcp.get",
+            "mcp.save",
+            "mcp.test",
+            "mcp.delete",
+            "mcp.enable",
+            "mcp.oauth.start",
+            "mcp.oauth.logout",
+            "mcp.oauth.paste",
+        ];
+        for (i, method) in methods.iter().enumerate() {
+            let line = json!({"jsonrpc": "2.0", "id": i, "method": method, "params": {}});
+            write
+                .write_all(format!("{line}\n").as_bytes())
+                .await
+                .unwrap();
+            let answer: Value =
+                serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+            assert_eq!(answer["error"]["code"], -32601, "{method}: {answer}");
+            assert!(answer.get("result").is_none(), "{method}: {answer}");
+        }
+        for (i, name) in methods.iter().enumerate() {
+            let params = json!({"name": name, "arguments": {}});
+            let line = json!({"jsonrpc": "2.0", "id": 100 + i, "method": "tools/call",
+                              "params": params});
+            write
+                .write_all(format!("{line}\n").as_bytes())
+                .await
+                .unwrap();
+            let answer: Value =
+                serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+            assert_eq!(answer["result"]["isError"], true, "{name}: {answer}");
+        }
+        // Nothing reached the tools.
+        assert!(seen.try_recv().is_err());
+        write
+            .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/list\"}\n")
+            .await
+            .unwrap();
+        let listed: Value =
+            serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+        let names: Vec<&str> = listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert_eq!(names, ["read"]);
+    }
+}
