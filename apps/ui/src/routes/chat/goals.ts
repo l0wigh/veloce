@@ -193,25 +193,40 @@ export const hasCard = (goal: GoalState | undefined): goal is GoalState =>
 
 /**
  * Where the end card takes its place in the thread: the index of the item
- * after which it goes, the last one of the final turn of the goal. That turn
- * begins at the nudge numbered `goal.turn` (the last such line: an older goal
- * may have had the same number), or, for a goal that ended in its first turn,
- * at the message of the human that is the objective. Everything that follows
- * up to the next message or nudge (the pieces of the turn, its error) belongs
- * to it. If the start is not found, the end of the thread, as before.
+ * after which it goes, the last one of the final turn of the goal. The goal
+ * begins at the message of the human that is the objective; its turns are
+ * counted from there (a turn that goes on below a message, `split`, is the
+ * same turn), up to `goal.turn`. A turn after an answer of the human has no
+ * nudge, so the nudges alone cannot say where it is. Without that message
+ * (a goal started from a plan), the nudge numbered `goal.turn` starts the
+ * final turn. Whatever follows (pieces, warnings, errors) belongs to it. If
+ * nothing is found, the end of the thread.
  */
 export function cardAfter(items: readonly Item[], goal: GoalState): number {
   const last = items.length - 1;
+  const objective = goal.objective.trim();
+  const from = items.findLastIndex((i) => i.kind === "user" && i.text.trim() === objective);
   let start = -1;
-  if (goal.turn > 1) {
+  if (from >= 0) {
+    let n = 0;
+    for (let k = from + 1; k < items.length && start < 0; k++) {
+      const item = items[k];
+      if (item.kind === "turn" && !item.split && ++n === goal.turn) start = k;
+    }
+    // The first turn answers the objective itself.
+    if (start < 0 && goal.turn <= 1) start = from;
+  }
+  if (start < 0 && goal.turn > 1) {
     start = items.findLastIndex((i) => i.kind === "nudge" && i.nudge.turn === goal.turn);
-  } else {
-    const objective = goal.objective.trim();
-    start = items.findLastIndex((i) => i.kind === "user" && i.text.trim() === objective);
   }
   if (start < 0) return last;
+  // The nudge or the message begins the turn that follows it.
+  if (items[start].kind !== "turn" && items[start + 1]?.kind === "turn") start++;
   let end = start;
-  while (end < last && ["turn", "warning", "error"].includes(items[end + 1].kind)) end++;
+  while (end < last && ["turn", "warning", "error"].includes(items[end + 1].kind)) {
+    if (items[end + 1].kind === "turn" && !(items[end + 1] as { split?: boolean }).split) break;
+    end++;
+  }
   return end;
 }
 

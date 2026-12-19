@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { GoalState } from "../../lib/proto/GoalState";
 import type { Nudge } from "../../lib/proto/Nudge";
 import { prefs } from "../../lib/stores/prefs.svelte";
-import type { Item } from "../../lib/stores/transcript";
+import type { Item, Turn } from "../../lib/stores/transcript";
 import {
   capText,
   cardAfter,
@@ -245,10 +245,22 @@ describe("cardAfter: the card goes after the last turn of the goal", () => {
     expect(cardAfter(more, goal({ turn: 3 }))).toBe(6);
   });
   it("takes the pieces of a split turn", () => {
-    expect(cardAfter([user("u", "Move the tests"), turn("a"), turn("b"), user("x", "y")], goal({ turn: 1 }))).toBe(2);
+    expect(cardAfter([user("u", "Move the tests"), turn("a"), { ...(turn("b") as Turn), split: true }, user("x", "y")], goal({ turn: 1 }))).toBe(2);
   });
   it("ends in the first turn: the message that is the objective", () => {
     expect(cardAfter(items, goal({ turn: 1 }))).toBe(1);
+  });
+  it("counts the turn that follows an answer of the human, which has no nudge", () => {
+    const asked = [
+      user("u0", "Move the tests"),
+      turn("t1"),
+      user("a", "go on"),
+      turn("t2"),
+      user("c", "after"),
+      turn("t3"),
+    ];
+    expect(cardAfter(asked, goal({ turn: 2, phase: "done" }))).toBe(3);
+    expect(cardAfter(asked, goal({ turn: 1, phase: "stopped" }))).toBe(1);
   });
   it("takes the nudge of this goal, not of an older one with the same number", () => {
     const two = [user("a", "old"), nudge("n", 2), turn("t"), user("b", "new"), nudge("m", 2), turn("s"), user("c", "x")];

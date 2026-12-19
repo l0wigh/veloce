@@ -296,7 +296,7 @@ test("a question pauses the loop; the bar says it waits, then the report is conf
   await idle(page);
   for (const again of [false, true]) {
     if (again) await page.reload();
-    const after = page.getByText("and after?");
+    const after = page.getByText("and after?", { exact: true });
     await expect(after).toBeVisible();
     const [cardBox, messageBox] = [await card(page, "done").boundingBox(), await after.boundingBox()];
     expect(cardBox!.y).toBeLessThan(messageBox!.y);
