@@ -686,3 +686,7 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 0.8.0 was not published; 0.8.1 ships it with this change. Code in `a04a1e5`, `cba3f8b`.
 - The "Goal reached" card no longer sticks to the bottom: it is anchored in the thread by counting turns from the objective (`goals.ts`), and scrolls with it. Pixel tick; pixel confetti (`Confetti.svelte`) only when the goal ends live, not on reload nor with reduced motion.
 - **Verified:** full test pass on the release commit (see `ops/full-tests/summary`).
+
+## 2026-12-19 — 0.8.2: confetti on confirmation
+- The confetti of a goal burst when the human confirms it ("Goal reached" button, `GoalCard.svelte`), no longer when the bot reports. The live detection (`celebrates`, `ChatView.cheer`) is gone. e2e `goal.spec.ts` checks no confetti on the report, one burst on the click.
+- **Verified:** full test pass on the release commit (see `ops/full-tests/summary`).

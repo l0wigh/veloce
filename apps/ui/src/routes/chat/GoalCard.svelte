@@ -17,23 +17,21 @@
     bot,
     goal,
     running,
-    cheer = false,
-    oncheered = () => {},
   }: {
     id: number;
     bot: string;
     goal: GoalState;
     running: boolean;
-    /** The goal was seen reaching its end just now: confetti, once. */
-    cheer?: boolean;
-    oncheered?: () => void;
   } = $props();
 
   let busy = $state(false);
+  /** Confetti, once, when the human confirms the goal with the button. */
+  let cheer = $state(false);
   async function confirm() {
     busy = true;
     try {
       await conversations.closeGoal(id);
+      cheer = true;
     } catch (e) {
       showError(e);
     } finally {
@@ -69,7 +67,7 @@
 {/snippet}
 
 <div class="wrap">
-{#if cheer && (goal.phase === "reported" || goal.phase === "done")}<Confetti ondone={oncheered} />{/if}
+{#if cheer}<Confetti ondone={() => (cheer = false)} />{/if}
 {#if goal.phase === "done"}
   <div class="folded" data-goal-card="done">
     <span class="tick"><PixelIcon name="check" /></span>

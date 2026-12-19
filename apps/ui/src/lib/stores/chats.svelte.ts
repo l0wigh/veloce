@@ -6,7 +6,6 @@ import type { Event } from "../proto/Event";
 import type { Reply } from "../proto/Reply";
 import type { RpcClient } from "../rpc/client";
 import type { Notification } from "../rpc/methods";
-import { celebrates } from "../../routes/chat/goals";
 import {
   answered,
   apply,
@@ -24,8 +23,6 @@ export interface ChatView extends Transcript {
   summary: string | null;
   loading: boolean;
   error: string | null;
-  /** `started_ms` of a goal seen reaching its end live: its card cheers once. */
-  cheer?: number;
 }
 
 export type Pending = PendingPermission & { conversation: number };
@@ -167,9 +164,6 @@ export class ChatStore {
         view.conversation = { ...view.conversation, plan_state: event.plan ?? undefined };
       } else if (event.type === "goal" && view.conversation) {
         // Likewise the goal.
-        if (celebrates(view.conversation.goal_state, event.goal ?? undefined)) {
-          view.cheer = event.goal?.started_ms;
-        }
         view.conversation = { ...view.conversation, goal_state: event.goal ?? undefined };
       } else apply(view, event as Event);
     } else if (n.method === "lagged" || n.method === "closed") {

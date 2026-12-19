@@ -230,17 +230,6 @@ export function cardAfter(items: readonly Item[], goal: GoalState): number {
   return end;
 }
 
-/**
- * Confetti only when the goal is seen to be reached: it was running (or
- * paused) and now reports or is done. Not for a stop, not for a goal read
- * back (no previous state), not when the human confirms (reported, then done),
- * not for the report of a plan (no card).
- */
-export function celebrates(before: GoalState | undefined, after: GoalState | undefined): boolean {
-  if (!before || !after || !["running", "paused"].includes(before.phase)) return false;
-  return (after.phase === "reported" || after.phase === "done") && hasCard(after);
-}
-
 /** The confetti: how many squares, how long, and the design tokens they take their colour from. */
 export const CONFETTI = {
   count: 28,

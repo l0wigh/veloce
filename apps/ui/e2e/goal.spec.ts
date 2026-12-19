@@ -281,9 +281,10 @@ test("a question pauses the loop; the bar says it waits, then the report is conf
   // Nothing is final until it is confirmed: it survives a reload.
   await page.reload();
   await expect(reported).toBeVisible();
-  // Read back, not seen reaching its end: no confetti.
+  // The report alone throws no confetti: only the human's confirmation does.
   await expect(page.locator("[data-confetti]")).toHaveCount(0);
   await reported.getByRole("button", { name: "Goal reached" }).click();
+  await expect(page.locator("[data-confetti]")).toHaveCount(1);
   await expect(card(page, "reported")).toHaveCount(0);
   const folded = card(page, "done");
   await expect(folded).toContainText("Goal reached");

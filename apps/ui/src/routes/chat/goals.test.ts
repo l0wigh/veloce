@@ -7,7 +7,6 @@ import type { Item, Turn } from "../../lib/stores/transcript";
 import {
   capText,
   cardAfter,
-  celebrates,
   CONFETTI,
   confettiPieces,
   hasCard,
@@ -275,20 +274,6 @@ describe("cardAfter: the card goes after the last turn of the goal", () => {
     expect(hasCard(goal({ phase: "stopped" }))).toBe(true);
     expect(hasCard(goal({ phase: "reported", from_plan: true }))).toBe(false);
     expect(hasCard(goal({ phase: "done", from_plan: true }))).toBe(true);
-  });
-});
-
-describe("celebrates: only when the goal is seen to be reached", () => {
-  it("running or paused, then reported or done", () => {
-    expect(celebrates(goal(), goal({ phase: "reported" }))).toBe(true);
-    expect(celebrates(goal({ phase: "paused" }), goal({ phase: "done" }))).toBe(true);
-  });
-  it("not for a stop, a goal read back, a confirmation or a plan's report", () => {
-    expect(celebrates(goal(), goal({ phase: "stopped", reason: "stop" }))).toBe(false);
-    expect(celebrates(goal(), goal({ phase: "stopped", reason: "errors" }))).toBe(false);
-    expect(celebrates(undefined, goal({ phase: "reported" }))).toBe(false);
-    expect(celebrates(goal({ phase: "reported" }), goal({ phase: "done" }))).toBe(false);
-    expect(celebrates(goal(), goal({ phase: "reported", from_plan: true }))).toBe(false);
   });
 });
 

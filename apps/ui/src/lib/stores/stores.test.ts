@@ -73,34 +73,6 @@ describe("ChatStore", () => {
     expect(chats.views[4].conversation?.goal_state).toBeUndefined();
   });
 
-  it("marks a goal that reaches its end live for confetti, not a stop nor a goal read back", async () => {
-    const { chats, socket } = setup();
-    chats.open(4);
-    socket().reply("conversation.open", {
-      ...opened,
-      conversation: {
-        ...conversation,
-        goal_state: { objective: "o", phase: "reported", turn: 2, max_turns: 20, started_ms: 7 },
-      },
-    });
-    await settle();
-    // Read back: nothing to celebrate.
-    expect(chats.views[4].cheer).toBeUndefined();
-    const goal = (phase: string, started_ms = 8) => ({
-      conversation: 4,
-      type: "goal",
-      goal: { objective: "o", phase, turn: 2, max_turns: 20, started_ms },
-    });
-    socket().notify("event", goal("done", 7));
-    expect(chats.views[4].cheer).toBeUndefined();
-    socket().notify("event", goal("running"));
-    socket().notify("event", goal("stopped"));
-    expect(chats.views[4].cheer).toBeUndefined();
-    socket().notify("event", goal("running"));
-    socket().notify("event", goal("reported"));
-    expect(chats.views[4].cheer).toBe(8);
-  });
-
   it("reopens after lagged and after a reconnection", async () => {
     const { chats, client, socket } = setup();
     chats.open(4);

@@ -59,8 +59,6 @@
     {bot}
     {goal}
     {running}
-    cheer={view.cheer === goal.started_ms}
-    oncheered={() => (view.cheer = undefined)}
   />
 {/snippet}
 
