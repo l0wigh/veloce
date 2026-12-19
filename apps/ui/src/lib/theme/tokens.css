@@ -279,6 +279,7 @@
   --line-strong: #32394a;
   --accent-deep: #064e3b;
   --accent-focus: rgb(16 185 129 / 0.5);
+  --plan-focus: rgb(167 139 250 / 0.5);
 }
 
 /* ---- Light ---- */
@@ -389,6 +390,7 @@
   --line-strong: #c8d0dd;
   --accent-deep: #065f46;
   --accent-focus: rgb(5 150 105 / 0.5);
+  --plan-focus: rgb(124 58 237 / 0.45);
 }
 
 /* ---- A finger needs 40px: the bar grows by two ---- */

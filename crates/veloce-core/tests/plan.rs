@@ -1,6 +1,6 @@
-//! Plan mode, the lock: the tools offered, the refusal of every call that
-//! changes something (before any rule, in `yolo` too), the bots called on and
-//! the copies, the line for the model, and the change of the mode during a turn.
+//! Plan mode, with no lock: the tools offered are the usual ones, the calls
+//! follow the active profile, the bots called on and the copies are in the mode
+//! too, the line for the model, and the change of the mode during a turn.
 
 mod script;
 
@@ -9,32 +9,11 @@ use std::time::Duration;
 use script::*;
 use serde_json::json;
 use veloce_core::hub::Hub;
-use veloce_core::{Handle, MemoryStore, Session};
+use veloce_core::{Handle, Session};
 use veloce_proto::{ContentPart, Event, Message, Role};
 use veloce_providers::Request;
 
-const REFUSED: &str =
-    "Refused: plan mode is on, nothing can be changed. Put it in the plan instead.";
-const NOTE: &str = "Plan mode is on:";
-
-/// What a bot may be offered in plan mode.
-const OFFERED: &[&str] = &[
-    "read",
-    "glob",
-    "grep",
-    "http_fetch",
-    "doc_read",
-    "skill_load",
-    "memory_search",
-    "recall",
-    "show_image",
-    "shell",
-    "job",
-    "ask",
-    "subagent",
-    // For the bot of the conversation only, checked in `plan_state.rs`.
-    "present_plan",
-];
+const NOTE: &str = "Plan mode is on: do not implement";
 
 const ALL: &[&str] = &[
     "ask", "subagent", "read", "write", "edit", "shell", "memory", "skills",
@@ -48,22 +27,6 @@ fn tools(f: &Fixture, policy: &str, names: &[&str]) {
         json!(names)
     );
     std::fs::write(f.team.global.join("bots/lead.toml"), spec).unwrap();
-}
-
-fn allow_everything(f: &Fixture) {
-    let rules: String = [
-        "write",
-        "edit",
-        "shell",
-        "keep",
-        "memory_save",
-        "skill_write",
-        "bot_create",
-    ]
-    .iter()
-    .map(|t| format!("[[rules]]\ntool='{t}'\npattern='*'\naction='allow'\n"))
-    .collect();
-    std::fs::write(f.team.global.join("policy.toml"), rules).unwrap();
 }
 
 /// A session of `lead` whose conversation is in plan mode.
@@ -101,89 +64,45 @@ fn says_plan(request: &Request) -> bool {
         .any(|m| m.role == Role::User && texts(m).iter().any(|t| t.starts_with(NOTE)))
 }
 
-fn refused(n: usize) -> Vec<(String, bool)> {
-    vec![(REFUSED.into(), true); n]
-}
-
 #[tokio::test(start_paused = true)]
-async fn nothing_that_changes_is_done_even_in_yolo_and_with_allow_rules() {
-    let f = fixture("plan-yolo", "yolo");
-    tools(&f, "yolo", ALL);
-    allow_everything(&f);
-    // To forget: the memory must exist for the call to get as far as the lock.
-    let memory = f.store.put("me", "keep me", false).unwrap();
-    f.script.calls(
-        "lead",
-        vec![
-            write("a", "x"),
-            ("edit", json!({"path": "a", "old": "x", "new": "y"})),
-            ("shell", json!({"command": "touch b"})),
-            ("shell", json!({"command": "ls > f"})),
-            ("shell", json!({"command": "cat x | sh"})),
-            ("shell", json!({"command": "sleep 1", "keep": true})),
-            ("shell", json!({"command": "sleep 1", "wait": false})),
-            ("memory_save", json!({"text": "kept", "scope": "me"})),
-            ("memory_forget", json!({"id": memory})),
-            (
-                "skill_write",
-                json!({"name": "s", "description": "d", "content": "c"}),
-            ),
-            ("bot_create", json!({"name": "z", "persona": "p"})),
-        ],
-    );
+async fn a_write_in_plan_mode_runs_in_auto_as_it_does_outside() {
+    let f = fixture("plan-auto", "auto");
+    tools(&f, "auto", ALL);
+    f.script.calls("lead", vec![write("a", "x")]);
+    f.script.text("lead", "done");
     let mut handle = planned(&f);
     send(&mut handle, message("go")).await;
-    finish(&mut handle).await;
-
-    let request = f.script.requests("lead").pop().unwrap();
-    let results = results(&request.messages);
-    for (content, error) in &results {
-        assert!(error, "{content}");
-    }
-    // Each call of the list is refused with the words of the spec, or is a
-    // tool this bot has not got at all: none ran.
-    let words: Vec<&str> = results.iter().map(|r| r.0.as_str()).collect();
-    assert_eq!(words, vec![REFUSED; 11], "{words:?}");
-    // The memory is still there.
-    assert!(f.store.get(memory).unwrap().is_some());
-    for file in ["a", "b", "f"] {
-        assert!(!f.folder.join(file).exists(), "{file}");
-    }
-}
-
-// Real time: the commands run for real.
-#[tokio::test]
-async fn the_commands_that_only_read_go_on() {
-    let f = fixture("plan-read", "yolo");
-    tools(&f, "yolo", ALL);
-    std::fs::write(f.folder.join("notes.txt"), "hello plan").unwrap();
-    f.script.calls(
-        "lead",
-        vec![
-            ("shell", json!({"command": "ls"})),
-            ("shell", json!({"command": "cat notes.txt"})),
-            ("shell", json!({"command": "git status"})),
-            read("notes.txt"),
-        ],
-    );
-    let mut handle = planned(&f);
-    send(&mut handle, message("look")).await;
-    finish(&mut handle).await;
-    let request = f.script.requests("lead").pop().unwrap();
-    let results = results(&request.messages);
-    assert_eq!(results.len(), 4);
-    assert_eq!(results[3], ok("hello plan"), "{results:?}");
+    let events = finish(&mut handle).await;
     assert!(
-        results[0].0.contains("notes.txt") && !results[0].1,
-        "{results:?}"
+        !events
+            .iter()
+            .any(|e| matches!(e, Event::PermissionAsked { .. })),
+        "{events:#?}"
     );
-    assert!(results[1].0.contains("hello plan") && !results[1].1);
-    // `git status` is read only; that it fails here (no repository) is not the lock.
-    assert_ne!(results[2].0, REFUSED);
+    assert_eq!(std::fs::read_to_string(f.folder.join("a")).unwrap(), "x");
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_tools_offered_are_the_list_and_the_line_comes_with_the_message_only() {
+async fn a_write_in_plan_mode_is_asked_in_strict_as_it_is_outside() {
+    let f = fixture("plan-strict", "strict");
+    tools(&f, "strict", ALL);
+    f.script.calls("lead", vec![write("a", "x")]);
+    f.script.text("lead", "done");
+    let mut handle = planned(&f);
+    send(&mut handle, message("go")).await;
+    let events = until(&mut handle, |e| matches!(e, Event::PermissionAsked { .. })).await;
+    let Some(Event::PermissionAsked { call_id, .. }) = events.last() else {
+        panic!("{events:#?}");
+    };
+    // Nothing is written before the answer.
+    assert!(!f.folder.join("a").exists());
+    send(&mut handle, answer(call_id, false)).await;
+    finish(&mut handle).await;
+    assert!(!f.folder.join("a").exists());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_usual_tools_are_offered_and_the_note_comes_with_the_message_only() {
     let f = fixture("plan-tools", "yolo");
     tools(&f, "yolo", ALL);
     f.script.text("lead", "outside plan");
@@ -193,6 +112,7 @@ async fn the_tools_offered_are_the_list_and_the_line_comes_with_the_message_only
     let normal = f.script.requests("lead").pop().unwrap();
     assert!(names(&normal).contains(&"write") && names(&normal).contains(&"memory_save"));
     assert!(!says_plan(&normal));
+    assert!(!names(&normal).contains(&"present_plan"));
 
     let f = fixture("plan-tools-on", "yolo");
     tools(&f, "yolo", ALL);
@@ -202,33 +122,15 @@ async fn the_tools_offered_are_the_list_and_the_line_comes_with_the_message_only
     finish(&mut handle).await;
     let request = f.script.requests("lead").pop().unwrap();
     let offered = names(&request);
-    for name in &offered {
-        assert!(OFFERED.contains(name), "{name} offered in plan mode");
-    }
-    for name in [
-        "read",
-        "shell",
-        "job",
-        "ask",
-        "subagent",
-        "memory_search",
-        "skill_load",
-    ] {
+    // The same tools as outside the mode, and `present_plan` besides.
+    for name in names(&normal) {
         assert!(offered.contains(&name), "{name} missing: {offered:?}");
     }
-    for name in [
-        "write",
-        "edit",
-        "memory_save",
-        "memory_forget",
-        "skill_write",
-        "bot_create",
-        "plan_done",
-    ] {
-        assert!(!offered.contains(&name), "{name}");
+    for name in ["write", "edit", "present_plan"] {
+        assert!(offered.contains(&name), "{name} missing: {offered:?}");
     }
-    assert!(offered.contains(&"present_plan"));
-    // The line is on the message of the human, and the system prompt is the
+    assert!(!offered.contains(&"plan_done"));
+    // The note is on the message of the human, and the system prompt is the
     // one of any other conversation.
     assert!(says_plan(&request));
     assert!(!request.system.contains("Plan mode") && !normal.system.contains("Plan mode"));
@@ -246,57 +148,32 @@ async fn the_tools_offered_are_the_list_and_the_line_comes_with_the_message_only
 #[tokio::test(start_paused = true)]
 async fn a_bot_called_on_by_ask_is_in_plan_mode_too() {
     let f = fixture("plan-ask", "yolo");
-    // The asked bot has no more tools than the bot that asks.
     tools(&f, "yolo", &["ask", "read", "write", "edit", "shell"]);
     let spec =
         "name='x'\nprovider='s'\nmodel='x'\npolicy='yolo'\ntools=['read','write','edit','shell']\n";
     std::fs::write(f.team.global.join("bots/x.toml"), spec).unwrap();
-    allow_everything(&f);
-    f.script.calls("lead", vec![ask("x", "change it")]);
-    f.script.calls(
-        "x",
-        vec![
-            write("a", "x"),
-            ("shell", json!({"command": "touch b"})),
-            ("shell", json!({"command": "ls > f"})),
-        ],
-    );
-    f.script.text("x", "could not");
+    f.script.calls("lead", vec![ask("x", "look at it")]);
+    f.script.text("x", "seen");
+    f.script.text("lead", "done");
     let mut handle = planned(&f);
     send(&mut handle, message("go")).await;
     finish(&mut handle).await;
 
     let asked = f.script.requests("x");
-    // First protection: its tools are filtered.
-    for name in names(&asked[0]) {
-        assert!(OFFERED.contains(&name), "{name}");
-    }
-    assert!(!names(&asked[0]).contains(&"write"));
     assert!(says_plan(&asked[0]));
-    // Second: its calls are refused.
-    assert_eq!(results(&asked[1].messages), refused(3));
-    for file in ["a", "b", "f"] {
-        assert!(!f.folder.join(file).exists(), "{file}");
-    }
+    // Its tools are its own: nothing is taken away.
+    assert!(names(&asked[0]).contains(&"write"));
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_subagent_is_in_plan_mode_too() {
+async fn a_subagent_keeps_its_tools_in_plan_mode() {
     let f = fixture("plan-sub", "yolo");
     tools(&f, "yolo", &["subagent", "read", "write", "edit", "shell"]);
-    allow_everything(&f);
     f.script
-        .calls("lead", vec![("subagent", json!({"task": "change a"}))]);
+        .calls("lead", vec![("subagent", json!({"task": "look at a"}))]);
     // The next reply of the model is the copy's.
-    f.script.calls(
-        "lead",
-        vec![
-            write("a", "x"),
-            ("edit", json!({"path": "a", "old": "x", "new": "y"})),
-            ("shell", json!({"command": "touch b"})),
-        ],
-    );
-    f.script.text("lead", "nothing done");
+    f.script.text("lead", "seen");
+    f.script.text("lead", "done");
     let mut handle = planned(&f);
     send(&mut handle, message("go")).await;
     finish(&mut handle).await;
@@ -307,15 +184,8 @@ async fn a_subagent_is_in_plan_mode_too() {
         .into_iter()
         .filter(|r| r.system.contains("You are a subagent"))
         .collect();
-    assert_eq!(copy.len(), 2);
-    for name in names(&copy[0]) {
-        assert!(OFFERED.contains(&name), "{name}");
-    }
-    assert!(!names(&copy[0]).contains(&"write"));
-    assert_eq!(results(&copy[1].messages), refused(3));
-    for file in ["a", "b"] {
-        assert!(!f.folder.join(file).exists(), "{file}");
-    }
+    assert!(!copy.is_empty());
+    assert!(names(&copy[0]).contains(&"write"));
 }
 
 /// Waits for the provider to have been asked `n` times.
@@ -363,17 +233,16 @@ async fn the_mode_is_kept_and_a_change_during_a_turn_counts_from_the_next_step()
         }
     }
     let all = f.script.requests("lead");
-    // The step under way kept its tools, the next one has the list and the line.
+    // The step under way had no note, the next one has it; the tools are the same.
     assert!(names(&all[0]).contains(&"write") && !says_plan(&all[0]));
-    assert!(!names(&all[1]).contains(&"write") && says_plan(&all[1]));
-    // The `read` of the first step ran, the `write` was refused: the mode is
-    // read when the call is made.
-    assert_eq!(
-        results(&all[1].messages),
-        vec![ok("content"), (REFUSED.into(), true)]
-    );
-    assert!(!f.folder.join("w").exists());
-    // Kept without the line.
+    assert!(names(&all[1]).contains(&"write") && says_plan(&all[1]));
+    // Both calls ran: the profile decides, not the mode.
+    let done = results(&all[1].messages);
+    assert_eq!(done.len(), 2, "{done:?}");
+    assert_eq!(done[0], ok("content"));
+    assert!(!done[1].1, "{done:?}");
+    assert!(f.folder.join("w").exists());
+    // Kept without the note.
     let history = hub.open(id).unwrap().history;
     for message in &history {
         assert!(
@@ -400,7 +269,7 @@ async fn the_mode_is_kept_and_a_change_during_a_turn_counts_from_the_next_step()
     hub.send(id, "once more".into(), None).await.unwrap();
     while !window.events.recv().await.unwrap().ends_turn() {}
     let last = f.script.requests("lead").pop().unwrap();
-    assert!(says_plan(&last) && !names(&last).contains(&"write"));
+    assert!(says_plan(&last));
 
     // Switched off, the next turn is as any other.
     hub.set_plan(id, false).unwrap();

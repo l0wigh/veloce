@@ -545,12 +545,7 @@ impl Agent {
             if let Some(attachments) = &self.attachments {
                 attachments.load(&mut messages);
             }
-            let mut tools: Vec<_> = self
-                .tools
-                .iter()
-                .map(|t| t.def())
-                .filter(|d| !plan || plan::offered(&d.name))
-                .collect();
+            let mut tools: Vec<_> = self.tools.iter().map(|t| t.def()).collect();
             if self.plan_slot.is_some() {
                 if plan {
                     tools.push(plan::present_def());
@@ -1158,10 +1153,6 @@ impl Agent {
             .find(|t| t.def().name == call.name)
             .ok_or_else(unknown)?;
         let access = tool.access(&call.arguments, context)?;
-        // Plan mode: before any rule, the profile, the judge or the human.
-        if self.plan.load(Ordering::SeqCst) && !plan::allows(&call.name, &access, &policy) {
-            return Err(plan::REFUSED.into());
-        }
         // Refused before anyone is asked.
         if matches!(access, Access::Keep(_)) && self.copy_of.is_some() {
             return Err("`keep` is not available to a subagent".into());

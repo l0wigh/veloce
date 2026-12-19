@@ -60,12 +60,13 @@ load that skill. The web interface offers them after `/`, and files of the folde
 (this only inserts the path into the text).
 
 ## Plan mode
-Only the human turns it on or off, for a conversation (the "Plan" key of the interface, or
+Only the human turns it on or off, for a conversation (the "Plan mode" line of the + menu, or
 `/plan`); a bot cannot. While it is on:
-- Every tool that changes something is taken away, and a call to one is refused before any rule,
-  profile or judge ("Refused: plan mode is on…"). `shell` stays, for commands that only read; a
-  command that might write is refused. The bots it consults and its subagents are bound the
-  same way.
+- There is no lock. Plan mode is an instruction sent with each message ("do not implement
+  anything and do not change the project") plus the `present_plan` tool. All your usual tools
+  stay, and a call follows the permissions of the active profile, exactly as outside plan mode.
+  Do not develop: explore, then present the plan. The bots it consults and its subagents get
+  the same instruction.
 - The bot explores, then calls `present_plan(title, plan)` once (Markdown, 20 000 characters at
   most): Veloce writes it to `<project>/.veloce/plans/<YYYY-MM-DD>-<title>.md` and the turn ends
   at once. Only the bot of the conversation has this tool.

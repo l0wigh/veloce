@@ -227,7 +227,8 @@
       // `/plan`: the mode first, then what follows it, if anything.
       const command = canPlan ? planCommand(body) : null;
       if (command) {
-        await conversations.setPlan(id, true);
+        // Alone, the command switches; with a text, it turns the mode on.
+        await conversations.setPlan(id, command.rest === "" && sent.length === 0 ? !plan : true);
         body = command.rest;
       }
       if (body === "" && sent.length === 0) {
@@ -280,6 +281,7 @@
 
 <form
   class:expanded
+  class:plan={canPlan && plan}
   onsubmit={(e) => {
     e.preventDefault();
     void send();
@@ -297,7 +299,7 @@
     aria-label={t("reply", { bot })}
     aria-controls={open ? listId : undefined}
     aria-activedescendant={open ? `${listId}-${current}` : undefined}
-    placeholder={t("reply_hint")}
+    placeholder={canPlan && plan ? t("plan_hint") : t("reply_hint")}
     enterkeyhint={touch ? "enter" : "send"}
     oninput={track}
     onkeyup={track}
@@ -347,18 +349,6 @@
         {menu}
         onmenu={(m) => (menu = m)}
       />
-      {#if canPlan}
-        <Button
-          class="plan-key"
-          variant={plan ? "selected" : "standard"}
-          aria-pressed={plan}
-          title={t("plan_key_hint")}
-          disabled={!connected}
-          onclick={() => conversations.setPlan(id, !plan).catch(showError)}
-        >
-          {t("plan_key")}
-        </Button>
-      {/if}
     </div>
     <div class="right">
       <Button
@@ -396,6 +386,11 @@
   {/if}
   {#if menu === "add"}
     <AddMenu
+      plan={canPlan ? plan : undefined}
+      ontoggleplan={() => {
+        menu = null;
+        conversations.setPlan(id, !plan).catch(showError);
+      }}
       onclose={() => (menu = null)}
       onattach={() => {
         menu = null;
@@ -421,6 +416,10 @@
   /* A floating list that holds the focus is not the field: the filet stays. */
   form:focus-within:not(:has(:global(.popup):focus-within)) {
     border-color: var(--accent-focus);
+  }
+  /* Plan mode: only the focus filet changes, to the soft violet. */
+  form.plan:focus-within:not(:has(:global(.popup):focus-within)) {
+    border-color: var(--plan-focus);
   }
   .files {
     padding: var(--space-2) var(--space-3) 0;
@@ -469,14 +468,6 @@
   }
   .left {
     flex: 1;
-  }
-  /* The same height as the capsule beside it; the tap area stays 40px. */
-  .left :global(.plan-key) {
-    flex-shrink: 0;
-    height: var(--key-icon);
-    min-height: var(--key-icon);
-    padding: 0 10px;
-    font-size: var(--text-xs);
   }
   .right {
     flex-shrink: 0;
