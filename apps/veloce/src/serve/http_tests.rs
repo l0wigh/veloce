@@ -343,6 +343,9 @@ async fn revocation_closes_the_connection_of_the_device() {
     let hello = json!({"jsonrpc": "2.0", "id": 1, "method": "server.hello"});
     far.send(Frame::text(hello.to_string())).await.unwrap();
     assert_eq!(json_of(&mut far).await["id"], 1);
+    // The server pings as soon as it starts: send the pong now, while it still
+    // reads, or the next read writes it to a closed pipe (`BrokenPipe`).
+    far.flush().await.unwrap();
     shared
         .notices
         .send(Notice::DeviceRevoked(paired.id))
