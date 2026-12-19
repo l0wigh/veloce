@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { GoalState } from "../../lib/proto/GoalState";
   import type { ChatView } from "../../lib/stores/chats.svelte";
   import type { Awaited } from "../../lib/stores/transcript";
   import { Avatar, BotFrame, Button, EmptyState, Markdown, Spinner } from "../../lib/ui";
@@ -9,6 +10,7 @@
   import McpLine from "./McpLine.svelte";
   import { mcpNotice } from "./mcpNotice";
   import NudgeLine from "./NudgeLine.svelte";
+  import { cardAfter, hasCard } from "./goals";
   import { cards } from "./plans";
   import { series } from "./questions";
   import TurnView from "./TurnView.svelte";
@@ -41,11 +43,26 @@
     running,
   });
   const asked = $derived({ id: view.id, series: series(view), running });
+  const goal = $derived(hasCard(view.conversation?.goal_state) ? view.conversation?.goal_state : undefined);
+  const cardIndex = $derived(goal ? cardAfter(view.items, goal) : -1);
   const lastItem = $derived(view.items.at(-1));
   const answering = $derived(
     view.items.some((i) => i.kind === "turn" && i.status === "running"),
   );
 </script>
+
+<!-- The end of a goal takes its place in the thread, after its last turn. A goal
+  started from a plan reports with the plan's card, which is confirmed once. -->
+{#snippet end(goal: GoalState)}
+  <GoalCard
+    id={view.id}
+    {bot}
+    {goal}
+    {running}
+    cheer={view.cheer === goal.started_ms}
+    oncheered={() => (view.cheer = undefined)}
+  />
+{/snippet}
 
 {#if view.summary}
   <details class="summary">
@@ -53,7 +70,7 @@
     <Markdown source={view.summary} />
   </details>
 {/if}
-{#each view.items as item (item.key)}
+{#each view.items as item, index (item.key)}
   {#if item.kind === "user"}
     {@const answers = item.replied ? view.questions?.[item.replied.callId] : undefined}
     {#if item.replied && answers}
@@ -72,15 +89,12 @@
       {item.kind === "error" ? t("failed_turn") : t("warning")} : {visible(item.message)}
     </p>
   {/if}
+  {#if goal && index === cardIndex}{@render end(goal)}{/if}
 {:else}
   <EmptyState title={t("ready")} message={t("ready_folder", { bot, folder })}>
     <BotFrame size="xl" {bot}><Avatar {bot} size={36} /></BotFrame>
   </EmptyState>
 {/each}
-<!-- A goal started from a plan reports with the plan's card, which is confirmed once. -->
-{#if view.conversation?.goal_state && ["reported", "stopped", "done"].includes(view.conversation.goal_state.phase) && !(view.conversation.goal_state.from_plan && view.conversation.goal_state.phase === "reported")}
-  <GoalCard id={view.id} {bot} goal={view.conversation.goal_state} {running} />
-{/if}
 {#if running && lastItem?.kind === "user" && !answering}
   <p class="muted row"><Spinner size={12} />{t("thinking_wait", { bot })}</p>
 {/if}

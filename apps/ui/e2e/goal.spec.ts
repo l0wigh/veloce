@@ -281,6 +281,8 @@ test("a question pauses the loop; the bar says it waits, then the report is conf
   // Nothing is final until it is confirmed: it survives a reload.
   await page.reload();
   await expect(reported).toBeVisible();
+  // Read back, not seen reaching its end: no confetti.
+  await expect(page.locator("[data-confetti]")).toHaveCount(0);
   await reported.getByRole("button", { name: "Goal reached" }).click();
   await expect(card(page, "reported")).toHaveCount(0);
   const folded = card(page, "done");
@@ -288,6 +290,17 @@ test("a question pauses the loop; the bar says it waits, then the report is conf
   await expect(folded).toContainText("2 turns");
   await page.reload();
   await expect(card(page, "done")).toBeVisible();
+  // The card keeps its place in the thread when messages follow, also after a reload.
+  await prompt(page).fill("and after?");
+  await send(page).click();
+  await idle(page);
+  for (const again of [false, true]) {
+    if (again) await page.reload();
+    const after = page.getByText("and after?");
+    await expect(after).toBeVisible();
+    const [cardBox, messageBox] = [await card(page, "done").boundingBox(), await after.boundingBox()];
+    expect(cardBox!.y).toBeLessThan(messageBox!.y);
+  }
 });
 
 test("Stop ends the goal and the turn under way; the card says who stopped it", async ({ veloce, browsers }) => {

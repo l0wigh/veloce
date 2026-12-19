@@ -4,6 +4,7 @@
 import type { GoalReason } from "../../lib/proto/GoalReason";
 import type { GoalState } from "../../lib/proto/GoalState";
 import type { Nudge } from "../../lib/proto/Nudge";
+import type { Item } from "../../lib/stores/transcript";
 import { cost } from "./format";
 import { prefs } from "../../lib/stores/prefs.svelte";
 
@@ -182,3 +183,79 @@ export const STOPS: readonly GoalReason[] = ["turns", "time", "cap", "errors", "
 
 /** The bad ones: the provider failed, not the human nor a limit. */
 export const failed = (reason?: GoalReason) => reason === "errors";
+
+/** The phases in which the card says the goal is over. */
+export const OVER: readonly GoalState["phase"][] = ["reported", "stopped", "done"];
+
+/** The card is shown for these (a goal from a plan reports with the plan's card). */
+export const hasCard = (goal: GoalState | undefined): goal is GoalState =>
+  !!goal && OVER.includes(goal.phase) && !(goal.from_plan && goal.phase === "reported");
+
+/**
+ * Where the end card takes its place in the thread: the index of the item
+ * after which it goes, the last one of the final turn of the goal. That turn
+ * begins at the nudge numbered `goal.turn` (the last such line: an older goal
+ * may have had the same number), or, for a goal that ended in its first turn,
+ * at the message of the human that is the objective. Everything that follows
+ * up to the next message or nudge (the pieces of the turn, its error) belongs
+ * to it. If the start is not found, the end of the thread, as before.
+ */
+export function cardAfter(items: readonly Item[], goal: GoalState): number {
+  const last = items.length - 1;
+  let start = -1;
+  if (goal.turn > 1) {
+    start = items.findLastIndex((i) => i.kind === "nudge" && i.nudge.turn === goal.turn);
+  } else {
+    const objective = goal.objective.trim();
+    start = items.findLastIndex((i) => i.kind === "user" && i.text.trim() === objective);
+  }
+  if (start < 0) return last;
+  let end = start;
+  while (end < last && ["turn", "warning", "error"].includes(items[end + 1].kind)) end++;
+  return end;
+}
+
+/**
+ * Confetti only when the goal is seen to be reached: it was running (or
+ * paused) and now reports or is done. Not for a stop, not for a goal read
+ * back (no previous state), not when the human confirms (reported, then done),
+ * not for the report of a plan (no card).
+ */
+export function celebrates(before: GoalState | undefined, after: GoalState | undefined): boolean {
+  if (!before || !after || !["running", "paused"].includes(before.phase)) return false;
+  return (after.phase === "reported" || after.phase === "done") && hasCard(after);
+}
+
+/** The confetti: how many squares, how long, and the design tokens they take their colour from. */
+export const CONFETTI = {
+  count: 28,
+  ms: 1000,
+  tones: ["--accent", "--accent-text", "--info", "--learn-skill", "--learn-upgrade", "--tool-bots"],
+} as const;
+
+export interface Piece {
+  x: number;
+  dx: number;
+  up: number;
+  fall: number;
+  delay: number;
+  size: number;
+  tone: number;
+}
+
+/** The squares of a burst, the same every time (no randomness: steady, testable). */
+export function confettiPieces(): Piece[] {
+  return Array.from({ length: CONFETTI.count }, (_, i) => {
+    const side = i % 2 ? 1 : -1;
+    const spread = 20 + ((i * 37) % 100);
+    return {
+      x: 10 + ((i * 29) % 81),
+      dx: side * spread,
+      up: -(30 + ((i * 17) % 50)),
+      fall: 50 + ((i * 23) % 60),
+      delay: (i * 13) % 160,
+      size: i % 3 === 0 ? 8 : 6,
+      tone: i % CONFETTI.tones.length,
+    };
+  });
+}

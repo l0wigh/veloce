@@ -3,8 +3,14 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { GoalState } from "../../lib/proto/GoalState";
 import type { Nudge } from "../../lib/proto/Nudge";
 import { prefs } from "../../lib/stores/prefs.svelte";
+import type { Item } from "../../lib/stores/transcript";
 import {
   capText,
+  cardAfter,
+  celebrates,
+  CONFETTI,
+  confettiPieces,
+  hasCard,
   defaults,
   elapsedText,
   goalCommand,
@@ -207,5 +213,80 @@ describe("the bar", () => {
     expect(subscription(goal({ unpriced_calls: 3 }))).toBe(true);
     expect(subscription(goal({ unpriced_calls: 3, priced_calls: 1 }))).toBe(false);
     expect(subscription(goal())).toBe(false);
+  });
+});
+
+const user = (key: string, text: string): Item => ({ kind: "user", key, text });
+const nudge = (key: string, turn: number): Item => ({
+  kind: "nudge",
+  key,
+  nudge: { turn, max_turns: 20, text: "t" },
+});
+const turn = (key: string): Item => ({ kind: "turn", key, bot: "a", status: "done", blocks: [] });
+
+describe("cardAfter: the card goes after the last turn of the goal", () => {
+  const items: Item[] = [
+    user("u0", "Move the tests"),
+    turn("t1"),
+    nudge("n2", 2),
+    turn("t2"),
+    nudge("n3", 3),
+    turn("t3"),
+    { kind: "error", key: "e3", message: "boom" },
+    user("u1", "thanks"),
+    turn("t4"),
+  ];
+  it("sits after the turn of the last nudge, and its error", () => {
+    expect(cardAfter(items, goal({ turn: 3, phase: "reported" }))).toBe(6);
+    expect(cardAfter(items, goal({ turn: 2, phase: "stopped" }))).toBe(3);
+  });
+  it("stays there when messages follow", () => {
+    const more = [...items, user("u2", "again"), turn("t5")];
+    expect(cardAfter(more, goal({ turn: 3 }))).toBe(6);
+  });
+  it("takes the pieces of a split turn", () => {
+    expect(cardAfter([user("u", "Move the tests"), turn("a"), turn("b"), user("x", "y")], goal({ turn: 1 }))).toBe(2);
+  });
+  it("ends in the first turn: the message that is the objective", () => {
+    expect(cardAfter(items, goal({ turn: 1 }))).toBe(1);
+  });
+  it("takes the nudge of this goal, not of an older one with the same number", () => {
+    const two = [user("a", "old"), nudge("n", 2), turn("t"), user("b", "new"), nudge("m", 2), turn("s"), user("c", "x")];
+    expect(cardAfter(two, goal({ turn: 2, objective: "new" }))).toBe(5);
+  });
+  it("falls back to the end of the thread when the start is not found", () => {
+    expect(cardAfter(items, goal({ turn: 9 }))).toBe(items.length - 1);
+    expect(cardAfter(items, goal({ turn: 1, objective: "unknown" }))).toBe(items.length - 1);
+  });
+  it("has a card for reported, stopped and done, but not the report of a plan", () => {
+    expect(hasCard(goal({ phase: "running" }))).toBe(false);
+    expect(hasCard(goal({ phase: "stopped" }))).toBe(true);
+    expect(hasCard(goal({ phase: "reported", from_plan: true }))).toBe(false);
+    expect(hasCard(goal({ phase: "done", from_plan: true }))).toBe(true);
+  });
+});
+
+describe("celebrates: only when the goal is seen to be reached", () => {
+  it("running or paused, then reported or done", () => {
+    expect(celebrates(goal(), goal({ phase: "reported" }))).toBe(true);
+    expect(celebrates(goal({ phase: "paused" }), goal({ phase: "done" }))).toBe(true);
+  });
+  it("not for a stop, a goal read back, a confirmation or a plan's report", () => {
+    expect(celebrates(goal(), goal({ phase: "stopped", reason: "stop" }))).toBe(false);
+    expect(celebrates(goal(), goal({ phase: "stopped", reason: "errors" }))).toBe(false);
+    expect(celebrates(undefined, goal({ phase: "reported" }))).toBe(false);
+    expect(celebrates(goal({ phase: "reported" }), goal({ phase: "done" }))).toBe(false);
+    expect(celebrates(goal(), goal({ phase: "reported", from_plan: true }))).toBe(false);
+  });
+});
+
+describe("confettiPieces", () => {
+  it("are the same every time, square, inside the card, and of design tokens", () => {
+    const pieces = confettiPieces();
+    expect(pieces).toEqual(confettiPieces());
+    expect(pieces).toHaveLength(CONFETTI.count);
+    expect(pieces.every((p) => p.x >= 0 && p.x <= 100 && p.tone < CONFETTI.tones.length)).toBe(true);
+    expect(CONFETTI.tones.every((n) => n.startsWith("--"))).toBe(true);
+    expect(Math.max(...pieces.map((p) => p.delay)) + CONFETTI.ms).toBeLessThan(1300);
   });
 });

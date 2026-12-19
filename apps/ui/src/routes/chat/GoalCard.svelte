@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { GoalState } from "../../lib/proto/GoalState";
   import { conversations } from "../../lib/stores";
-  import { Button, Card, Chip, Icon, Markdown, showError } from "../../lib/ui";
+  import { Button, Card, Chip, Icon, Markdown, PixelIcon, showError } from "../../lib/ui";
   import { visible } from "../permissions/visible";
+  import Confetti from "./Confetti.svelte";
   import { elapsedText, failed, money, capText, subscription } from "./goals";
   import { t } from "./messages";
 
@@ -16,7 +17,17 @@
     bot,
     goal,
     running,
-  }: { id: number; bot: string; goal: GoalState; running: boolean } = $props();
+    cheer = false,
+    oncheered = () => {},
+  }: {
+    id: number;
+    bot: string;
+    goal: GoalState;
+    running: boolean;
+    /** The goal was seen reaching its end just now: confetti, once. */
+    cheer?: boolean;
+    oncheered?: () => void;
+  } = $props();
 
   let busy = $state(false);
   async function confirm() {
@@ -57,9 +68,11 @@
   {#if goal.cost_partial}<p class="partial">{t("goal_cost_partial")}</p>{/if}
 {/snippet}
 
+<div class="wrap">
+{#if cheer && (goal.phase === "reported" || goal.phase === "done")}<Confetti ondone={oncheered} />{/if}
 {#if goal.phase === "done"}
   <div class="folded" data-goal-card="done">
-    <Icon name="check" size={15} />
+    <span class="tick"><PixelIcon name="check" /></span>
     <b>{t("goal_card_done")}</b>
     <span class="rest">· {t("goal_turns_value", { n: goal.turn })} · {cost} · {elapsedText(goal.elapsed_ms)}</span>
   </div>
@@ -79,7 +92,7 @@
         <div class="foot">
           <span class="tip">{t("goal_reported_tip")}</span>
           <Button variant="primary" {busy} disabled={running} onclick={confirm}>
-            <Icon name="check" size={14} />{t("goal_confirm")}
+            <PixelIcon name="check" />{t("goal_confirm")}
           </Button>
         </div>
       </div>
@@ -103,8 +116,16 @@
     </Card>
   </section>
 {/if}
+</div>
 
 <style>
+  .wrap {
+    position: relative;
+    min-width: 0;
+  }
+  .tick {
+    display: inline-flex;
+  }
   .end {
     container: ec / inline-size;
     min-width: 0;
