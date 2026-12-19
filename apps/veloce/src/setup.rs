@@ -752,100 +752,6 @@ pub fn remove_provider(name: &str) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("veloce-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    #[test]
-    fn always_allow_adds_one_rule_for_the_tool_and_nothing_wider() {
-        use veloce_policy::{Access, Decision, Policy};
-        use veloce_proto::Profile;
-        let dir = scratch("allow-a");
-        let path = dir.join("policy.toml");
-        let old = "# mine\n[[rules]]\ntool = \"shell\"\npattern = \"rm *\"\naction = \"deny\"\n";
-        std::fs::write(&path, old).unwrap();
-        assert!(allow_tool(&dir, "mcp__github__create_issue").unwrap());
-        // Once is enough, and what was there stays.
-        assert!(!allow_tool(&dir, "mcp__github__create_issue").unwrap());
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.starts_with(old), "{text}");
-        assert_eq!(text.matches("[[rules]]").count(), 2);
-        let mut policy = Policy::new(Profile::Auto, dir.clone(), "/nowhere".into());
-        policy.add_rules(&text, true).unwrap();
-        let access = |tool: &str| Access::External {
-            server: "github".into(),
-            tool: tool.into(),
-        };
-        assert_eq!(
-            policy.evaluate("mcp__github__create_issue", &access("create_issue")),
-            Decision::Allow
-        );
-        // Not the other tools of the server.
-        assert!(matches!(
-            policy.evaluate("mcp__github__delete_repo", &access("delete_repo")),
-            Decision::Ask(_)
-        ));
-        // Without a file: the file is created, private.
-        let other = scratch("allow-b");
-        assert!(allow_tool(&other, "mcp__a__b").unwrap());
-        assert!(other.join("policy.toml").is_file());
-    }
-
-    #[test]
-    fn always_allow_refuses_what_is_not_an_external_tool() {
-        let dir = scratch("allow-c");
-        for name in [
-            "shell",
-            "mcp__veloce__read",
-            "mcp__github",
-            "mcp____x",
-            "mcp__a__",
-        ] {
-            assert!(allow_tool(&dir, name).is_err(), "{name}");
-        }
-        assert!(!dir.join("policy.toml").exists());
-    }
-
-    #[test]
-    fn the_interface_offers_the_same_tools() {
-        let names = |source: &str, after: &str| -> Vec<String> {
-            let list = source.split_once(after).unwrap().1;
-            let list = list.split_once(']').unwrap().0;
-            list.split('"')
-                .skip(1)
-                .step_by(2)
-                .map(str::to_owned)
-                .collect()
-        };
-        let sorted = |mut list: Vec<String>| {
-            list.sort();
-            list
-        };
-        let all = sorted(TOOLS.iter().map(|t| (*t).to_owned()).collect());
-        let editor = include_str!("../../ui/src/routes/bots/form.ts");
-        assert_eq!(sorted(names(editor, "export const TOOLS = [")), all);
-        // The bots made at the first start.
-        let init = include_str!("init.rs");
-        assert_eq!(names(init, "\ntools = ["), ["all"]);
-    }
-
-    #[test]
-    fn all_and_none_stand_alone() {
-        let list = |tools: &[&str]| tool_list(tools.iter().map(|t| (*t).to_owned()).collect());
-        assert_eq!(list(&["all"]).unwrap(), TOOLS);
-        assert!(list(&["none"]).unwrap().is_empty());
-        assert!(list(&["all", "read"]).is_err());
-        assert!(list(&["-shell"]).is_err());
-    }
-}
-
 // ---- MCP servers: `[mcp.<name>]` of config.toml, and `mcp = [...]` of the bots ----
 
 /// Most arguments of a server, and the longest value of one.
@@ -1157,4 +1063,98 @@ pub fn delete_mcp(global: &Path, project: Option<&Path>, name: &str) -> Result<V
         .map_err(|e| anyhow::anyhow!(t!("setup.mcp.invalid_file", error = e)))?;
     write_atomic(&path, &text)?;
     Ok(cleaned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("veloce-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn always_allow_adds_one_rule_for_the_tool_and_nothing_wider() {
+        use veloce_policy::{Access, Decision, Policy};
+        use veloce_proto::Profile;
+        let dir = scratch("allow-a");
+        let path = dir.join("policy.toml");
+        let old = "# mine\n[[rules]]\ntool = \"shell\"\npattern = \"rm *\"\naction = \"deny\"\n";
+        std::fs::write(&path, old).unwrap();
+        assert!(allow_tool(&dir, "mcp__github__create_issue").unwrap());
+        // Once is enough, and what was there stays.
+        assert!(!allow_tool(&dir, "mcp__github__create_issue").unwrap());
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with(old), "{text}");
+        assert_eq!(text.matches("[[rules]]").count(), 2);
+        let mut policy = Policy::new(Profile::Auto, dir.clone(), "/nowhere".into());
+        policy.add_rules(&text, true).unwrap();
+        let access = |tool: &str| Access::External {
+            server: "github".into(),
+            tool: tool.into(),
+        };
+        assert_eq!(
+            policy.evaluate("mcp__github__create_issue", &access("create_issue")),
+            Decision::Allow
+        );
+        // Not the other tools of the server.
+        assert!(matches!(
+            policy.evaluate("mcp__github__delete_repo", &access("delete_repo")),
+            Decision::Ask(_)
+        ));
+        // Without a file: the file is created, private.
+        let other = scratch("allow-b");
+        assert!(allow_tool(&other, "mcp__a__b").unwrap());
+        assert!(other.join("policy.toml").is_file());
+    }
+
+    #[test]
+    fn always_allow_refuses_what_is_not_an_external_tool() {
+        let dir = scratch("allow-c");
+        for name in [
+            "shell",
+            "mcp__veloce__read",
+            "mcp__github",
+            "mcp____x",
+            "mcp__a__",
+        ] {
+            assert!(allow_tool(&dir, name).is_err(), "{name}");
+        }
+        assert!(!dir.join("policy.toml").exists());
+    }
+
+    #[test]
+    fn the_interface_offers_the_same_tools() {
+        let names = |source: &str, after: &str| -> Vec<String> {
+            let list = source.split_once(after).unwrap().1;
+            let list = list.split_once(']').unwrap().0;
+            list.split('"')
+                .skip(1)
+                .step_by(2)
+                .map(str::to_owned)
+                .collect()
+        };
+        let sorted = |mut list: Vec<String>| {
+            list.sort();
+            list
+        };
+        let all = sorted(TOOLS.iter().map(|t| (*t).to_owned()).collect());
+        let editor = include_str!("../../ui/src/routes/bots/form.ts");
+        assert_eq!(sorted(names(editor, "export const TOOLS = [")), all);
+        // The bots made at the first start.
+        let init = include_str!("init.rs");
+        assert_eq!(names(init, "\ntools = ["), ["all"]);
+    }
+
+    #[test]
+    fn all_and_none_stand_alone() {
+        let list = |tools: &[&str]| tool_list(tools.iter().map(|t| (*t).to_owned()).collect());
+        assert_eq!(list(&["all"]).unwrap(), TOOLS);
+        assert!(list(&["none"]).unwrap().is_empty());
+        assert!(list(&["all", "read"]).is_err());
+        assert!(list(&["-shell"]).is_err());
+    }
 }

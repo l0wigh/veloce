@@ -251,11 +251,11 @@ fn check_mcp(report: &mut Report, config: &Config, global: &Path, project: Optio
                 details.push(t!("doctor.mcp.command_missing", command = command));
             }
         }
-        if let Some(url) = &server.url {
-            if let Err(error) = veloce_mcp::check_url(url) {
-                worse(Status::Error, &mut status);
-                details.push(t!("doctor.mcp.url_refused", error = error));
-            }
+        if let Some(url) = &server.url
+            && let Err(error) = veloce_mcp::check_url(url)
+        {
+            worse(Status::Error, &mut status);
+            details.push(t!("doctor.mcp.url_refused", error = error));
         }
         let missing: Vec<&str> = server
             .variables()

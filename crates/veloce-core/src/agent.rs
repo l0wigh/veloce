@@ -1645,6 +1645,7 @@ impl Agent {
     }
 
     /// Submits the call to the judge and shows its opinion; `true` if it allows.
+    #[allow(clippy::too_many_arguments)]
     async fn judge(
         &self,
         id: u64,
