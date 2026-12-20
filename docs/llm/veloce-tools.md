@@ -65,7 +65,8 @@ load that skill. The web interface offers them after `/`, and files of the folde
 ## Asking the user (`ask_user`)
 `ask_user(questions)` is for the bot of a conversation only (not the bots it consults, not its
 subagents), with or without plan mode. Use it when a decision is the user's: an ambiguous choice,
-a preference, a risky action. Not for "shall I continue?". It takes 1 to 5 questions, each with a
+a preference, a risky action. Prefer it to questions written in plain text. Not for "shall I
+continue?". It takes 1 to 5 questions, each with a
 `title`, a `kind` (`single`, `multi`, `confirm`, `text`, `number`) and, as needed, `options` (2 to 8
 for `single` and `multi`, each with a unique `label`, a `description`, a `preview`), `recommended`
 (your advice: shown to the user, never chosen for them), `other`, `min`/`max`, `unit`, `optional`.

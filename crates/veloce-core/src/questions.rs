@@ -38,8 +38,9 @@ pub(crate) fn def() -> ToolDef {
     ToolDef {
         name: ASK.into(),
         description: "Ask the user 1 to 5 questions when a decision is theirs (ambiguous \
-                      choice, preference, risky action). Not for \"shall I continue?\". Your \
-                      turn ends here; answers come as their next message."
+                      choice, preference, risky action). Prefer it to questions in plain \
+                      text. Not for \"shall I continue?\". Your turn ends here; answers come \
+                      as their next message."
             .into(),
         schema: json!({"type": "object", "properties": {"questions": {
             "type": "array",
