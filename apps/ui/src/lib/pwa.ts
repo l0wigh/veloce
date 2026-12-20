@@ -13,6 +13,17 @@ const WORKER_TIMEOUT = 10_000;
 
 let policy: ReturnType<TrustedTypesFactory["createPolicy"]> | undefined;
 
+/**
+ * Whether Veloce runs as an application on the home screen. Its links to a new
+ * tab then open in the browser, which has not been paired.
+ */
+export function installed(): boolean {
+  return (
+    (navigator as { standalone?: boolean }).standalone === true ||
+    (window.matchMedia?.("(display-mode: standalone)").matches ?? false)
+  );
+}
+
 /** The address of one of our workers, as `register` accepts it. */
 export function workerURL(path: "/sw.js" | "/push-sw.js"): string {
   // Created once: a second policy of the same name is refused.

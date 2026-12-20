@@ -1,6 +1,6 @@
 // Web Push on this device: whether it can, turning it on and off, and what the
 // page owes the notifications once they are on.
-import { workerURL } from "./pwa";
+import { installed, workerURL } from "./pwa";
 import type { RpcClient } from "./rpc/client";
 
 const SCOPE = "/push/";
@@ -12,11 +12,8 @@ export function support(): Support {
   const apple =
     /iPad|iPhone|iPod/.test(navigator.userAgent) ||
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-  const installed =
-    (navigator as { standalone?: boolean }).standalone === true ||
-    window.matchMedia?.("(display-mode: standalone)").matches;
   // On an iPhone or iPad, only an application on the home screen has push.
-  if (apple && !installed) return "ios";
+  if (apple && !installed()) return "ios";
   if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
     return "unsupported";
   }

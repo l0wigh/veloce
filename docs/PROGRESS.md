@@ -717,3 +717,8 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 - Version 0.9.0: `smart` judge revised (block 2), corrections (block 0), `ask_user` preferred to questions in plain text (block 3, `b33983c`), `show_html` artifacts, shown images without metadata, shown files in the export (block 1). Scheduled tasks (crons) left for later.
 - **Verified:** full test pass on the release commit (see `ops/full-tests/summary`).
 - **Not verified:** nothing tried with a real model (judge, `ask_user` wording, `show_html`); no phone, no Safari/iPhone.
+
+## 2026-12-20 — 0.9.1: no "Open in a tab" in the installed application
+- In the application on the home screen, the link to a tab opened the browser, which is not paired (401). The key is hidden there (`installed()` in `lib/pwa.ts`, now shared with `push.ts`); Full screen and Download stay.
+- **Verified:** e2e `artifacts.spec.ts` (new test with `navigator.standalone`, fails without the fix) and `images.spec.ts`; svelte-check, vitest.
+- **Not verified:** on a real phone; Android `display-mode: standalone` only through the shared function.

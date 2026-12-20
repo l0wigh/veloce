@@ -99,3 +99,20 @@ for (const [device, options] of [["phone", PHONE], ["desktop", DESKTOP]] as cons
     await expect(page.locator("section.artifact").nth(0).getByText("replaced by v2")).toBeVisible();
   });
 }
+
+test("in the installed application, a page has no key to a tab: the browser is not paired", async ({
+  veloce,
+  browsers,
+}) => {
+  await veloce.install({ atlas: bot("atlas", "yolo", `["read"]`) });
+  const page = await browsers.paired(PHONE);
+  // As on an iPhone home screen; Android says it with `display-mode: standalone`.
+  await page.addInitScript(() => Object.defineProperty(navigator, "standalone", { value: true }));
+  await page.reload();
+  await newConversation(page, "atlas");
+  await say(page, "atlas", show("Chart", CHART(1)));
+  const card = page.locator("section.artifact");
+  await expect(card.getByRole("button", { name: "Full screen" })).toBeVisible();
+  await expect(card.getByRole("link", { name: "Download" })).toBeVisible();
+  await expect(card.getByRole("link", { name: "Open in a tab" })).toHaveCount(0);
+});

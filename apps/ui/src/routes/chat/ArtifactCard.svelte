@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { installed } from "../../lib/pwa";
   import { Button } from "../../lib/ui";
   import { t } from "./messages";
   import type { Artifact } from "./shown";
@@ -16,6 +17,7 @@
   let unfolded = $state(false);
   const folded = $derived(replaced && !unfolded);
   let frame: HTMLIFrameElement | undefined = $state();
+  const app = installed();
 </script>
 
 <section class="artifact" class:replaced>
@@ -32,7 +34,8 @@
       <Button small disabled={folded} onclick={() => void frame?.requestFullscreen()}>
         {t("artifact_fullscreen")}
       </Button>
-      <Button small href={url} target="_blank" rel="noopener">{t("artifact_open")}</Button>
+      <!-- In the installed application, the tab opens in a browser that is not paired. -->
+      {#if !app}<Button small href={url} target="_blank" rel="noopener">{t("artifact_open")}</Button>{/if}
       <Button small href={`${url}?download=1`}>{t("artifact_download")}</Button>
     </span>
   </header>
