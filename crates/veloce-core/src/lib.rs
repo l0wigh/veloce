@@ -22,6 +22,7 @@ pub mod questions;
 pub mod room;
 pub mod session;
 pub mod skills;
+mod strip;
 pub mod team;
 
 pub use agent::Agent;

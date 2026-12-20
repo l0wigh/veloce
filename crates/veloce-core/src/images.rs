@@ -28,7 +28,8 @@ impl Tool for ShowImage {
         ToolDef {
             name: SHOW_IMAGE.into(),
             description: "Show an image of the project (PNG, JPEG, GIF or WebP, 10 MB at most) \
-                          to the user, in the conversation. You do not get to see it."
+                          to the user, in the conversation, without its metadata (Exif, \
+                          text). You do not get to see it."
                 .into(),
             schema: json!({"type": "object", "properties": {
                 "path": {"type": "string"},
@@ -77,19 +78,20 @@ pub(crate) fn show(attachments: &Attachments, path: &std::path::Path) -> Result<
             "{shown}: not an image that can be shown (PNG, JPEG, GIF or WebP, by content; no SVG)"
         ));
     }
-    let mut file = File::open(path).map_err(|e| format!("{shown}: {e}"))?;
-    let mut upload = attachments.upload(MAX_IMAGE).map_err(|e| e.to_string())?;
-    let mut buffer = [0; 16 * 1024];
-    loop {
-        match file.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(n) => upload.write(&buffer[..n]).map_err(|e| match e {
-                UploadError::TooLarge => format!("{shown}: too large (10 MB at most)"),
-                e => e.to_string(),
-            })?,
-            Err(e) => return Err(format!("{shown}: {e}")),
-        }
+    let mut raw = Vec::new();
+    File::open(path)
+        .and_then(|f| f.take(MAX_IMAGE + 1).read_to_end(&mut raw))
+        .map_err(|e| format!("{shown}: {e}"))?;
+    if raw.len() as u64 > MAX_IMAGE {
+        return Err(format!("{shown}: too large (10 MB at most)"));
     }
+    // The copy shown carries no metadata (places, dates, devices).
+    let clean = crate::strip::strip(&raw).map_err(|e| format!("{shown}: {e}"))?;
+    let mut upload = attachments.upload(MAX_IMAGE).map_err(|e| e.to_string())?;
+    upload.write(&clean).map_err(|e| match e {
+        UploadError::TooLarge => format!("{shown}: too large (10 MB at most)"),
+        e => e.to_string(),
+    })?;
     let name = clean_name(&path.file_name().unwrap_or_default().to_string_lossy());
     let stored = upload.finish(&name).map_err(|e| e.to_string())?;
     // Between the two reads the file may have changed.

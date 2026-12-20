@@ -8,7 +8,29 @@ use veloce_core::{Handle, Session, Team};
 use veloce_proto::{Command, ContentPart, Event};
 use veloce_providers::{MockProvider, Request};
 
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\n0000";
+/// A chunk of a PNG. The checksum is not read by anyone here.
+fn chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut out = (data.len() as u32).to_be_bytes().to_vec();
+    out.extend_from_slice(kind);
+    out.extend_from_slice(data);
+    out.extend_from_slice(&[0; 4]);
+    out
+}
+
+/// A PNG made of `chunks` between the header and the end.
+fn png_with(chunks: &[Vec<u8>]) -> Vec<u8> {
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    out.extend(chunk(b"IHDR", &[0; 13]));
+    for c in chunks {
+        out.extend_from_slice(c);
+    }
+    out.extend(chunk(b"IEND", &[]));
+    out
+}
+
+fn png() -> Vec<u8> {
+    png_with(&[chunk(b"IDAT", b"pixels")])
+}
 
 struct Setup {
     team: Team,
@@ -94,7 +116,7 @@ const READ: &str = "tools=['read']\n";
 #[tokio::test]
 async fn a_png_is_shown_with_a_line_of_text_and_its_id_stays_in_the_history() {
     let s = setup("png", READ);
-    std::fs::write(s.work.join("shot.png"), PNG).unwrap();
+    std::fs::write(s.work.join("shot.png"), png()).unwrap();
     let events = show(
         &mut open(&s),
         json!({"path": "shot.png", "caption": "the shot"}),
@@ -135,10 +157,13 @@ async fn a_png_is_shown_with_a_line_of_text_and_its_id_stays_in_the_history() {
 async fn the_type_comes_from_the_bytes_and_svg_is_refused() {
     let s = setup("types", READ);
     let mut handle = open(&s);
+    let jpeg = jpeg_with(&[]);
+    let gif = b"GIF89a\x01\0\x01\0\0\0\0\x2C\0\0\0\0\x01\0\x01\0\0\x02\0\x3B";
+    let webp = riff(&[web_chunk(b"VP8L", b"data")]);
     for (name, bytes, ok) in [
-        ("a.txt", &b"\xff\xd8\xff\xe0jpeg"[..], true),
-        ("b.png", b"GIF89a0000", true),
-        ("c.bin", b"RIFF0000WEBPVP8 ", true),
+        ("a.txt", &jpeg[..], true),
+        ("b.png", &gif[..], true),
+        ("c.bin", &webp[..], true),
         ("fake.png", b"just some text, not a png", false),
         (
             "d.svg",
@@ -161,7 +186,7 @@ async fn the_type_comes_from_the_bytes_and_svg_is_refused() {
 async fn ten_megabytes_at_most() {
     let s = setup("size", READ);
     let mut handle = open(&s);
-    let mut big = PNG.to_vec();
+    let mut big = png();
     big.resize(10 * 1024 * 1024, 0);
     std::fs::write(s.work.join("ok.png"), &big).unwrap();
     assert!(!result(&show(&mut handle, json!({"path": "ok.png"})).await).0);
@@ -174,7 +199,7 @@ async fn ten_megabytes_at_most() {
 #[tokio::test]
 async fn a_path_outside_the_rights_of_read_is_not_shown_without_asking() {
     let s = setup("outside", READ);
-    std::fs::write(s.outside.join("o.png"), PNG).unwrap();
+    std::fs::write(s.outside.join("o.png"), png()).unwrap();
     let absolute = s.outside.join("o.png");
     let events = show(&mut open(&s), json!({"path": absolute})).await;
     assert!(asked(&events), "outside the project, as `read`");
@@ -190,7 +215,7 @@ async fn a_path_outside_the_rights_of_read_is_not_shown_without_asking() {
 #[tokio::test]
 async fn a_link_to_the_outside_is_judged_by_where_it_leads() {
     let s = setup("link", READ);
-    std::fs::write(s.outside.join("o.png"), PNG).unwrap();
+    std::fs::write(s.outside.join("o.png"), png()).unwrap();
     std::os::unix::fs::symlink(s.outside.join("o.png"), s.work.join("link.png")).unwrap();
     assert!(asked(
         &show(&mut open(&s), json!({"path": "link.png"})).await
@@ -202,7 +227,7 @@ async fn a_link_to_the_outside_is_judged_by_where_it_leads() {
 #[tokio::test]
 async fn a_secret_is_denied_like_read_does() {
     let s = setup("secret", READ);
-    std::fs::write(s.work.join(".env"), PNG).unwrap();
+    std::fs::write(s.work.join(".env"), png()).unwrap();
     let (error, content) = result(&show(&mut open(&s), json!({"path": ".env"})).await);
     assert!(error && content.contains("refused by policy"), "{content}");
 }
@@ -344,4 +369,154 @@ fn result_is_error(events: &[Event]) -> bool {
     events
         .iter()
         .any(|e| matches!(e, Event::ToolResult { is_error: true, .. }))
+}
+
+// ---- shown without metadata ----
+
+/// What `show_image` keeps of the file `name` holding `bytes`: the cached copy.
+async fn kept(test: &str, name: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let s = setup(test, READ);
+    std::fs::write(s.work.join(name), bytes).unwrap();
+    let events = show(&mut open(&s), json!({"path": name})).await;
+    let (error, content) = result(&events);
+    if error {
+        return Err(content);
+    }
+    let id = content
+        .split("(image ")
+        .nth(1)
+        .unwrap()
+        .trim_end_matches(')');
+    let (_, path) = s.team.attachments.get(id).expect("in the cache");
+    Ok(std::fs::read(path).unwrap())
+}
+
+fn segment(marker: u8, data: &[u8]) -> Vec<u8> {
+    let mut out = vec![0xFF, marker];
+    out.extend_from_slice(&((data.len() + 2) as u16).to_be_bytes());
+    out.extend_from_slice(data);
+    out
+}
+
+/// A JPEG: `before` between the start and the scan, then the scan.
+fn jpeg_with(before: &[Vec<u8>]) -> Vec<u8> {
+    let mut out = vec![0xFF, 0xD8];
+    out.extend(segment(0xE0, b"JFIF\0"));
+    for s in before {
+        out.extend_from_slice(s);
+    }
+    out.extend(segment(0xDA, &[1, 1, 0, 0, 63, 0]));
+    // Entropy-coded data: stuffed 0xFF 0x00, a restart marker.
+    out.extend_from_slice(&[0x12, 0xFF, 0x00, 0x34, 0xFF, 0xD0, 0x56]);
+    out.extend_from_slice(&[0xFF, 0xD9]);
+    out
+}
+
+#[tokio::test]
+async fn a_png_loses_its_text_and_exif_chunks_and_keeps_the_pixels() {
+    let with = png_with(&[
+        chunk(b"tEXt", b"GPS\0here"),
+        chunk(b"eXIf", b"MM\0*"),
+        chunk(b"IDAT", b"pixels"),
+        chunk(b"zTXt", b"k\0\0zz"),
+        chunk(b"iTXt", b"XML:com.adobe.xmp\0"),
+    ]);
+    let out = kept("png-meta", "a.png", &with).await.unwrap();
+    assert_eq!(out, png());
+    // Data after the end is not kept either.
+    let mut tail = png();
+    tail.extend_from_slice(b"secret");
+    assert_eq!(kept("png-tail", "b.png", &tail).await.unwrap(), png());
+}
+
+#[tokio::test]
+async fn a_jpeg_loses_its_app1_segments_and_keeps_the_scan() {
+    let exif = segment(0xE1, b"Exif\0\0MM\0*gps");
+    let xmp = segment(0xE1, b"http://ns.adobe.com/xap/1.0/\0<x/>");
+    let table = segment(0xDB, &[0; 65]);
+    let with = jpeg_with(&[exif, table.clone(), xmp]);
+    let out = kept("jpeg-meta", "a.jpg", &with).await.unwrap();
+    assert_eq!(out, jpeg_with(&[table]));
+    assert!(!out.windows(4).any(|w| w == b"Exif"));
+}
+
+fn riff(chunks: &[Vec<u8>]) -> Vec<u8> {
+    let body: Vec<u8> = chunks.concat();
+    let mut out = b"RIFF".to_vec();
+    out.extend_from_slice(&((body.len() + 4) as u32).to_le_bytes());
+    out.extend_from_slice(b"WEBP");
+    out.extend(body);
+    out
+}
+
+/// A chunk of a WebP, padded to an even size.
+fn web_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut out = kind.to_vec();
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out.extend_from_slice(data);
+    if data.len() % 2 == 1 {
+        out.push(0);
+    }
+    out
+}
+
+#[tokio::test]
+async fn a_webp_loses_exif_and_xmp_and_its_flags_and_size_follow() {
+    let mut flags = vec![0x1C, 0, 0, 0];
+    flags.extend_from_slice(&[0; 6]);
+    let with = riff(&[
+        web_chunk(b"VP8X", &flags),
+        web_chunk(b"VP8L", b"odd"),
+        web_chunk(b"EXIF", b"Exif\0\0MM"),
+        web_chunk(b"XMP ", b"<x:xmpmeta/>"),
+    ]);
+    flags[0] = 0x10;
+    let expected = riff(&[web_chunk(b"VP8X", &flags), web_chunk(b"VP8L", b"odd")]);
+    let out = kept("webp-meta", "a.webp", &with).await.unwrap();
+    assert_eq!(out, expected);
+    let size = u32::from_le_bytes(out[4..8].try_into().unwrap()) as usize;
+    assert_eq!(size + 8, out.len());
+}
+
+#[tokio::test]
+async fn a_gif_is_kept_as_it_is() {
+    let mut gif = b"GIF89a".to_vec();
+    gif.extend_from_slice(&[
+        1, 0, 1, 0, 0, 0, 0, 0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 0, 0x3B,
+    ]);
+    assert_eq!(kept("gif", "a.gif", &gif).await.unwrap(), gif);
+}
+
+#[tokio::test]
+async fn an_image_cut_short_or_badly_made_is_refused_for_every_format() {
+    let png = png_with(&[chunk(b"tEXt", b"k\0v"), chunk(b"IDAT", b"pixels")]);
+    let jpeg = jpeg_with(&[segment(0xE1, b"Exif\0\0")]);
+    let webp = riff(&[web_chunk(b"VP8L", b"data"), web_chunk(b"EXIF", b"Exif")]);
+    let mut gif = b"GIF89a".to_vec();
+    gif.extend_from_slice(&[
+        1, 0, 1, 0, 0, 0, 0, 0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 0, 0x3B,
+    ]);
+    for (name, bytes, cut) in [
+        ("png", &png, png.len() - 5),
+        ("png", &png, 30),
+        ("jpg", &jpeg, jpeg.len() - 2),
+        ("jpg", &jpeg, 12),
+        ("webp", &webp, webp.len() - 4),
+        ("gif", &gif, gif.len() - 1),
+    ] {
+        let err = kept(
+            &format!("cut-{name}-{cut}"),
+            &format!("c.{name}"),
+            &bytes[..cut],
+        )
+        .await
+        .expect_err(&format!("{name} cut at {cut} is refused"));
+        assert!(err.contains("malformed"), "{err}");
+    }
+    // A header and nothing after it.
+    assert!(
+        kept("only-head", "d.png", b"\x89PNG\r\n\x1a\n0000")
+            .await
+            .is_err()
+    );
 }
