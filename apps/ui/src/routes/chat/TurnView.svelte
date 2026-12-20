@@ -248,11 +248,9 @@
     margin: 0;
     overflow-wrap: anywhere;
   }
-  /* An exchange, opened: its steps hang on one thin rail. */
+  /* An exchange, opened: its steps stacked, spaced, with no rail. */
   .rail {
     gap: 9px;
-    padding-left: 11px;
-    border-left: 1.5px solid var(--line-strong);
   }
   .step {
     display: flex;
