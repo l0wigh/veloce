@@ -49,8 +49,6 @@ const COOKIE: &str = "veloce_device";
 /// the one that expires an unused device.
 const COOKIE_AGE: u32 = 400 * 24 * 3600;
 
-/// The Trusted Types policies are those of Svelte, DOMPurify and the interface:
-/// without one of the three names, the page breaks.
 /// What an artifact may do. `sandbox` gives it an opaque origin even when the
 /// route is opened alone in a tab: no cookie, no storage, no access to the
 /// interface, and `default-src 'none'` closes the network.
@@ -58,6 +56,8 @@ const ARTIFACT_CSP: &str = "sandbox allow-scripts; default-src 'none'; \
     script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; \
     frame-ancestors 'self'";
 
+/// The Trusted Types policies are those of Svelte, DOMPurify and the interface:
+/// without one of the three names, the page breaks.
 const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; \
     img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; \
     form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; \
