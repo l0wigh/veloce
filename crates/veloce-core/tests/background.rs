@@ -748,3 +748,29 @@ async fn the_step_limit_stops_the_bots() {
     assert!(settled(&mut handle).await.is_empty());
     assert_eq!(x.available_permits(), 1);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_bot_called_on_is_judged_by_what_the_human_asked() {
+    let f = fixture("ask-judge", "smart");
+    // lead asks x, which asks y, which writes outside the folder.
+    f.script.calls("lead", vec![ask("x", "words of the model")]);
+    f.script.calls("x", vec![ask("y", "other words")]);
+    f.script.calls("y", vec![write("../outside", "x")]);
+    let mut handle = f.session();
+    send(&mut handle, message("only look")).await;
+    let events = until(&mut handle, |e| asked(e).is_some()).await;
+    let judged = f
+        .script
+        .requests("y")
+        .into_iter()
+        .find(|r| r.system.contains("You review one tool call"))
+        .unwrap();
+    let text = judged.messages[0].plain_text();
+    let (case, _) = text.rsplit_once("\n\n").unwrap();
+    let case: Value = serde_json::from_str(case).unwrap();
+    assert_eq!(case["request"], "only look");
+    let (bots, call) = asked(events.last().unwrap()).unwrap();
+    assert_eq!(bots, ["x", "y"]);
+    send(&mut handle, answer(&call, false)).await;
+    finish(&mut handle).await;
+}

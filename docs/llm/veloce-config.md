@@ -69,6 +69,7 @@ model = "claude-sonnet-5-5"
 persona = "dev"                 # personas/dev.md; its first line describes the bot to others
 tools = ["all", "-http_fetch"] # every tool but these; ["all"]: everything; []: none
 policy = "auto"                 # strict | auto | smart (default) | yolo
+                                # /tmp is a work area like the project (read; write from auto); `smart`'s judge sees the human's request (2000 chars), also for bots called by `ask`
 can_create_bots = false
 # max_tokens = 8000
 # context_window = 200000       # compaction starts at 70 %

@@ -87,6 +87,8 @@ pub struct Policy {
     rules: Vec<Rule>,
     /// A folder outside the workspace that is read without asking.
     readable: Option<PathBuf>,
+    /// `/tmp`, resolved: a work area treated like the project.
+    scratch: Option<PathBuf>,
 }
 
 /// Characters that allow chaining, redirecting or substituting commands.
@@ -155,6 +157,7 @@ impl Policy {
             private,
             rules: Vec::new(),
             readable: None,
+            scratch: Path::new("/tmp").canonicalize().ok(),
         }
     }
 
@@ -199,6 +202,10 @@ impl Policy {
         self.readable.as_ref().is_some_and(|r| path.starts_with(r))
     }
 
+    fn in_scratch(&self, path: &Path) -> bool {
+        self.scratch.as_ref().is_some_and(|s| path.starts_with(s))
+    }
+
     pub fn profile(&self) -> Profile {
         self.profile
     }
@@ -231,7 +238,7 @@ impl Policy {
             }
             !a.starts_with('~')
                 && resolve(&self.workspace, a).is_ok_and(|p| {
-                    (p.starts_with(&self.workspace) || self.is_readable(&p))
+                    (p.starts_with(&self.workspace) || self.is_readable(&p) || self.in_scratch(&p))
                         && !p.starts_with(&self.private)
                         && !is_secret(&p)
                 })
@@ -305,8 +312,15 @@ impl Policy {
             .is_some_and(|home| Path::new(&home).starts_with(&self.workspace));
         match access {
             Access::Read(p) if inside(p) && !broad => Decision::Allow,
-            Access::Read(p) if self.is_readable(p) => Decision::Allow,
+            Access::Read(p) if self.is_readable(p) || self.in_scratch(p) => Decision::Allow,
             Access::Read(_) => Decision::Ask("read outside the project".into()),
+            Access::Write(p) if self.in_scratch(p) && !is_config(p) => {
+                if self.profile >= Profile::Auto {
+                    Decision::Allow
+                } else {
+                    Decision::Ask("strict profile".into())
+                }
+            }
             Access::Write(p) if !inside(p) || broad => {
                 Decision::Ask("write outside the project".into())
             }
@@ -352,6 +366,92 @@ mod tests {
 
     fn rule(tool: &str, action: &str) -> String {
         format!("[[rules]]\ntool='{tool}'\npattern='*'\naction='{action}'\n")
+    }
+
+    fn scratch_policy(profile: Profile, scratch: &Path) -> Policy {
+        let mut policy = policy(profile, "");
+        policy.scratch = Some(scratch.to_path_buf());
+        policy
+    }
+
+    #[test]
+    fn tmp_is_a_work_area() {
+        let tmp = PathBuf::from("/scratch");
+        let auto = scratch_policy(Profile::Auto, &tmp);
+        let read = |p: &str| Access::Read(PathBuf::from(p));
+        let write = |p: &str| Access::Write(PathBuf::from(p));
+        assert_eq!(
+            auto.evaluate("read", &read("/scratch/x/a.txt")),
+            Decision::Allow
+        );
+        assert_eq!(
+            auto.evaluate("write", &write("/scratch/x/a.txt")),
+            Decision::Allow
+        );
+        assert!(matches!(
+            auto.evaluate("read", &read("/elsewhere/a")),
+            Decision::Ask(_)
+        ));
+        assert!(matches!(
+            auto.evaluate("write", &write("/elsewhere/a")),
+            Decision::Ask(_)
+        ));
+        let strict = scratch_policy(Profile::Strict, &tmp);
+        assert_eq!(
+            strict.evaluate("read", &read("/scratch/a")),
+            Decision::Allow
+        );
+        assert!(matches!(
+            strict.evaluate("write", &write("/scratch/a")),
+            Decision::Ask(_)
+        ));
+        // Denials stay.
+        assert!(matches!(
+            auto.evaluate("read", &read("/scratch/x/.env")),
+            Decision::Deny(_)
+        ));
+        assert!(matches!(
+            auto.evaluate("write", &write("/scratch/x/.env")),
+            Decision::Deny(_)
+        ));
+        assert!(matches!(
+            auto.evaluate("write", &write("/scratch/x/.git/config")),
+            Decision::Ask(_)
+        ));
+        assert!(auto.needs_human("write", &write("/scratch/x/.git/config")));
+        // Reading commands.
+        assert!(auto.is_read_only("cat /scratch/x"));
+        assert!(!auto.is_read_only("cat /scratch/.env"));
+        assert!(!auto.is_read_only("cat /elsewhere/x"));
+    }
+
+    #[test]
+    fn a_link_out_of_tmp_is_not_tmp() {
+        let base = std::env::temp_dir().join(format!("veloce-policy-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let scratch = base.join("tmp");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&scratch).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, scratch.join("link")).unwrap();
+        let scratch = scratch.canonicalize().unwrap();
+        let auto = scratch_policy(Profile::Auto, &scratch);
+        let real = resolve(&scratch, "link/f").unwrap();
+        assert!(!real.starts_with(&scratch));
+        assert!(matches!(
+            auto.evaluate("write", &Access::Write(real.clone())),
+            Decision::Ask(_)
+        ));
+        assert!(matches!(
+            auto.evaluate("read", &Access::Read(real)),
+            Decision::Ask(_)
+        ));
+        let inside = resolve(&scratch, "f").unwrap();
+        assert_eq!(
+            auto.evaluate("write", &Access::Write(inside)),
+            Decision::Allow
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

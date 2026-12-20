@@ -690,3 +690,6 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 ## 2026-12-19 — 0.8.2: confetti on confirmation
 - The confetti of a goal burst when the human confirms it ("Goal reached" button, `GoalCard.svelte`), no longer when the bot reports. The live detection (`celebrates`, `ChatView.cheer`) is gone. e2e `goal.spec.ts` checks no confetti on the report, one burst on the click.
 - **Verified:** full test pass on the release commit (see `ops/full-tests/summary`).
+
+## 0.9.0 — block 2: `smart` judge
+- `/tmp` is a work area (`Policy.scratch`: read allowed, write from `auto`; secrets, git/Veloce config and rules still apply; links out of `/tmp` are asked); judge request cut at 2000 chars (`MAX_REQUEST`); `PROMPT` says what is normal in `/tmp`; a bot called by `ask` is judged on the human's request (`Agent.judged_on`, also along a chain).

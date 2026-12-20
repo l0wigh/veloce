@@ -146,6 +146,8 @@ pub struct Agent {
     crew: Arc<Crew>,
     /// Set on a copy: what the human asked of the turn that started it.
     copy_of: Option<String>,
+    /// Set on a bot called by `ask`: what the human asked, for the judge only.
+    judged_on: Option<String>,
     /// Where consumption is recorded; absent, it is not.
     pub(crate) ledger: Option<Arc<Store>>,
     /// Absent, the calls have no cost.
@@ -289,6 +291,7 @@ impl Agent {
             spawn: None,
             crew: Arc::default(),
             copy_of: None,
+            judged_on: None,
             ledger: None,
             pricing: None,
             limits: None,
@@ -1620,6 +1623,9 @@ impl Agent {
         if let Some(asked) = &self.copy_of {
             return asked.clone();
         }
+        if let Some(asked) = &self.judged_on {
+            return asked.clone();
+        }
         let start = self.history.iter().rposition(|m| m.role == Role::User);
         // The line of a goal is no request of the human: the objective is.
         let objective = self
@@ -1708,6 +1714,8 @@ impl Agent {
         let mut other = delegate.agent(&name)?;
         // Set even if the conversation could not be attached.
         self.lend(&mut other, checkpoint);
+        // The judge goes by what the human asked, not by the words of a model.
+        other.judged_on = Some(self.request());
         let memory = delegate.team.store.clone().zip(self.archive.as_ref());
         let consultation = Consultation {
             agent: other,

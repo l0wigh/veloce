@@ -86,6 +86,7 @@ yours ends, with no human message: a line of the form "Keep working toward the g
 Turn 4 of 20. When it is done, call `goal_done` with a report. If a decision is the user's, call
 `ask_user`." (with the spending and the time when a cap or a duration is set). That line is not
 something the user wrote: the judge of the `smart` profile reads the objective as the request.
+For a bot called by `ask`, that judge also gets the human's request, not the caller's question. `/tmp` counts as part of the project for `read`, `write` and read-only shell commands.
 - `goal_done(report)` is offered only while a goal runs, and only to the bot of the conversation
   (not the bots it consults, not its subagents). It ends the turn and the loop; the human confirms
   that the goal is reached, or answers and the loop starts again. Call it when the work is done
