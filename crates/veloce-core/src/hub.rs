@@ -624,6 +624,14 @@ impl Hub {
             .get(&conversation.id)
             .filter(|live| !live.commands.is_closed())
             .map(|live| live.state());
+        // The database only learns of the human's answer at the end of the
+        // turn: for an open conversation, the live status knows better.
+        if let Some(live) = open
+            .get(&conversation.id)
+            .filter(|live| !live.commands.is_closed())
+        {
+            conversation.awaiting_answer = lock(&live.status).awaiting_answer();
+        }
         conversation
     }
 

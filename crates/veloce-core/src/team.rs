@@ -231,6 +231,14 @@ impl Team {
     ) -> Result<Agent, ConfigError> {
         let config = self.config()?;
         let mut bot = config.bot(name)?.clone();
+        // A server deleted since is left out, and said at the first turn.
+        let missing: Vec<String> = bot
+            .mcp
+            .iter()
+            .filter(|s| !config.mcp.contains_key(*s))
+            .cloned()
+            .collect();
+        bot.mcp.retain(|s| config.mcp.contains_key(s));
         // What a created bot inherits from: the configuration, not the override.
         let configured = bot.clone();
         if let Some((provider, model)) = model {
@@ -385,6 +393,10 @@ impl Team {
             &context.workspace,
         );
         agent = agent.with_tools(tools, policy, context);
+        agent.warnings = missing
+            .into_iter()
+            .map(|server| veloce_i18n::t!("core.team.mcp_missing", bot = name, server = server))
+            .collect();
         Ok(agent)
     }
 }

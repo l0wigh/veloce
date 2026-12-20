@@ -133,21 +133,25 @@ fn a_bot_names_its_servers() {
 }
 
 #[test]
-fn an_unknown_server_in_a_bot_is_a_clear_error() {
+fn a_bot_citing_a_deleted_server_can_still_be_read_but_not_edited() {
     let dir = home(
         "unknown",
         FULL,
         &[("a", "mcp=['github','nope']\n"), ("b", "")],
     );
     let config = Config::load(&dir, None).unwrap();
-    let error = config.bot("a").unwrap_err();
+    let bot = config.bot("a").unwrap();
+    assert_eq!(bot.mcp, ["github", "nope"]);
+    let error = config.check_mcp(bot).unwrap_err();
     assert!(
         matches!(&error, ConfigError::UnknownMcp { bot, server } if bot == "a" && server == "nope")
     );
     let text = error.to_string();
     assert!(text.contains("nope") && text.contains("a"), "{text}");
-    // The other bots are not affected.
-    assert!(config.bot("b").is_ok());
+    assert!(matches!(
+        config.update_bot(&bot.clone(), None),
+        Err(ConfigError::UnknownMcp { .. })
+    ));
 }
 
 #[test]

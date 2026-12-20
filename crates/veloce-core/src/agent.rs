@@ -132,6 +132,8 @@ pub struct Agent {
     pub(crate) tools: Vec<Arc<dyn Tool>>,
     /// MCP servers of the bot: their tools join `tools` at each turn.
     pub(crate) mcp: Option<crate::mcp::Servers>,
+    /// Said at the first turn, then forgotten.
+    pub(crate) warnings: Vec<String>,
     pub(crate) guard: Option<(Policy, Context)>,
     pub(crate) history: Vec<Message>,
     /// Present for conversations that are kept.
@@ -304,6 +306,7 @@ impl Agent {
             plan: Arc::default(),
             plan_slot: None,
             mcp: None,
+            warnings: Vec::new(),
             halt: AtomicBool::new(false),
             goal_slot: None,
             goal_meter: None,
@@ -508,6 +511,9 @@ impl Agent {
     /// Reads the tools of the MCP servers of the bot, starting them if need be.
     /// A server that does not answer is left out and said in one line.
     async fn refresh_mcp(&mut self, events: &mpsc::Sender<Event>) {
+        for message in std::mem::take(&mut self.warnings) {
+            let _ = events.send(Event::Warning { message }).await;
+        }
         let Some(mcp) = self.mcp.clone() else {
             return;
         };

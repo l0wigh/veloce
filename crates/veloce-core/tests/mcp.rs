@@ -189,6 +189,31 @@ async fn a_server_that_does_not_start_does_not_stop_the_turn() {
 }
 
 #[tokio::test]
+async fn a_server_deleted_since_is_left_out_and_said_once() {
+    let f = setup("deleted", "yolo");
+    put_bot(&f, "lead", "yolo", &["read"], &["gone", "srv"]);
+    f.script.calls("lead", vec![echo("still here")]);
+    f.script.text("lead", "done");
+    f.script.text("lead", "again");
+    let mut lead = session(&f, "lead");
+    let events = turn(&mut lead, "go").await;
+    assert!(matches!(events.last(), Some(Event::MessageEnd { .. })));
+    let lines = warnings(&events);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].contains("gone") && lines[0].contains("lead"),
+        "{lines:?}"
+    );
+    let requests = f.script.requests("lead");
+    assert!(mcp_names(&requests[0]).contains(&"mcp__srv__echo".to_string()));
+    assert_eq!(last_result(&requests[1]), ok("still here"));
+    // Once: the next turn says nothing.
+    let events = turn(&mut lead, "again").await;
+    assert!(warnings(&events).is_empty(), "{:?}", warnings(&events));
+    f.team.mcp.shutdown().await;
+}
+
+#[tokio::test]
 async fn a_failed_start_is_tried_again_at_the_next_turn_but_not_at_once() {
     let f = setup("retry", "yolo");
     let late = f.folder.parent().unwrap().join("late-server");

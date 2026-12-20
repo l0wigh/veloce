@@ -372,8 +372,11 @@ async fn the_human_answers_and_the_model_reads_text() {
         .unwrap_err()
         .to_string();
     assert!(e.contains("turn is running"), "{e}");
+    // The database still says "waiting" until the end of the turn: not the list.
+    assert!(!awaiting(&hub, id), "answered, the turn is running");
     gate.add_permits(1);
     let events = over(&mut window).await;
+    assert!(!awaiting(&hub, id), "answered, the turn is over");
     // The other windows are told what the human said.
     let said = events.iter().find_map(|e| match e {
         Event::UserMessage {

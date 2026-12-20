@@ -764,13 +764,14 @@ impl Config {
         }
     }
 
-    /// A bot to use: its MCP servers must all be declared.
+    /// A bot to use. A server it names that `[mcp]` does not declare is not an
+    /// error here (it may have been deleted): see `Team::agent`; editing a bot
+    /// still goes through `check_mcp`.
     pub fn bot(&self, name: &str) -> Result<&BotSpec, ConfigError> {
         let bot = self
             .bots
             .get(name)
             .ok_or_else(|| ConfigError::UnknownBot(name.to_owned()))?;
-        self.check_mcp(bot)?;
         Ok(bot)
     }
 

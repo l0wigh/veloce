@@ -693,3 +693,6 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 
 ## 0.9.0 — block 2: `smart` judge
 - `/tmp` is a work area (`Policy.scratch`: read allowed, write from `auto`; secrets, git/Veloce config and rules still apply; links out of `/tmp` are asked); judge request cut at 2000 chars (`MAX_REQUEST`); `PROMPT` says what is normal in `/tmp`; a bot called by `ask` is judged on the human's request (`Agent.judged_on`, also along a chain).
+
+## 0.9.0 — block 0: corrections
+- "Waiting for your answer" no longer shows during the turn that follows the human's reply (`Hub::stated` takes it from the live status for an open conversation); a bot citing a deleted MCP server is usable: the server is ignored and one `Warning` is sent at its first turn (`Team::agent`, `Agent.warnings`); editing a bot with an unknown server is still an error.
