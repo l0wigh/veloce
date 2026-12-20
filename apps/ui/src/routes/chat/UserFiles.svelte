@@ -2,7 +2,8 @@
   import { tick } from "svelte";
   import { attachmentUrl } from "../../lib/files/upload";
   import type { SentFile } from "../../lib/stores/transcript";
-  import { Icon, Modal } from "../../lib/ui";
+  import { Icon, ImageViewer } from "../../lib/ui";
+  import { giveFocusBack, useGallery } from "./gallery";
   import { fileSize } from "./format";
   import { t } from "./messages";
 
@@ -10,13 +11,14 @@
 
   /** Deleted from the server since the history was read. */
   let gone = $state<string[]>([]);
-  let shown = $state.raw<SentFile | null>(null);
-  // The preview leaves the page with its dialog: the focus is given back here.
+  // In the thread, its gallery opens the viewer; elsewhere, this image alone.
+  const gallery = useGallery();
+  let alone = $state.raw<SentFile | null>(null);
   let opener: HTMLElement | undefined;
-  function close() {
-    shown = null;
+  function close(shown: string) {
+    alone = null;
     // Nothing behind a modal dialog takes the focus: wait until it is gone.
-    void tick().then(() => opener?.focus());
+    void tick().then(() => giveFocusBack(shown, opener));
   }
 </script>
 
@@ -28,9 +30,11 @@
         <button
           type="button"
           aria-label={t("open_image", { name: file.name })}
+          data-image={file.id}
           onclick={(e) => {
             opener = e.currentTarget;
-            shown = file;
+            if (gallery) gallery.open(file.id!, e.currentTarget);
+            else alone = file;
           }}
         >
           <img src={attachmentUrl(file.id)} alt={file.name} onerror={() => gone.push(file.id!)} />
@@ -56,10 +60,8 @@
   {/each}
 </ul>
 
-{#if shown?.id}
-  <Modal title={shown.name} wide onclose={close}>
-    <img class="full" src={attachmentUrl(shown.id)} alt={shown.name} />
-  </Modal>
+{#if alone?.id}
+  <ImageViewer images={[{ id: alone.id, name: alone.name }]} start={alone.id} onclose={close} />
 {/if}
 
 <style>
@@ -117,11 +119,5 @@
   .missing {
     background: var(--danger-soft);
     color: var(--danger);
-  }
-  .full {
-    display: block;
-    max-width: 100%;
-    max-height: 70dvh;
-    margin: 0 auto;
   }
 </style>

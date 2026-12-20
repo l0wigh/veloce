@@ -44,6 +44,11 @@ export const t = messages(
     offline: "Offline",
     reconnect: "Retry",
     reconnect_label: "Reconnect now",
+    viewer_download: "Download",
+    viewer_zoom: "Zoom",
+    viewer_previous: "Previous image",
+    viewer_next: "Next image",
+    viewer_position: "{n} of {total}",
   },
   {
     cancel: "Annuler",
@@ -87,5 +92,10 @@ export const t = messages(
     offline: "Hors ligne",
     reconnect: "Réessayer",
     reconnect_label: "Se reconnecter maintenant",
+    viewer_download: "Télécharger",
+    viewer_zoom: "Zoom",
+    viewer_previous: "Image précédente",
+    viewer_next: "Image suivante",
+    viewer_position: "{n} sur {total}",
   },
 );

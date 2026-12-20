@@ -722,3 +722,12 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 - In the application on the home screen, the link to a tab opened the browser, which is not paired (401). The key is hidden there (`installed()` in `lib/pwa.ts`, now shared with `push.ts`); Full screen and Download stay.
 - **Verified:** e2e `artifacts.spec.ts` (new test with `navigator.standalone`, fails without the fix) and `images.spec.ts`; svelte-check, vitest.
 - **Not verified:** on a real phone; Android `display-mode: standalone` only through the shared function.
+
+## 2026-12-20 — 0.9.1: image viewer
+- A full-screen viewer (`lib/ui/ImageViewer.svelte`, maths in `lib/ui/viewer.ts`) replaces the `Modal` for the images shown by a bot (`ShownImage`) and those sent by the human (`UserFiles`). Zoom 1× to 8×, the image cannot leave the screen. Wheel and pinch zoom around the cursor or fingers; drag to move; double click or double tap: ×2.5 at the point, and back; `+`, `-`, `0`, arrows, Escape; pull down to close, swipe sideways to change image when fitted. No dependency.
+- **Navigation:** the images of the open conversation, in the order of the thread (`routes/chat/gallery.ts`, one viewer in `Thread`, offered to the thumbnails by a context; outside the thread, e.g. the popup of the calls, an image opens alone). `show_html` and `AttachmentList` (before sending) unchanged.
+- **Back key:** opening adds one history entry; Back (or a normal close, through `history.back()`) fires `popstate`, which closes: the conversation is not left. Focus goes back to the thumbnail of the image that was on screen.
+- **CSP:** the transform is set with the `style:` directive (CSSOM, no `style` attribute in the markup); the dialog is a native `<dialog>`; no inline script. Reduced motion: no animation (switched off in `app.css`).
+- `Button` accepts `download` (Download of the viewer: images are served inline).
+- **Verified:** vitest (311 passed, `viewer.test.ts` new), svelte-check 0 errors, e2e `viewer.spec.ts` (desktop and phone: double click, wheel, `0`, next image, Back, Escape, focus), `images`, `artifacts` (9 passed). `png()` of the e2e moved to `e2e/png.ts`.
+- **Not verified:** real pinch, swipe and pull-down (Playwright does not simulate them); iPhone/Safari (gestures, `overscroll-behavior`); the Back key on a real phone; the Download key (attribute only); a very large image; the full e2e pass.

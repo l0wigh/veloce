@@ -1,8 +1,9 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import type { GoalState } from "../../lib/proto/GoalState";
   import type { ChatView } from "../../lib/stores/chats.svelte";
   import type { Awaited } from "../../lib/stores/transcript";
-  import { Avatar, BotFrame, Button, EmptyState, Markdown, Spinner } from "../../lib/ui";
+  import { Avatar, BotFrame, Button, EmptyState, ImageViewer, Markdown, Spinner } from "../../lib/ui";
   import { visible } from "../permissions/visible";
   import { t } from "./messages";
   import AnswerCard from "./AnswerCard.svelte";
@@ -10,6 +11,7 @@
   import McpLine from "./McpLine.svelte";
   import { mcpNotice } from "./mcpNotice";
   import NudgeLine from "./NudgeLine.svelte";
+  import { galleryOf, giveFocusBack, provideGallery } from "./gallery";
   import { cardAfter, hasCard } from "./goals";
   import { cards } from "./plans";
   import { series } from "./questions";
@@ -45,6 +47,16 @@
   });
   const asked = $derived({ id: view.id, series: series(view), running });
   const shownPages = $derived(artifacts(view.items));
+  // The viewer of the images, one for the whole thread: it moves from one to the next.
+  const images = $derived(galleryOf(view.items));
+  let viewing = $state<string | null>(null);
+  let opener: HTMLElement | undefined;
+  provideGallery({
+    open(id, from) {
+      opener = from;
+      viewing = id;
+    },
+  });
   const goal = $derived(hasCard(view.conversation?.goal_state) ? view.conversation?.goal_state : undefined);
   const cardIndex = $derived(goal ? cardAfter(view.items, goal) : -1);
   const lastItem = $derived(view.items.at(-1));
@@ -95,6 +107,17 @@
     <BotFrame size="xl" {bot}><Avatar {bot} size={36} /></BotFrame>
   </EmptyState>
 {/each}
+{#if viewing}
+  <ImageViewer
+    {images}
+    start={viewing}
+    onclose={(shown) => {
+      viewing = null;
+      // Nothing behind a modal dialog takes the focus: wait until it is gone.
+      void tick().then(() => giveFocusBack(shown, opener));
+    }}
+  />
+{/if}
 {#if running && lastItem?.kind === "user" && !answering}
   <p class="muted row"><Spinner size={12} />{t("thinking_wait", { bot })}</p>
 {/if}

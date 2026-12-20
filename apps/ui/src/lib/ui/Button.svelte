@@ -21,6 +21,7 @@
     href?: HTMLAnchorAttributes["href"];
     target?: HTMLAnchorAttributes["target"];
     rel?: HTMLAnchorAttributes["rel"];
+    download?: HTMLAnchorAttributes["download"];
     /** "secondary" is the old name of "standard"; "ghost" is gone: every button is a key. */
     variant?: "primary" | "standard" | "secondary" | "selected" | "success" | "danger" | "ghost";
     small?: boolean;

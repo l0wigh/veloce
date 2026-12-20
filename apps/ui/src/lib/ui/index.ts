@@ -9,6 +9,8 @@ export { default as DiodeGauge } from "./DiodeGauge.svelte";
 export { default as EffortSelect } from "./EffortSelect.svelte";
 export { default as EmptyState } from "./EmptyState.svelte";
 export { default as Icon } from "./Icon.svelte";
+export { default as ImageViewer } from "./ImageViewer.svelte";
+export type { ViewerImage } from "./ImageViewer.svelte";
 export { default as Input } from "./Input.svelte";
 export { default as ListRow } from "./ListRow.svelte";
 export { default as Loading } from "./Loading.svelte";

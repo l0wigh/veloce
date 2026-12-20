@@ -1,7 +1,8 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { attachmentUrl } from "../../lib/files/upload";
-  import { Modal } from "../../lib/ui";
+  import { ImageViewer } from "../../lib/ui";
+  import { giveFocusBack, useGallery } from "./gallery";
   import { t } from "./messages";
   import type { Shown } from "./shown";
 
@@ -10,11 +11,13 @@
 
   /** The cache was emptied since: said, as for the files of the human. */
   let gone = $state(false);
-  let open = $state(false);
+  // In the thread, its gallery opens the viewer; elsewhere, this image alone.
+  const gallery = useGallery();
+  let alone = $state(false);
   let opener: HTMLElement | undefined;
-  function close() {
-    open = false;
-    void tick().then(() => opener?.focus());
+  function close(shown: string) {
+    alone = false;
+    void tick().then(() => giveFocusBack(shown, opener));
   }
 </script>
 
@@ -25,9 +28,11 @@
     <button
       type="button"
       aria-label={t("open_image", { name: image.name })}
+      data-image={image.id}
       onclick={(e) => {
         opener = e.currentTarget;
-        open = true;
+        if (gallery) gallery.open(image.id, e.currentTarget);
+        else alone = true;
       }}
     >
       <img src={attachmentUrl(image.id)} alt={image.caption ?? image.name} onerror={() => (gone = true)} />
@@ -36,10 +41,8 @@
   {#if image.caption}<figcaption>{image.caption}</figcaption>{/if}
 </figure>
 
-{#if open}
-  <Modal title={image.name} wide onclose={close}>
-    <img class="full" src={attachmentUrl(image.id)} alt={image.caption ?? image.name} />
-  </Modal>
+{#if alone}
+  <ImageViewer images={[image]} start={image.id} onclose={close} />
 {/if}
 
 <style>
@@ -78,11 +81,5 @@
     background: var(--danger-soft);
     color: var(--danger);
     font-size: var(--text-sm);
-  }
-  .full {
-    display: block;
-    max-width: 100%;
-    max-height: 70dvh;
-    margin: 0 auto;
   }
 </style>
