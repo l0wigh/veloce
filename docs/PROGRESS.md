@@ -742,7 +742,7 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 - **Verified:** full test pass on the release commit (see `ops/full-tests-0.9.1/summary`).
 - **Not verified:** real gestures and the Back key on a phone, iPhone/Safari.
 
-## 2026-12-20 — 0.9.2: built-in docs for bots
+## 2026-12-20 — 0.9.2: built-in docs for bots (version 0.9.2)
 - `veloce-basics`: a section on `ask_user`, plan mode and goal mode, pointing to `veloce-tools.md`.
 - `veloce-team`: a bot called by `ask` has no `ask_user`, `present_plan`, `plan_done`, `goal_done`; it says so in its answer.
 - `veloce.md`: the table lists `show_html` and `ask_user` for `veloce-tools.md`.
