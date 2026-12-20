@@ -43,6 +43,25 @@ pub struct Dump {
     /// Absent from older exports.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<(String, i64, String, i64)>,
+    /// Files cited by the results of `show_image` and `show_html` of these
+    /// conversations. Filled and restored by the caller, which owns the cache:
+    /// the database knows nothing of them. Not in packs; absent from older
+    /// exports.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<DumpFile>,
+}
+
+/// A file shown to the human, kept so that its id stays valid after an import.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DumpFile {
+    /// SHA-256 of the content, as in the cache.
+    pub id: String,
+    pub name: String,
+    /// `image` or `artifact`.
+    pub kind: String,
+    /// Content in base64.
+    pub data: String,
 }
 
 /// Replaces each `#<old>` cited in a summary with the new number.
@@ -380,6 +399,7 @@ impl Store {
                 "SELECT conv, anchor, body, created FROM notes ORDER BY id",
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )?,
+            files: Vec::new(),
         })
     }
 

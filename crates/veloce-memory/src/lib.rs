@@ -8,7 +8,7 @@ mod devices;
 mod sqlite;
 mod usage;
 
-pub use admin::Dump;
+pub use admin::{Dump, DumpFile};
 pub use devices::{NewPairing, PairError};
 
 pub use sqlite::{ALREADY_OPEN, Lock, Saved, SkillVersion, Store, chat_key};

@@ -101,6 +101,15 @@ pub(crate) fn show(attachments: &Attachments, path: &std::path::Path) -> Result<
     Ok(format!("{SHOWN}{} (image {})", stored.name, stored.id))
 }
 
+/// The id of the file that a result of `show_image` or `show_html` cites.
+pub(crate) fn cited(result: &str) -> Option<&str> {
+    let rest = result.strip_prefix(SHOWN)?.trim_end().strip_suffix(')')?;
+    let (_, id) = rest
+        .rsplit_once(" (image ")
+        .or_else(|| rest.rsplit_once(" (artifact "))?;
+    crate::attachments::is_id(id).then_some(id)
+}
+
 /// `show_html`: a bot shows a page, as one self-contained HTML file, in the thread.
 pub(crate) const SHOW_HTML: &str = "show_html";
 

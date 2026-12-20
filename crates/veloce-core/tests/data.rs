@@ -6,7 +6,7 @@ use std::sync::Arc;
 use veloce_core::data::{self, Export, Import, Level};
 use veloce_core::hub::Hub;
 use veloce_core::{Attachments, MemoryStore, Store, Team};
-use veloce_proto::{Message, Role};
+use veloce_proto::{ContentPart, Message, Role};
 
 fn temp(test: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("veloce-data-{test}-{}", std::process::id()));
@@ -124,13 +124,21 @@ fn backup_clean_and_restore_give_the_same_install() {
         .add_skill_version(&skill.display().to_string(), "a", "v1")
         .unwrap();
     let file = temp("backup-file").join("backup.json");
-    Export::backup(&home, &store).unwrap().write(&file).unwrap();
+    Export::backup(&home, &store, &files(&home))
+        .unwrap()
+        .write(&file)
+        .unwrap();
     assert!(
         !std::fs::read_to_string(&file)
             .unwrap()
             .contains("VERY-SECRET-TOKEN")
     );
-    assert!(Export::backup(&home, &store).unwrap().write(&file).is_err());
+    assert!(
+        Export::backup(&home, &store, &files(&home))
+            .unwrap()
+            .write(&file)
+            .is_err()
+    );
 
     let refused = Import::prepare(&home, &store, Export::read(&file).unwrap(), None);
     assert!(refused.is_err(), "restore onto a non-empty database");
@@ -151,7 +159,7 @@ fn backup_clean_and_restore_give_the_same_install() {
     let fresh = Store::open(&other.join("veloce.db")).unwrap();
     Import::prepare(&other, &fresh, Export::read(&file).unwrap(), None)
         .unwrap()
-        .apply(&other, &fresh)
+        .apply(&other, &fresh, &files(&other))
         .unwrap();
     assert_eq!(
         fresh.recall(&key, 1).unwrap().unwrap(),
@@ -191,7 +199,7 @@ fn a_hostile_pack_is_refused_or_disarmed() {
     let import = Import::prepare(&home, &store, Export::read(&file).unwrap(), None).unwrap();
     let paths: Vec<&String> = import.files.keys().collect();
     assert_eq!(paths, ["bots/a.toml", "personas/a.md"]);
-    import.apply(&home, &store).unwrap();
+    import.apply(&home, &store, &files(&home)).unwrap();
     let installed = std::fs::read_to_string(home.join("bots/a.toml")).unwrap();
     assert!(installed.contains("policy = \"auto\""));
     assert!(installed.contains("can_create_bots = false"));
@@ -224,7 +232,7 @@ fn a_pack_keeps_what_its_bots_have_cut() {
     let home = temp("cut-target");
     let store = Store::open(&home.join("veloce.db")).unwrap();
     let import = Import::prepare(&home, &store, Export::read(&file).unwrap(), None).unwrap();
-    import.apply(&home, &store).unwrap();
+    import.apply(&home, &store, &files(&home)).unwrap();
     let config = veloce_core::Config::load(&home, None).unwrap();
     let had = &config.bot("a").unwrap().tools;
     assert!(had.iter().any(|t| t == "read") && !had.iter().any(|t| t == "shell"));
@@ -316,7 +324,7 @@ fn pack_levels_join_an_install_already_in_use() {
         }
         Import::prepare(&home, &target, Export::read(&file).unwrap(), None)
             .unwrap()
-            .apply(&home, &target)
+            .apply(&home, &target, &files(&home))
             .unwrap();
         assert!(home.join("bots/a.toml").exists());
         assert_eq!(target.conversations().unwrap().len(), 1 + conversations);
@@ -335,4 +343,143 @@ fn pack_levels_join_an_install_already_in_use() {
             assert_eq!(found, "the code is ZX-4471");
         }
     }
+}
+
+fn shown(store: &Store, key: &str, result: &str) {
+    let message = Message {
+        role: Role::Tool,
+        content: vec![ContentPart::ToolResult {
+            call_id: "c".into(),
+            content: result.into(),
+            is_error: false,
+        }],
+    };
+    store.append(key, &message).unwrap();
+}
+
+#[test]
+fn shown_images_and_artifacts_travel_with_a_backup_and_are_served_again() {
+    let home = temp("shown-source");
+    let store = install(&home);
+    let cache = files(&home);
+    let id = store.create_conversation("a", None).unwrap().id;
+    let key = format!("chat#{id}");
+
+    let png = b"\x89PNG\r\n\x1a\nrest";
+    let mut upload = cache.upload(1024).unwrap();
+    upload.write(png).unwrap();
+    let image = upload.finish("shot.png").unwrap();
+    let page = veloce_core::images::keep_html(&cache, "chart", b"<p>hi</p>").unwrap();
+    let artifact = page
+        .split("(artifact ")
+        .nth(1)
+        .unwrap()
+        .trim_end_matches(')');
+    // Cited by a result but gone from the cache: ignored, no error.
+    let lost = "c".repeat(64);
+    // Not cited by any result: not exported.
+    let mut upload = cache.upload(1024).unwrap();
+    upload.write(b"\x89PNG\r\n\x1a\nother").unwrap();
+    let other = upload.finish("other.png").unwrap();
+
+    shown(
+        &store,
+        &key,
+        &format!("Shown to the user: shot.png (image {})", image.id),
+    );
+    shown(&store, &key, &page);
+    shown(
+        &store,
+        &key,
+        &format!("Shown to the user: gone.png (image {lost})"),
+    );
+    shown(&store, &key, "Shown to the user: x.png (image not-an-id)");
+
+    let file = temp("shown-file").join("backup.json");
+    let export = Export::backup(&home, &store, &cache).unwrap();
+    let dump = export.data.as_ref().unwrap();
+    let mut ids: Vec<&str> = dump.files.iter().map(|f| f.id.as_str()).collect();
+    ids.sort();
+    let mut expected = vec![image.id.as_str(), artifact];
+    expected.sort();
+    assert_eq!(ids, expected);
+    assert!(dump.files.iter().all(|f| f.id != other.id));
+    export.write(&file).unwrap();
+
+    // Another installation, empty, with an empty cache.
+    let target = temp("shown-target");
+    let fresh = Store::open(&target.join("veloce.db")).unwrap();
+    let new_cache = files(&target);
+    assert!(new_cache.get(&image.id).is_none());
+    Import::prepare(&target, &fresh, Export::read(&file).unwrap(), None)
+        .unwrap()
+        .apply(&target, &fresh, &new_cache)
+        .unwrap();
+    let (kept, path) = new_cache.get(&image.id).expect("the image is back");
+    assert_eq!(
+        (kept.media_type.as_str(), kept.name.as_str()),
+        ("image/png", "shot.png")
+    );
+    assert_eq!(std::fs::read(path).unwrap(), png);
+    let (kept, path) = new_cache.artifact(artifact).expect("the artifact is back");
+    assert_eq!(kept.name, "chart");
+    assert_eq!(std::fs::read(path).unwrap(), b"<p>hi</p>");
+    assert!(new_cache.get(&other.id).is_none());
+    assert!(new_cache.get(&lost).is_none());
+}
+
+#[test]
+fn a_file_that_is_not_what_its_id_says_is_not_put_back_and_packs_carry_none() {
+    let home = temp("shown-hostile");
+    let store = install(&home);
+    let id = store.create_conversation("a", None).unwrap().id;
+    let cache = files(&home);
+    let page = veloce_core::images::keep_html(&cache, "p", b"<b>x</b>").unwrap();
+    shown(&store, &format!("chat#{id}"), &page);
+
+    // A pack, even a full one, has no file.
+    let pack = Export::pack(&home, &store, &["a".into()], &[], Level::Full).unwrap();
+    assert!(pack.data.as_ref().unwrap().files.is_empty());
+    let text = serde_json::to_string(&pack).unwrap();
+    assert!(!text.contains("\"files\":[{"), "no files in a pack");
+
+    // A crafted pack that carries a file anyway: not put back.
+    let mut crafted = serde_json::to_value(&pack).unwrap();
+    let mut real_file = serde_json::to_value(
+        Export::backup(&home, &store, &cache)
+            .unwrap()
+            .data
+            .unwrap()
+            .files,
+    )
+    .unwrap();
+    crafted["data"]["files"] = real_file.take();
+    let lent = temp("shown-crafted");
+    let path = lent.join("p.json");
+    std::fs::write(&path, crafted.to_string()).unwrap();
+    let fresh_store = Store::open(&lent.join("veloce.db")).unwrap();
+    let lent_cache = files(&lent);
+    Import::prepare(&lent, &fresh_store, Export::read(&path).unwrap(), None)
+        .unwrap()
+        .apply(&lent, &fresh_store, &lent_cache)
+        .unwrap();
+    assert!(
+        !lent.join("cache").exists() || std::fs::read_dir(lent.join("cache")).unwrap().count() == 0
+    );
+
+    // A backup whose file lies about its id.
+    let mut backup = serde_json::to_value(Export::backup(&home, &store, &cache).unwrap()).unwrap();
+    let files_value = &mut backup["data"]["files"][0];
+    let real = files_value["id"].as_str().unwrap().to_owned();
+    files_value["data"] = serde_json::json!("PHNjcmlwdD48L3NjcmlwdD4=");
+    let target = temp("shown-hostile-target");
+    let file = target.join("b.json");
+    std::fs::write(&file, backup.to_string()).unwrap();
+    let fresh = Store::open(&target.join("veloce.db")).unwrap();
+    let new_cache = files(&target);
+    Import::prepare(&target, &fresh, Export::read(&file).unwrap(), None)
+        .unwrap()
+        .apply(&target, &fresh, &new_cache)
+        .unwrap();
+    assert!(new_cache.get(&real).is_none());
 }

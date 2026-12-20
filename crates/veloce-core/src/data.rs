@@ -7,9 +7,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use base64::Engine;
 use serde::{Deserialize, Serialize};
-use veloce_memory::{Dump, Store, chat_key};
-use veloce_proto::Profile;
+use sha2::{Digest, Sha256};
+use veloce_memory::{Dump, DumpFile, Store, chat_key};
+use veloce_proto::{ContentPart, Message, Profile};
 
 use crate::config::{bot_text, parse_bot};
 
@@ -73,6 +75,8 @@ fn owned_by(mut data: Dump, bots: &BTreeSet<String>, level: Level) -> Dump {
         level >= Level::Memory && m.1.strip_prefix("bot:").is_some_and(|b| bots.contains(b))
     });
     data.skill_versions.clear();
+    // A pack carries no file of the cache.
+    data.files.clear();
     // Consumption is not shared.
     data.usage.clear();
     data
@@ -160,7 +164,7 @@ impl Export {
     }
 
     /// Full backup, excluding the token and undo points.
-    pub fn backup(global: &Path, store: &Store) -> Result<Self> {
+    pub fn backup(global: &Path, store: &Store, attachments: &Attachments) -> Result<Self> {
         let mut export = Self::new(Kind::Backup);
         export.add(global, "config.toml".into());
         export.add(global, "policy.toml".into());
@@ -174,6 +178,7 @@ impl Export {
             export.add(global, format!("skills/{name}/SKILL.md"));
         }
         let mut data = store.dump()?;
+        data.files = shown_files(&data, attachments);
         let prefix = format!("{}/", global.display());
         for version in &mut data.skill_versions {
             if let Some(rest) = version.1.strip_prefix(&prefix) {
@@ -455,13 +460,18 @@ impl Import {
         Ok(())
     }
 
-    pub fn apply(self, global: &Path, store: &Store) -> Result<()> {
+    pub fn apply(self, global: &Path, store: &Store, attachments: &Attachments) -> Result<()> {
         // The database first: on failure, no file has been written.
         if let Some(data) = &self.data {
             match self.kind {
                 Kind::Backup => {
                     let _locks = store.claim_all()?;
                     store.restore(data)?;
+                    // The cache is best effort: a file that cannot be put back
+                    // shows as no longer available, like any other.
+                    for file in &data.files {
+                        let _ = restore_file(attachments, file);
+                    }
                 }
                 Kind::Pack => store.merge(data)?,
             }
@@ -483,6 +493,86 @@ impl Import {
         }
         Ok(())
     }
+}
+
+/// The files that the results of `show_image` and `show_html` of the
+/// conversations cite and that the cache still has.
+fn shown_files(data: &Dump, attachments: &Attachments) -> Vec<DumpFile> {
+    let mut ids = BTreeSet::new();
+    for (_, _, body, _, _) in &data.messages {
+        let Ok(message) = serde_json::from_str::<Message>(body) else {
+            continue;
+        };
+        for part in &message.content {
+            if let ContentPart::ToolResult { content, .. } = part
+                && let Some(id) = crate::images::cited(content)
+            {
+                ids.insert(id.to_owned());
+            }
+        }
+    }
+    ids.iter()
+        .filter_map(|id| {
+            let (attachment, path) = attachments.get(id)?;
+            let kind = if attachment.media_type == crate::attachments::ARTIFACT {
+                "artifact"
+            } else if attachment.media_type.starts_with("image/") {
+                "image"
+            } else {
+                return None;
+            };
+            let bytes = std::fs::read(path).ok()?;
+            Some(DumpFile {
+                id: attachment.id,
+                name: attachment.name,
+                kind: kind.into(),
+                data: base64::engine::general_purpose::STANDARD.encode(bytes),
+            })
+        })
+        .collect()
+}
+
+/// Puts a file back in the cache under its id. The id is the digest of the
+/// content: a file that does not match is refused, and the kind is checked
+/// again (an image reads as one, an artifact is UTF-8) as `show_image` and
+/// `show_html` did.
+fn restore_file(attachments: &Attachments, file: &DumpFile) -> Result<()> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(&file.data)
+        .map_err(show)?;
+    let digest: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    if digest != file.id {
+        return Err("file does not match its id".into());
+    }
+    let artifact = match file.kind.as_str() {
+        "artifact" => {
+            if bytes.len() > crate::images::MAX_ARTIFACT || std::str::from_utf8(&bytes).is_err() {
+                return Err("not an artifact".into());
+            }
+            true
+        }
+        "image" => {
+            if bytes.len() as u64 > crate::images::MAX_IMAGE
+                || !crate::attachments::is_image(&bytes)
+            {
+                return Err("not an image".into());
+            }
+            false
+        }
+        _ => return Err("unknown kind of file".into()),
+    };
+    let mut upload = attachments.upload(bytes.len() as u64).map_err(show)?;
+    upload.write(&bytes).map_err(show)?;
+    if artifact {
+        upload.finish_as(&file.name, crate::attachments::ARTIFACT.to_owned())
+    } else {
+        upload.finish(&file.name)
+    }
+    .map(|_| ())
+    .map_err(show)
 }
 
 /// Erases everything except the config, the policy and the server token.

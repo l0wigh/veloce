@@ -881,7 +881,7 @@ fn wipe() -> Result<()> {
     let backup = ask_line(&t!("app.clean.ask_backup"))?;
     if !backup.is_empty() {
         let path = backup_path(&backup, &team.global)?;
-        Export::backup(&team.global, &store)
+        Export::backup(&team.global, &store, &team.attachments)
             .and_then(|e| e.write(&path))
             .map_err(anyhow::Error::msg)?;
         println!("{}", t!("app.clean.backup_written", path = path.display()));
@@ -925,7 +925,7 @@ fn export(
     let mut team = team(None)?;
     let store = team.open_store()?;
     let export = if bots.is_empty() {
-        Export::backup(&team.global, &store)
+        Export::backup(&team.global, &store, &team.attachments)
     } else {
         Export::pack(&team.global, &store, &bots, &skills, level)
     };
@@ -963,7 +963,7 @@ fn import(file: std::path::PathBuf, yes: bool, folder: Option<std::path::PathBuf
         return Ok(());
     }
     prepared
-        .apply(&team.global, &store)
+        .apply(&team.global, &store, &team.attachments)
         .map_err(anyhow::Error::msg)?;
     println!("{}", t!("app.import.done"));
     Ok(())
