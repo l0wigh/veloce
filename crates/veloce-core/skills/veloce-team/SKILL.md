@@ -19,6 +19,8 @@ the available bots.
 - It only gets the tools that you also have: if you cannot write files, neither can it.
   It cannot create bots. Requests can be nested three deep at most.
 - Its answer is a claim, not a proof: check what matters before reporting it as done.
+- A bot called by `ask` has no `ask_user`, `present_plan`, `plan_done` or `goal_done`: when you
+  are the one called and a decision is the human's, say so in your answer and let the caller ask.
 - Permission requests it triggers go to the same human.
 
 ## subagent(task, wait?)

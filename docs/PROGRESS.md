@@ -741,3 +741,10 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 - Version 0.9.1: image viewer, no "Open in a tab" in the installed application, no rail in a call between bots.
 - **Verified:** full test pass on the release commit (see `ops/full-tests-0.9.1/summary`).
 - **Not verified:** real gestures and the Back key on a phone, iPhone/Safari.
+
+## 2026-12-20 — 0.9.2: built-in docs for bots
+- `veloce-basics`: a section on `ask_user`, plan mode and goal mode, pointing to `veloce-tools.md`.
+- `veloce-team`: a bot called by `ask` has no `ask_user`, `present_plan`, `plan_done`, `goal_done`; it says so in its answer.
+- `veloce.md`: the table lists `show_html` and `ask_user` for `veloce-tools.md`.
+- **Verified:** `cargo test -p veloce-core` (lib, skills, builtin).
+- **Not verified:** how real models use the new lines.
