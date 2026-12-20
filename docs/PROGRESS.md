@@ -731,3 +731,13 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 - `Button` accepts `download` (Download of the viewer: images are served inline).
 - **Verified:** vitest (311 passed, `viewer.test.ts` new), svelte-check 0 errors, e2e `viewer.spec.ts` (desktop and phone: double click, wheel, `0`, next image, Back, Escape, focus), `images`, `artifacts` (9 passed). `png()` of the e2e moved to `e2e/png.ts`.
 - **Not verified:** real pinch, swipe and pull-down (Playwright does not simulate them); iPhone/Safari (gestures, `overscroll-behavior`); the Back key on a real phone; the Download key (attribute only); a very large image; the full e2e pass.
+
+## 2026-12-20 — 0.9.1: no rail in a call between bots
+- The grey vertical line on the left of an opened call between bots (`.rail` in `TurnView.svelte`, also used by the calls card above the prompt) is gone, with its left padding; the class stays (`CallsPopup` styles its body with it).
+- **Verified:** svelte-check, vitest, e2e `chat-mockup.spec.ts`.
+- **Not verified:** the card above the prompt, by eye.
+
+## 2026-12-20 — 0.9.1: release
+- Version 0.9.1: image viewer, no "Open in a tab" in the installed application, no rail in a call between bots.
+- **Verified:** full test pass on the release commit (see `ops/full-tests-0.9.1/summary`).
+- **Not verified:** real gestures and the Back key on a phone, iPhone/Safari.
