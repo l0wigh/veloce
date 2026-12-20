@@ -292,6 +292,7 @@ async fn without_a_folder_the_default_one_is_used() {
             "skill_load",
             "subagent",
             "show_image",
+            "show_html",
             "job",
             "ask_user"
         ]

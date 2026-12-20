@@ -16,7 +16,8 @@
   import { GOAL_DONE } from "./goals";
   import { ASK, type Series } from "./questions";
   import Reasoning from "./Reasoning.svelte";
-  import { shownImage } from "./shown";
+  import { shownImage, type Artifact } from "./shown";
+  import ArtifactCard from "./ArtifactCard.svelte";
   import ShownImage from "./ShownImage.svelte";
   import ToolTrace from "./ToolTrace.svelte";
   import Self from "./TurnView.svelte";
@@ -38,6 +39,7 @@
     call,
     plan,
     asked,
+    artifacts,
   }: {
     turn: Turn;
     nested?: boolean;
@@ -49,6 +51,8 @@
     plan?: { id: number; cards: Map<string, Card>; running: boolean };
     /** The series of `ask_user` of the thread, by call id: they are cards, not tool calls. */
     asked?: { id: number; series: Map<string, Series>; running: boolean };
+    /** The pages shown by `show_html`, by call id, with their version. */
+    artifacts?: Map<string, Artifact>;
   } = $props();
 
   const running = $derived(turn.status === "running");
@@ -117,6 +121,8 @@
           <!-- Still being written: the card comes with the result of the call. -->
         {:else if image}
           <ShownImage {image} />
+        {:else if artifacts?.get(block.callId)}
+          <ArtifactCard artifact={artifacts.get(block.callId)!} />
         {:else}
           <ToolTrace {block} {running} delegated={!!block.delegated} />
         {/if}

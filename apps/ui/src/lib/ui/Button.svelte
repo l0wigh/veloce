@@ -19,6 +19,8 @@
   }: HTMLButtonAttributes & {
     /** A link that looks like a key. */
     href?: HTMLAnchorAttributes["href"];
+    target?: HTMLAnchorAttributes["target"];
+    rel?: HTMLAnchorAttributes["rel"];
     /** "secondary" is the old name of "standard"; "ghost" is gone: every button is a key. */
     variant?: "primary" | "standard" | "secondary" | "selected" | "success" | "danger" | "ghost";
     small?: boolean;

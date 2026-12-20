@@ -99,6 +99,117 @@ pub(crate) fn show(attachments: &Attachments, path: &std::path::Path) -> Result<
     Ok(format!("{SHOWN}{} (image {})", stored.name, stored.id))
 }
 
+/// `show_html`: a bot shows a page, as one self-contained HTML file, in the thread.
+pub(crate) const SHOW_HTML: &str = "show_html";
+
+/// Largest artifact, in bytes.
+pub const MAX_ARTIFACT: usize = 2 * 1024 * 1024;
+/// Longest name of an artifact, in characters.
+const MAX_ARTIFACT_NAME: usize = 80;
+
+pub(crate) struct ShowHtml {
+    pub attachments: Attachments,
+}
+
+impl Tool for ShowHtml {
+    fn def(&self) -> ToolDef {
+        ToolDef {
+            name: SHOW_HTML.into(),
+            description: "Show an HTML page to the user, in the conversation, in a sandbox. \
+                          One self-contained file (UTF-8, 2 MB at most): CSS and JavaScript \
+                          inline, no network, no external file. Give either `path` (a file of \
+                          the project) or `content`. Use the same `name` again for a new \
+                          version. You do not get to see it."
+                .into(),
+            schema: json!({"type": "object", "properties": {
+                "name": {"type": "string", "description": "short title, also the file name"},
+                "path": {"type": "string", "description": "a file of the project"},
+                "content": {"type": "string", "description": "the HTML itself"},
+            }, "required": ["name"]}),
+        }
+    }
+
+    /// With `path`, the very check of `read`. With `content`, nothing is read:
+    /// the folder stands for it, which `read` always allows.
+    fn access(&self, args: &Value, context: &Context) -> Result<Access, String> {
+        let (_, path) = source(args)?;
+        match path {
+            Some(path) => Ok(Access::Read(resolve(&context.workspace, path)?)),
+            None => Ok(Access::Read(context.workspace.clone())),
+        }
+    }
+
+    fn run(&self, call: Call, context: Context) -> BoxFuture<'static, Result<String, String>> {
+        let attachments = self.attachments.clone();
+        async move {
+            let (name, path) = source(&call.args)?;
+            let name = name.to_owned();
+            let content = call.args["content"].as_str().map(str::to_owned);
+            let path = match path {
+                Some(raw) => Some(resolve(&context.workspace, raw)?),
+                None => None,
+            };
+            tokio::task::spawn_blocking(move || {
+                let html = match (path, content) {
+                    (Some(path), _) => read_html(&path)?,
+                    (None, content) => content.unwrap_or_default().into_bytes(),
+                };
+                keep_html(&attachments, &name, &html)
+            })
+            .await
+            .map_err(|e| e.to_string())?
+        }
+        .boxed()
+    }
+}
+
+/// The name, and the path if there is one: exactly one of `path` and `content`.
+fn source(args: &Value) -> Result<(&str, Option<&str>), String> {
+    let name = args["name"]
+        .as_str()
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .ok_or("argument `name` (string) required")?;
+    match (args["path"].as_str(), args["content"].as_str()) {
+        (Some(_), Some(_)) => Err("give `path` or `content`, not both".into()),
+        (None, None) => Err("argument `path` or `content` (string) required".into()),
+        (path, _) => Ok((name, path)),
+    }
+}
+
+fn read_html(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    let shown = path.display();
+    let file = File::open(path).map_err(|e| format!("{shown}: {e}"))?;
+    let meta = file.metadata().map_err(|e| format!("{shown}: {e}"))?;
+    if !meta.is_file() {
+        return Err(format!("{shown}: not a file"));
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_ARTIFACT as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("{shown}: {e}"))?;
+    Ok(bytes)
+}
+
+/// Stores the page in the cache, marked as an artifact.
+pub fn keep_html(attachments: &Attachments, name: &str, html: &[u8]) -> Result<String, String> {
+    if html.len() > MAX_ARTIFACT {
+        return Err("too large (2 MB at most)".into());
+    }
+    if std::str::from_utf8(html).is_err() {
+        return Err("not UTF-8 text".into());
+    }
+    let name: String = clean_name(name).chars().take(MAX_ARTIFACT_NAME).collect();
+    let mut upload = attachments
+        .upload(MAX_ARTIFACT as u64)
+        .map_err(|e| e.to_string())?;
+    upload.write(html).map_err(|e| e.to_string())?;
+    let stored = upload
+        .finish_as(&name, crate::attachments::ARTIFACT.to_owned())
+        .map_err(|e| e.to_string())?;
+    Ok(format!("{SHOWN}{} (artifact {})", stored.name, stored.id))
+}
+
 fn attachments_is_image(head: &[u8]) -> bool {
     crate::attachments::is_image(head)
 }

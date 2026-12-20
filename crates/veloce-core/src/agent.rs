@@ -33,7 +33,7 @@ use crate::skills;
 use crate::team::{ASK, Delegate, Team};
 
 mod subagent;
-use crate::images::SHOW_IMAGE;
+use crate::images::{SHOW_HTML, SHOW_IMAGE};
 use subagent::Crew;
 pub(crate) use subagent::{SUBAGENT, Subagent};
 
@@ -1294,7 +1294,7 @@ impl Agent {
         let keep = matches!(access, Access::Keep(_));
         let (tool, context) = (tool.clone(), context.clone());
         // Showing an image is reading it: the rules of `read` apply, no others.
-        let rules = if call.name == SHOW_IMAGE {
+        let rules = if call.name == SHOW_IMAGE || call.name == SHOW_HTML {
             "read"
         } else {
             &call.name

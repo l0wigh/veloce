@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { ToolBlock } from "../../lib/stores/transcript";
-import { shownImage } from "./shown";
+import type { Item, ToolBlock } from "../../lib/stores/transcript";
+import { artifacts, shownImage } from "./shown";
 
 const id = "a".repeat(64);
 const block = (over: Partial<ToolBlock>): ToolBlock => ({
@@ -27,5 +27,37 @@ describe("shown images", () => {
     expect(shownImage(block({ result: { content: "not an image", isError: true } }))).toBeNull();
     expect(shownImage(block({ name: "read" }))).toBeNull();
     expect(shownImage(block({ result: { content: "Shown to the user: x", isError: false } }))).toBeNull();
+  });
+});
+
+describe("shown artifacts", () => {
+  const html = (n: string, over: Partial<ToolBlock> = {}): ToolBlock => ({
+    kind: "tool",
+    callId: `c${n}`,
+    name: "show_html",
+    args: {},
+    result: { content: `Shown to the user: Chart (artifact ${n.repeat(64)})`, isError: false },
+    ...over,
+  });
+  const turn = (...blocks: ToolBlock[]) =>
+    ({ kind: "turn", key: blocks[0].callId, blocks }) as unknown as Item;
+
+  it("numbers the versions of a name, in the order of the thread", () => {
+    const found = artifacts([turn(html("a")), turn(html("b"), html("c"))]);
+    expect(found.get("ca")).toMatchObject({ id: "a".repeat(64), name: "Chart", version: 1, latest: 3 });
+    expect(found.get("cb")).toMatchObject({ version: 2, latest: 3 });
+    expect(found.get("cc")).toMatchObject({ version: 3, latest: 3 });
+  });
+  it("counts the names apart, and not what failed or is still running", () => {
+    const other = html("d", { result: { content: `Shown to the user: Other (artifact ${"d".repeat(64)})`, isError: false } });
+    const failed = html("e", { result: { content: "too large", isError: true } });
+    const running = html("f", { result: undefined });
+    const found = artifacts([turn(html("a"), other, failed, running)]);
+    expect([...found.keys()]).toEqual(["ca", "cd"]);
+    expect(found.get("cd")).toMatchObject({ name: "Other", version: 1, latest: 1 });
+    expect(found.get("ca")?.latest).toBe(1);
+  });
+  it("ignores another tool that says the same", () => {
+    expect(artifacts([turn(html("a", { name: "show_image" }))]).size).toBe(0);
   });
 });

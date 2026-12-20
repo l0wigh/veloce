@@ -13,6 +13,7 @@
   import { cardAfter, hasCard } from "./goals";
   import { cards } from "./plans";
   import { series } from "./questions";
+  import { artifacts } from "./shown";
   import TurnView from "./TurnView.svelte";
   import UserMessage from "./UserMessage.svelte";
 
@@ -43,6 +44,7 @@
     running,
   });
   const asked = $derived({ id: view.id, series: series(view), running });
+  const shownPages = $derived(artifacts(view.items));
   const goal = $derived(hasCard(view.conversation?.goal_state) ? view.conversation?.goal_state : undefined);
   const cardIndex = $derived(goal ? cardAfter(view.items, goal) : -1);
   const lastItem = $derived(view.items.at(-1));
@@ -79,7 +81,7 @@
   {:else if item.kind === "nudge"}
     <NudgeLine nudge={item.nudge} />
   {:else if item.kind === "turn"}
-    <TurnView turn={item} awaited={item.status === "running" ? expected : []} plan={planned} {asked} />
+    <TurnView turn={item} awaited={item.status === "running" ? expected : []} plan={planned} {asked} artifacts={shownPages} />
   {:else if item.kind === "warning" && mcpNotice(item.message)}
     <McpLine notice={mcpNotice(item.message)!} />
   {:else}

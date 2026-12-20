@@ -152,6 +152,11 @@ impl Attachments {
         (attachment.id == id && path.is_file()).then_some((attachment, path))
     }
 
+    /// What was stored by `show_html` as `id`; nothing for any other file.
+    pub fn artifact(&self, id: &str) -> Option<(Attachment, PathBuf)> {
+        self.get(id).filter(|(a, _)| a.media_type == ARTIFACT)
+    }
+
     fn blob(&self, id: &str, media_type: &str, name: &str) -> PathBuf {
         self.root
             .join(format!("{id}.{}", extension(media_type, name)))
@@ -337,10 +342,21 @@ impl Upload {
 
     /// Puts the file in place under its digest.
     pub fn finish(self, name: &str) -> Result<Attachment, UploadError> {
+        let kind = media_type(&self.head).to_owned();
+        self.finish_as(name, kind)
+    }
+
+    /// As [`Upload::finish`], with a type given by the server, never by a client:
+    /// this is how an artifact is told from an attachment.
+    pub(crate) fn finish_as(
+        self,
+        name: &str,
+        media_type: String,
+    ) -> Result<Attachment, UploadError> {
         let attachment = Attachment {
             id: hex(&self.hasher.finalize()),
             name: clean_name(name),
-            media_type: media_type(&self.head).to_owned(),
+            media_type,
             size: self.size,
         };
         let store = &self.attachments;
@@ -453,7 +469,14 @@ pub(crate) fn is_image(head: &[u8]) -> bool {
     media_type(head).starts_with("image/")
 }
 
+/// The type of what `show_html` stores. An upload never gets it: its type
+/// comes from its first bytes, which only tell images.
+pub const ARTIFACT: &str = "application/vnd.veloce.artifact";
+
 fn extension(media_type: &str, name: &str) -> String {
+    if media_type == ARTIFACT {
+        return "html".into();
+    }
     let image = match media_type {
         "image/png" => Some("png"),
         "image/jpeg" => Some("jpg"),

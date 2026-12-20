@@ -48,7 +48,11 @@ fn open(s: &Setup) -> Handle {
 
 /// What the tool answers to `!call show_image <args>`: the events of the turn.
 async fn show(handle: &mut Handle, args: serde_json::Value) -> Vec<Event> {
-    let text = format!("!call show_image {args}");
+    call(handle, "show_image", args).await
+}
+
+async fn call(handle: &mut Handle, tool: &str, args: serde_json::Value) -> Vec<Event> {
+    let text = format!("!call {tool} {args}");
     let command = Command::SendMessage {
         attachments: Vec::new(),
         text,
@@ -226,4 +230,118 @@ async fn only_a_bot_that_can_read_gets_the_tool() {
             "{tools:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn show_html_takes_a_path_or_content_and_marks_an_artifact() {
+    let s = setup("html", READ);
+    let mut handle = open(&s);
+    std::fs::write(s.work.join("page.html"), "<h1>é</h1>").unwrap();
+
+    let events = call(
+        &mut handle,
+        "show_html",
+        json!({"name": "Page", "path": "page.html"}),
+    )
+    .await;
+    let (error, content) = result(&events);
+    assert!(!error, "{content}");
+    assert!(
+        content.starts_with("Shown to the user: Page (artifact "),
+        "{content}"
+    );
+    let id = content
+        .split("(artifact ")
+        .nth(1)
+        .unwrap()
+        .trim_end_matches(')');
+    let (attachment, path) = s.team.attachments.artifact(id).expect("an artifact");
+    assert_eq!(attachment.name, "Page");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "<h1>é</h1>");
+
+    let events = call(
+        &mut handle,
+        "show_html",
+        json!({"name": "Inline", "content": "<p>x</p>"}),
+    )
+    .await;
+    let (error, content) = result(&events);
+    assert!(!error && content.contains("(artifact "), "{content}");
+    let id = content
+        .split("(artifact ")
+        .nth(1)
+        .unwrap()
+        .trim_end_matches(')');
+    assert!(s.team.attachments.artifact(id).is_some());
+    // A real attachment is not an artifact.
+    let image = {
+        let mut upload = s.team.attachments.upload(1024).unwrap();
+        upload.write(b"<p>x</p>").unwrap();
+        upload.finish("a.html").unwrap()
+    };
+    assert!(s.team.attachments.get(&image.id).is_some());
+    assert!(s.team.attachments.artifact(&image.id).is_none() || image.id == id);
+}
+
+#[tokio::test]
+async fn show_html_wants_exactly_one_of_path_and_content() {
+    let s = setup("html-args", READ);
+    let mut handle = open(&s);
+    std::fs::write(s.work.join("page.html"), "<p>").unwrap();
+    for args in [
+        json!({"name": "x"}),
+        json!({"name": "x", "path": "page.html", "content": "<p>"}),
+        json!({"path": "page.html"}),
+        json!({"name": "  ", "content": "<p>"}),
+    ] {
+        let events = call(&mut handle, "show_html", args.clone()).await;
+        let (error, content) = result(&events);
+        assert!(error, "{args}: {content}");
+    }
+}
+
+#[tokio::test]
+async fn show_html_refuses_more_than_2_mb_and_what_is_not_utf8() {
+    let s = setup("html-limits", READ);
+    let mut handle = open(&s);
+    let big = "a".repeat(2 * 1024 * 1024 + 1);
+    let ok = "a".repeat(2 * 1024 * 1024);
+    std::fs::write(s.work.join("big.html"), &big).unwrap();
+    std::fs::write(s.work.join("bad.html"), b"<p>\xff\xfe</p>").unwrap();
+    for args in [
+        json!({"name": "big", "path": "big.html"}),
+        json!({"name": "big", "content": big}),
+        json!({"name": "bad", "path": "bad.html"}),
+    ] {
+        let events = call(&mut handle, "show_html", args).await;
+        let (error, content) = result(&events);
+        assert!(error, "{content}");
+        assert!(
+            content.contains("too large") || content.contains("UTF-8"),
+            "{content}"
+        );
+    }
+    let events = call(
+        &mut handle,
+        "show_html",
+        json!({"name": "ok", "content": ok}),
+    )
+    .await;
+    assert!(!result(&events).0);
+}
+
+#[tokio::test]
+async fn show_html_path_follows_the_rules_of_read() {
+    let s = setup("html-read", READ);
+    let mut handle = open(&s);
+    std::fs::write(s.outside.join("o.html"), "<p>").unwrap();
+    let path = s.outside.join("o.html").display().to_string();
+    let events = call(&mut handle, "show_html", json!({"name": "o", "path": path})).await;
+    assert!(asked(&events) || result_is_error(&events));
+}
+
+fn result_is_error(events: &[Event]) -> bool {
+    events
+        .iter()
+        .any(|e| matches!(e, Event::ToolResult { is_error: true, .. }))
 }

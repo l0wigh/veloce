@@ -589,3 +589,85 @@ async fn every_connection_hears_of_deleted_conversations() {
         assert_eq!(heard["params"]["conversations"], json!([gone]));
     }
 }
+
+#[tokio::test]
+async fn artifacts_are_served_sandboxed_and_only_artifacts() {
+    let server = start("artifacts").await;
+    let store = server.server.hub.team().store.clone().unwrap();
+    let pairing = store.create_pairing(Duration::from_secs(60)).unwrap();
+    let (token, _) = store.redeem_pairing(&pairing.secret, "phone").unwrap();
+    let cookie = format!("Cookie: {COOKIE}={token}\r\n");
+    let attachments = &server.server.hub.team().attachments;
+    let html = "<h1>hi</h1><script>1</script>";
+    let result =
+        veloce_core::images::keep_html(attachments, "Mon \"résumé\"", html.as_bytes()).unwrap();
+    let id = result
+        .rsplit_once("artifact ")
+        .unwrap()
+        .1
+        .trim_end_matches(')');
+    let path = format!("/api/artifacts/{id}");
+
+    assert_eq!(status(&server.get(&path, "").await), 401);
+    let got = server.get(&path, &cookie).await;
+    assert_eq!(status(&got), 200, "{got}");
+    assert!(got.ends_with(html), "{got}");
+    let lower = got.to_ascii_lowercase();
+    let csp = "content-security-policy: sandbox allow-scripts; default-src 'none'; \
+               script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; \
+               font-src data:; frame-ancestors 'self'\r\n";
+    for header in [
+        "content-type: text/html; charset=utf-8",
+        csp,
+        "x-content-type-options: nosniff",
+        "referrer-policy: no-referrer",
+        "cache-control: private\r\n",
+    ] {
+        assert!(lower.contains(header), "{header}: {got}");
+    }
+    // One policy only, not the one of the interface.
+    assert_eq!(lower.matches("content-security-policy").count(), 1);
+    assert!(!lower.contains("content-disposition"), "{got}");
+
+    let got = server.get(&format!("{path}?download=1"), &cookie).await;
+    let line = got
+        .lines()
+        .find(|l| l.to_ascii_lowercase().starts_with("content-disposition"))
+        .unwrap();
+    assert!(
+        line.contains("attachment; filename=\"Mon__r_sum__.html\""),
+        "{line}"
+    );
+    assert!(line.contains(".html\""), "{line}");
+
+    // An attachment, even HTML, is never served as a page; nor an absent one.
+    let other = {
+        let mut upload = attachments.upload(MAX_SIZE).unwrap();
+        upload.write(b"<h1>other</h1>").unwrap();
+        upload.finish("page.html").unwrap()
+    };
+    assert_eq!(
+        status(
+            &server
+                .get(&format!("/api/artifacts/{}", other.id), &cookie)
+                .await
+        ),
+        404
+    );
+    let absent = format!("/api/artifacts/{}", "0".repeat(64));
+    assert_eq!(status(&server.get(&absent, &cookie).await), 404);
+    assert_eq!(
+        status(&server.get("/api/artifacts/..%2Fx", &cookie).await),
+        404
+    );
+    // And through the attachments route, an artifact is a download.
+    let got = server
+        .get(&format!("/api/attachments/{id}"), &cookie)
+        .await
+        .to_ascii_lowercase();
+    assert!(
+        got.contains("content-type: application/octet-stream"),
+        "{got}"
+    );
+    assert!(got.contains("content-disposition: attachment"), "{got}");
+}

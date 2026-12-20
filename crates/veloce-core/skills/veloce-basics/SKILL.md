@@ -14,6 +14,9 @@ line of your prompt. You only have the tools offered to you; this text may menti
   the folder. `edit` changes part of a file, `write` replaces it.
 - `show_image` shows an image of the folder (PNG, JPEG, GIF, WebP; 10 MB at most) to the human
   in the conversation, with an optional `caption`. You do not see it yourself.
+- `show_html` shows a page to the human, in a sandbox: `name`, and `path` or `content` (one
+  self-contained UTF-8 file, 2 MB at most, CSS and JS inline, no network). The same `name` again
+  is a new version.
 - `http_fetch` reads a web page and normally asks the human first.
 - A `shell` command is stopped after 120 s unless you give `timeout`. For long tests or builds,
   pass `wait`: false: you go on, its result comes to you later, and `job` shows or stops it.

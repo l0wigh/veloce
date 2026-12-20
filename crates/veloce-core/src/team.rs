@@ -17,7 +17,7 @@ use crate::agent::{Agent, PASS, SUBAGENT, Subagent};
 use crate::attachments::Attachments;
 use crate::config::{self, Config, ConfigError};
 use crate::docs;
-use crate::images::ShowImage;
+use crate::images::{ShowHtml, ShowImage};
 use crate::skills::{self, Skills};
 
 pub(crate) const ASK: &str = "ask";
@@ -382,6 +382,9 @@ impl Team {
         // What a consulted bot writes is not in the thread: nothing to show there.
         if ceiling.is_none() && names.iter().any(|n| n == "read") {
             tools.push(Arc::new(ShowImage {
+                attachments: self.attachments.clone(),
+            }));
+            tools.push(Arc::new(ShowHtml {
                 attachments: self.attachments.clone(),
             }));
         }

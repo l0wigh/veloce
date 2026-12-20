@@ -51,6 +51,13 @@ const COOKIE_AGE: u32 = 400 * 24 * 3600;
 
 /// The Trusted Types policies are those of Svelte, DOMPurify and the interface:
 /// without one of the three names, the page breaks.
+/// What an artifact may do. `sandbox` gives it an opaque origin even when the
+/// route is opened alone in a tab: no cookie, no storage, no access to the
+/// interface, and `default-src 'none'` closes the network.
+const ARTIFACT_CSP: &str = "sandbox allow-scripts; default-src 'none'; \
+    script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; \
+    frame-ancestors 'self'";
+
 const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; \
     img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; \
     form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; \
@@ -297,8 +304,14 @@ fn refusal(status: StatusCode, reason: &str) -> Answer {
 
 fn secured(mut response: Answer) -> Answer {
     let headers = response.headers_mut();
+    // An artifact brings its own, much stricter, policy.
+    if !headers.contains_key(header::CONTENT_SECURITY_POLICY) {
+        headers.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(CSP),
+        );
+    }
     for (name, value) in [
-        (header::CONTENT_SECURITY_POLICY, CSP),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         (header::REFERRER_POLICY, "no-referrer"),
     ] {
@@ -781,6 +794,66 @@ async fn download(
     response
 }
 
+/// `GET /api/artifacts/<id>[?download=1]`: a page shown by `show_html`. Only
+/// what `show_html` stored is served here, and as HTML only here.
+async fn artifact(
+    context: &Context,
+    headers: &HeaderMap,
+    id: &str,
+    download: bool,
+    long: &AtomicBool,
+) -> Answer {
+    if context.device(headers).is_none() {
+        return refusal(StatusCode::UNAUTHORIZED, "not paired");
+    }
+    let Some((attachment, path)) = context.server.hub.team().attachments.artifact(id) else {
+        return refusal(StatusCode::NOT_FOUND, "not found");
+    };
+    long.store(true, Ordering::Relaxed);
+    let opened = tokio::task::spawn_blocking(move || {
+        let file = std::fs::File::open(path)?;
+        let size = file.metadata()?.len();
+        Ok::<_, io::Error>((file, size))
+    });
+    let Ok(Ok((file, size))) = opened.await else {
+        return refusal(StatusCode::NOT_FOUND, "not found");
+    };
+    let mut response = typed(
+        StatusCode::OK,
+        "text/html; charset=utf-8",
+        stream(file, size),
+    );
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_LENGTH, HeaderValue::from(size));
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(ARTIFACT_CSP),
+    );
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("private"));
+    if download {
+        let name = clean_name(&attachment.name);
+        let name = name.strip_suffix(".html").unwrap_or(&name);
+        let plain: String = name
+            .chars()
+            .map(|c| {
+                if c.is_ascii_graphic() && !matches!(c, '"' | '\\' | '%') {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let line = format!(
+            "attachment; filename=\"{plain}.html\"; filename*=UTF-8''{}.html",
+            percent_encode(name)
+        );
+        if let Ok(value) = HeaderValue::from_str(&line) {
+            headers.insert(header::CONTENT_DISPOSITION, value);
+        }
+    }
+    response
+}
+
 /// The return of an OAuth provider. The browser comes from another site: no
 /// cookie, no `Origin`. The `state` of the query is the only proof; the page
 /// says what happened in fixed words.
@@ -839,6 +912,14 @@ where
         _ if !read => refusal(StatusCode::METHOD_NOT_ALLOWED, "method not allowed"),
         "/health" => data(StatusCode::OK, json!({"veloce": env!("CARGO_PKG_VERSION")})),
         "/api/session" => session(context, request.headers()),
+        path if path.starts_with("/api/artifacts/") => {
+            let id = &path["/api/artifacts/".len()..];
+            let download = request
+                .uri()
+                .query()
+                .is_some_and(|q| q.split('&').any(|p| p == "download=1"));
+            artifact(context, request.headers(), id, download, long).await
+        }
         path if path.starts_with("/api/attachments/") => {
             let id = &path["/api/attachments/".len()..];
             let name = query_name(request.uri().query());
