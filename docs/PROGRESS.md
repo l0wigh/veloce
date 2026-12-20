@@ -712,3 +712,8 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 - **Checked at import:** the id must be the SHA-256 of the content; an `image` must read as PNG/JPEG/GIF/WebP and be 10 MB at most; an `artifact` must be UTF-8 and 2 MB at most. A file that fails is left out without refusing the import.
 - **Verified:** tests in `tests/data.rs`: export, empty base, import, image and artifact found again in the cache; uncited and missing files left out; a file lying about its id refused; a crafted pack carrying a file puts nothing back.
 - **Limits:** the exports get bigger (base64 of every shown file; the whole export stays under 500 MB or is refused at read); an export from before this carries no file ("Image no longer available" stays for those); the plan files are still not exported; `restore_file` does not strip metadata again (the files were stripped when shown, from this version on).
+
+## 2026-12-20 — 0.9.0: release
+- Version 0.9.0: `smart` judge revised (block 2), corrections (block 0), `ask_user` preferred to questions in plain text (block 3, `b33983c`), `show_html` artifacts, shown images without metadata, shown files in the export (block 1). Scheduled tasks (crons) left for later.
+- **Verified:** full test pass on the release commit (see `ops/full-tests/summary`).
+- **Not verified:** nothing tried with a real model (judge, `ask_user` wording, `show_html`); no phone, no Safari/iPhone.
