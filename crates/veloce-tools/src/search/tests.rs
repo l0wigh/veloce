@@ -332,6 +332,37 @@ async fn a_429_waits_then_tries_once_more() {
     assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2);
 }
 
+#[tokio::test]
+async fn the_free_limit_said_in_an_error_answer_waits_then_tries_once_more() {
+    // What mcp.exa.ai really answers at its free limit: HTTP 200, `isError`.
+    let limited = r#"{"result":{"content":[{"type":"text","text":"You've hit Exa's free MCP rate limit. Create a free Exa account."}],"isError":true},"jsonrpc":"2.0","id":1}"#;
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = calls.clone();
+    let (base, hits) = serve(move |_| {
+        if seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+            ok("text/event-stream", &event_raw(limited))
+        } else {
+            ok(
+                "text/event-stream",
+                &event("Title: A\nURL: https://a.example\nHighlights:\nx"),
+            )
+        }
+    })
+    .await;
+    assert_eq!(exa_at(&base).search("x", 5).await.unwrap().len(), 1);
+    assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2);
+    let (base, hits) = serve(move |_| ok("text/event-stream", &event_raw(limited))).await;
+    assert_eq!(
+        exa_at(&base).search("x", 5).await.unwrap_err(),
+        "exa: rate limited, try again in a minute"
+    );
+    assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+fn event_raw(json: &str) -> String {
+    format!("event: message\ndata: {json}\n\n")
+}
+
 fn fallback(exa: &str, duckduckgo: &str) -> WebSearch {
     WebSearch {
         provider: Arc::new(Fallback {

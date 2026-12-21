@@ -70,6 +70,9 @@ static LIMITER: LazyLock<Arc<Limiter>> = LazyLock::new(|| Arc::new(Limiter::new(
 pub struct Exa {
     base: String,
     limiter: Arc<Limiter>,
+    /// The wait before the retry when Exa says, in an `isError` answer, that
+    /// the free limit is reached.
+    limit_wait: Duration,
 }
 
 impl Default for Exa {
@@ -77,6 +80,7 @@ impl Default for Exa {
         Exa {
             base: BASE.into(),
             limiter: LIMITER.clone(),
+            limit_wait: Duration::from_secs(RETRY_AFTER_DEFAULT),
         }
     }
 }
@@ -88,6 +92,7 @@ impl Exa {
         Exa {
             base: base.into(),
             limiter: Arc::new(limiter),
+            limit_wait: Duration::ZERO,
         }
     }
 }
@@ -170,16 +175,25 @@ impl SearchProvider for Exa {
     ) -> BoxFuture<'a, Result<Vec<Hit>, String>> {
         async move {
             self.limiter.acquire().await;
-            let mut reply = self.once(query, count).await?;
-            if let Reply::Limited(after) = reply {
-                let wait = after.unwrap_or(RETRY_AFTER_DEFAULT).min(RETRY_AFTER_MAX);
-                tokio::time::sleep(Duration::from_secs(wait)).await;
-                self.limiter.acquire().await;
-                reply = self.once(query, count).await?;
-            }
-            match reply {
+            // Exa says its free limit two ways: HTTP 429, or HTTP 200 with
+            // `isError` and a text about the rate limit. Both wait, then one retry.
+            let wait = match self.once(query, count).await? {
+                Reply::Limited(after) => {
+                    Duration::from_secs(after.unwrap_or(RETRY_AFTER_DEFAULT).min(RETRY_AFTER_MAX))
+                }
+                Reply::Body { sse, text } => match parse(sse, &text, count) {
+                    Err(e) if is_rate_limit(&e) => self.limit_wait,
+                    other => return other,
+                },
+            };
+            tokio::time::sleep(wait).await;
+            self.limiter.acquire().await;
+            match self.once(query, count).await? {
                 Reply::Limited(_) => Err(LIMITED.into()),
-                Reply::Body { sse, text } => parse(sse, &text, count),
+                Reply::Body { sse, text } => match parse(sse, &text, count) {
+                    Err(e) if is_rate_limit(&e) => Err(LIMITED.into()),
+                    other => other,
+                },
             }
         }
         .boxed()
@@ -214,6 +228,11 @@ fn parse(sse: bool, body: &str, count: usize) -> Result<Vec<Hit>, String> {
 }
 
 const NOT_UNDERSTOOD: &str = "exa: answer not understood";
+
+/// The error of an `isError` answer that is Exa's free rate limit.
+fn is_rate_limit(error: &str) -> bool {
+    error.to_lowercase().contains("rate limit")
+}
 
 fn is_empty_answer(text: &str) -> bool {
     let text = text.trim().to_lowercase();
