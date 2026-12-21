@@ -1,11 +1,11 @@
 <script lang="ts">
-  import Avatar from "../../lib/avatar/Avatar.svelte";
   import { router } from "../../lib/router/router.svelte";
   import ProcessesButton from "../../lib/shell/ProcessesButton.svelte";
   import UpdateButton from "../../lib/shell/UpdateButton.svelte";
   import { bots, conversations, session } from "../../lib/stores";
   import {
-    Button, Chip, confirm, EmptyState, Loading, Page, showError, } from "../../lib/ui";
+    Button, confirm, EmptyState, Loading, Page, showError, } from "../../lib/ui";
+  import Picker from "../../lib/ui/Picker.svelte";
   import type { Conversation } from "../../lib/proto/Conversation";
   import { botCounts } from "./format";
   import { t } from "./messages";
@@ -22,6 +22,15 @@
   const shown = $derived(
     active === null ? conversations.list : conversations.list.filter((c) => c.bot === active),
   );
+  // "" stands for every bot.
+  const choices = $derived([
+    {
+      options: [
+        { value: "", label: `${t("all")} (${conversations.list.length})` },
+        ...counts.map(([bot, count]) => ({ value: bot, label: `${bot} (${count})` })),
+      ],
+    },
+  ]);
   const canCreate = $derived(session.can("conversation.create"));
   const noBot = $derived(bots.loaded && bots.names.length === 0);
 
@@ -69,15 +78,14 @@
     {/if}
   {:else}
     {#if counts.length > 1}
-      <div class="filters" role="group" aria-label={t("filter")}>
-        <Chip selected={active === null} onclick={() => (filter = null)}>
-          {t("all")} ({conversations.list.length})
-        </Chip>
-        {#each counts as [bot, count] (bot)}
-          <Chip selected={active === bot} onclick={() => (filter = bot)}>
-            <Avatar {bot} size={16} />{bot} ({count})
-          </Chip>
-        {/each}
+      <div class="filters">
+        <Picker
+          label={t("filter")}
+          icon="bot"
+          groups={choices}
+          value={active ?? ""}
+          onchange={(v) => (filter = v || null)}
+        />
       </div>
     {/if}
     <ul>
@@ -101,9 +109,6 @@
 <style>
   .filters {
     display: flex;
-    flex-wrap: wrap;
-    /* Rows of chips: their 40px tap areas must not meet. */
-    gap: var(--space-3) var(--space-2);
   }
   ul {
     display: flex;
