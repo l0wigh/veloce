@@ -17,7 +17,7 @@ use crate::agent::{Agent, PASS, SUBAGENT, Subagent};
 use crate::attachments::Attachments;
 use crate::config::{self, Config, ConfigError};
 use crate::docs;
-use crate::images::{ShowHtml, ShowImage};
+use crate::images::{SendFile, ShowHtml, ShowImage};
 use crate::skills::{self, Skills};
 
 pub(crate) const ASK: &str = "ask";
@@ -385,6 +385,9 @@ impl Team {
                 attachments: self.attachments.clone(),
             }));
             tools.push(Arc::new(ShowHtml {
+                attachments: self.attachments.clone(),
+            }));
+            tools.push(Arc::new(SendFile {
                 attachments: self.attachments.clone(),
             }));
         }

@@ -520,3 +520,76 @@ async fn an_image_cut_short_or_badly_made_is_refused_for_every_format() {
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn send_file_copies_any_file_and_the_model_gets_one_line() {
+    let s = setup("send", READ);
+    std::fs::write(s.work.join("report.bin"), [0u8, 159, 146, 150]).unwrap();
+    let events = call(
+        &mut open(&s),
+        "send_file",
+        json!({"path": "report.bin", "caption": "the report"}),
+    )
+    .await;
+    let (error, content) = result(&events);
+    assert!(!error, "{content}");
+    assert!(
+        content.starts_with("Sent to the user: report.bin (file "),
+        "{content}"
+    );
+    let id = content
+        .split("(file ")
+        .nth(1)
+        .unwrap()
+        .trim_end_matches(')');
+    let (attachment, path) = s.team.attachments.get(id).expect("in the cache");
+    assert_eq!(attachment.media_type, "application/octet-stream");
+    assert_eq!(std::fs::read(path).unwrap(), [0u8, 159, 146, 150]);
+}
+
+#[tokio::test]
+async fn send_file_refuses_a_folder() {
+    let s = setup("send-dir", READ);
+    std::fs::create_dir(s.work.join("sub")).unwrap();
+    let (error, content) = result(&call(&mut open(&s), "send_file", json!({"path": "sub"})).await);
+    assert!(
+        error && content.contains("not a file; make an archive"),
+        "{content}"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn send_file_follows_the_rules_of_read_for_links_and_secrets() {
+    let s = setup("send-link", READ);
+    std::fs::write(s.outside.join("o.txt"), "x").unwrap();
+    std::os::unix::fs::symlink(s.outside.join("o.txt"), s.work.join("link.txt")).unwrap();
+    let events = call(&mut open(&s), "send_file", json!({"path": "link.txt"})).await;
+    assert!(asked(&events));
+    assert!(!s.work.join("../home/cache").exists());
+    let s = setup("send-secret", READ);
+    std::fs::write(s.work.join(".env"), "KEY=1").unwrap();
+    let events = call(&mut open(&s), "send_file", json!({"path": ".env"})).await;
+    let (error, content) = result(&events);
+    assert!(error && content.contains("refused by policy"), "{content}");
+}
+
+#[tokio::test]
+async fn send_file_is_offered_with_show_image_and_after_show_html() {
+    let s = setup("send-offer", READ);
+    let mut handle = open(&s);
+    let command = Command::SendMessage {
+        attachments: Vec::new(),
+        text: "hi".into(),
+        reasoning: None,
+    };
+    handle.commands.send(command).await.unwrap();
+    while !handle.events.recv().await.unwrap().ends_turn() {}
+    let tools: Vec<String> = s.mock.requests()[0]
+        .tools
+        .iter()
+        .map(|t| t.name.clone())
+        .collect();
+    let at = |n: &str| tools.iter().position(|t| t == n).unwrap();
+    assert!(at("send_file") > at("show_html"), "{tools:?}");
+}

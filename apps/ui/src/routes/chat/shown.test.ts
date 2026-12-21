@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Item, ToolBlock } from "../../lib/stores/transcript";
-import { artifacts, shownImage } from "./shown";
+import { artifacts, sentFile, shownImage } from "./shown";
 
 const id = "a".repeat(64);
 const block = (over: Partial<ToolBlock>): ToolBlock => ({
@@ -59,5 +59,36 @@ describe("shown artifacts", () => {
   });
   it("ignores another tool that says the same", () => {
     expect(artifacts([turn(html("a", { name: "show_image" }))]).size).toBe(0);
+  });
+});
+
+describe("sent files", () => {
+  const sent = (over: Partial<ToolBlock> = {}): ToolBlock => ({
+    kind: "tool",
+    callId: "c",
+    name: "send_file",
+    args: { path: "out/report.zip", caption: " the report " },
+    result: { content: `Sent to the user: report.zip (file ${id})`, isError: false },
+    ...over,
+  });
+
+  it("reads the id, the name and the caption from the call", () => {
+    expect(sentFile(sent())).toEqual({ id, name: "report.zip", caption: "the report" });
+    expect(sentFile(sent({ args: { path: "x" } }))?.caption).toBeUndefined();
+  });
+  it("keeps a name with spaces and parentheses", () => {
+    const content = `Sent to the user: a (1) b.txt (file ${id})`;
+    expect(sentFile(sent({ result: { content, isError: false } }))?.name).toBe("a (1) b.txt");
+  });
+  it("leaves the tool card while it runs, when it failed, or for another tool", () => {
+    expect(sentFile(sent({ result: undefined }))).toBeNull();
+    expect(sentFile(sent({ result: { content: "not a file", isError: true } }))).toBeNull();
+    expect(sentFile(sent({ name: "show_image" }))).toBeNull();
+    expect(sentFile(sent({ result: { content: "Sent to the user: x", isError: false } }))).toBeNull();
+  });
+  it("does not take what show_image or show_html say, nor the reverse", () => {
+    const shown = { content: `Shown to the user: x.png (image ${id})`, isError: false };
+    expect(sentFile(sent({ result: shown }))).toBeNull();
+    expect(shownImage(block({ result: { content: `Sent to the user: x (file ${id})`, isError: false } }))).toBeNull();
   });
 });

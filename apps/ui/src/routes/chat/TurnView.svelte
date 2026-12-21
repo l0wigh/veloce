@@ -16,8 +16,9 @@
   import { GOAL_DONE } from "./goals";
   import { ASK, type Series } from "./questions";
   import Reasoning from "./Reasoning.svelte";
-  import { shownImage, type Artifact } from "./shown";
+  import { sentFile, shownImage, type Artifact } from "./shown";
   import ArtifactCard from "./ArtifactCard.svelte";
+  import SentFileCard from "./SentFileCard.svelte";
   import ShownImage from "./ShownImage.svelte";
   import ToolTrace from "./ToolTrace.svelte";
   import Self from "./TurnView.svelte";
@@ -109,6 +110,7 @@
         <Reasoning text={block.text} bot={turn.bot} look={turn.look} live={running && i === turn.blocks.length - 1} />
       {:else if block.kind === "tool"}
         {@const image = shownImage(block)}
+        {@const file = sentFile(block)}
         {@const planned = plan?.cards.get(block.callId)}
         {@const series = block.name === ASK ? asked?.series.get(block.callId) : undefined}
         {#if planned && plan}
@@ -121,6 +123,8 @@
           <!-- Still being written: the card comes with the result of the call. -->
         {:else if image}
           <ShownImage {image} />
+        {:else if file}
+          <SentFileCard {file} />
         {:else if artifacts?.get(block.callId)}
           <ArtifactCard artifact={artifacts.get(block.callId)!} />
         {:else}

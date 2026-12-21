@@ -672,3 +672,44 @@ async fn artifacts_are_served_sandboxed_and_only_artifacts() {
     );
     assert!(got.contains("content-disposition: attachment"), "{got}");
 }
+
+#[tokio::test]
+async fn a_file_sent_by_a_bot_is_never_served_inline() {
+    let server = start("sent-file").await;
+    let store = server.server.hub.team().store.clone().unwrap();
+    let pairing = store.create_pairing(Duration::from_secs(60)).unwrap();
+    let (token, _) = store.redeem_pairing(&pairing.secret, "phone").unwrap();
+    let cookie = format!("Cookie: {COOKIE}={token}\r\n");
+    let attachments = &server.server.hub.team().attachments;
+    for (name, content) in [
+        ("page.html", "<script>1</script>"),
+        (
+            "a.svg",
+            "<svg xmlns='http://www.w3.org/2000/svg' onload='1'/>",
+        ),
+    ] {
+        // What `send_file` stores: the bytes as they are, typed by content.
+        let mut upload = attachments.upload(MAX_SIZE).unwrap();
+        upload.write(content.as_bytes()).unwrap();
+        let id = upload.finish(name).unwrap().id;
+        let got = server
+            .get(&format!("/api/attachments/{id}?name={name}"), &cookie)
+            .await
+            .to_ascii_lowercase();
+        assert_eq!(status(&got), 200, "{got}");
+        assert!(
+            got.contains("content-type: application/octet-stream"),
+            "{got}"
+        );
+        assert!(
+            got.contains(&format!(
+                "content-disposition: attachment; filename*=utf-8''{name}"
+            )),
+            "{got}"
+        );
+        assert!(got.contains("x-content-type-options: nosniff"), "{got}");
+        // Not a page either.
+        let page = server.get(&format!("/api/artifacts/{id}"), &cookie).await;
+        assert_eq!(status(&page), 404);
+    }
+}

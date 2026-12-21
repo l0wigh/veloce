@@ -293,6 +293,7 @@ async fn without_a_folder_the_default_one_is_used() {
             "subagent",
             "show_image",
             "show_html",
+            "send_file",
             "job",
             "ask_user"
         ]

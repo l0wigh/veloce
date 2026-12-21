@@ -23,6 +23,21 @@ export function shownImage(block: ToolBlock): Shown | null {
   return { name: found[1], id: found[2], caption: caption || undefined };
 }
 
+const SENT = /^Sent to the user: (.*) \(file ([0-9a-f]{64})\)$/s;
+
+/** The file to offer in place of a `send_file` call; `null` while it runs, or if it failed. */
+export function sentFile(block: ToolBlock): Shown | null {
+  if (block.name !== "send_file" || !block.result || block.result.isError) return null;
+  const found = SENT.exec(block.result.content.trim());
+  if (!found) return null;
+  const args = block.args;
+  const caption =
+    args && typeof args === "object" && !Array.isArray(args) && typeof args.caption === "string"
+      ? args.caption.trim()
+      : "";
+  return { name: found[1], id: found[2], caption: caption || undefined };
+}
+
 export interface Artifact {
   id: string;
   name: string;

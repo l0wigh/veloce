@@ -17,6 +17,9 @@ line of your prompt. You only have the tools offered to you; this text may menti
 - `show_html` shows a page to the human, in a sandbox: `name`, and `path` or `content` (one
   self-contained UTF-8 file, 2 MB at most, CSS and JS inline, no network). The same `name` again
   is a new version.
+- `send_file` sends a file of the folder (any type, 100 MB at most, not a folder: make an archive
+  first) to the human, who downloads it from the conversation, with an optional `caption`. You
+  do not see it yourself.
 - `http_fetch` reads a web page and normally asks the human first.
 - A `shell` command is stopped after 120 s unless you give `timeout`. For long tests or builds,
   pass `wait`: false: you go on, its result comes to you later, and `job` shows or stops it.
