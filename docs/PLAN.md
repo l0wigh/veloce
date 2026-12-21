@@ -98,7 +98,7 @@ The `/home/debian/veloce` folder is empty: we start from scratch.
 - Minimal built-in tools:
   - files: `read`, `write`, `edit`, `glob`, `grep`;
   - commands: `shell`;
-  - web: `http_fetch`;
+  - web: `http_fetch` (Markdown, private addresses refused) and `web_search` (Exa, DuckDuckGo as fallback);
   - memory: `memory_*`;
   - skills: `skill_load`, `skill_write`;
   - bots and messages: `bot_*`, `send`, `ask`;

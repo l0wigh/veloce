@@ -393,6 +393,8 @@
     cursor: inherit;
     border: 0;
     padding: 0;
+    /* Invisible, but iOS zooms on any field under 16px when it is touched. */
+    font-size: 16px;
   }
   .swatch.free:focus-within {
     outline: 2px solid var(--accent);
