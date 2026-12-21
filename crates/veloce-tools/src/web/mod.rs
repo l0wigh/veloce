@@ -243,6 +243,9 @@ impl Fetcher {
             let mut client = reqwest::Client::builder()
                 .user_agent(concat!("veloce/", env!("CARGO_PKG_VERSION")))
                 .redirect(reqwest::redirect::Policy::none())
+                // A proxy would resolve the name itself, after the check:
+                // the address checked would no longer be the one reached.
+                .no_proxy()
                 .timeout(self.timeout);
             // The address that was checked is the one used.
             if let (Some(name), false) = (url.host_str(), addrs.is_empty()) {
@@ -387,6 +390,10 @@ fn forbidden_v4(ip: Ipv4Addr) -> bool {
         || ip.is_multicast()
         // 100.64.0.0/10, shared address space.
         || (a == 100 && (64..128).contains(&b))
+        // 0.0.0.0/8, "this network" (0.x reaches the machine itself on Linux).
+        || a == 0
+        // 198.18.0.0/15, benchmarking, used inside some networks.
+        || (a == 198 && (b & 0xfe) == 18)
         // 192.0.0.0/24, protocol assignments; 240.0.0.0/4, reserved.
         || (a == 192 && b == 0 && c == 0)
         || a >= 240
@@ -398,6 +405,12 @@ fn forbidden_v6(ip: Ipv6Addr) -> bool {
         return forbidden_v4(v4);
     }
     let s = ip.segments();
+    // ::a.b.c.d, the old IPv4-compatible form (:: and ::1 are judged below).
+    if s[..6] == [0; 6] && (s[6] != 0 || s[7] > 1) {
+        let [a, b] = s[6].to_be_bytes();
+        let [c, d] = s[7].to_be_bytes();
+        return forbidden_v4(Ipv4Addr::new(a, b, c, d));
+    }
     if s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
         let [a, b] = s[6].to_be_bytes();
         let [c, d] = s[7].to_be_bytes();
