@@ -53,4 +53,9 @@ state?: ConversationState,
  * The last series of `ask_user` waits for the human: no message of theirs
  * came after it. Read from the history.
  */
-awaiting_answer?: boolean, };
+awaiting_answer?: boolean, 
+/**
+ * A turn of the bot ended after the human last read the conversation
+ * (`conversation.read`). Kept in the database: shared by all devices.
+ */
+unread?: boolean, };

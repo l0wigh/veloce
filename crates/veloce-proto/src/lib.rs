@@ -699,6 +699,11 @@ pub struct Conversation {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(test, ts(optional, as = "Option<bool>"))]
     pub awaiting_answer: bool,
+    /// A turn of the bot ended after the human last read the conversation
+    /// (`conversation.read`). Kept in the database: shared by all devices.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(optional, as = "Option<bool>"))]
+    pub unread: bool,
 }
 
 /// Command or event tied to its conversation: this is what travels

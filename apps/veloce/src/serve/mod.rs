@@ -54,6 +54,8 @@ pub enum Notice {
         conversation: i64,
         ask: u64,
     },
+    /// A conversation that turned unread or was read, as it is now.
+    Conversation(Box<veloce_proto::Conversation>),
     /// Where the sign-in of an MCP server stands, after each change.
     McpState(serde_json::Value),
     /// A line of an installation, or its end (`providers.install`).
@@ -136,6 +138,7 @@ pub async fn listen(hub: Arc<Hub>, address: SocketAddr, token: String) -> Result
     let server = Server::new(hub, token, Some(address), Some(system))?;
     server.updates.start();
     processes::watch(&server.hub, server.notices.clone());
+    conv::watch(&server.hub, server.notices.clone());
     mcp::watch(&server);
     server.push.clone().watch(server.hub.notices());
     let hub = server.hub.clone();

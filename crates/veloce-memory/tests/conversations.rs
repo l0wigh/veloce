@@ -495,3 +495,88 @@ fn the_goal_state_is_kept_and_a_restart_pauses_the_running_ones() {
     assert_eq!(store.goal_state(3).unwrap(), None);
     assert!(store.pause_running_goals().unwrap().is_empty());
 }
+
+#[test]
+fn an_older_database_gains_read_at_with_every_conversation_read() {
+    let path = scratch("unread-migrate").join("veloce.db");
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE conversations(id INTEGER PRIMARY KEY, bot TEXT NOT NULL, folder TEXT,
+                 title TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL DEFAULT 0);
+             INSERT INTO conversations(bot, title) VALUES ('a', 'old'), ('b', 'older');",
+        )
+        .unwrap();
+    let store = Store::open(&path).unwrap();
+    assert!(store.conversations().unwrap().iter().all(|c| !c.unread));
+    // The existing ones are marked read, not just left without a date.
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let marked: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM conversations WHERE read_at > 0",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(marked, 2);
+    // A turn that ends is unread, though it began before the migration.
+    store.turn_ended(1).unwrap();
+    assert!(store.conversation(1).unwrap().unwrap().unread);
+    assert!(!store.conversation(2).unwrap().unwrap().unread);
+    drop(store);
+
+    // Opened again, nothing is marked read anew.
+    let reopened = Store::open(&path).unwrap();
+    assert!(reopened.conversation(1).unwrap().unwrap().unread);
+}
+
+#[test]
+fn a_database_migrated_stays_readable_by_the_code_of_0_10_0() {
+    // The statements of 0.10.0, as they were: columns named, none added.
+    let path = scratch("unread-0-10").join("veloce.db");
+    let store = Store::open(&path).unwrap();
+    let id = store.create_conversation("a", None).unwrap().id;
+    store.turn_ended(id).unwrap();
+    drop(store);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute(
+        "INSERT INTO conversations(bot, folder, updated) VALUES ('b', NULL, unixepoch())",
+        [],
+    )
+    .unwrap();
+    let (bot, goal): (String, Option<String>) = db
+        .query_row(
+            "SELECT c.bot, c.goal_state FROM conversations c WHERE c.id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((bot.as_str(), goal), ("a", None));
+    db.execute("UPDATE conversations SET title = 'x' WHERE id = ?1", [id])
+        .unwrap();
+    // And the new code reads the row the old one wrote.
+    let reopened = Store::open(&path).unwrap();
+    assert!(!reopened.conversation(id + 1).unwrap().unwrap().unread);
+}
+
+#[test]
+fn a_conversation_is_unread_after_a_turn_until_it_is_read() {
+    let store = Store::open(&scratch("unread").join("veloce.db")).unwrap();
+    let id = store.create_conversation("a", None).unwrap().id;
+    let unread = |s: &Store| s.conversation(id).unwrap().unwrap().unread;
+    assert!(!unread(&store), "new, nothing happened");
+    store.turn_ended(id).unwrap();
+    assert!(unread(&store));
+    assert!(store.conversations().unwrap()[0].unread);
+    // Read, and said to have been unread; reading again says nothing.
+    assert!(store.mark_read(id).unwrap());
+    assert!(!unread(&store));
+    assert!(!store.mark_read(id).unwrap());
+    // Straight after, in the same millisecond: still ordered.
+    store.turn_ended(id).unwrap();
+    assert!(unread(&store));
+    assert!(store.mark_read(id).unwrap());
+    assert!(!unread(&store));
+    assert!(store.mark_read(99).is_err());
+    assert!(store.turn_ended(99).is_err());
+}

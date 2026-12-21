@@ -54,9 +54,10 @@ Errors: `-32601` unknown method (also a method of this document that this versio
 | `provider.set_key` | `provider`, `key` | `null`; written to the `env` file, usable at once |
 | `provider.add` | `name`, `kind` (`openai`, `anthropic`, `gemini`), `base_url` (may be absent except for `openai`), `key_env?` (default `<NAME>_API_KEY`; `""` for an endpoint without key; must end in `_API_KEY` and belong to no other provider) | `ProviderInfo` |
 | `provider.remove` | `provider` | `null`; custom providers only |
-| `conversation.list` | | `[Conversation]` `{id, bot, folder, title, updated_at?, preview?, reasoning?, provider?, model?, state?}`, most recent first |
+| `conversation.list` | | `[Conversation]` `{id, bot, folder, title, updated_at?, preview?, reasoning?, provider?, model?, state?, unread?}`, most recent first. `unread` (absent when false) is true when a turn of the bot ended (`message_end` or `error`, not a turn the human stopped) after the last `conversation.read`; it is kept in the database and is the same for every device. The conversations that existed before this field are read |
 | `conversation.create` | `bot`, `folder?`, `provider?` + `model?` (as for `set_model`) | `Conversation` |
 | `conversation.open` | `conversation` | `{conversation, summary, history, traces, notes, running}` (`traces`: what the consulted bots did for the `ask` and sub-agent calls of `history`, one per call; `notes`: `[{message, event}]`, the `message_end` (usage and cost line) and `learned` events of finished turns, `message` being the index in `history` of the last message of the turn, to show again without celebration; `running`: `[{call_id, started_ms}]`, when the calls to other bots seen in the replayed events began; `questions`: `[{call_id, questions}]`, every series of `ask_user` of `history`, as the server understood it, oldest first), then the events arrive, those of the running turn replayed first (see below) |
+| `conversation.read` | `conversation` | `Conversation`. The human read it, on this device or another: it is no longer `unread`. If it was, every connection receives `conversation_updated`. Call it when the conversation is shown, and again when it comes back to the front. Refused if the conversation does not exist |
 | `conversation.rename` | `conversation`, `title` | `Conversation` |
 | `conversation.set_folder` | `conversation`, `folder` (or `null`: default folder) | `Conversation`; clients receive `closed` and the current turn is abandoned |
 | `conversation.set_reasoning` | `conversation`, `reasoning` (`Effort` or `null`: the bot's) | `Conversation` |
@@ -211,6 +212,8 @@ A conversation is sent at most twice a second, but for a change of state, of per
 `{"method":"device_paired","params":{"device":Device}}` and `{"method":"device_revoked","params":{"id":2}}`: sent to every connection. A revoked device's own connection is closed instead.
 
 `{"method":"conversations_deleted","params":{"conversations":[1]}}`: sent to every connection after `conversation.delete` or `bot.delete` with its data (not after a command of the CLI). Their numbers will be given again: drop what was kept under them (drafts, unsent files).
+
+`{"method":"conversation_updated","params":{"conversation":Conversation}}`: sent to every connection, the one that asked included, when a conversation turns `unread` (a turn of the bot ended) or is read (`conversation.read`, only if it was unread). The `Conversation` is as `conversation.list` gives it now. Not sent for the other changes of a conversation. A client that was away asks `conversation.list` again.
 
 `message_end` may carry `cost_usd`: the US dollars spent by the turn, consulted bots included. It is absent if no call has a known price; `cost_partial: true` (absent otherwise) says that some calls are left out of it.
 

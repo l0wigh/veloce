@@ -248,6 +248,10 @@ impl Client {
                 "conversations_deleted",
                 json!({"conversations": ids}),
             )),
+            Notice::Conversation(conversation) => Heard::Send(notification(
+                "conversation_updated",
+                json!({"conversation": conversation}),
+            )),
             Notice::Update(status) => Heard::Send(notification("update", json!(status))),
             Notice::Presence { conversation, ask } => Heard::Send(notification(
                 "presence_asked",

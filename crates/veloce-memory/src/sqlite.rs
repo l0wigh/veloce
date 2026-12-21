@@ -24,7 +24,11 @@ CREATE TABLE IF NOT EXISTS conversations(
     -- JSON of a `PlanState`: where the plan stands. NULL without a plan.
     plan_state TEXT,
     -- JSON of a `GoalState`: the goal given to the bot. NULL without one.
-    goal_state TEXT);
+    goal_state TEXT,
+    -- Milliseconds: when the human last read the conversation, and when the
+    -- last turn of the bot ended. NULL: never. Unread if the turn is later.
+    read_at INTEGER,
+    turn_ended_at INTEGER);
 CREATE TABLE IF NOT EXISTS messages(
     id INTEGER PRIMARY KEY,
     conv TEXT NOT NULL,
@@ -166,7 +170,8 @@ const SELECT: &str = "SELECT c.id, c.bot, c.folder, c.title, c.updated, c.reason
                      AND json_extract(q.value, '$.type') = 'tool_result'
                      AND json_extract(q.value, '$.call_id') = json_extract(p.value, '$.id')
                      AND NOT json_extract(q.value, '$.is_error'))),
-    c.goal_state
+    c.goal_state,
+    COALESCE(c.turn_ended_at, 0) > COALESCE(c.read_at, 0)
     FROM conversations c";
 
 /// On one line.
@@ -204,7 +209,15 @@ fn conversation(row: &Row) -> rusqlite::Result<Conversation> {
         goal_state: row
             .get::<_, Option<String>>(12)?
             .and_then(|s| serde_json::from_str(&s).ok()),
+        unread: row.get(13)?,
     })
+}
+
+/// Milliseconds since the epoch.
+fn now_ms() -> i64 {
+    std::time::UNIX_EPOCH
+        .elapsed()
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
 /// Columns added since the table was first created.
@@ -216,6 +229,8 @@ fn upgrade(db: &Connection) -> rusqlite::Result<()> {
         ("plan", "INTEGER NOT NULL DEFAULT 0"),
         ("plan_state", "TEXT"),
         ("goal_state", "TEXT"),
+        ("read_at", "INTEGER"),
+        ("turn_ended_at", "INTEGER"),
     ] {
         let present = || {
             db.query_row(
@@ -231,6 +246,10 @@ fn upgrade(db: &Connection) -> rusqlite::Result<()> {
         match db.execute(&add, []) {
             // Another process may have added it meanwhile.
             Err(e) if !present()? => return Err(e),
+            // What exists was read: nothing is unread until a turn ends.
+            Ok(_) if column == "read_at" => {
+                db.execute("UPDATE conversations SET read_at = ?1", [now_ms()])?;
+            }
             _ => {}
         }
     }
@@ -416,6 +435,38 @@ impl Store {
             params![title, id],
             id,
         )
+    }
+
+    /// A turn of the bot just ended: the conversation is unread. The date is
+    /// after the last reading, so that the order never depends on the clock.
+    pub fn turn_ended(&self, id: i64) -> Result<()> {
+        self.update_conversation(
+            "UPDATE conversations
+             SET turn_ended_at = MAX(?1, COALESCE(read_at, 0) + 1) WHERE id = ?2",
+            params![now_ms(), id],
+            id,
+        )
+    }
+
+    /// The human read the conversation. Says whether it was unread.
+    pub fn mark_read(&self, id: i64) -> Result<bool> {
+        let db = self.lock();
+        let was = db
+            .query_row(
+                "SELECT COALESCE(turn_ended_at, 0) > COALESCE(read_at, 0)
+                 FROM conversations WHERE id = ?1",
+                [id],
+                |r| r.get::<_, bool>(0),
+            )
+            .optional()
+            .map_err(text)?
+            .ok_or_else(|| veloce_i18n::t!("memory.conversation_not_found", id = id))?;
+        db.execute(
+            "UPDATE conversations SET read_at = MAX(?1, COALESCE(turn_ended_at, 0)) WHERE id = ?2",
+            params![now_ms(), id],
+        )
+        .map_err(text)?;
+        Ok(was)
     }
 
     /// Level of the next turns; `None` for the bot's.

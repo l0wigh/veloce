@@ -84,6 +84,8 @@ struct Live {
     goal_told: AtomicBool,
     activity: broadcast::Sender<Activity>,
     pulses: broadcast::Sender<Pulse>,
+    /// Numbers of the conversations whose `unread` changed.
+    changes: broadcast::Sender<i64>,
     /// To keep what consulted bots did and how they look.
     team: Team,
 }
@@ -228,6 +230,8 @@ pub struct Hub {
     activity: broadcast::Sender<Activity>,
     /// Same, for the summaries of the overview.
     pulses: broadcast::Sender<Pulse>,
+    /// The numbers of the conversations that turned unread or were read.
+    changes: broadcast::Sender<i64>,
     notices: broadcast::Sender<Notice>,
     /// Held while a turn starts and while one is undone: never both at once.
     /// `true` while new turns are refused, see [`Hub::close`].
@@ -410,6 +414,10 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
                 s.turns = s.turns.saturating_sub(1);
                 s.pending = None;
                 s.pulse.end_turn(false);
+                // The human who stopped the turn knows how it ended.
+                if matches!(event, Event::MessageEnd { .. } | Event::Error { .. }) {
+                    live.unread();
+                }
                 live.keep_traces(s);
                 live.keep_notes(s, &event);
                 s.journal.turn_over();
@@ -442,6 +450,18 @@ fn now_ms() -> u64 {
 }
 
 impl Live {
+    /// A turn of the bot ended: the conversation is unread until someone reads
+    /// it. A failure only costs the dot.
+    fn unread(&self) {
+        let Ok(store) = self.team.store() else {
+            return;
+        };
+        if store.turn_ended(self.id).is_ok() {
+            // Nobody listening is not an error.
+            let _ = self.changes.send(self.id);
+        }
+    }
+
     /// Stores what the consulted bots did since the last time, one trace per
     /// first-level call, before the journal forgets it. The events of an ask
     /// that goes on after its turn come with a later call: both are joined
@@ -679,6 +699,7 @@ impl Hub {
             open: Mutex::default(),
             activity: broadcast::channel(256).0,
             pulses: broadcast::channel(256).0,
+            changes: broadcast::channel(256).0,
             notices: broadcast::channel(64).0,
             folders: Mutex::default(),
             deleting: Mutex::default(),
@@ -1205,6 +1226,21 @@ impl Hub {
         self.activity.subscribe()
     }
 
+    /// The conversations that turned unread or were read, by number: tell the
+    /// interfaces with [`Hub::conversation`].
+    pub fn watch_conversations(&self) -> broadcast::Receiver<i64> {
+        self.changes.subscribe()
+    }
+
+    /// The human read the conversation, on any device: it is no longer unread.
+    pub fn read(&self, id: i64) -> Result<Conversation, ConfigError> {
+        if self.team.store()?.mark_read(id).map_err(Self::memory)? {
+            // Nobody listening is not an error.
+            let _ = self.changes.send(id);
+        }
+        self.conversation(id)
+    }
+
     /// Summaries of what the open conversations do, for the overview. A
     /// change is sent at most twice a second per conversation, unless it
     /// cannot wait; the last one is never lost.
@@ -1398,6 +1434,7 @@ impl Hub {
             goal_told: AtomicBool::new(false),
             activity: self.activity.clone(),
             pulses: self.pulses.clone(),
+            changes: self.changes.clone(),
             team: self.team.clone(),
         });
         tokio::spawn(forward(Arc::downgrade(&live), events));

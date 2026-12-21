@@ -40,6 +40,7 @@ pub const METHODS: &[&str] = &[
     "question.answer",
     "activity.subscribe",
     "overview.subscribe",
+    "conversation.read",
 ];
 
 pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
@@ -85,6 +86,11 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
             hub.set_folder(p.conversation()?, p.optional_text("folder")?)
                 .await?,
         ),
+        "conversation.read" => {
+            let read = hub.read(p.conversation()?)?;
+            // The other devices take the dot off; this one has the answer.
+            reply(read)
+        }
         "conversation.rename" => reply(hub.rename(p.conversation()?, p.text("title")?)?),
         "conversation.set_reasoning" => {
             reply(hub.set_reasoning(p.conversation()?, p.parsed("reasoning")?)?)
@@ -291,6 +297,27 @@ async fn activity(
     }
 }
 
+/// Tells every connection when a conversation turns unread or is read.
+pub fn watch(hub: &Arc<Hub>, notices: broadcast::Sender<Notice>) {
+    let hub = hub.clone();
+    let mut changes = hub.watch_conversations();
+    tokio::spawn(async move {
+        loop {
+            let id = match changes.recv().await {
+                Ok(id) => id,
+                // Changes were lost: they cannot be found again.
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => return,
+            };
+            // Deleted meanwhile: nothing to tell.
+            if let Ok(conversation) = hub.conversation(id) {
+                // Nobody listening is not an error.
+                let _ = notices.send(Notice::Conversation(Box::new(conversation)));
+            }
+        }
+    });
+}
+
 /// What to say after pulses were lost: the current ones, and an idle pulse
 /// for the conversations closed meanwhile.
 fn caught_up_pulses(known: &HashMap<i64, Pulse>, now: Vec<Pulse>) -> Vec<Pulse> {
@@ -364,6 +391,79 @@ mod tests {
             goal: None,
             plan: None,
         }
+    }
+
+    #[tokio::test]
+    async fn every_connection_hears_when_a_conversation_turns_unread_or_is_read() {
+        let home = std::env::temp_dir().join(format!("veloce-conv-read-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("bots")).unwrap();
+        std::fs::write(
+            home.join("config.toml"),
+            "[providers.mock]\nkind = \"mock\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            home.join("bots/a.toml"),
+            "name='a'\nprovider='mock'\nmodel='m'\n",
+        )
+        .unwrap();
+        let mut team = Team::new(home.clone(), None, None);
+        team.attachments = veloce_core::Attachments::new(home.join("cache"));
+        team.open_store().unwrap();
+        let hub = Arc::new(Hub::new(team));
+        let (notices, mut heard) = broadcast::channel(16);
+        watch(&hub, notices.clone());
+        let server = Server {
+            hub: hub.clone(),
+            token: String::new(),
+            public_url: None,
+            address: None,
+            notices,
+            push: super::super::push::Push::idle(),
+            oauth: Default::default(),
+            installs: Default::default(),
+            updates: super::super::updates::Updates::new(None, broadcast::channel(1).0),
+        };
+        let mut client = Client::new(Arc::new(server), mpsc::channel(1).0, None);
+        assert!(METHODS.contains(&"conversation.read"));
+        let id = hub.create("a", None).unwrap().id;
+        let next = async |heard: &mut broadcast::Receiver<Notice>| {
+            let notice = tokio::time::timeout(std::time::Duration::from_secs(10), heard.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            match notice {
+                Notice::Conversation(c) => *c,
+                other => panic!("{other:?}"),
+            }
+        };
+
+        hub.send(id, "hi".into(), None).await.unwrap();
+        let told = next(&mut heard).await;
+        assert_eq!((told.id, told.unread), (id, true));
+
+        let params = json!({"conversation": id});
+        let read = call(&mut client, "conversation.read", Params(&params))
+            .await
+            .map_err(|e| e.message)
+            .unwrap();
+        assert_eq!(read.result["id"], id);
+        assert!(read.result.get("unread").is_none(), "{}", read.result);
+        let told = next(&mut heard).await;
+        assert_eq!((told.id, told.unread), (id, false));
+        // The notification is what the other devices receive.
+        let line = match client.hear(Notice::Conversation(Box::new(told))) {
+            super::super::rpc::Heard::Send(line) => line,
+            _ => panic!("not sent"),
+        };
+        assert!(line.contains("conversation_updated"), "{line}");
+        let params = json!({"conversation": 4242});
+        assert!(
+            call(&mut client, "conversation.read", Params(&params))
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]
