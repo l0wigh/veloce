@@ -67,6 +67,7 @@ fn hello(hub: &Hub) -> Result<ServerInfo> {
         processes::METHODS,
         push::METHODS,
         super::mcp::METHODS,
+        super::connections::METHODS,
     ];
     Ok(ServerInfo {
         version: env!("CARGO_PKG_VERSION").to_owned(),

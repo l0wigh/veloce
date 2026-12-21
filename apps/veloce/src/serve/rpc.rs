@@ -9,7 +9,9 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use veloce_proto::{Envelope, Event};
 
-use super::{Notice, Server, bots, conv, devices, mcp, processes, push, system, updates};
+use super::{
+    Notice, Server, bots, connections, conv, devices, mcp, processes, push, system, updates,
+};
 
 /// The first words of the methods that `conv::call` answers.
 const CONV_DOMAINS: &[&str] = &[
@@ -248,6 +250,9 @@ impl Client {
                 json!({"conversation": conversation, "ask": ask}),
             )),
             Notice::McpState(state) => Heard::Send(notification("mcp.state", state)),
+            Notice::Install(progress) => {
+                Heard::Send(notification("providers.install", json!(progress)))
+            }
             Notice::Processes(list) => {
                 Heard::Send(notification("processes", json!({"processes": list})))
             }
@@ -258,6 +263,7 @@ impl Client {
         let p = Params(p);
         match method.split_once('.').map(|(domain, _)| domain) {
             Some(domain) if CONV_DOMAINS.contains(&domain) => conv::call(self, method, p).await,
+            Some("providers") => connections::call(self, method, p).await,
             Some("bot" | "provider") => bots::call(self, method, p).await,
             Some("device" | "pairing") => devices::call(self, method, p).await,
             Some("update") => updates::call(self, method, p).await,

@@ -48,6 +48,8 @@ Errors: `-32601` unknown method (also a method of this document that this versio
 | `bot.update` | `spec`, `persona_text?` | `BotDetails`; replaces the definition of `spec.name`; an absent `persona_text` leaves the persona file |
 | `bot.delete` | `bot`, `data` (bool) | changes to the rooms; `data` also erases conversations and memories |
 | `provider.list` | | `[ProviderInfo]` `{name, kind, builtin, base_url, key_env, has_key}`; never a key |
+| `providers.status` | | `[ProviderStatus]` `{name, kind, state, program?, installed?, version?, key_env?, installing, detail?, bots}`, one per provider of the config (the trial one excepted); `state` is `connected`, `not_connected` (not signed in, or key missing), `program_missing` (`claude` not found) or `broken` (`detail` says why); `program`, `installed`, `version` only for `claude-code`; never a key, an account or an e-mail address. Same checks as `veloce doctor` |
+| `providers.install` | `provider` (a provider of type `claude-code`; nothing else is read) | `{started: true}` at once, then `providers.install` notifications. Runs the official installer of Anthropic (fixed address, HTTPS, `~/.local/bin`, no `sudo`); does nothing if `claude` is found. Open to any authenticated client; no bot tool reaches it. One at a time: a second call fails with "already running" |
 | `provider.models` | `provider` | model names |
 | `provider.set_key` | `provider`, `key` | `null`; written to the `env` file, usable at once |
 | `provider.add` | `name`, `kind` (`openai`, `anthropic`, `gemini`), `base_url` (may be absent except for `openai`), `key_env?` (default `<NAME>_API_KEY`; `""` for an endpoint without key; must end in `_API_KEY` and belong to no other provider) | `ProviderInfo` |
@@ -201,6 +203,8 @@ In the history, an answer is a part `{"type": "answer", "call_id", "ticket", "bo
 A permission request with no answer is refused after 10 minutes.
 
 `processes` (`{"processes": [ProcessInfo]}`, the whole list) is sent to every WebSocket connection when a kept process starts or ends; not over `--stdio`, where `process.list` is to be asked again. Kept processes are stopped when the server receives SIGTERM or SIGINT, or its standard input closes with `--stdio`.
+
+`providers.install` (`{"phase":"line"|"done"|"failed","provider":…,"text":…}`) is sent to every WebSocket connection during an installation started by `providers.install`: one `line` per line of the installer (colors removed), then `done` (`text` says where and which version) or `failed` (`text` says why). Notifications can be lost when a connection is slow: `providers.status` has `installing` for the one that is running.
 
 ### Subagents
 

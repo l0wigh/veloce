@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ProviderInfo } from "../../lib/proto/ProviderInfo";
-import { defaultModel, keyState, keyVariable, money, sortProviders, toName, parseAmount, parseSteps } from "./helpers";
+import { defaultModel, keepLines, keyState, stateTone, keyVariable, money, sortProviders, toName, parseAmount, parseSteps } from "./helpers";
 
 const provider = (name: string, more: Partial<ProviderInfo> = {}): ProviderInfo => ({
   name,
@@ -67,4 +67,18 @@ it("reads the tool steps of a turn", () => {
   for (const refused of ["", "0", "1001", "2.5", "-3", "1e2", "ten"]) {
     expect(parseSteps(refused)).toBeUndefined();
   }
+});
+
+describe("provider status", () => {
+  it("colors the state of a provider", () => {
+    expect(stateTone("connected")).toBe("ok");
+    expect(stateTone("not_connected")).toBe("neutral");
+    expect(stateTone("program_missing")).toBe("danger");
+    expect(stateTone("broken")).toBe("danger");
+  });
+
+  it("keeps the last lines of an installation", () => {
+    expect(keepLines(["a"], "b")).toEqual(["a", "b"]);
+    expect(keepLines(["a", "b", "c"], "d", 3)).toEqual(["b", "c", "d"]);
+  });
 });

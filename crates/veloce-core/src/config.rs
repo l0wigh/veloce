@@ -137,7 +137,6 @@ pub enum ProviderKind {
 
 /// Source of updates; read from the global config only.
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct UpdateConfig {
     pub url: String,
     /// Minisign public key.
@@ -145,7 +144,6 @@ pub struct UpdateConfig {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ProviderConfig {
     pub kind: ProviderKind,
     #[serde(default)]
@@ -165,7 +163,6 @@ pub struct ProviderConfig {
 
 /// `[shell]`: global config only.
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ShellConfig {
     /// Longest `timeout` a command may be given, in seconds.
     #[serde(default)]
@@ -174,7 +171,6 @@ pub struct ShellConfig {
 
 /// `[web]`: how browsers reach `veloce serve`; global config only.
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct WebConfig {
     /// Address behind a reverse proxy, such as `https://veloce.example.org`.
     #[serde(default)]
@@ -184,7 +180,6 @@ pub struct WebConfig {
 /// `[prices."provider/model"]`, in dollars per million tokens. It replaces what
 /// the provider publishes.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Price {
     #[serde(deserialize_with = "amount")]
     pub input: f64,
@@ -209,7 +204,6 @@ fn optional_amount<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<f
 }
 
 #[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct GlobalFile {
     #[serde(default)]
     prices: BTreeMap<String, Price>,
@@ -231,6 +225,9 @@ struct GlobalFile {
 
 #[derive(Debug, Default)]
 pub struct Config {
+    /// What `config.toml` holds that Veloce does not know (an unknown field is
+    /// ignored), as sentences for the person: shown by `serve` and `doctor`.
+    pub warnings: Vec<String>,
     pub providers: BTreeMap<String, ProviderConfig>,
     pub bots: BTreeMap<String, BotSpec>,
     /// By `provider/model`; global config only.
@@ -442,6 +439,53 @@ fn parse<T: serde::de::DeserializeOwned>(path: &Path, text: &str) -> Result<T, C
     })
 }
 
+/// Reads the global `config.toml`. A field Veloce does not know is not an
+/// error: it is returned, as a warning naming the field and its section.
+fn parse_global(path: &Path, text: &str) -> Result<(GlobalFile, Vec<String>), ConfigError> {
+    let fail = |source| ConfigError::Parse {
+        path: path.to_owned(),
+        source: Box::new(source),
+    };
+    let de = toml::Deserializer::parse(text).map_err(fail)?;
+    let mut warnings = Vec::new();
+    let file = serde_ignored::deserialize(de, |ignored| warnings.push(unknown_field(&ignored)))
+        .map_err(fail)?;
+    Ok((file, warnings))
+}
+
+/// `unknown field "foo" in [server]` for the path of an ignored key.
+fn unknown_field(path: &serde_ignored::Path) -> String {
+    use serde_ignored::Path;
+    let mut keys = Vec::new();
+    let mut at = path;
+    loop {
+        match at {
+            Path::Root => break,
+            Path::Map { parent, key } => {
+                keys.push(key.clone());
+                at = parent;
+            }
+            Path::Seq { parent, index } => {
+                keys.push(index.to_string());
+                at = parent;
+            }
+            Path::Some { parent }
+            | Path::NewtypeStruct { parent }
+            | Path::NewtypeVariant { parent } => at = parent,
+        }
+    }
+    keys.reverse();
+    let field = keys.pop().unwrap_or_default();
+    if keys.is_empty() {
+        return veloce_i18n::t!("core.config.unknown_field_root", field = field);
+    }
+    veloce_i18n::t!(
+        "core.config.unknown_field",
+        field = field,
+        section = keys.join(".")
+    )
+}
+
 /// The tools a bot has, among `known`, from the `tools` of its file. The error
 /// is a `-name` written without `all`.
 fn tools_from_file(written: &[String], known: &[&str]) -> Result<Vec<String>, String> {
@@ -517,7 +561,8 @@ impl Config {
 
         let file = global.join("config.toml");
         if let Some(text) = read(&file)? {
-            let parsed: GlobalFile = parse(&file, &text)?;
+            let (parsed, warnings) = parse_global(&file, &text)?;
+            config.warnings = warnings;
             // A declared provider replaces the built-in one of the same name.
             config.providers.extend(parsed.providers);
             config.prices = parsed.prices;

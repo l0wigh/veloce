@@ -31,6 +31,10 @@ the key `OPENCODE_API_KEY`. `opencode` has kind `opencode-zen`: `claude-*` model
 `/messages`, `gpt-*` to `/responses`, the others to `/chat/completions`. A `[providers.opencode]`
 declared with `kind = "openai"` only reaches the latter.
 
+A key of `config.toml` that Veloce does not know is ignored, not an error: `veloce serve` logs
+it at start and `veloce doctor` shows it as a warning (`unknown field "foo" in [web]`). A wrong
+type or a bad value is still an error. Bot, room and policy files stay strict.
+
 ### Prices
 The cost of each model call is computed when it is recorded, in US dollars. OpenCode publishes
 its prices in `/models` (hourly factors included): they are kept in `~/.veloce/prices/`,
@@ -54,7 +58,7 @@ shows its cost when known, consulted bots included (`≥ … (partial)` if some 
 kind = "claude-code"            # no API key; runs the installed `claude` program
 # command = "claude"
 ```
-- The human signs in once with `veloce login claude`. Veloce never reads or stores a token, and
+- The program is installed with `veloce install claude` (or the Install button of Settings); the human signs in once with `veloce login claude`. Veloce never reads or stores a token, and
   hides `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` from `claude`.
 - Bots use Veloce's tools under Veloce's policy; Claude Code's own tools and settings are off.
   Settings managed by a machine administrator still apply.

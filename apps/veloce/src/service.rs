@@ -9,6 +9,8 @@ use anyhow::{Context, Result, bail, ensure};
 use veloce_core::{Config, config};
 use veloce_i18n::t;
 
+use crate::out::{Style, Tone};
+
 const UNIT: &str = "veloce.service";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -241,12 +243,18 @@ pub fn uninstall() -> Result<()> {
 }
 
 pub fn status() -> Result<()> {
-    let message = match state() {
-        State::NotInstalled => t!("service.not_installed"),
-        State::Stopped => t!("service.stopped", path = unit_dir()?.join(UNIT).display()),
-        State::Running => t!("service.running", path = unit_dir()?.join(UNIT).display()),
+    let (tone, message) = match state() {
+        State::NotInstalled => (Tone::Warn, t!("service.not_installed")),
+        State::Stopped => (
+            Tone::Warn,
+            t!("service.stopped", path = unit_dir()?.join(UNIT).display()),
+        ),
+        State::Running => (
+            Tone::Ok,
+            t!("service.running", path = unit_dir()?.join(UNIT).display()),
+        ),
     };
-    println!("{message}");
+    println!("{} {message}", Style::detect().symbol(tone));
     Ok(())
 }
 

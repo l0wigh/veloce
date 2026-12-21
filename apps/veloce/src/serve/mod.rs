@@ -9,6 +9,7 @@
 
 mod bots;
 mod complete;
+mod connections;
 mod conv;
 pub mod devices;
 mod http;
@@ -55,6 +56,8 @@ pub enum Notice {
     },
     /// Where the sign-in of an MCP server stands, after each change.
     McpState(serde_json::Value),
+    /// A line of an installation, or its end (`providers.install`).
+    Install(veloce_proto::InstallProgress),
 }
 
 /// State shared by all the connections.
@@ -71,6 +74,8 @@ pub struct Server {
     pub push: Arc<push::Push>,
     /// The OAuth sign-ins under way (`mcp.oauth.*`).
     pub oauth: mcp::StateStore,
+    /// What `providers.install` runs, and the one installation at a time.
+    pub installs: crate::install::Installs,
 }
 
 impl Server {
@@ -94,6 +99,7 @@ impl Server {
         );
         Ok(Arc::new(Self {
             oauth: mcp::StateStore::default(),
+            installs: Default::default(),
             push,
             hub,
             token,

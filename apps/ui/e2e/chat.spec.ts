@@ -71,6 +71,25 @@ test("two devices follow the same conversation", async ({ browsers }) => {
   await expect(phone.getByText("(mock) seen everywhere")).toBeVisible();
 });
 
+for (const [name, device] of [["phone", PHONE], ["desktop", DESKTOP]] as const) {
+  test(`rename a conversation from its header (${name})`, async ({ browsers }) => {
+    const page = await browsers.paired(device);
+    await newConversation(page, "atlas");
+    await say(page, "atlas", "first message");
+    await expect(page.getByText("(mock) first message")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("first message");
+
+    await page.getByRole("button", { name: "Rename this conversation" }).click();
+    await page.getByRole("dialog").getByLabel("Name").fill("Weekly plan");
+    await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Weekly plan");
+
+    await page.goto("/");
+    await expect(page.getByRole("main").getByText("Weekly plan")).toBeVisible();
+  });
+}
+
 test("a message sent while a command runs is read by that reply", async ({ browsers }) => {
   const page = await browsers.paired(DESKTOP);
   await newConversation(page, "runner");

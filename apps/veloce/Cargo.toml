@@ -34,5 +34,6 @@ serde_json.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
+veloce-tools.workspace = true
 minisign.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

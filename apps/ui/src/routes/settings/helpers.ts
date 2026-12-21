@@ -1,5 +1,6 @@
 // What the settings screens compute, apart from their markup.
 import type { ProviderInfo } from "../../lib/proto/ProviderInfo";
+import type { ProviderState } from "../../lib/proto/ProviderState";
 
 /** Offered in this order, the easiest to get started with first. */
 export const KNOWN = [
@@ -111,4 +112,15 @@ export function parseSteps(text: string): number | undefined {
   const typed = text.trim();
   const value = /^\d+$/.test(typed) ? Number(typed) : 0;
   return value >= 1 && value <= 1000 ? value : undefined;
+}
+
+/** The color of the badge of a provider. */
+export function stateTone(state: ProviderState): "ok" | "neutral" | "danger" {
+  if (state === "connected") return "ok";
+  return state === "not_connected" ? "neutral" : "danger";
+}
+
+/** The lines of an installation, the last ones only: the first lines scroll away. */
+export function keepLines(lines: readonly string[], line: string, max = 200): string[] {
+  return [...lines, line].slice(-max);
 }

@@ -35,7 +35,6 @@ pub enum McpAuth {
 /// One `[mcp.<name>]` table. Secrets are never here, only the names of the
 /// variables that hold them.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct McpServer {
     /// stdio transport: the program.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -84,6 +83,22 @@ impl McpCwd {
 }
 
 impl McpServer {
+    /// A declaration received from a client: unlike `config.toml`, which
+    /// ignores what it does not know, a write is refused if a field is unknown.
+    pub fn from_json_strict(value: serde_json::Value) -> Result<Self, String> {
+        let mut unknown = Vec::new();
+        let server = serde_ignored::deserialize(value, |path| unknown.push(path.to_string()))
+            .map_err(|e: serde_json::Error| e.to_string())?;
+        match unknown.first() {
+            Some(field) => Err(t!(
+                "core.config.unknown_field",
+                field = field,
+                section = "mcp"
+            )),
+            None => Ok(server),
+        }
+    }
+
     /// The keys of the declaration as TOML text (no table header): what
     /// goes under `[mcp.<name>]`.
     pub fn toml_text(&self) -> Result<String, String> {

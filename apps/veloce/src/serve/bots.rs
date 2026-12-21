@@ -391,6 +391,7 @@ mod tests {
             notices: tokio::sync::broadcast::channel(1).0,
             push: super::super::push::Push::idle(),
             oauth: Default::default(),
+            installs: Default::default(),
             updates: super::super::updates::Updates::new(
                 None,
                 tokio::sync::broadcast::channel(1).0,

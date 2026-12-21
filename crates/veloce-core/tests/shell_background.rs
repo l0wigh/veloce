@@ -142,14 +142,14 @@ async fn job_reads_and_stops_the_commands_of_its_bot_only() {
 
     let refused = results(&f.script.requests("x")[1].messages);
     assert!(refused[0].1, "{refused:?}");
-    assert!(refused[0].0.contains("no background command #1"));
+    assert!(refused[0].0.contains("no background ticket #1"));
     let history = f.script.requests("lead").pop().unwrap();
     let results = results(&history.messages);
     assert!(
         results[1].0.starts_with("#1 running for ") && results[1].0.ends_with("working\n"),
         "{results:?}"
     );
-    assert!(results[3].1 && results[3].0.contains("no background command #2"));
+    assert!(results[3].1 && results[3].0.contains("no background ticket #2"));
     assert!(results[4].0.contains("being stopped"), "{results:?}");
     let late = late(&history.messages);
     assert!(

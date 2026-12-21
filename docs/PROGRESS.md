@@ -748,3 +748,10 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 - `veloce.md`: the table lists `show_html` and `ask_user` for `veloce-tools.md`.
 - **Verified:** `cargo test -p veloce-core` (lib, skills, builtin).
 - **Not verified:** how real models use the new lines.
+
+## 2026-12-21 — 0.10.0: daily fixes, provider connections, claude install, terminal output
+- **Block 1:** processes panel shows only running processes (no Run again / Clear); Rename button in the chat header; `job stop` stops an `ask` of the current turn (not one started in an earlier turn: backlog); thinking parts of an assistant message are put before its text on reload (`transcript.ts`).
+- **Block 2:** RPC `providers.status` and `providers.install` (any paired device, refused to bots); `veloce install claude` (official installer, HTTPS, `~/.local/bin`, no `sudo`, `--force`); state badges and Install button in Settings › Providers; `veloce login` without argument lists connections; `doctor`, `login` and the app share one check module.
+- **Block 3:** `apps/veloce/src/out.rs` (✓ ! ✗, colors only on a terminal without `NO_COLOR`, aligned columns) used by `doctor`, `login`, `service status`, `provider list`, `bot list`, `conv`, `memory list`, `export`, `import`; `--json` unchanged. `config.toml`: unknown fields are ignored with a warning (`serde_ignored`, `Config.warnings`), shown by `doctor` and on `serve` stderr; type errors stay errors; `mcp.save` stays strict. Installer test variables only read in debug builds.
+- **Verified:** full pass (`ops/full-tests-0.10.0-b3`): fmt, clippy, 707 Rust tests, vitest 316, svelte-check 0 errors, e2e 129 passed / 2 skipped, musl release build.
+- **Not verified:** a real download from claude.ai; colors in a real terminal; `serve` with an unknown field (only `doctor` is tested); thinking order on a phone. If `~/.local/bin` is not in the service PATH, the install succeeds but the state stays "program missing".

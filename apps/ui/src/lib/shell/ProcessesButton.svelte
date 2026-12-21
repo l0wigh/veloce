@@ -19,6 +19,7 @@
 
   $effect(() => {
     if (processes.list.length === 0) open = false;
+    if (shown !== null && !processes.list.some((p) => p.number === shown)) shown = null;
   });
 
   // Durations and lines stay current while the window is open.
@@ -41,16 +42,10 @@
   });
 
   function duration(p: ProcessInfo) {
-    const seconds = Math.max(0, (p.ended ?? Math.floor(now / 1000)) - p.started);
+    const seconds = Math.max(0, Math.floor(now / 1000) - p.started);
     if (seconds < 60) return `${seconds} s`;
     const minutes = Math.floor(seconds / 60);
     return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
-  }
-
-  function stateOf(p: ProcessInfo) {
-    if (p.state === "running") return t("process_running");
-    if (p.state === "stopped") return t("process_stopped");
-    return t("process_exited", { code: p.code ?? "?" });
   }
 
   function show(number: number) {
@@ -74,9 +69,7 @@
   <div class={place}>
     <Button block={place === "sidebar"} onclick={() => (open = true)}>
       {t(place === "topbar" ? "processes_short" : "processes")}
-      {#if processes.running > 0}
-        <span class="count">{processes.running}</span>
-      {/if}
+      <span class="count">{processes.running}</span>
     </Button>
   </div>
 
@@ -87,23 +80,14 @@
           <li aria-label="p{p.number}">
             <code>{p.command}</code>
             <p>
-              p{p.number} · {p.bot} · {stateOf(p)} · {duration(p)}<br />
+              p{p.number} · {p.bot} · {duration(p)}<br />
               {p.project}
             </p>
             <div class="actions">
               <Button small onclick={() => show(p.number)}>{t("process_lines")}</Button>
-              {#if p.state === "running"}
-                <Button small variant="danger" busy={sending} onclick={() => act(() => processes.stop(p.number))}>
-                  {t("process_stop")}
-                </Button>
-              {:else}
-                <Button small busy={sending} onclick={() => act(() => processes.restart(p.number))}>
-                  {t("process_restart")}
-                </Button>
-                <Button small busy={sending} onclick={() => act(() => processes.forget(p.number))}>
-                  {t("process_clear")}
-                </Button>
-              {/if}
+              <Button small variant="danger" busy={sending} onclick={() => act(() => processes.stop(p.number))}>
+                {t("process_stop")}
+              </Button>
             </div>
             {#if shown === p.number}
               <pre>{lines}</pre>

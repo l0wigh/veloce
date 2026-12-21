@@ -1,21 +1,20 @@
 //! `veloce doctor`: checks the installation.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::path::Path;
 use std::time::Duration;
-use veloce_providers::CLAUDE_HIDDEN_ENV;
 
 use anyhow::{Context as _, Result, bail};
 use serde_json::{Value, json};
-use veloce_core::config::{self, ProviderKind, UpdateConfig};
+use veloce_core::config::{self, UpdateConfig};
 use veloce_core::{Config, Team};
 use veloce_i18n::t;
 
+use crate::out::{self, Style, Tone};
+use crate::providers::{self, Check as Found};
 use crate::{service, update, web};
 
 const UPDATE_TIMEOUT: Duration = Duration::from_secs(10);
-const CLAUDE_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Status {
@@ -34,11 +33,11 @@ impl Status {
         }
     }
 
-    fn label(self) -> String {
+    fn tone(self) -> Tone {
         match self {
-            Status::Ok => t!("doctor.status.ok"),
-            Status::Warning => t!("doctor.status.warning"),
-            Status::Error => t!("doctor.status.error"),
+            Status::Ok => Tone::Ok,
+            Status::Warning => Tone::Warn,
+            Status::Error => Tone::Fail,
         }
     }
 }
@@ -55,6 +54,16 @@ struct Check {
 struct Report(Vec<Check>);
 
 impl Report {
+    /// One line per check: its symbol, then what it found.
+    fn text(&self, style: Style) -> String {
+        let rows: Vec<Vec<String>> = self
+            .0
+            .iter()
+            .map(|c| vec![style.symbol(c.status.tone()), c.message.clone()])
+            .collect();
+        out::table(&rows)
+    }
+
     fn add(&mut self, id: &'static str, target: Option<&str>, status: Status, message: String) {
         self.0.push(Check {
             id,
@@ -112,9 +121,7 @@ pub fn run(json: bool) -> Result<()> {
     if json {
         println!("{}", serde_json::to_string_pretty(&report.json())?);
     } else {
-        for check in &report.0 {
-            println!("{:<9} {}", check.status.label(), check.message);
-        }
+        print!("{}", report.text(Style::detect()));
     }
     let errors = report.0.iter().filter(|c| c.status == Status::Error);
     let errors = errors.count();
@@ -124,31 +131,11 @@ pub fn run(json: bool) -> Result<()> {
     Ok(())
 }
 
-/// The program as the shell would find it: `name` itself if it is a path.
-fn find_program(name: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
-    let executable = |file: &Path| {
-        let Ok(meta) = file.metadata() else {
-            return false;
-        };
-        #[cfg(unix)]
-        let runs = std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o111 != 0;
-        #[cfg(not(unix))]
-        let runs = true;
-        meta.is_file() && runs
-    };
-    if name.contains(std::path::MAIN_SEPARATOR) {
-        return Some(PathBuf::from(name)).filter(|p| executable(p));
-    }
-    std::env::split_paths(path)
-        .map(|dir| dir.join(name))
-        .find(|p| executable(p))
-}
-
 fn check_path(report: &mut Report) -> Result<()> {
     let exe = std::env::current_exe()?.canonicalize()?;
     let path = std::env::var_os("PATH").unwrap_or_default();
     let name = exe.file_name().unwrap_or_default().to_string_lossy();
-    let (status, message) = match find_program(&name, &path) {
+    let (status, message) = match providers::find_program(&name, &path) {
         Some(found) if found.canonicalize().is_ok_and(|f| f == exe) => {
             (Status::Ok, t!("doctor.path.ok", path = found.display()))
         }
@@ -203,6 +190,9 @@ fn check_config(
         Status::Ok,
         t!("doctor.config.ok", path = file.display()),
     );
+    for warning in &config.warnings {
+        report.add("config", None, Status::Warning, warning.clone());
+    }
 
     let (status, message) = if config.bots.is_empty() {
         (Status::Warning, t!("doctor.bots.none"))
@@ -244,7 +234,7 @@ fn check_mcp(report: &mut Report, config: &Config, global: &Path, project: Optio
         let mut details: Vec<String> = Vec::new();
         let worse = |to: Status, status: &mut Status| *status = (*status).max(to);
         if let Some(command) = &server.command {
-            if find_program(command, &path).is_some() {
+            if providers::find_program(command, &path).is_some() {
                 details.push(t!("doctor.mcp.command_ok", command = command));
             } else {
                 worse(Status::Warning, &mut status);
@@ -301,68 +291,26 @@ fn check_mcp(report: &mut Report, config: &Config, global: &Path, project: Optio
 }
 
 fn check_provider(config: &Config, global: &Path, name: &str) -> Result<(Status, String)> {
-    // Building it checks the declaration, the URL and the key variable.
-    if let Err(e) = config.provider(name) {
-        return Ok((Status::Error, e.to_string()));
-    }
-    let Some(provider) = config.providers.get(name) else {
-        return Ok((
+    let probe = crate::block_on(async { Ok(providers::probe(config, global, name).await) })?;
+    Ok(match probe.check {
+        Found::Refused(e) => (Status::Error, e.to_string()),
+        Found::Ready { key_env: Some(var) } => (Status::Ok, t!("doctor.provider.key", var = var)),
+        Found::Ready { key_env: None } => (Status::Ok, t!("doctor.provider.no_key")),
+        Found::ProgramMissing { command } => (
             Status::Error,
-            t!("core.config.unknown_provider", name = name),
-        ));
-    };
-    if provider.kind != ProviderKind::ClaudeCode {
-        let detail = match &provider.api_key_env {
-            Some(var) => t!("doctor.provider.key", var = var),
-            None => t!("doctor.provider.no_key"),
-        };
-        return Ok((Status::Ok, detail));
-    }
-    let command = provider.command.as_deref().unwrap_or("claude");
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let Some(program) = find_program(command, &path) else {
-        let detail = t!("doctor.claude.not_found", command = command);
-        return Ok((Status::Error, detail));
-    };
-    crate::block_on(async { Ok(claude_status(&program, global).await) })
-}
-
-/// `<command> auth status`. Its output names the account: it is never shown.
-async fn claude_status(program: &Path, dir: &Path) -> (Status, String) {
-    let command = program.display();
-    let mut run = tokio::process::Command::new(program);
-    // The same environment as the provider: an API key would answer for the
-    // subscription.
-    for name in CLAUDE_HIDDEN_ENV {
-        run.env_remove(name);
-    }
-    let run = run
-        .args(["auth", "status"])
-        .current_dir(dir)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .output();
-    let output = match tokio::time::timeout(CLAUDE_TIMEOUT, run).await {
-        Ok(Ok(output)) => output,
-        Ok(Err(e)) => {
-            let detail = t!("doctor.claude.failed", command = command, error = e);
-            return (Status::Error, detail);
-        }
-        Err(_) => {
-            let detail = t!("doctor.claude.timeout", command = command);
-            return (Status::Error, detail);
-        }
-    };
-    let reported = serde_json::from_slice::<Value>(&output.stdout)
-        .ok()
-        .and_then(|v| v.get("loggedIn")?.as_bool());
-    // Without that field, the exit status is all there is.
-    if output.status.success() && reported != Some(false) {
-        (Status::Ok, t!("doctor.claude.ok", command = command))
-    } else {
-        (Status::Error, t!("doctor.claude.signed_out"))
-    }
+            t!("doctor.claude.not_found", command = command),
+        ),
+        Found::Failed { command, error } => (
+            Status::Error,
+            t!("doctor.claude.failed", command = command, error = error),
+        ),
+        Found::Timeout { command } => (
+            Status::Error,
+            t!("doctor.claude.timeout", command = command),
+        ),
+        Found::SignedOut => (Status::Error, t!("doctor.claude.signed_out")),
+        Found::SignedIn { command } => (Status::Ok, t!("doctor.claude.ok", command = command)),
+    })
 }
 
 fn check_update(report: &mut Report, config: &UpdateConfig) -> Result<()> {
@@ -480,6 +428,7 @@ fn check_web(report: &mut Report, global: &Path, local: &str) -> Result<()> {
 #[cfg(all(test, unix))]
 mod tests {
     use std::os::unix::fs::PermissionsExt as _;
+    use std::path::PathBuf;
 
     use super::*;
 
@@ -487,6 +436,19 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("veloce-doctor-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn the_report_is_one_symbol_and_one_message_per_check() {
+        let mut report = Report::default();
+        report.add("a", None, Status::Ok, "fine".into());
+        report.add("b", None, Status::Warning, "so so".into());
+        report.add("c", None, Status::Error, "été cassé".into());
+        let text = report.text(Style::plain());
+        assert_eq!(text, "✓  fine\n!  so so\n✗  été cassé\n");
+        assert!(!text.contains('\x1b'));
+        // JSON keeps its words.
+        assert_eq!(report.json()["checks"][2]["status"], "error");
     }
 
     fn write(path: &Path, content: &str, mode: u32) {
@@ -518,10 +480,14 @@ mod tests {
             ("exit 1", Status::Error),
         ] {
             write(&program, &format!("#!/bin/sh\n{body}\n"), 0o755);
-            let (status, detail) =
-                crate::block_on(async { Ok(claude_status(&program, &dir).await) }).unwrap();
+            let found =
+                crate::block_on(async { Ok(providers::claude_status(&program, &dir).await) })
+                    .unwrap();
+            let status = match found {
+                Found::SignedIn { .. } => Status::Ok,
+                _ => Status::Error,
+            };
             assert_eq!(status, expected, "{body}");
-            assert!(!detail.contains("a@b.c"));
         }
         std::fs::remove_dir_all(dir).unwrap();
     }

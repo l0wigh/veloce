@@ -4,6 +4,8 @@ export const t = messages(
   {
     title: "Conversation",
     untitled: "New conversation",
+    rename: "Rename",
+    rename_label: "Rename this conversation",
     working: "Working…",
     waiting_you: "Waiting for you",
     ready: "Ready to help",
@@ -303,6 +305,8 @@ export const t = messages(
   {
     title: "Discussion",
     untitled: "Nouvelle discussion",
+    rename: "Renommer",
+    rename_label: "Renommer cette discussion",
     working: "Au travail…",
     waiting_you: "Vous attend",
     ready: "Prêt à vous aider",

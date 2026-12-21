@@ -1,14 +1,15 @@
 // The processes that outlive turns: one list, the same in every window.
+// Only the running ones are kept: a finished process is gone from the screen.
 import type { ProcessInfo } from "../proto/ProcessInfo";
 import type { RpcClient } from "../rpc/client";
 
 export class ProcessStore {
   list = $state.raw<ProcessInfo[]>([]);
-  running = $derived(this.list.filter((p) => p.state === "running").length);
+  running = $derived(this.list.length);
 
   constructor(private readonly client: RpcClient) {
     client.onNotification((n) => {
-      if (n.method === "processes") this.list = n.params.processes;
+      if (n.method === "processes") this.keepRunning(n.params.processes);
     });
     client.onReady(() => {
       if (client.can("process.list")) void this.refresh().catch(() => {});
@@ -16,8 +17,12 @@ export class ProcessStore {
     });
   }
 
+  private keepRunning(all: ProcessInfo[]) {
+    this.list = all.filter((p) => p.state === "running");
+  }
+
   private async refresh() {
-    this.list = await this.client.call("process.list");
+    this.keepRunning(await this.client.call("process.list"));
   }
 
   output(process: number) {
@@ -26,14 +31,6 @@ export class ProcessStore {
 
   stop(process: number) {
     return this.client.call("process.stop", { process });
-  }
-
-  restart(process: number) {
-    return this.client.call("process.restart", { process });
-  }
-
-  forget(process: number) {
-    return this.client.call("process.clear", { process });
   }
 
   clear() {

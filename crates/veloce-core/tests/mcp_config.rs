@@ -77,7 +77,6 @@ fn an_invalid_declaration_is_refused() {
             "[mcp.a]\nurl='https://h'\nbearer_env='T'\nauth='oauth'\n",
         ),
         ("auth-kind", "[mcp.a]\nurl='https://h'\nauth='basic'\n"),
-        ("unknown-field", "[mcp.a]\ncommand='x'\ncolour='red'\n"),
         ("upper-name", "[mcp.Git]\ncommand='x'\n"),
         ("underscore-name", "[mcp.my_git]\ncommand='x'\n"),
         (

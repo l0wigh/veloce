@@ -774,3 +774,86 @@ async fn a_bot_called_on_is_judged_by_what_the_human_asked() {
     send(&mut handle, answer(&call, false)).await;
     finish(&mut handle).await;
 }
+
+fn job(ticket: u32, stop: bool) -> (&'static str, Value) {
+    ("job", json!({"ticket": ticket, "stop": stop}))
+}
+
+#[tokio::test]
+async fn job_stop_cuts_a_long_ask_short_and_nothing_of_it_is_kept() {
+    let f = fixture("job-stop", "yolo");
+    let (_never, gate) = held();
+    let (step, lead_gate) = held();
+    f.script.calls("lead", vec![later("x", "slow")]);
+    f.script
+        .on("lead", lead_gate, Reply::Calls(vec![job(1, true)]));
+    f.script.text("lead", "done");
+    f.script.on("x", gate, Reply::Text("never"));
+    let mut handle = f.session();
+    send(&mut handle, message("go")).await;
+    settled(&mut handle).await;
+    let rows = f.store.usage().unwrap().len();
+    step.add_permits(1);
+    let events = tokio::time::timeout(std::time::Duration::from_secs(5), finish(&mut handle))
+        .await
+        .expect("the stop must not wait for the bot");
+    assert!(matches!(events.last(), Some(Event::MessageEnd { .. })));
+    let history = f.script.requests("lead").pop().unwrap();
+    let results = results(&history.messages);
+    assert!(
+        !results[1].1 && results[1].0.contains("is stopped"),
+        "{results:?}"
+    );
+    assert_eq!(
+        answers(&history.messages),
+        [(1, "x".into(), "stopped on request".into(), true)]
+    );
+    // `x` wrote and spent nothing after the stop; its memory stays empty.
+    assert!(
+        f.store
+            .usage()
+            .unwrap()
+            .iter()
+            .skip(rows)
+            .all(|r| r.bot != "x")
+    );
+    f.script.calls("lead", vec![ask("x", "again")]);
+    f.script.text("x", "yes");
+    f.script.text("lead", "ok");
+    send(&mut handle, message("two")).await;
+    finish(&mut handle).await;
+    let asked = f.script.requests("x").pop().unwrap();
+    assert_eq!(asked.messages.len(), 1, "{:?}", asked.messages);
+    assert_eq!(asked.messages[0].plain_text(), "lead: again");
+}
+
+#[tokio::test]
+async fn job_stop_reaches_a_ticket_of_an_earlier_step_and_says_what_is_over() {
+    let f = fixture("job-steps", "yolo");
+    let (_never, gate) = held();
+    f.script
+        .calls("lead", vec![later("x", "slow"), later("y", "quick")]);
+    f.script.on("x", gate, Reply::Text("never"));
+    f.script.text("y", "fast");
+    let (step, lead_gate) = held();
+    f.script
+        .on("lead", lead_gate, Reply::Calls(vec![job(2, true)]));
+    f.script.calls("lead", vec![job(1, true), job(9, true)]);
+    f.script.text("lead", "done");
+    let mut handle = f.session();
+    send(&mut handle, message("go")).await;
+    settled(&mut handle).await;
+    step.add_permits(1);
+    finish(&mut handle).await;
+    let history = f.script.requests("lead").pop().unwrap();
+    let results = results(&history.messages);
+    assert!(
+        results[2].1 && results[2].0.contains("already over"),
+        "{results:?}"
+    );
+    assert!(
+        !results[3].1 && results[3].0.contains("is stopped"),
+        "{results:?}"
+    );
+    assert!(results[4].1 && results[4].0.contains("#9"), "{results:?}");
+}

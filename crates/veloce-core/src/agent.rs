@@ -332,7 +332,11 @@ impl Agent {
                 context.workspace.display()
             ));
         }
-        if tools.iter().any(|t| t.def().name == SHELL) {
+        // `job` follows the commands and the bots called in the background.
+        if tools
+            .iter()
+            .any(|t| matches!(t.def().name.as_str(), SHELL | ASK))
+        {
             tools.push(Arc::new(Job));
         }
         self.tools = tools;

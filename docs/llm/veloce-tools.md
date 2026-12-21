@@ -9,7 +9,7 @@ The tools, as named after `-`, in `--tools` and in the protocol, and what each g
 | `read`, `write`, `edit`, `glob`, `grep`, `http_fetch` | same names |
 | `read` | also `show_image` (shows a PNG, JPEG, GIF or WebP of the folder to the user, 10 MB at most, under the rules of `read`; the copy shown has no metadata (JPEG APP1, PNG eXIf/text chunks, WebP EXIF/XMP removed) and a malformed or cut image is refused; not for subagents or consulted bots), and `show_html` (shows an HTML page, `path` or `content`, one self-contained UTF-8 file of 2 MB at most, no network, in a sandboxed frame; stored in the attachment cache as an artifact and served by `/api/artifacts/<id>` only; the same `name` again is a new version; same restrictions) |
 | `shell` | `shell`, and `job` (read or stop a background command or a kept process) |
-| `ask` | `ask` (consult another bot) |
+| `ask` | `ask` (consult another bot), and `job` (see whether a bot asked without waiting still works, or stop it) |
 | `subagent` | `subagent` (run copies of the bot, 4 at once per turn) |
 | `memory` | `memory_save`, `memory_search`, `memory_forget` |
 | `skills` | `skill_write`, and `skill_load` for all skills |
@@ -39,7 +39,10 @@ the bots still at work. Asks of the same bot still follow each other, in the ord
 reaches it, or that is stopped, gives the output it had written; a long output keeps its start
 and its end. With `"wait": false` the permission is asked first, then the bot gets a ticket,
 numbered with those of `ask`, and goes on as above. `job(ticket)` shows the last lines and the
-time of one of its own commands of the turn, `job(ticket, stop: true)` ends it. Without `keep`,
+time of one of its own commands of the turn, `job(ticket, stop: true)` ends it. On the ticket of an
+`ask` without waiting, `job(ticket)` says whether the bot still works and `job(ticket, stop: true)`
+cuts its work short like the Stop button: nothing it did is kept, and its answer is "stopped on
+request". Every background ask still running when the turn ends is stopped with it. Without `keep`,
 nothing outlives the turn: its end or a stop kills the whole process group.
 
 `shell(command, keep: true)`, without `timeout` or `wait`, starts a process that goes on after

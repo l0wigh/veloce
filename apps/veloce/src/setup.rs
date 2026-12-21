@@ -15,6 +15,8 @@ use veloce_core::{Config, Team};
 use veloce_i18n::t;
 use veloce_proto::{BotSpec, Effort, Profile, ProviderInfo};
 
+use crate::out::{self, Style, Tone};
+
 const POLICIES: &[(&str, Profile)] = &[
     ("strict", Profile::Strict),
     ("auto", Profile::Auto),
@@ -83,13 +85,16 @@ fn store_checked(global: &Path, var: &str, key: &str) -> Result<PathBuf> {
     Ok(global.join("env"))
 }
 
-fn state(config: &Config, provider: &str) -> String {
+/// Whether a provider can be used, as a tone and a sentence.
+fn state(config: &Config, provider: &str) -> (Tone, String) {
     match config.providers.get(provider) {
-        Some(p) if p.kind == ProviderKind::ClaudeCode => t!("setup.provider.subscription"),
+        Some(p) if p.kind == ProviderKind::ClaudeCode => {
+            (Tone::Ok, t!("setup.provider.subscription"))
+        }
         _ => match key_of(config, provider) {
-            Some(var) if has_key(&var) => t!("setup.provider.ready"),
-            Some(var) => t!("setup.provider.no_key", var = var),
-            None => t!("setup.provider.keyless"),
+            Some(var) if has_key(&var) => (Tone::Ok, t!("setup.provider.ready")),
+            Some(var) => (Tone::Warn, t!("setup.provider.no_key", var = var)),
+            None => (Tone::Ok, t!("setup.provider.keyless")),
         },
     }
 }
@@ -119,7 +124,7 @@ pub fn pick_provider(config: &Config, current: Option<&str>) -> Result<String> {
         .collect();
     let labels: Vec<String> = names
         .iter()
-        .map(|name| format!("{name:<14} {}", state(config, name)))
+        .map(|name| format!("{name:<14} {}", state(config, name).1))
         .collect();
     let start = names
         .iter()
@@ -540,11 +545,15 @@ pub fn pick_bot(config: &Config) -> Result<String> {
 
 pub fn providers() -> Result<()> {
     let config = crate::load()?;
+    let style = Style::detect();
+    let mut rows = Vec::new();
     for (name, provider) in &config.providers {
         if provider.kind != ProviderKind::Mock {
-            println!("{name:<14} {}", state(&config, name));
+            let (tone, text) = state(&config, name);
+            rows.push(vec![style.symbol(tone), style.bold(name), text]);
         }
     }
+    print!("{}", out::table(&rows));
     Ok(())
 }
 
@@ -575,7 +584,7 @@ pub fn key(provider: &str) -> Result<()> {
 }
 
 /// The kind as written in `config.toml`.
-fn kind_name(kind: ProviderKind) -> &'static str {
+pub(crate) fn kind_name(kind: ProviderKind) -> &'static str {
     match kind {
         ProviderKind::OpenAi => "openai",
         ProviderKind::OpencodeZen => "opencode-zen",

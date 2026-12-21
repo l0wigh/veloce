@@ -58,6 +58,8 @@ export class Veloce {
   readonly data = join(this.root, "veloce");
   port = 0;
   log = "";
+  /** More variables for the server and the command line, set before `install`. */
+  extraEnv: Record<string, string> = {};
   private child: ChildProcess | undefined;
 
   get url() {
@@ -73,6 +75,7 @@ export class Veloce {
       XDG_CACHE_HOME: join(this.root, "cache"),
       LANG: "C.UTF-8",
       NO_COLOR: "1",
+      ...this.extraEnv,
     };
   }
 

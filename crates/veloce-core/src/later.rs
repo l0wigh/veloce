@@ -7,11 +7,11 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::convert::Infallible;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::StreamExt;
-use futures::future::{BoxFuture, FutureExt, Shared};
+use futures::future::{AbortHandle, Abortable, BoxFuture, FutureExt, Shared};
 use futures::stream::FuturesUnordered;
 use serde_json::{Value, json};
 use tokio::sync::{Semaphore, mpsc, oneshot};
@@ -46,9 +46,10 @@ impl Tool for Job {
     fn def(&self) -> ToolDef {
         ToolDef {
             name: JOB.into(),
-            description: "Look at one of your background commands (`ticket`), or at a `keep` \
-                          process of this project (`process`, such as \"p3\"): its last lines \
-                          and how long it has run; with `stop`, end it."
+            description: "Look at one of your background commands or asks (`ticket`), or at a \
+                          `keep` process of this project (`process`, such as \"p3\"): its last \
+                          lines and how long it has run, or whether the bot still works; with \
+                          `stop`, end it."
                 .into(),
             schema: json!({
                 "type": "object",
@@ -94,6 +95,10 @@ impl Source {
     }
 }
 
+/// A bot called in the background: its name, what cuts its work short, and
+/// whether the work is over.
+type Called = (String, AbortHandle, Arc<AtomicBool>);
+
 /// The background asks and commands of one turn.
 pub(crate) struct Asks {
     launch: Option<mpsc::UnboundedSender<Task>>,
@@ -109,6 +114,9 @@ pub(crate) struct Asks {
     open: Mutex<Vec<(u32, String, Source)>>,
     /// Every command of the turn, over or not, by ticket.
     jobs: Mutex<BTreeMap<u32, (String, Monitor)>>,
+    /// Every bot called in the background this turn, by ticket: its name, and
+    /// what cuts its work short.
+    bots: Mutex<BTreeMap<u32, Called>>,
     /// The last call made to each bot.
     last: Mutex<HashMap<String, Over>>,
 }
@@ -123,6 +131,7 @@ impl Default for Asks {
             delivered: 0,
             open: Mutex::default(),
             jobs: Mutex::default(),
+            bots: Mutex::default(),
             last: Mutex::default(),
         }
     }
@@ -181,6 +190,22 @@ impl Asks {
             let mut jobs = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
             jobs.insert(ticket, (line.clone(), monitor.clone()));
         }
+        let work: BoxFuture<'static, Result<String, String>> = if let Source::Bot(bot) = &source {
+            // Dropped when stopped: as with the human's Stop, nothing the bot
+            // was doing is recorded.
+            let (handle, registration) = AbortHandle::new_pair();
+            let mut bots = self.bots.lock().unwrap_or_else(PoisonError::into_inner);
+            let over = Arc::new(AtomicBool::new(false));
+            bots.insert(ticket, (bot.clone(), handle, over.clone()));
+            Abortable::new(work, registration)
+                .map(move |r| {
+                    over.store(true, Ordering::Relaxed);
+                    r.unwrap_or_else(|_| Err("stopped on request".into()))
+                })
+                .boxed()
+        } else {
+            work
+        };
         let task = async move {
             let outcome = work.await;
             let is_error = outcome.is_err();
@@ -203,9 +228,7 @@ impl Asks {
             .ok_or("argument `ticket` (integer) required")?;
         let jobs = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
         let Some((line, monitor)) = jobs.get(&ticket) else {
-            return Err(format!(
-                "no background command #{ticket} of yours in this turn"
-            ));
+            return self.bot_job(ticket, args["stop"] == true);
         };
         let ran = monitor.elapsed().as_secs();
         if monitor.is_over() {
@@ -221,6 +244,27 @@ impl Asks {
         }
         let tail = monitor.tail(TAIL);
         Ok(format!("#{ticket} running for {ran} s: {line}\n{tail}"))
+    }
+
+    /// `job` on the ticket of a bot called in the background.
+    fn bot_job(&self, ticket: u32, stop: bool) -> Result<String, String> {
+        let bots = self.bots.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some((bot, handle, over)) = bots.get(&ticket) else {
+            return Err(format!(
+                "no background ticket #{ticket} of yours: it is unknown, or its turn is over"
+            ));
+        };
+        let open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        if over.load(Ordering::Relaxed) || !open.iter().any(|(t, ..)| *t == ticket) {
+            return Err(format!("#{ticket} ({bot}) is already over"));
+        }
+        if !stop {
+            return Ok(format!("#{ticket}: {bot} is still working"));
+        }
+        handle.abort();
+        Ok(format!(
+            "#{ticket}: {bot} is stopped; its answer will be \"stopped on request\""
+        ))
     }
 
     /// Takes the answers that have come.

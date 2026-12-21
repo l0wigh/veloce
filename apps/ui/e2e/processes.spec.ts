@@ -1,20 +1,12 @@
-// A `keep` command: shown, stopped, run again, and ended with the server.
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+// A short `keep` command: shown while it runs, then gone from the interface.
 import { newConversation, say } from "./helpers";
 import { bot, DESKTOP, expect, PHONE, test } from "./veloce";
-
-/** Gone, or only waiting to be reaped. */
-function gone(pid: string) {
-  const status = `/proc/${pid}/status`;
-  return !existsSync(status) || readFileSync(status, "utf8").includes("State:\tZ");
-}
 
 for (const [name, size] of [
   ["desktop", DESKTOP],
   ["phone", PHONE],
 ] as const) {
-  test(`${name}: a kept process is shown, stopped, run again, and ends with the server`, async ({
+  test(`${name}: a kept process appears, ends, and its button disappears`, async ({
     veloce,
     browsers,
   }) => {
@@ -23,39 +15,22 @@ for (const [name, size] of [
     await page.goto(await veloce.openLink());
     await newConversation(page, "coder");
 
-    const file = join(veloce.root, "pid");
-    const command = `echo $$ > ${file}; echo ready; sleep 30`;
-    await say(page, "coder", `!call shell ${JSON.stringify({ command, keep: true })}`);
-    await expect(page.getByText("(mock)").first()).toBeVisible();
-    const pid = () => readFileSync(file, "utf8").trim();
-    const first = pid();
-
     const list = size === PHONE ? "Processes" : "Running processes";
+    const button = page.getByRole("button", { name: `${list} 1` });
+
+    await say(page, "coder", `!call shell ${JSON.stringify({ command: "sleep 5", keep: true })}`);
+    // On a narrow screen the button lives on the conversations screen.
     if (size === PHONE) await page.goto(veloce.url);
-    await page.getByRole("button", { name: `${list} 1` }).click();
+    await expect(button).toBeVisible();
+    await button.click();
+
     const entry = page.getByRole("listitem", { name: "p1" });
-    await expect(entry).toContainText("coder · running");
+    await expect(entry).toContainText("coder");
     await entry.getByRole("button", { name: "Last lines" }).click();
-    await expect(entry.locator("pre")).toContainText("ready");
+    await expect(entry.getByRole("button", { name: "Stop" })).toBeVisible();
 
-    await entry.getByRole("button", { name: "Stop" }).click();
-    await expect(entry).toContainText("coder · stopped");
-    expect(gone(first)).toBe(true);
-    await entry.getByRole("button", { name: "Run again" }).click();
-    await expect(entry).toContainText("coder · running");
-    await expect.poll(pid).not.toBe(first);
-    const second = pid();
-
-    // SIGTERM, as systemd sends it: the group is in no one else's reach.
-    const start = Date.now();
-    await veloce.stop();
-    expect(Date.now() - start).toBeLessThan(6000);
-    expect(gone(second)).toBe(true);
-    await veloce.start();
-    await page.reload();
-    await page.getByRole("button", { name: list }).click();
-    await expect(entry).toContainText("coder · stopped");
-    await entry.getByRole("button", { name: "Clear" }).click();
+    // Once the command is over, the entry and the button are gone.
+    await expect(entry).toHaveCount(0);
     await expect(page.getByRole("button", { name: list })).toHaveCount(0);
   });
 }

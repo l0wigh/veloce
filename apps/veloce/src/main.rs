@@ -3,8 +3,11 @@ mod chat;
 mod doctor;
 mod envfile;
 mod init;
+mod install;
 mod login;
 mod mcp_bridge;
+mod out;
+mod providers;
 mod serve;
 mod service;
 mod setup;
@@ -67,9 +70,15 @@ enum Cmd {
         #[arg(long)]
         yes: bool,
     },
-    /// Signs in to a subscription account, through its own program.
+    /// Signs in to a subscription account, through its own program. Without
+    /// argument: shows where each provider stands.
+    Login {
+        #[command(subcommand)]
+        command: Option<LoginCmd>,
+    },
+    /// Installs a program that a provider needs, without asking anything.
     #[command(subcommand)]
-    Login(LoginCmd),
+    Install(InstallCmd),
     /// Manages bots.
     #[command(subcommand)]
     Bot(BotCmd),
@@ -197,6 +206,17 @@ enum ServiceCmd {
     Uninstall,
     /// Shows whether the service is installed and running.
     Status,
+}
+
+#[derive(Subcommand)]
+enum InstallCmd {
+    /// Claude Code, with the official installer of Anthropic (HTTPS, into
+    /// ~/.local/bin, never with sudo). Does nothing if `claude` is installed.
+    Claude {
+        /// Installs it again even if it is already there.
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -570,15 +590,21 @@ fn memory(command: MemoryCmd) -> Result<()> {
             return Ok(());
         }
     };
+    let style = out::Style::detect();
+    let mut rows = Vec::new();
     for m in found.map_err(anyhow::Error::msg)? {
         let pin = if m.pinned {
-            format!(" {}", t!("app.memory.pinned"))
+            format!(" {}", style.dim(&t!("app.memory.pinned")))
         } else {
             String::new()
         };
-        let text: String = m.text.chars().filter(|c| !c.is_control()).collect();
-        println!("{}\t{}{pin}\t{text}", m.id, m.scope);
+        rows.push(vec![
+            style.bold(&m.id.to_string()),
+            format!("{}{pin}", clean(&m.scope)),
+            clean(&m.text),
+        ]);
     }
+    print!("{}", out::table(&rows));
     Ok(())
 }
 
@@ -591,6 +617,12 @@ fn server(listen: std::net::SocketAddr, stdio: bool) -> Result<()> {
     // Each conversation brings its own folder.
     (team.folder, team.project) = (None, None);
     team.open_store()?;
+    // A field of `config.toml` that Veloce does not know is ignored, not hidden.
+    if let Ok(config) = team.config() {
+        for warning in &config.warnings {
+            eprintln!("warning: {warning}");
+        }
+    }
     let token = serve::token(&team.global)?;
     let token_file = team.global.join("serve.token");
     let mcp = team.mcp.clone();
@@ -625,20 +657,22 @@ fn server(listen: std::net::SocketAddr, stdio: bool) -> Result<()> {
 
 fn conversations() -> Result<()> {
     let store = team(None)?.open_store()?;
+    let style = out::Style::detect();
+    let default = format!("({})", t!("app.folder.default"));
+    let mut rows = Vec::new();
     for c in store.conversations().map_err(anyhow::Error::msg)? {
         // A conversation opened then left without a message has no title.
         if !c.title.is_empty() {
-            let default = format!("({})", t!("app.folder.default"));
             let folder = c.folder.as_deref().unwrap_or(&default);
-            println!(
-                "{}\t{}\t{}\t{}",
-                c.id,
-                c.bot,
+            rows.push(vec![
+                style.bold(&c.id.to_string()),
+                clean(&c.bot),
                 clean(folder),
-                clean(&c.title)
-            );
+                clean(&c.title),
+            ]);
         }
     }
+    print!("{}", out::table(&rows));
     Ok(())
 }
 
@@ -733,9 +767,16 @@ fn bot(command: BotCmd) -> Result<()> {
             if config.bots.is_empty() {
                 println!("{}", t!("app.bot.none"));
             }
-            for bot in config.bots.values() {
-                println!("{}\t{}/{}", bot.name, bot.provider, bot.model);
-            }
+            let style = out::Style::detect();
+            let rows: Vec<Vec<String>> = config
+                .bots
+                .values()
+                .map(|bot| {
+                    let model = format!("{}/{}", bot.provider, bot.model);
+                    vec![style.bold(&bot.name), model]
+                })
+                .collect();
+            print!("{}", out::table(&rows));
         }
         BotCmd::New {
             name,
@@ -932,11 +973,13 @@ fn export(
     export
         .and_then(|e| e.write(&file))
         .map_err(anyhow::Error::msg)?;
-    println!("{}", t!("app.export.written", path = file.display()));
+    let style = out::Style::detect();
+    let ok = style.symbol(out::Tone::Ok);
+    println!("{ok} {}", t!("app.export.written", path = file.display()));
     if bots.is_empty() || level == Level::Full {
-        println!("{}", t!("app.export.conversations"));
+        println!("  {}", t!("app.export.conversations"));
     } else if level == Level::Memory {
-        println!("{}", t!("app.export.memories"));
+        println!("  {}", t!("app.export.memories"));
     }
     Ok(())
 }
@@ -965,7 +1008,8 @@ fn import(file: std::path::PathBuf, yes: bool, folder: Option<std::path::PathBuf
     prepared
         .apply(&team.global, &store, &team.attachments)
         .map_err(anyhow::Error::msg)?;
-    println!("{}", t!("app.import.done"));
+    let ok = out::Style::detect().symbol(out::Tone::Ok);
+    println!("{ok} {}", t!("app.import.done"));
     Ok(())
 }
 
@@ -1103,7 +1147,11 @@ fn main() -> Result<()> {
         Cmd::Doctor { json } => doctor::run(json),
         Cmd::Usage(args) => usage::run(args),
         Cmd::Uninstall { purge, yes } => uninstall::run(purge, yes),
-        Cmd::Login(LoginCmd::Claude) => login::claude(),
+        Cmd::Login {
+            command: Some(LoginCmd::Claude),
+        } => login::claude(),
+        Cmd::Login { command: None } => login::status(),
+        Cmd::Install(InstallCmd::Claude { force }) => install::claude(force),
         Cmd::Bot(command) => bot(command),
         Cmd::Undo => {
             let global = config::global_dir().context(t!("app.no_home"))?;

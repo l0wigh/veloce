@@ -66,6 +66,7 @@ impl Fixture {
             notices: sender,
             push: super::push::Push::idle(),
             oauth: Default::default(),
+            installs: Default::default(),
             updates: super::updates::Updates::new(None, broadcast::channel(1).0),
         };
         let out = tokio::sync::mpsc::channel(1).0;

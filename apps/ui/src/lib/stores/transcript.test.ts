@@ -183,6 +183,20 @@ describe("history", () => {
     ]);
   });
 
+  it("shows the reasoning before the text it led to, even when stored after it", () => {
+    const t = fromHistory("coder", [
+      { role: "user", content: [{ type: "text", text: "why" }] },
+      {
+        role: "assistant",
+        content: [
+          { type: "text", text: "Because." },
+          { type: "reasoning", text: "thinking", signature: null, redacted: null },
+        ],
+      },
+    ]);
+    expect(turn(t).blocks.map((b) => b.kind)).toEqual(["reasoning", "text"]);
+  });
+
   it("is followed by the replay of the running turn as a window from the start saw it", () => {
     const running = (pieces: string[]): Event[] => [
       { type: "user_message", text: "more" },

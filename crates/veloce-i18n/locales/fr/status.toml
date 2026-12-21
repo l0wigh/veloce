@@ -1,0 +1,12 @@
+[providers_status]
+title = "Providers :"
+connected = "connecté"
+not_connected = "pas connecté"
+program_missing = "programme manquant"
+broken = "problème : {detail}"
+used_by = "    utilisé par : {bots}"
+version = "    {program} {version}"
+hint_login = "    se connecter : lancez `veloce login claude`"
+hint_install = "    l'installer : lancez `veloce install claude`"
+hint_key = "    clé {var} absente : lancez `veloce provider key {name}`"
+none = "aucun provider n'est configuré"

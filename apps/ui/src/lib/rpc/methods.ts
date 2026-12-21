@@ -13,7 +13,9 @@ import type { Note } from "../proto/Note";
 import type { Pairing } from "../proto/Pairing";
 import type { Question } from "../proto/Question";
 import type { Reply } from "../proto/Reply";
+import type { InstallProgress } from "../proto/InstallProgress";
 import type { ProviderInfo } from "../proto/ProviderInfo";
+import type { ProviderStatus } from "../proto/ProviderStatus";
 import type { ProcessInfo } from "../proto/ProcessInfo";
 import type { ServerInfo } from "../proto/ServerInfo";
 import type { SkillInfo } from "../proto/SkillInfo";
@@ -170,6 +172,10 @@ export interface Methods {
   "push.subscribe": M<{ endpoint: string; p256dh: string; auth: string; lang: string }, null>;
   "push.unsubscribe": M<None, null>;
   "push.seen": M<{ ask: number }, null>;
+  /** Where each provider stands. Never an account nor a key. */
+  "providers.status": M<None, ProviderStatus[]>;
+  /** Installs `claude`: the answer comes at once, the progress by `providers.install` notifications. */
+  "providers.install": M<{ provider: string }, { started: boolean }>;
   "process.list": M<None, ProcessInfo[]>;
   "process.output": M<{ process: number }, string>;
   "process.stop": M<{ process: number }, null>;
@@ -207,4 +213,5 @@ export type Notification =
   | { method: "device_paired"; params: { device: Device } }
   | { method: "presence_asked"; params: { conversation: number; ask: number } }
   | { method: "device_revoked"; params: { id: number } }
-  | { method: "mcp.state"; params: McpState };
+  | { method: "mcp.state"; params: McpState }
+  | { method: "providers.install"; params: InstallProgress };

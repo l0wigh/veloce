@@ -43,6 +43,8 @@ Part of the Veloce reference (`veloce.md` lists the others).
 | `veloce doctor [--json]` | checks the installation; non-zero exit on error |
 | `veloce uninstall [--purge] [--yes]` | removes service and binary; data kept unless `--purge` |
 | `veloce login claude` | human only: signs in with the installed `claude` program |
+| `veloce login` | where each provider stands (connected, not connected, program missing), with the command to run next; never prints an account, an e-mail or a key |
+| `veloce install claude [--force]` | human only: installs Claude Code with the official installer (`https://claude.ai/install.sh`, HTTPS only, into `~/.local/bin`, never `sudo`), then checks `claude --version`; does nothing if `claude` is found, unless `--force` |
 | `veloce lang list`, `veloce lang template <code>` | translations of the interface (human) |
 
 ## Driving Veloce from a program
@@ -69,6 +71,7 @@ Part of the Veloce reference (`veloce.md` lists the others).
 one next turn. Don't count one `message_end` per message: see `absorbed` in `veloce-protocol.md`.
 `bot.get`, `bot.create`, `bot.update`, `provider.list`, `provider.models`, `provider.add`,
 `provider.remove` and `provider.set_key` manage bots and providers (a key is never sent back).
+`providers.status` says where each provider stands (the same checks as `veloce doctor`), `providers.install` installs `claude` (progress by `providers.install` notifications): both are for the human's interface, not for bots.
 Other methods: `bot.list`, `conversation.list`, `conversation.set_folder`, `turn.cancel`, `permission.answer`,
 `usage.summary` (filters and figures of `veloce usage`),
 `conversation.delete`, `bot.delete` (deletions are not confirmed by the server).

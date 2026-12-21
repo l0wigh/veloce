@@ -36,7 +36,7 @@ fn secrets_of(p: &Params<'_>) -> Result<BTreeMap<String, String>> {
 }
 
 fn declaration(p: &Params<'_>) -> Result<McpServer> {
-    serde_json::from_value(p.0["config"].clone())
+    McpServer::from_json_strict(p.0["config"].clone())
         .map_err(|e| anyhow!(t!("setup.mcp.bad_config", error = e)))
 }
 

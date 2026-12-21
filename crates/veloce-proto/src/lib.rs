@@ -1085,6 +1085,59 @@ pub struct ProviderInfo {
     pub has_key: bool,
 }
 
+/// Where the connection to a provider stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderState {
+    /// Signed in, or its key is there, or none is needed.
+    Connected,
+    /// The program is there, but not signed in; or the key is missing.
+    NotConnected,
+    /// The program it needs (`claude`) is not installed.
+    ProgramMissing,
+    /// The declaration or the program does not work; see `detail`.
+    Broken,
+}
+
+/// One entry of `providers.status`. It never holds a key, an account or an
+/// e-mail address.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ProviderStatus {
+    pub name: String,
+    /// As in `config.toml`: `anthropic`, `claude-code`…
+    pub kind: String,
+    pub state: ProviderState,
+    /// The program it needs, if any (`claude-code`): its command.
+    pub program: Option<String>,
+    /// Whether that program was found.
+    pub installed: Option<bool>,
+    /// Output of `<program> --version`.
+    pub version: Option<String>,
+    /// Environment variable holding the key, if one is needed.
+    pub key_env: Option<String>,
+    /// An installation of its program is running.
+    pub installing: bool,
+    /// Short reason when `state` is `broken`; never an account.
+    pub detail: Option<String>,
+    /// The bots that use it.
+    pub bots: Vec<String>,
+}
+
+/// Where an installation stands, sent by the `providers.install` notification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(tag = "phase", rename_all = "snake_case")]
+pub enum InstallProgress {
+    /// One line of the output of the installer.
+    Line { provider: String, text: String },
+    /// Done; `text` says where, and which version.
+    Done { provider: String, text: String },
+    /// Failed; `text` says why.
+    Failed { provider: String, text: String },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct FsEntry {
@@ -1236,6 +1289,9 @@ mod bindings {
             ServerInfo,
             BotDetails,
             ProviderInfo,
+            ProviderState,
+            ProviderStatus,
+            InstallProgress,
             FsEntry,
             FsListing,
             Completion,

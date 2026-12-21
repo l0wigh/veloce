@@ -225,7 +225,16 @@ export function fromHistory(
       turn.status = "done";
       t.items.push(turn);
     }
-    for (const [i, part] of message.content.entries()) {
+    // Some providers give the reasoning only at the end of the reply, so it is
+    // stored after the text; it was thought first, and shows first, as live.
+    const content =
+      message.role === "assistant"
+        ? [
+            ...message.content.filter((p) => p.type === "reasoning"),
+            ...message.content.filter((p) => p.type !== "reasoning"),
+          ]
+        : message.content;
+    for (const [i, part] of content.entries()) {
       const sent = part.type === "text" || part.type === "image" || part.type === "file";
       if (message.role === "tool" && sent) {
         if (part.type === "text" && !sentFile(part)) {
