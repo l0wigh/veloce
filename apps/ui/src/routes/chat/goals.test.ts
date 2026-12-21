@@ -265,9 +265,14 @@ describe("cardAfter: the card goes after the last turn of the goal", () => {
     const two = [user("a", "old"), nudge("n", 2), turn("t"), user("b", "new"), nudge("m", 2), turn("s"), user("c", "x")];
     expect(cardAfter(two, goal({ turn: 2, objective: "new" }))).toBe(5);
   });
-  it("falls back to the end of the thread when the start is not found", () => {
-    expect(cardAfter(items, goal({ turn: 9 }))).toBe(items.length - 1);
-    expect(cardAfter(items, goal({ turn: 1, objective: "unknown" }))).toBe(items.length - 1);
+  it("goes above the thread, never at its end, when the start is not found", () => {
+    expect(cardAfter(items, goal({ turn: 9 }))).toBe(-1);
+    expect(cardAfter(items, goal({ turn: 1, objective: "unknown" }))).toBe(-1);
+  });
+  it("objective summarized: after the turn that reported, not after the later ones", () => {
+    const reported = { ...(turn("r") as Turn), blocks: [{ kind: "tool", callId: "c", name: "plan_done", args: {} }] } as Turn;
+    const after = [user("a", "fix"), reported, user("b", "install"), turn("t")];
+    expect(cardAfter(after, goal({ turn: 2, phase: "done", objective: "summarized" }))).toBe(1);
   });
   it("has a card for reported, stopped and done, but not the report of a plan", () => {
     expect(hasCard(goal({ phase: "running" }))).toBe(false);

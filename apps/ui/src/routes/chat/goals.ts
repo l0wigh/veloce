@@ -199,8 +199,9 @@ export const hasCard = (goal: GoalState | undefined): goal is GoalState =>
  * same turn), up to `goal.turn`. A turn after an answer of the human has no
  * nudge, so the nudges alone cannot say where it is. Without that message
  * (a goal started from a plan), the nudge numbered `goal.turn` starts the
- * final turn. Whatever follows (pieces, warnings, errors) belongs to it. If
- * nothing is found, the end of the thread.
+ * final turn. Whatever follows (pieces, warnings, errors) belongs to it. When
+ * neither is shown (summarized), the last turn that reported. If nothing is
+ * found, -1: the card goes above the thread.
  */
 export function cardAfter(items: readonly Item[], goal: GoalState): number {
   const last = items.length - 1;
@@ -219,7 +220,14 @@ export function cardAfter(items: readonly Item[], goal: GoalState): number {
   if (start < 0 && goal.turn > 1) {
     start = items.findLastIndex((i) => i.kind === "nudge" && i.nudge.turn === goal.turn);
   }
-  if (start < 0) return last;
+  // The objective went into a summary: the turn where the bot reported ends the goal.
+  if (start < 0 && goal.phase !== "stopped") {
+    start = items.findLastIndex(
+      (i) => i.kind === "turn" && i.blocks.some((b) => b.kind === "tool" && (b.name === GOAL_DONE || b.name === "plan_done")),
+    );
+  }
+  // Still nothing: the goal ended before what is shown; the card goes on top, never at the bottom.
+  if (start < 0) return -1;
   // The nudge or the message begins the turn that follows it.
   if (items[start].kind !== "turn" && items[start + 1]?.kind === "turn") start++;
   let end = start;

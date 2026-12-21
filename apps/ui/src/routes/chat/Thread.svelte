@@ -82,6 +82,7 @@
     <Markdown source={view.summary} />
   </details>
 {/if}
+{#if goal && cardIndex < 0}{@render end(goal)}{/if}
 {#each view.items as item, index (item.key)}
   {#if item.kind === "user"}
     {@const answers = item.replied ? view.questions?.[item.replied.callId] : undefined}
