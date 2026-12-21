@@ -241,7 +241,9 @@ impl Tool for SendFile {
     fn def(&self) -> ToolDef {
         ToolDef {
             name: SEND_FILE.into(),
-            description: "Send a file of the project (100 MB at most, any type, not a folder:                           make an archive with the shell first) to the user. They can download                           it from the conversation. You do not get to see it."
+            description: "Send a file of the project (100 MB at most, any type, not a folder: \
+                          make an archive with the shell first) to the user. They can download \
+                          it from the conversation. You do not get to see it."
                 .into(),
             schema: json!({"type": "object", "properties": {
                 "path": {"type": "string"},

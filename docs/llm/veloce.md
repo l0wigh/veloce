@@ -47,7 +47,7 @@ Veloce to follow its version; names starting with `veloce-` are reserved for the
 | Document | What it covers |
 |---|---|
 | `veloce-config.md` | `config.toml`, providers, prices, `claude-code`, bot files and their `tools`, profiles and the `smart` judge, `policy.toml`, rooms, `SKILL.md`, spending limits |
-| `veloce-tools.md` | Every tool and when it is given, calls run together, `ask` without waiting, `shell`, `keep` and `job`, `show_image`, `show_html`, `ask_user`, `/skill` messages, plan mode, goal mode |
+| `veloce-tools.md` | Every tool and when it is given, calls run together, `ask` without waiting, `shell`, `keep` and `job`, `show_image`, `show_html`, `send_file`, `ask_user`, `/skill` messages, plan mode, goal mode |
 | `veloce-mcp.md` | MCP servers: declaring them in `config.toml` (stdio, HTTP, OAuth), secrets, Settings, permissions, plan mode, limits, risks |
 | `veloce-cli.md` | Every `veloce` command, driving Veloce from a program (`chat --json`, JSON-RPC in brief) |
 | `veloce-web.md` | The web interface, paired devices, notifications on the phone |
