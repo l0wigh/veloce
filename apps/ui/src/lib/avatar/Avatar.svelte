@@ -2,7 +2,7 @@
   import { bots } from "../stores";
   import { defaultLook, moodOf, paths, type AvatarState } from "./look";
   import type { Appearance } from "../proto/Appearance";
-  import { crisp, snap } from "../ui/pixels.svelte";
+  import { crisp, screen, snap } from "../ui/pixels.svelte";
 
   // A bot's pixel companion: its drawing if it has one, else the one its name
   // gives. `look` shows a drawing that is not saved yet.
@@ -17,7 +17,8 @@
   const d = $derived(paths(shown));
   const mood = $derived(moodOf(state));
   // Whole device pixels per cell, at this zoom and on this screen.
-  const px = $derived(crisp(size, 12));
+  // Never larger than asked: inside a frame it keeps its margin.
+  const px = $derived(crisp(size, 12, screen.ratio, 1));
 </script>
 
 <!-- Decorative: the bot's name is always written next to it. -->

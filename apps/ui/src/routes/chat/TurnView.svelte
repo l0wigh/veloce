@@ -79,8 +79,8 @@
 <article class:nested class:whole>
   {#if !nested}
   <header>
-    <BotFrame size="sm" bot={copyOf(turn.bot)?.bot ?? turn.bot}>
-      <Avatar bot={copyOf(turn.bot)?.bot ?? turn.bot} state={avatar} size={18} />
+    <BotFrame size="md" bot={copyOf(turn.bot)?.bot ?? turn.bot}>
+      <Avatar bot={copyOf(turn.bot)?.bot ?? turn.bot} state={avatar} size={24} />
     </BotFrame>
     <strong>{turn.bot}</strong>
   </header>

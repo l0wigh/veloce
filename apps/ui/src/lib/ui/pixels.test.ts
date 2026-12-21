@@ -15,6 +15,8 @@ describe("crisp", () => {
     expect(crisp(16, 16, 2)).toBe(16);
     expect(crisp(28, 12, 1)).toBe(24);
     expect(crisp(20, 12, 1)).toBe(24);
+    expect(crisp(20, 12, 1, 1)).toBe(12);
+    expect(crisp(24, 12, 2.625, 1)).toBeLessThanOrEqual(24);
     expect(crisp(16, 12, 1)).toBe(12);
     for (const dpr of [1, 1.25, 1.5, 2, 2.625, 3]) expect(crisp(16, 16, dpr)).toBeLessThanOrEqual(16 * 1.35);
   });

@@ -98,7 +98,7 @@
                 checked={name === bot}
                 onchange={() => (picked = name)}
               />
-              <BotFrame size="md" bot={name}><Avatar bot={name} size={20} /></BotFrame>
+              <BotFrame size="md" bot={name}><Avatar bot={name} size={24} /></BotFrame>
               <span>{name}</span>
             </label>
           {/each}

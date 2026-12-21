@@ -30,12 +30,13 @@ export const screen = {
 
 /**
  * The CSS size closest to `size` where each of the `cells` is a whole number of
- * device pixels. It may grow a little (a third at most), else it shrinks.
+ * device pixels. It may grow by `grow` at most (a third by default), else it
+ * shrinks. Pass 1 where it sits in a frame and must keep its margin.
  */
-export function crisp(size: number, cells: number, dpr = ratio): number {
+export function crisp(size: number, cells: number, dpr = ratio, grow = 1.35): number {
   const wanted = (size * dpr) / cells;
   let per = Math.max(1, Math.round(wanted));
-  if (per * cells > size * dpr * 1.35) per = Math.max(1, Math.floor(wanted));
+  if (per * cells > size * dpr * grow + 1e-9) per = Math.max(1, Math.floor(wanted));
   return (per * cells) / dpr;
 }
 
