@@ -11,7 +11,7 @@ use veloce_memory::{MemoryStore, Store};
 use veloce_policy::{Access, Checkpoints};
 use veloce_proto::{BotSpec, Conversation, Profile, ToolDef};
 use veloce_providers::Provider;
-use veloce_tools::{Call, Context, Doomed, Limits, Processes, Tool, builtins};
+use veloce_tools::{Call, Context, Doomed, Limits, Processes, Tool, builtins_with};
 
 use crate::agent::{Agent, PASS, SUBAGENT, Subagent};
 use crate::attachments::Attachments;
@@ -275,7 +275,8 @@ impl Team {
             .iter()
             .cloned()
             .partition(|n| matches!(n.as_str(), "ask" | SUBAGENT | "memory" | "skills"));
-        let mut tools = builtins(&plain).map_err(ConfigError::Tool)?;
+        let mut tools =
+            builtins_with(&plain, config.search_provider()).map_err(ConfigError::Tool)?;
         let mut agent = Agent::new(bot.clone(), &persona, provider);
         agent.ledger = self.store.clone();
         agent.processes = self.processes.clone();
@@ -425,7 +426,10 @@ fn limits(configured: Option<u64>) -> Limits {
 }
 
 fn uses_files(tool: &str) -> bool {
-    !matches!(tool, "http_fetch" | "ask" | SUBAGENT | "memory" | "skills")
+    !matches!(
+        tool,
+        "http_fetch" | "web_search" | "ask" | SUBAGENT | "memory" | "skills"
+    )
 }
 
 struct DocTool {

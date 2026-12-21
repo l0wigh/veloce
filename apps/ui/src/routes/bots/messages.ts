@@ -68,6 +68,7 @@ export const t = messages(
     tool_subagent: "Run copies of itself on subtasks",
     tool_memory: "Remember things",
     tool_skills: "Learn new skills",
+    tool_web_search: "Search the web",
 
     mcp: "MCP servers",
     mcp_hint: "Servers that give it more tools. A bot only gets the ones ticked here.",
@@ -208,6 +209,7 @@ export const t = messages(
     tool_subagent: "Lancer des copies de lui-même sur des sous-tâches",
     tool_memory: "Retenir des informations",
     tool_skills: "Apprendre de nouveaux savoir-faire",
+    tool_web_search: "Chercher sur le web",
 
     mcp: "Serveurs MCP",
     mcp_hint: "Des serveurs qui lui donnent plus d'outils. Un bot n'a que ceux qui sont cochés ici.",

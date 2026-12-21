@@ -16,6 +16,9 @@ api_key_env = "ANTHROPIC_API_KEY"   # name of an environment variable, never the
 [shell]                         # optional
 max_timeout = 7200              # longest `timeout` of a shell command, in seconds
 
+[search]                        # optional
+provider = "duckduckgo"         # engine of `web_search`: duckduckgo (default) | none (no `web_search`)
+
 [mcp.github]                    # optional, one table per MCP server: see veloce-mcp.md
 command = "npx"
 args = ["-y", "@modelcontextprotocol/server-github"]

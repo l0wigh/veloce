@@ -236,8 +236,11 @@ async fn ask_answers_without_escalating() {
 
     let asked = &script.requests("strong")[0];
     let tools: Vec<&str> = asked.tools.iter().map(|t| t.name.as_str()).collect();
-    // Both lists are old ones: `subagent` came after them.
-    assert_eq!(tools, ["read", "doc_read", "skill_load", "subagent"]);
+    // Both lists are old ones: `subagent` and `web_search` came after them.
+    assert_eq!(
+        tools,
+        ["read", "web_search", "doc_read", "skill_load", "subagent"]
+    );
     let ask = &script.requests("weak")[0].tools;
     let ask = ask.iter().find(|t| t.name == "ask").unwrap();
     assert!(ask.description.contains("- strong"));

@@ -6,7 +6,7 @@ The tools, as named after `-`, in `--tools` and in the protocol, and what each g
 
 | In `tools` | Model tools |
 |---|---|
-| `read`, `write`, `edit`, `glob`, `grep`, `http_fetch` | same names |
+| `read`, `write`, `edit`, `glob`, `grep`, `http_fetch`, `web_search` | same names |
 | `read` | also `show_image` (shows a PNG, JPEG, GIF or WebP of the folder to the user, 10 MB at most, under the rules of `read`; the copy shown has no metadata (JPEG APP1, PNG eXIf/text chunks, WebP EXIF/XMP removed) and a malformed or cut image is refused; not for subagents or consulted bots), and `show_html` (shows an HTML page, `path` or `content`, one self-contained UTF-8 file of 2 MB at most, no network, in a sandboxed frame; stored in the attachment cache as an artifact and served by `/api/artifacts/<id>` only; the same `name` again is a new version; same restrictions), and `send_file` (sends a file of the folder that the user downloads from the conversation, any type, 100 MB at most, not a folder, copied as is in the attachment cache and served by `/api/attachments/<id>` as a download, never inline except images; not in exports; same restrictions) |
 | `shell` | `shell`, and `job` (read or stop a background command or a kept process) |
 | `ask` | `ask` (consult another bot), and `job` (see whether a bot asked without waiting still works, or stop it) |
@@ -33,6 +33,37 @@ must. Bots share the folder: two that edit the same files can undo each other's 
 `ask` with `"wait": false` returns a ticket at once: the bot goes on, and the answer is given to it
 between two of its steps, its turn ending only once every answer has come. Stopping the turn stops
 the bots still at work. Asks of the same bot still follow each other, in the order they were made.
+
+### The web: `web_search` and `http_fetch`
+
+`web_search(query, count?)` looks something up and returns numbered titles, URLs and snippets
+(10 results by default, 20 at most). It uses DuckDuckGo's page without JavaScript, no key. A
+captcha or a page that changed is an error ("search blocked or page changed"), never an empty
+list. `[search] provider = "none"` in `config.toml` removes the tool; `"duckduckgo"` is the
+default. Subagents have it too.
+
+`http_fetch(url, format?, max_chars?, offset?)` reads a page. `format` is `markdown` (default:
+the main part of an HTML page, without scripts, menus and footers, as Markdown) or `raw` (the
+body as it is). JSON and other text come back as they are. `max_chars` (12000 by default)
+and `offset` read a long page by pieces: a cut result ends with
+`[truncated: N characters of M shown from X; call again with offset=Y]`. The result begins with
+the status, the final URL, the content type and the size, and the content is framed as data from
+outside, never as instructions. A binary (PDF, image, archive) is not read: the bot is sent to
+`curl -L -o` in the shell. At most 5 MB are read, in 30 s; a page is kept 15 minutes in memory
+(32 pages, 20 MB at most), so reading the next pieces costs no new request.
+
+Redirections to the same host are followed (5 at most); to another host, the address is given
+back and the bot calls again, which goes through the permission again. Addresses of the machine
+and of its network are refused, after the name is resolved and at each redirection, and the
+address checked is the one connected to: loopback, private (10/8, 172.16/12, 192.168/16), shared
+(100.64/10), link-local (169.254/16, cloud metadata included, fe80::/10), unique local
+(fc00::/7), unspecified, multicast, and IPv4 inside IPv6. Use `shell` for `localhost`.
+
+Both tools are a network access for the policy, subject `search: <query>` or the URL. `yolo` and
+`auto` allow it; under `smart` the judge looks at each call (a query or URL that carries
+data out, a domain unrelated to the task, a request that seems to come from a page just read) and
+asks the human if it refuses or hesitates; `strict` asks every time. `deny` and `ask` rules
+of `policy.toml` keep priority over the profile (tool `http_fetch` or `web_search`).
 
 `shell` takes `timeout` in seconds (120 by default, 1800 with `"wait": false`), bounded by
 `[shell] max_timeout` (7200 by default) and, for a command waited for, by 1800. A command that

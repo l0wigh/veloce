@@ -30,6 +30,7 @@ const TOOLS: &[&str] = &[
     "edit",
     "shell",
     "http_fetch",
+    "web_search",
     "job",
     "memory_search",
     "doc_read",

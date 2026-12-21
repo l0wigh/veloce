@@ -282,12 +282,13 @@ async fn without_a_folder_the_default_one_is_used() {
     once(&team, "hello").await;
     let requests = script.requests.lock().unwrap().clone();
     let tools: Vec<&str> = requests[0].tools.iter().map(|t| t.name.as_str()).collect();
-    // An old list: `subagent` came after it.
+    // An old list: `subagent` and `web_search` came after it.
     assert_eq!(
         tools,
         [
             "read",
             "shell",
+            "web_search",
             "doc_read",
             "skill_load",
             "subagent",

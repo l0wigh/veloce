@@ -158,6 +158,7 @@ async fn a_copy_has_the_model_of_the_conversation_and_nothing_of_it() {
             "read",
             "shell",
             "skill_load",
+            "web_search",
             "write"
         ]
     );
@@ -235,7 +236,10 @@ async fn a_consulted_bot_gives_its_copies_no_more_than_it_was_given() {
             Some(_) => {
                 let (who, call) = asked(events.last().unwrap()).unwrap();
                 assert_eq!(who, ["x", "x#1"]);
-                assert_eq!(names(&copies[0]), ["doc_read", "read", "skill_load"]);
+                assert_eq!(
+                    names(&copies[0]),
+                    ["doc_read", "read", "skill_load", "web_search"]
+                );
                 send(&mut handle, answer(&call, false)).await;
                 finish(&mut handle).await;
             }

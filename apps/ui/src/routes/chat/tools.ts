@@ -14,6 +14,7 @@ const TOOLS = {
   shell: "command",
   job: "",
   http_fetch: "url",
+  web_search: "query",
   ask: "question",
   subagent: "task",
   doc_read: "name",

@@ -35,6 +35,7 @@ pub const TOOLS: &[&str] = &[
     "subagent",
     "memory",
     "skills",
+    "web_search",
 ];
 
 /// The tools there were when a bot file listed what it allowed: one that came
@@ -177,6 +178,14 @@ pub struct WebConfig {
     pub public_url: Option<String>,
 }
 
+/// `[search]`: the engine of `web_search`; global config only.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct SearchConfig {
+    /// `duckduckgo` (the default) or `none`, which removes the tool.
+    #[serde(default)]
+    pub provider: Option<String>,
+}
+
 /// `[prices."provider/model"]`, in dollars per million tokens. It replaces what
 /// the provider publishes.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
@@ -220,6 +229,8 @@ struct GlobalFile {
     #[serde(default)]
     shell: ShellConfig,
     #[serde(default)]
+    search: SearchConfig,
+    #[serde(default)]
     mcp: BTreeMap<String, McpServer>,
 }
 
@@ -239,6 +250,8 @@ pub struct Config {
     pub web: WebConfig,
     /// `[shell] max_timeout`, in seconds; global config only.
     pub shell_max_timeout: Option<u64>,
+    /// `[search]`; global config only.
+    pub search: SearchConfig,
     /// `[mcp.<name>]`; global config only.
     pub mcp: BTreeMap<String, McpServer>,
     default_folder: Option<PathBuf>,
@@ -553,6 +566,11 @@ pub fn check_global_text(path: &Path, text: &str) -> Result<(), ConfigError> {
 }
 
 impl Config {
+    /// The engine of `web_search`: `none` leaves the tool out.
+    pub fn search_provider(&self) -> &str {
+        self.search.provider.as_deref().unwrap_or("duckduckgo")
+    }
+
     pub fn load(global: &Path, project: Option<&Path>) -> Result<Self, ConfigError> {
         let mut config = Config {
             providers: built_in_providers(),
@@ -569,6 +587,10 @@ impl Config {
             config.lang = parsed.lang;
             config.web = parsed.web;
             config.shell_max_timeout = parsed.shell.max_timeout.map(Into::into);
+            config.search = parsed.search;
+            if let Err(error) = veloce_tools::check_search_provider(config.search_provider()) {
+                config.warnings.push(format!("[search] provider: {error}"));
+            }
             config.update = parsed.update;
             for (name, server) in &parsed.mcp {
                 server
@@ -1046,9 +1068,9 @@ mod tests {
     #[test]
     fn an_old_list_gets_the_tools_that_came_after_it() {
         let had = from_file(&["read", "typo"], TOOLS);
-        assert_eq!(had, Ok(names(&["read", "typo", "subagent"])));
+        assert_eq!(had, Ok(names(&["read", "typo", "subagent", "web_search"])));
         let had = from_file(&["subagent"], TOOLS);
-        assert_eq!(had, Ok(names(&["subagent"])));
+        assert_eq!(had, Ok(names(&["subagent", "web_search"])));
         // Not being in an old list refuses none of the later ones.
         let had = from_file(&["shell"], &["shell", "read", "later"]);
         assert_eq!(had, Ok(names(&["shell", "later"])));
@@ -1094,9 +1116,12 @@ mod tests {
         std::fs::write(&file, old).unwrap();
 
         let config = Config::load(&home, None).unwrap();
-        assert_eq!(config.bot("a").unwrap().tools, ["read", "subagent"]);
+        assert_eq!(
+            config.bot("a").unwrap().tools,
+            ["read", "subagent", "web_search"]
+        );
         let stored = config.stored_bot("a").unwrap();
-        assert_eq!(stored.tools, ["read", "subagent"]);
+        assert_eq!(stored.tools, ["read", "subagent", "web_search"]);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), old);
 
         config.update_bot(&stored, None).unwrap();
@@ -1109,10 +1134,13 @@ mod tests {
             .map(|t| t.as_str().unwrap())
             .collect();
         assert_eq!(tools[0], "all");
-        assert_eq!(tools.len(), TOOLS.len() - 1);
+        assert_eq!(tools.len(), TOOLS.len() - 2);
         assert!(!tools.contains(&"-read") && !tools.contains(&"-subagent"));
         let again = Config::load(&home, None).unwrap();
-        assert_eq!(again.bot("a").unwrap().tools, ["read", "subagent"]);
+        assert_eq!(
+            again.bot("a").unwrap().tools,
+            ["read", "subagent", "web_search"]
+        );
         std::fs::remove_dir_all(home).unwrap();
     }
 }

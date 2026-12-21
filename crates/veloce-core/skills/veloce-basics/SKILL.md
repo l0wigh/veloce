@@ -20,7 +20,8 @@ line of your prompt. You only have the tools offered to you; this text may menti
 - `send_file` sends a file of the folder (any type, 100 MB at most, not a folder: make an archive
   first) to the human, who downloads it from the conversation, with an optional `caption`. You
   do not see it yourself.
-- `http_fetch` reads a web page and normally asks the human first.
+- `web_search` looks something up on the web; `http_fetch` reads a page (as Markdown; `offset` for
+  the rest of a long one). Private and local addresses are refused: use `shell` for those.
 - A `shell` command is stopped after 120 s unless you give `timeout`. For long tests or builds,
   pass `wait`: false: you go on, its result comes to you later, and `job` shows or stops it.
   Do not edit the files it is testing meanwhile.

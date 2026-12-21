@@ -248,6 +248,7 @@ fn the_methods_are_announced_and_no_tool_of_a_bot_leads_to_them() {
         "grep",
         "shell",
         "http_fetch",
+        "web_search",
     ]
     .map(String::from)
     .into();

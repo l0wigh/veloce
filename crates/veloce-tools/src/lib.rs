@@ -3,7 +3,10 @@
 
 mod files;
 mod processes;
+mod search;
 mod shell;
+#[cfg(test)]
+mod testserver;
 mod web;
 
 pub use processes::{Doomed, Owner, Processes, Removal};
@@ -55,23 +58,41 @@ pub trait Tool: Send + Sync {
     fn run(&self, call: Call, context: Context) -> BoxFuture<'static, Result<String, String>>;
 }
 
-/// Built-in tools matching the requested names.
+/// Built-in tools matching the requested names, with the default web search.
 pub fn builtins(names: &[String]) -> Result<Vec<Arc<dyn Tool>>, String> {
-    names
-        .iter()
-        .map(|name| -> Result<Arc<dyn Tool>, String> {
-            Ok(match name.as_str() {
-                "read" => Arc::new(files::Read),
-                "write" => Arc::new(files::Write),
-                "edit" => Arc::new(files::Edit),
-                "glob" => Arc::new(files::Glob),
-                "grep" => Arc::new(files::Grep),
-                "shell" => Arc::new(shell::Shell),
-                "http_fetch" => Arc::new(web::HttpFetch),
-                other => return Err(format!("unknown tool: {other}")),
-            })
-        })
-        .collect()
+    builtins_with(names, search::DEFAULT)
+}
+
+/// Whether `[search] provider` names a provider, or `none`.
+pub fn check_search_provider(name: &str) -> Result<(), String> {
+    search::provider(name).map(|_| ())
+}
+
+/// Built-in tools matching the requested names. `search` is the provider of
+/// `web_search`; with `none` that tool is left out.
+pub fn builtins_with(names: &[String], search: &str) -> Result<Vec<Arc<dyn Tool>>, String> {
+    let engine = search::provider(search)?;
+    let mut tools: Vec<Arc<dyn Tool>> = Vec::new();
+    for name in names {
+        tools.push(match name.as_str() {
+            "read" => Arc::new(files::Read),
+            "write" => Arc::new(files::Write),
+            "edit" => Arc::new(files::Edit),
+            "glob" => Arc::new(files::Glob),
+            "grep" => Arc::new(files::Grep),
+            "shell" => Arc::new(shell::Shell),
+            "http_fetch" => Arc::new(web::HttpFetch),
+            "web_search" => match &engine {
+                Some(provider) => Arc::new(search::WebSearch {
+                    provider: provider.clone(),
+                }),
+                // `[search] provider = "none"`.
+                None => continue,
+            },
+            other => return Err(format!("unknown tool: {other}")),
+        });
+    }
+    Ok(tools)
 }
 
 fn def(name: &str, description: &str, properties: Value, required: &[&str]) -> ToolDef {

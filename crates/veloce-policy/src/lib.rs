@@ -336,6 +336,9 @@ impl Policy {
             Access::Keep(_) => {
                 Decision::Ask("`keep`: the process goes on running after this turn".into())
             }
+            // `auto` is free on the web; `smart` has the judge look at each call
+            // (the same `Ask`), and `strict` asks. Not `>= Auto`: `smart` is above.
+            Access::Network(_) if self.profile == Profile::Auto => Decision::Allow,
             Access::Network(_) => Decision::Ask("network access".into()),
             Access::Talk(_) => Decision::Allow,
             Access::Manage(_) if self.profile >= Profile::Auto => Decision::Allow,
@@ -655,6 +658,69 @@ mod tests {
     }
 
     #[test]
+    fn the_web_by_profile_and_rules() {
+        let accesses = [
+            (
+                "http_fetch",
+                Access::Network("https://example.org/a".into()),
+            ),
+            ("web_search", Access::Network("search: rust news".into())),
+        ];
+        let rules = [
+            ("", [None, None]),
+            ("http_fetch", [Some("deny"), None]),
+            ("web_search", [None, Some("deny")]),
+            ("http_fetch", [Some("ask"), None]),
+            ("web_search", [None, Some("ask")]),
+            ("http_fetch", [Some("allow"), None]),
+            ("web_search", [None, Some("allow")]),
+        ];
+        let free = |profile: Profile| matches!(profile, Profile::Auto | Profile::Yolo);
+        for profile in [
+            Profile::Strict,
+            Profile::Auto,
+            Profile::Smart,
+            Profile::Yolo,
+        ] {
+            for (i, (tool, access)) in accesses.iter().enumerate() {
+                // No rule: free in `auto` and `yolo`, a question in `smart` (the
+                // judge answers it) and in `strict`.
+                let got = policy(profile, "").evaluate(tool, access);
+                match free(profile) {
+                    true => assert_eq!(got, Decision::Allow, "{profile:?} {tool}"),
+                    false => assert!(
+                        matches!(got, Decision::Ask(_)),
+                        "{profile:?} {tool}: {got:?}"
+                    ),
+                }
+                // A rule of the user on this tool wins, in every profile; on the
+                // other tool it changes nothing.
+                for (named, actions) in &rules[1..] {
+                    let Some(action) = actions[i] else {
+                        let got = policy(profile, &rule(named, "deny")).evaluate(tool, access);
+                        assert_eq!(got, policy(profile, "").evaluate(tool, access));
+                        continue;
+                    };
+                    let got = policy(profile, &rule(named, action)).evaluate(tool, access);
+                    match action {
+                        "deny" => assert!(matches!(got, Decision::Deny(_)), "{profile:?} {tool}"),
+                        "ask" => assert!(matches!(got, Decision::Ask(_)), "{profile:?} {tool}"),
+                        _ => assert_eq!(got, Decision::Allow, "{profile:?} {tool}"),
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_ask_rule_on_the_web_is_not_settled_by_the_judge() {
+        let policy = policy(Profile::Smart, &rule("web_search", "ask"));
+        let access = Access::Network("search: x".into());
+        assert!(policy.needs_human("web_search", &access));
+        assert!(!self::policy(Profile::Smart, "").needs_human("web_search", &access));
+    }
+
+    #[test]
     fn other_tools_are_unchanged() {
         let policy = policy(Profile::Auto, "");
         let ws = PathBuf::from("/nowhere/project/a.txt");
@@ -666,10 +732,11 @@ mod tests {
             policy.evaluate("write", &Access::Write(ws)),
             Decision::Allow
         );
-        assert!(matches!(
+        // The web is free in `auto`.
+        assert_eq!(
             policy.evaluate("http_fetch", &Access::Network("https://x".into())),
-            Decision::Ask(_)
-        ));
+            Decision::Allow
+        );
         assert_eq!(
             policy.evaluate("doc_read", &Access::Talk(String::new())),
             Decision::Allow

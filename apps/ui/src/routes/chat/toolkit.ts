@@ -31,6 +31,7 @@ const LOOKS: Record<string, ToolLook> = {
   shell: look("exec", "tool-shell"),
   job: look("exec", "tool-job"),
   http_fetch: look("web", "tool-web"),
+  web_search: look("web", "tool-web"),
   ask: look("collab", "tool-ask"),
   subagent: look("collab", "tool-subagent"),
   send: look("collab", "tool-send"),
