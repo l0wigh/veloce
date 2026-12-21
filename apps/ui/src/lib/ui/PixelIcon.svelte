@@ -631,10 +631,14 @@
 </script>
 
 <script lang="ts">
+  import { crisp, snap } from "./pixels.svelte";
+
   let { name }: { name: PixelIconName } = $props();
+  // Whole device pixels per square, at this zoom and on this screen.
+  const px = $derived(crisp(16, 16));
 </script>
 
-<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+<svg use:snap width={px} height={px} viewBox="0 0 16 16" aria-hidden="true">
   {#each shapes[name] as [x, y, w, h], i (i)}
     <rect {x} {y} width={w} height={h} fill={name === "ok" ? "var(--accent)" : "currentColor"} />
   {/each}

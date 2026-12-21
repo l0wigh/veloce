@@ -97,7 +97,7 @@
           {#each items as a (a.key)}
             <li class="ask" class:urgent={a.kind === "permission"} data-kind={a.kind}>
               <a href="/c/{a.conversation}" onclick={router.follow} aria-label="{t("open")}: {title(a.conversation)}">
-                <BotFrame size="sm" bot={a.bot}><Avatar bot={a.bot} size={20} /></BotFrame>
+                <BotFrame size="sm" bot={a.bot}><Avatar bot={a.bot} size={16} /></BotFrame>
                 <span class="text">
                   <span class="line"><b>{a.bot}</b> <span class="muted">{title(a.conversation)}</span></span>
                   {#if a.detail}<span class="detail" title={a.detail}>{a.detail}</span>{/if}
@@ -197,7 +197,7 @@
           {#each resting as p (p.conversation)}
             <li class="ask">
               <a href="/c/{p.conversation}" onclick={router.follow}>
-                <BotFrame size="sm" bot={p.bot}><Avatar bot={p.bot} size={20} /></BotFrame>
+                <BotFrame size="sm" bot={p.bot}><Avatar bot={p.bot} size={16} /></BotFrame>
                 <span class="text">
                   <span class="line"><b>{p.bot}</b> <span class="muted">{title(p.conversation)}</span></span>
                   {#if p.last_tool}<span class="detail">{p.last_tool.name} · {p.last_tool.summary}</span>{/if}

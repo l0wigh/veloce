@@ -49,7 +49,8 @@ test("the default companion comes from the name; the editor measures as the mock
   const svg = await box(page, '[data-testid="appearance"] .mood .companion svg');
   expect(svg!.css.shapeRendering).toBe("crispedges");
   expect(await page.locator('[data-testid="appearance"] .mood .companion svg').first().getAttribute("viewBox")).toBe("0 0 12 12");
-  expect(svg!.w).toBe(28);
+  // Asked 28, drawn 24: two whole pixels per cell at this screen ratio of 1.
+  expect(svg!.w).toBe(24);
   const frame = await box(page, '[data-testid="appearance"] .mood .bot-frame');
   expect([frame!.w, frame!.h, frame!.css.borderTopLeftRadius, frame!.css.borderTopWidth]).toEqual([44, 44, "10px", "1px"]);
   // The frame is tinted with the bot's color: not the plain surface of the mock-up.
