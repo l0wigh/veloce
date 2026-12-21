@@ -648,7 +648,9 @@ impl Live {
     /// Tells the windows that the plan changed. Nothing is kept: a window that
     /// opens reads the state with the conversation.
     fn tell_plan(&self, plan: Option<PlanState>) {
-        self.update(|_| {
+        self.update(|s| {
+            // Not through `forward`: the overview is told here.
+            s.pulse.plan = plan.as_ref().map(|p| p.phase);
             // Nobody listening is not an error.
             let _ = self.events.send(Event::Plan { plan });
         });

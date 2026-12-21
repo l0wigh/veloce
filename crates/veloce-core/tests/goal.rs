@@ -843,6 +843,9 @@ async fn a_goal_from_a_plan_approves_it_and_one_report_ends_both() {
     .unwrap();
     // Approved with the start, in one operation.
     assert_eq!(plan_of(hub, id).unwrap().phase, PlanPhase::Approved);
+    // The overview too: no plan left to approve.
+    let pulse = hub.pulses().into_iter().find(|p| p.conversation == id);
+    assert_eq!(pulse.unwrap().plan, Some(PlanPhase::Approved));
     assert!(!hub.conversation(id).unwrap().plan);
     assert!(goal(hub, id).from_plan);
     until_phase(&mut s.window, GoalPhase::Reported).await;
