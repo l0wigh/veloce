@@ -181,7 +181,7 @@ pub struct WebConfig {
 /// `[search]`: the engine of `web_search`; global config only.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct SearchConfig {
-    /// `duckduckgo` (the default) or `none`, which removes the tool.
+    /// `exa` (the default, DuckDuckGo if it fails), `duckduckgo` or `none`, which removes the tool.
     #[serde(default)]
     pub provider: Option<String>,
 }
@@ -568,7 +568,10 @@ pub fn check_global_text(path: &Path, text: &str) -> Result<(), ConfigError> {
 impl Config {
     /// The engine of `web_search`: `none` leaves the tool out.
     pub fn search_provider(&self) -> &str {
-        self.search.provider.as_deref().unwrap_or("duckduckgo")
+        self.search
+            .provider
+            .as_deref()
+            .unwrap_or(veloce_tools::SEARCH_DEFAULT)
     }
 
     pub fn load(global: &Path, project: Option<&Path>) -> Result<Self, ConfigError> {

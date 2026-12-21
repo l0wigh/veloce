@@ -10,6 +10,7 @@ mod testserver;
 mod web;
 
 pub use processes::{Doomed, Owner, Processes, Removal};
+pub use search::DEFAULT as SEARCH_DEFAULT;
 pub use shell::{Limits, Monitor, Order, run as run_shell};
 
 use std::path::PathBuf;

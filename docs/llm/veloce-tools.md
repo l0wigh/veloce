@@ -37,10 +37,13 @@ the bots still at work. Asks of the same bot still follow each other, in the ord
 ### The web: `web_search` and `http_fetch`
 
 `web_search(query, count?)` looks something up and returns numbered titles, URLs and snippets
-(10 results by default, 20 at most). It uses DuckDuckGo's page without JavaScript, no key. A
-captcha or a page that changed is an error ("search blocked or page changed"), never an empty
-list. `[search] provider = "none"` in `config.toml` removes the tool; `"duckduckgo"` is the
-default. Subagents have it too.
+(10 results by default, 20 at most). It uses Exa (hosted MCP server, no key); the query leaves
+for that third party. If Exa fails (network, rate limit, answer not understood), DuckDuckGo's page
+without JavaScript is tried once, and the result says so: `(duckduckgo, exa failed: <reason>)`;
+if both fail the error gives both reasons. Exa requests are paced for the whole process (4 per
+30 s, the next one waits; one retry after an HTTP 429). A captcha or a page that changed is an
+error, never an empty list. `[search] provider = "none"` in `config.toml` removes the tool;
+`"duckduckgo"` uses only DuckDuckGo, no fallback; `"exa"` is the default. Subagents have it too.
 
 `http_fetch(url, format?, max_chars?, offset?)` reads a page. `format` is `markdown` (default:
 the main part of an HTML page, without scripts, menus and footers, as Markdown) or `raw` (the

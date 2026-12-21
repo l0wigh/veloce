@@ -2,6 +2,7 @@
 //! search engine: a provider is one file here and one line of [`provider`].
 
 mod duckduckgo;
+mod exa;
 
 use std::sync::Arc;
 
@@ -13,7 +14,7 @@ use veloce_proto::ToolDef;
 use crate::{Call, Context, Tool, arg, def};
 
 /// The engine used when the configuration names none.
-pub const DEFAULT: &str = "duckduckgo";
+pub const DEFAULT: &str = "exa";
 /// In `[search] provider`, for no web search at all.
 pub const NONE: &str = "none";
 const DEFAULT_COUNT: usize = 10;
@@ -37,6 +38,64 @@ pub trait SearchProvider: Send + Sync {
         query: &'a str,
         count: usize,
     ) -> BoxFuture<'a, Result<Vec<Hit>, String>>;
+
+    /// The same, with the label of the answer shown to the model: the engine
+    /// that answered, and why another one did if a fallback was used.
+    fn search_labeled<'a>(
+        &'a self,
+        query: &'a str,
+        count: usize,
+    ) -> BoxFuture<'a, Result<(Vec<Hit>, String), String>> {
+        async move {
+            let hits = self.search(query, count).await?;
+            Ok((hits, self.name().to_owned()))
+        }
+        .boxed()
+    }
+}
+
+/// `first`; if it fails, `second` once. The label says so.
+pub struct Fallback {
+    pub first: Arc<dyn SearchProvider>,
+    pub second: Arc<dyn SearchProvider>,
+}
+
+impl SearchProvider for Fallback {
+    fn name(&self) -> &'static str {
+        self.first.name()
+    }
+
+    fn search<'a>(
+        &'a self,
+        query: &'a str,
+        count: usize,
+    ) -> BoxFuture<'a, Result<Vec<Hit>, String>> {
+        async move { Ok(self.search_labeled(query, count).await?.0) }.boxed()
+    }
+
+    fn search_labeled<'a>(
+        &'a self,
+        query: &'a str,
+        count: usize,
+    ) -> BoxFuture<'a, Result<(Vec<Hit>, String), String>> {
+        async move {
+            let first = match self.first.search_labeled(query, count).await {
+                Ok(found) => return Ok(found),
+                Err(error) => error,
+            };
+            match self.second.search_labeled(query, count).await {
+                Ok((hits, label)) => {
+                    let prefix = format!("{}: ", self.first.name());
+                    let reason = first.strip_prefix(&prefix).unwrap_or(&first);
+                    let reason = reason.lines().next().unwrap_or_default();
+                    let label = format!("{label}, {} failed: {reason}", self.first.name());
+                    Ok((hits, label))
+                }
+                Err(second) => Err(format!("{first}; {second}")),
+            }
+        }
+        .boxed()
+    }
 }
 
 /// The provider called `name`; none for `none`.
@@ -44,8 +103,13 @@ pub fn provider(name: &str) -> Result<Option<Arc<dyn SearchProvider>>, String> {
     match name {
         NONE => Ok(None),
         "duckduckgo" => Ok(Some(Arc::new(duckduckgo::DuckDuckGo::default()))),
+        // Exa, and DuckDuckGo when Exa fails.
+        "exa" => Ok(Some(Arc::new(Fallback {
+            first: Arc::new(exa::Exa::default()),
+            second: Arc::new(duckduckgo::DuckDuckGo::default()),
+        }))),
         other => Err(format!(
-            "unknown search provider `{other}` (duckduckgo, {NONE})"
+            "unknown search provider `{other}` (exa, duckduckgo, {NONE})"
         )),
     }
 }
@@ -88,8 +152,8 @@ impl Tool for WebSearch {
                     as usize,
             }
             .clamp(1, MAX_COUNT);
-            let hits = provider.search(&query, count).await?;
-            Ok(format(provider.name(), &query, &hits))
+            let (hits, label) = provider.search_labeled(&query, count).await?;
+            Ok(format(&label, &query, &hits))
         }
         .boxed()
     }
