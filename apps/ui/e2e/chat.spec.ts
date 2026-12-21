@@ -72,18 +72,19 @@ test("two devices follow the same conversation", async ({ browsers }) => {
 });
 
 for (const [name, device] of [["phone", PHONE], ["desktop", DESKTOP]] as const) {
-  test(`rename a conversation from its header (${name})`, async ({ browsers }) => {
+  test(`name a conversation when it is created (${name})`, async ({ browsers }) => {
     const page = await browsers.paired(device);
-    await newConversation(page, "atlas");
+    await page.goto("/new");
+    await page.getByLabel("Name").fill("Weekly plan");
+    await page.getByRole("radio", { name: "atlas" }).check({ force: true });
+    await page.getByRole("button", { name: "Start the conversation" }).click();
+    await expect(page).toHaveURL(/\/c\/\d+$/);
     await say(page, "atlas", "first message");
     await expect(page.getByText("(mock) first message")).toBeVisible();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("first message");
-
-    await page.getByRole("button", { name: "Rename this conversation" }).click();
-    await page.getByRole("dialog").getByLabel("Name").fill("Weekly plan");
-    await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
-    await expect(page.getByRole("dialog")).toHaveCount(0);
+    // A name given is kept: the first message does not replace it.
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Weekly plan");
+    // No renaming in the chat bar: it is done from the list.
+    await expect(page.getByRole("button", { name: "Rename this conversation" })).toHaveCount(0);
 
     await page.goto("/");
     await expect(page.getByRole("main").getByText("Weekly plan")).toBeVisible();
