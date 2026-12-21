@@ -20,7 +20,6 @@
   import type { Conversation } from "../../lib/proto/Conversation";
   import type { Undone } from "../../lib/proto/Undone";
   import { visible } from "../permissions/visible";
-  import RenameModal from "../conversations/RenameModal.svelte";
   import CallsBar from "./CallsBar.svelte";
   import GoalBar from "./GoalBar.svelte";
   import { waitsForAnswer } from "./goals";
@@ -82,7 +81,6 @@
   );
   let undoing = $state(false);
   let report = $state.raw<Undone | null>(null);
-  let renaming = $state(false);
 
   async function undo() {
     const key = change;
@@ -219,16 +217,6 @@
     {/if}
   {/snippet}
   {#snippet actions()}
-    {#if session.can("conversation.rename")}
-      <Button
-        small
-        onclick={() => (renaming = true)}
-        aria-label={t("rename_label")}
-        title={t("rename_label")}
-      >
-        {t("rename")}
-      </Button>
-    {/if}
     {#if waiting}
       <button
         type="button"
@@ -360,9 +348,6 @@
   </Modal>
 {/if}
 
-{#if renaming && conversation}
-  <RenameModal conversation={conversations.get(id) ?? conversation} onclose={() => (renaming = false)} />
-{/if}
 
 <style>
   .zone {

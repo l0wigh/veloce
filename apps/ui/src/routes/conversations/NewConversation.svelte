@@ -3,7 +3,7 @@
   import { router } from "../../lib/router/router.svelte";
   import { bots, conversations, session } from "../../lib/stores";
   import {
-    BotFrame, Button, EmptyState, Loading, ModelSelect, Page, showError, type ModelChoice,
+    BotFrame, Button, EmptyState, Input, Loading, ModelSelect, Page, showError, type ModelChoice,
   } from "../../lib/ui";
   import FolderPicker from "./FolderPicker.svelte";
   import { t } from "./messages";
@@ -11,6 +11,8 @@
   let picked = $state<string | null>(null);
   let path = $state("");
   let busy = $state(false);
+  // The name, pre-filled; left as is, the conversation stays untitled.
+  let name = $state(t("untitled"));
   let model = $state.raw<ModelChoice | undefined>();
   let botModel = $state<string | undefined>();
 
@@ -55,6 +57,10 @@
         folder && folder !== session.info?.default_folder ? folder : undefined,
         model,
       );
+      const title = name.trim();
+      if (title && title !== t("untitled") && session.can("conversation.rename")) {
+        await conversations.rename(created.id, title);
+      }
       router.navigate(`/c/${created.id}`, { replace: true });
     } catch (e) {
       showError(e);
@@ -77,6 +83,9 @@
     </EmptyState>
   {:else}
     <form id="new-conversation" onsubmit={start}>
+      {#if session.can("conversation.rename")}
+        <Input label={t("name")} bind:value={name} maxlength={120} />
+      {/if}
       <fieldset>
         <legend>{t("pick_bot")}</legend>
         <div class="bots">
