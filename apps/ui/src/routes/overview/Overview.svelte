@@ -332,10 +332,9 @@
     font-family: var(--font-mono);
     font-size: var(--text-xs);
   }
+  /* The calls, stacked and spaced, with no rail (as in the chat since 0.9.1). */
   .calls {
     gap: var(--space-2);
-    padding-left: var(--space-3);
-    border-left: 2px solid var(--border);
   }
   .call {
     display: flex;
