@@ -45,6 +45,9 @@
   function pick(key: "body" | "accent" | "eyes", color: string) {
     look = { ...shown, [key]: color };
   }
+  /** The part's color is not one of the palette's: the free key shows it. */
+  const isFree = (key: "body" | "accent" | "eyes", colors: readonly string[]) =>
+    !colors.some((c) => c.toLowerCase() === shown[key].toLowerCase());
   function put(x: number, y: number, c: Cell) {
     if (cellAt(shown, x, y) === c) return;
     look = { ...shown, grid: withCell(shown.grid, x, y, c) };
@@ -192,6 +195,22 @@
                   {disabled}
                 ></button>
               {/each}
+              <!-- Any color: the system's picker. The key shows the color when it is not in the palette. -->
+              <label
+                class="swatch free"
+                class:on={isFree(part.key, part.colors)}
+                class:disabled
+                style:background={isFree(part.key, part.colors) ? shown[part.key] : undefined}
+                title={t("color_free", { part: part.label() })}
+              >
+                <input
+                  type="color"
+                  value={shown[part.key].toLowerCase()}
+                  aria-label={t("color_free", { part: part.label() })}
+                  oninput={(e) => pick(part.key, e.currentTarget.value.toUpperCase())}
+                  {disabled}
+                />
+              </label>
             </div>
           {/each}
         </div>
@@ -327,6 +346,30 @@
   }
   .swatch.on {
     border-color: var(--text-1);
+  }
+  /* The free color: a rainbow key until a color of its own is chosen. */
+  .swatch.free {
+    box-sizing: border-box;
+    display: inline-block;
+    background: conic-gradient(#f43f5e, #f59e0b, #10b981, #38bdf8, #a855f7, #f43f5e);
+  }
+  .swatch.free.disabled {
+    cursor: default;
+    opacity: 0.6;
+  }
+  .swatch.free input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: inherit;
+    border: 0;
+    padding: 0;
+  }
+  .swatch.free:focus-within {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
   .swatch:focus-visible,
   .shape:focus-visible {
