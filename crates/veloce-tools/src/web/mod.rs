@@ -446,6 +446,26 @@ static MAIN: LazyLock<Vec<Regex>> = LazyLock::new(|| {
 static TITLE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?is)<title[^>]*>(.*?)</title\s*>").ok());
 static BLANKS: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"\n{3,}").ok());
+/// An image or a link whose target is written inside the page (`data:`, often
+/// kilobytes of base64): unreadable, and it would eat the piece read.
+static INLINE_DATA: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"(?i)(!?)\[([^\]\n]*)\]\(\s*<?data:[^)]*\)").ok());
+
+/// Keeps the text of `data:` images and links, drops what they carry.
+fn drop_inline_data(text: &str) -> String {
+    let Some(re) = &*INLINE_DATA else {
+        return text.to_owned();
+    };
+    re.replace_all(text, |c: &regex::Captures| {
+        let alt = c[2].trim();
+        match (&c[1], alt.is_empty()) {
+            ("!", true) => "![image]".to_owned(),
+            ("!", false) => format!("![{alt}]"),
+            (_, _) => alt.to_owned(),
+        }
+    })
+    .into_owned()
+}
 
 fn is_html(page: &Page) -> bool {
     let kind = page.content_type.to_ascii_lowercase();
@@ -465,7 +485,7 @@ fn markdown(html: &str) -> String {
         ])
         .build();
     let convert = |html: &str| {
-        let text = converter.convert(html).unwrap_or_default();
+        let text = drop_inline_data(&converter.convert(html).unwrap_or_default());
         match &*BLANKS {
             Some(blanks) => blanks.replace_all(text.trim(), "\n\n").into_owned(),
             None => text.trim().to_owned(),

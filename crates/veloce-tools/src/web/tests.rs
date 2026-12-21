@@ -393,3 +393,21 @@ fn arguments_are_checked() {
     assert!(Request::from_args(&json!({"url": "http://x", "offset": -1})).is_err());
     assert!(Request::from_args(&json!({})).is_err());
 }
+
+#[test]
+fn inline_data_images_and_links_are_dropped() {
+    let b64 = "iVBORw0KGgo".repeat(500);
+    let html = format!(
+        "<html><body><p>Before</p><img src=\"data:image/png;base64,{b64}\">\
+         <img alt=\"Logo\" src=\"data:image/png;base64,{b64}\">\
+         <a href=\"data:text/plain;base64,{b64}\">file</a>\
+         <img alt=\"Real\" src=\"https://example.org/a.png\"><p>After</p></body></html>"
+    );
+    let got = markdown(&html);
+    assert!(!got.contains("base64"), "{got}");
+    assert!(got.contains("![image]"), "{got}");
+    assert!(got.contains("![Logo]"), "{got}");
+    assert!(got.contains("file"), "{got}");
+    assert!(got.contains("![Real](https://example.org/a.png)"), "{got}");
+    assert!(got.contains("Before") && got.contains("After"), "{got}");
+}
