@@ -1,0 +1,626 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+
+<!--[if IE 6]><html class="ie6" xmlns="http://www.w3.org/1999/xhtml"><![endif]-->
+<!--[if IE 7]><html class="lt-ie8 lt-ie9" xmlns="http://www.w3.org/1999/xhtml"><![endif]-->
+<!--[if IE 8]><html class="lt-ie9" xmlns="http://www.w3.org/1999/xhtml"><![endif]-->
+<!--[if gt IE 8]><!--><html xmlns="http://www.w3.org/1999/xhtml"><!--<![endif]-->
+<head>
+  <meta http-equiv="content-type" content="text/html; charset=UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=3.0, user-scalable=1" />
+  <meta name="referrer" content="origin" />
+  <meta name="HandheldFriendly" content="true" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>rust reqwest redirect policy at DuckDuckGo</title>
+  <link title="DuckDuckGo (HTML)" type="application/opensearchdescription+xml" rel="search" href="//duckduckgo.com/opensearch_html_v2.xml" />
+  <link href="//duckduckgo.com/favicon.ico" rel="shortcut icon" />
+  <link rel="icon" href="//duckduckgo.com/favicon.ico" type="image/x-icon" />
+  <link id="icon60" rel="apple-touch-icon" href="//duckduckgo.com/assets/icons/meta/DDG-iOS-icon_60x60.png?v=2"/>
+  <link id="icon76" rel="apple-touch-icon" sizes="76x76" href="//duckduckgo.com/assets/icons/meta/DDG-iOS-icon_76x76.png?v=2"/>
+  <link id="icon120" rel="apple-touch-icon" sizes="120x120" href="//duckduckgo.com/assets/icons/meta/DDG-iOS-icon_120x120.png?v=2"/>
+  <link id="icon152" rel="apple-touch-icon" sizes="152x152" href="//duckduckgo.com/assets/icons/meta/DDG-iOS-icon_152x152.png?v=2"/>
+  <link rel="image_src" href="//duckduckgo.com/assets/icons/meta/DDG-icon_256x256.png">
+  <link rel="stylesheet" media="handheld, all" href="//duckduckgo.com/dist/h.91ceb83a15a783c854a1.css" type="text/css"/>
+</head>
+
+<body class="body--html">
+  <a name="top" id="top"></a>
+
+  <form action="/html/" method="post">
+    <input type="text" name="state_hidden" id="state_hidden" />
+  </form>
+
+  <div>
+    <div class="site-wrapper-border"></div>
+
+    <div id="header" class="header cw header--html">
+      <a title="DuckDuckGo" href="/html/" class="header__logo-wrap"></a>
+
+      <form name="x" class="header__form" action="/html/" method="post">
+        <div class="search search--header">
+          <input name="q" autocomplete="off" class="search__input" id="search_form_input_homepage" type="text" value="rust reqwest redirect policy" />
+          <input name="b" id="search_button_homepage" class="search__button search__button--html" value="" title="Search" alt="Search" type="submit" />
+        </div>
+
+        
+        
+        
+        
+
+        <div class="frm__select">
+          <select name="kl">
+            
+              <option value="" >All Regions</option>
+            
+              <option value="ar-es" >Argentina</option>
+            
+              <option value="au-en" >Australia</option>
+            
+              <option value="at-de" >Austria</option>
+            
+              <option value="be-fr" >Belgium (fr)</option>
+            
+              <option value="be-nl" >Belgium (nl)</option>
+            
+              <option value="br-pt" >Brazil</option>
+            
+              <option value="bg-bg" >Bulgaria</option>
+            
+              <option value="ca-en" >Canada (en)</option>
+            
+              <option value="ca-fr" >Canada (fr)</option>
+            
+              <option value="ct-ca" >Catalonia</option>
+            
+              <option value="cl-es" >Chile</option>
+            
+              <option value="cn-zh" >China</option>
+            
+              <option value="co-es" >Colombia</option>
+            
+              <option value="hr-hr" >Croatia</option>
+            
+              <option value="cz-cs" >Czech Republic</option>
+            
+              <option value="dk-da" >Denmark</option>
+            
+              <option value="ee-et" >Estonia</option>
+            
+              <option value="fi-fi" >Finland</option>
+            
+              <option value="fr-fr" >France</option>
+            
+              <option value="de-de" >Germany</option>
+            
+              <option value="gr-el" >Greece</option>
+            
+              <option value="hk-tzh" >Hong Kong</option>
+            
+              <option value="hu-hu" >Hungary</option>
+            
+              <option value="is-is" >Iceland</option>
+            
+              <option value="in-en" >India (en)</option>
+            
+              <option value="id-en" >Indonesia (en)</option>
+            
+              <option value="ie-en" >Ireland</option>
+            
+              <option value="il-en" >Israel (en)</option>
+            
+              <option value="it-it" >Italy</option>
+            
+              <option value="jp-jp" >Japan</option>
+            
+              <option value="kr-kr" >Korea</option>
+            
+              <option value="lv-lv" >Latvia</option>
+            
+              <option value="lt-lt" >Lithuania</option>
+            
+              <option value="my-en" >Malaysia (en)</option>
+            
+              <option value="mx-es" >Mexico</option>
+            
+              <option value="nl-nl" >Netherlands</option>
+            
+              <option value="nz-en" >New Zealand</option>
+            
+              <option value="no-no" >Norway</option>
+            
+              <option value="pk-en" >Pakistan (en)</option>
+            
+              <option value="pe-es" >Peru</option>
+            
+              <option value="ph-en" >Philippines (en)</option>
+            
+              <option value="pl-pl" >Poland</option>
+            
+              <option value="pt-pt" >Portugal</option>
+            
+              <option value="ro-ro" >Romania</option>
+            
+              <option value="ru-ru" >Russia</option>
+            
+              <option value="xa-ar" >Saudi Arabia</option>
+            
+              <option value="sg-en" >Singapore</option>
+            
+              <option value="sk-sk" >Slovakia</option>
+            
+              <option value="sl-sl" >Slovenia</option>
+            
+              <option value="za-en" >South Africa</option>
+            
+              <option value="es-ca" >Spain (ca)</option>
+            
+              <option value="es-es" >Spain (es)</option>
+            
+              <option value="se-sv" >Sweden</option>
+            
+              <option value="ch-de" >Switzerland (de)</option>
+            
+              <option value="ch-fr" >Switzerland (fr)</option>
+            
+              <option value="tw-tzh" >Taiwan</option>
+            
+              <option value="th-en" >Thailand (en)</option>
+            
+              <option value="tr-tr" >Turkey</option>
+            
+              <option value="us-en" >US (English)</option>
+            
+              <option value="us-es" >US (Spanish)</option>
+            
+              <option value="ua-uk" >Ukraine</option>
+            
+              <option value="uk-en" >United Kingdom</option>
+            
+              <option value="vn-en" >Vietnam (en)</option>
+            
+          </select>
+        </div>
+
+        <div class="frm__select frm__select--last">
+          <select class="" name="df">
+            
+              <option value="" selected>Any Time</option>
+            
+              <option value="d" >Past Day</option>
+            
+              <option value="w" >Past Week</option>
+            
+              <option value="m" >Past Month</option>
+            
+              <option value="y" >Past Year</option>
+            
+          </select>
+        </div>
+      </form>
+    </div>
+
+    
+
+    
+      <!-- Web results are present -->
+      <div>
+        <div class="serp__results">
+          <div id="links" class="results">
+            
+
+            
+              
+                <div class="result results_links results_links_deep web-result ">
+                  <div class="links_main links_deep result__body"> <!-- This is the visible part -->
+                    
+                      <h2 class="result__title">
+                        <a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fdocs.rs%2Freqwest%2Flatest%2Freqwest%2Fredirect%2Fstruct.Policy.html&amp;rut=55777a5418394ea6d428883d685a203848481823a94c621aeff264e3339ef07b">Policy in reqwest::redirect - Rust - Docs.rs</a>
+                      </h2>
+
+                    
+
+                    
+                      <div class="result__extras">
+                        <div class="result__extras__url">
+                          <span class="result__icon">
+                            <a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fdocs.rs%2Freqwest%2Flatest%2Freqwest%2Fredirect%2Fstruct.Policy.html&amp;rut=55777a5418394ea6d428883d685a203848481823a94c621aeff264e3339ef07b">
+                              <img class="result__icon__img" width="16" height="16" alt="" src="//external-content.duckduckgo.com/ip3/docs.rs.ico" name="i15" />
+                            </a>
+                          </span>
+                          <a class="result__url" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fdocs.rs%2Freqwest%2Flatest%2Freqwest%2Fredirect%2Fstruct.Policy.html&amp;rut=55777a5418394ea6d428883d685a203848481823a94c621aeff264e3339ef07b">
+                            docs.rs/reqwest/latest/reqwest/redirect/struct.Policy.html
+                          </a>
+                          
+                        </div>
+                      </div>
+                    
+
+                    
+                      
+                        <a class="result__snippet" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fdocs.rs%2Freqwest%2Flatest%2Freqwest%2Fredirect%2Fstruct.Policy.html&amp;rut=55777a5418394ea6d428883d685a203848481823a94c621aeff264e3339ef07b">A type that controls the <b>policy</b> on how to handle the following of <b>redirects</b>.</a>
+                      
+                    
+
+                    <div class="clear"></div>
+                  </div>
+                </div>
+              
+            
+              
+                <div class="result results_links results_links_deep web-result ">
+                  <div class="links_main links_deep result__body"> <!-- This is the visible part -->
+                    
+                      <h2 class="result__title">
+                        <a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fdocs.rs%2Freqwest%2Flatest%2Freqwest%2Fredirect%2Findex.html&amp;rut=7216c2e48bf040a7971e63f0e8e2a257578dcf1ee1dd4d84475c56f4ac017f03">reqwest::redirect - Rust - Docs.rs</a>
+                      </h2>
+
+                    
+
+                    
+                      <div class="result__extras">
+                        <div class="result__extras__url">
+                          <span class="result__icon">
+                            <a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fdocs.rs%2Freqwest%2Flatest%2Freqwest%2Fredirect%2Findex.html&amp;rut=7216c2e48bf040a7971e63f0e8e2a257578dcf1ee1dd4d84475c56f4ac017f03">
+                              <img class="result__icon__img" width="16" height="16" alt="" src="//external-content.duckduckgo.com/ip3/docs.rs.ico" name="i15" />
+                            </a>
+                          </span>
+                          <a class="result__url" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fdocs.rs%2Freqwest%2Flatest%2Freqwest%2Fredirect%2Findex.html&amp;rut=7216c2e48bf040a7971e63f0e8e2a257578dcf1ee1dd4d84475c56f4ac017f03">
+                            docs.rs/reqwest/latest/reqwest/redirect/index.html
+                          </a>
+                          
+                        </div>
+                      </div>
+                    
+
+                    
+                      
+                        <a class="result__snippet" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fdocs.rs%2Freqwest%2Flatest%2Freqwest%2Fredirect%2Findex.html&amp;rut=7216c2e48bf040a7971e63f0e8e2a257578dcf1ee1dd4d84475c56f4ac017f03"><b>Redirect</b> Handling By default, a Client will automatically handle HTTP <b>redirects</b>, having a maximum <b>redirect</b> chain of 10 hops. To customize this behavior, a <b>redirect::Policy</b> can be used with a ClientBuilder.</a>
+                      
+                    
+
+                    <div class="clear"></div>
+                  </div>
+                </div>
+              
+            
+              
+                <div class="result results_links results_links_deep web-result ">
+                  <div class="links_main links_deep result__body"> <!-- This is the visible part -->
+                    
+                      <h2 class="result__title">
+                        <a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fbtlang.org%2Fen%2Fdocs%2Freqwest%2Fredirect_policy&amp;rut=ad3b4539afac6379eb064f4c84739055b5f033c92b4ebfc4a120ce2e98e1962d">reqwest.redirect_policy - BT Documentation</a>
+                      </h2>
+
+                    
+
+                    
+                      <div class="result__extras">
+                        <div class="result__extras__url">
+                          <span class="result__icon">
+                            <a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fbtlang.org%2Fen%2Fdocs%2Freqwest%2Fredirect_policy&amp;rut=ad3b4539afac6379eb064f4c84739055b5f033c92b4ebfc4a120ce2e98e1962d">
+                              <img class="result__icon__img" width="16" height="16" alt="" src="//external-content.duckduckgo.com/ip3/btlang.org.ico" name="i15" />
+                            </a>
+                          </span>
+                          <a class="result__url" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fbtlang.org%2Fen%2Fdocs%2Freqwest%2Fredirect_policy&amp;rut=ad3b4539afac6379eb064f4c84739055b5f033c92b4ebfc4a120ce2e98e1962d">
+                            btlang.org/en/docs/reqwest/redirect_policy
+                          </a>
+                          
+                        </div>
+                      </div>
+                    
+
+                    
+                      
+                        <a class="result__snippet" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fbtlang.org%2Fen%2Fdocs%2Freqwest%2Fredirect_policy&amp;rut=ad3b4539afac6379eb064f4c84739055b5f033c92b4ebfc4a120ce2e98e1962d"><b>reqwest.redirect_policy</b> Function Set the redirection <b>policy</b> for the current request. Syntax Parameters</a>
+                      
+                    
+
+                    <div class="clear"></div>
+                  </div>
+                </div>
+              
+            
+              
+                <div class="result results_links results_links_deep web-result ">
+                  <div class="links_main links_deep result__body"> <!-- This is the visible part -->
+                    
+                      <h2 class="result__title">
+                        <a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fendgameinc.github.io%2Fxori%2Freqwest%2Fstruct.RedirectPolicy.html&amp;rut=e3d62e65ccfa531c1ab762c01b563c646de9fad88bcc38884499e508013b8498">reqwest::RedirectPolicy - Rust</a>
+                      </h2>
+
+                    
+
+                    
+                      <div class="result__extras">
+                        <div class="result__extras__url">
+                          <span class="result__icon">
+                            <a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fendgameinc.github.io%2Fxori%2Freqwest%2Fstruct.RedirectPolicy.html&amp;rut=e3d62e65ccfa531c1ab762c01b563c646de9fad88bcc38884499e508013b8498">
+                              <img class="result__icon__img" width="16" height="16" alt="" src="//external-content.duckduckgo.com/ip3/endgameinc.github.io.ico" name="i15" />
+                            </a>
+                          </span>
+                          <a class="result__url" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fendgameinc.github.io%2Fxori%2Freqwest%2Fstruct.RedirectPolicy.html&amp;rut=e3d62e65ccfa531c1ab762c01b563c646de9fad88bcc38884499e508013b8498">
+                            endgameinc.github.io/xori/reqwest/struct.RedirectPolicy.html
+                          </a>
+                          
+                        </div>
+                      </div>
+                    
+
+                    
+                      
+                        <a class="result__snippet" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fendgameinc.github.io%2Fxori%2Freqwest%2Fstruct.RedirectPolicy.html&amp;rut=e3d62e65ccfa531c1ab762c01b563c646de9fad88bcc38884499e508013b8498">The default <b>RedirectPolicy</b> handles <b>redirect</b> loops and a maximum loop chain, but the custom variant does not do that for you automatically. The custom <b>policy</b> should have some way of handling those.</a>
+                      
+                    
+
+                    <div class="clear"></div>
+                  </div>
+                </div>
+              
+            
+              
+                <div class="result results_links results_links_deep web-result ">
+                  <div class="links_main links_deep result__body"> <!-- This is the visible part -->
+                    
+                      <h2 class="result__title">
+                        <a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fdtantsur.github.io%2Frust%2Dopenstack%2Freqwest%2Fredirect%2Fstruct.Policy.html&amp;rut=a5b0f455ec6798ae377e2d1c1a630a662549062f6278b24e474ea97127040376">reqwest::redirect::Policy - Rust</a>
+                      </h2>
+
+                    
+
+                    
+                      <div class="result__extras">
+                        <div class="result__extras__url">
+                          <span class="result__icon">
+                            <a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fdtantsur.github.io%2Frust%2Dopenstack%2Freqwest%2Fredirect%2Fstruct.Policy.html&amp;rut=a5b0f455ec6798ae377e2d1c1a630a662549062f6278b24e474ea97127040376">
+                              <img class="result__icon__img" width="16" height="16" alt="" src="//external-content.duckduckgo.com/ip3/dtantsur.github.io.ico" name="i15" />
+                            </a>
+                          </span>
+                          <a class="result__url" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fdtantsur.github.io%2Frust%2Dopenstack%2Freqwest%2Fredirect%2Fstruct.Policy.html&amp;rut=a5b0f455ec6798ae377e2d1c1a630a662549062f6278b24e474ea97127040376">
+                            dtantsur.github.io/rust-openstack/reqwest/redirect/struct.Policy.html
+                          </a>
+                          
+                        </div>
+                      </div>
+                    
+
+                    
+                      
+                        <a class="result__snippet" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fdtantsur.github.io%2Frust%2Dopenstack%2Freqwest%2Fredirect%2Fstruct.Policy.html&amp;rut=a5b0f455ec6798ae377e2d1c1a630a662549062f6278b24e474ea97127040376">API documentation for the <b>Rust</b> `<b>Policy</b>` struct in crate `<b>reqwest</b>`.</a>
+                      
+                    
+
+                    <div class="clear"></div>
+                  </div>
+                </div>
+              
+            
+              
+                <div class="result results_links results_links_deep web-result ">
+                  <div class="links_main links_deep result__body"> <!-- This is the visible part -->
+                    
+                      <h2 class="result__title">
+                        <a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fapp.studyraid.com%2Fen%2Fread%2F11242%2F350308%2Fmanaging%2Dredirect%2Dpolicies&amp;rut=c6c031bafe55b239c93d3ba00289dac8cc0365a53afb4786e19e05a4a1a7401d">Understand managing redirect policies - app.studyraid.com</a>
+                      </h2>
+
+                    
+
+                    
+                      <div class="result__extras">
+                        <div class="result__extras__url">
+                          <span class="result__icon">
+                            <a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fapp.studyraid.com%2Fen%2Fread%2F11242%2F350308%2Fmanaging%2Dredirect%2Dpolicies&amp;rut=c6c031bafe55b239c93d3ba00289dac8cc0365a53afb4786e19e05a4a1a7401d">
+                              <img class="result__icon__img" width="16" height="16" alt="" src="//external-content.duckduckgo.com/ip3/app.studyraid.com.ico" name="i15" />
+                            </a>
+                          </span>
+                          <a class="result__url" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fapp.studyraid.com%2Fen%2Fread%2F11242%2F350308%2Fmanaging%2Dredirect%2Dpolicies&amp;rut=c6c031bafe55b239c93d3ba00289dac8cc0365a53afb4786e19e05a4a1a7401d">
+                            app.studyraid.com/en/read/11242/350308/managing-redirect-policies
+                          </a>
+                          
+                        </div>
+                      </div>
+                    
+
+                    
+                      
+                        <a class="result__snippet" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fapp.studyraid.com%2Fen%2Fread%2F11242%2F350308%2Fmanaging%2Dredirect%2Dpolicies&amp;rut=c6c031bafe55b239c93d3ba00289dac8cc0365a53afb4786e19e05a4a1a7401d">When working with HTTP requests in <b>Rust</b> using the <b>reqwest</b> crate, managing <b>redirect</b> policies is a crucial aspect of ensuring your application behaves as expected. <b>Redirects</b> are common in web communication, where a server may instruct the client to follow a new URL to retrieve the desired resource. By default, <b>reqwest</b> handles <b>redirects</b> automatically, but understanding how to customize this ...</a>
+                      
+                    
+
+                    <div class="clear"></div>
+                  </div>
+                </div>
+              
+            
+              
+                <div class="result results_links results_links_deep web-result ">
+                  <div class="links_main links_deep result__body"> <!-- This is the visible part -->
+                    
+                      <h2 class="result__title">
+                        <a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fgithub.com%2Fseanmonstar%2Freqwest%2Fblob%2Fmaster%2Fsrc%2Fredirect.rs&amp;rut=7cace9109da166c7176b2059595466b57ee95ecd1eb9ae4adf1a43aa3d7cdc7e">reqwest/src/redirect.rs at master · seanmonstar/reqwest</a>
+                      </h2>
+
+                    
+
+                    
+                      <div class="result__extras">
+                        <div class="result__extras__url">
+                          <span class="result__icon">
+                            <a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fgithub.com%2Fseanmonstar%2Freqwest%2Fblob%2Fmaster%2Fsrc%2Fredirect.rs&amp;rut=7cace9109da166c7176b2059595466b57ee95ecd1eb9ae4adf1a43aa3d7cdc7e">
+                              <img class="result__icon__img" width="16" height="16" alt="" src="//external-content.duckduckgo.com/ip3/github.com.ico" name="i15" />
+                            </a>
+                          </span>
+                          <a class="result__url" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fgithub.com%2Fseanmonstar%2Freqwest%2Fblob%2Fmaster%2Fsrc%2Fredirect.rs&amp;rut=7cace9109da166c7176b2059595466b57ee95ecd1eb9ae4adf1a43aa3d7cdc7e">
+                            github.com/seanmonstar/reqwest/blob/master/src/redirect.rs
+                          </a>
+                          
+                        </div>
+                      </div>
+                    
+
+                    
+                      
+                        <a class="result__snippet" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fgithub.com%2Fseanmonstar%2Freqwest%2Fblob%2Fmaster%2Fsrc%2Fredirect.rs&amp;rut=7cace9109da166c7176b2059595466b57ee95ecd1eb9ae4adf1a43aa3d7cdc7e">An easy and powerful <b>Rust</b> HTTP Client. Contribute to seanmonstar/<b>reqwest</b> development by creating an account on GitHub.</a>
+                      
+                    
+
+                    <div class="clear"></div>
+                  </div>
+                </div>
+              
+            
+              
+                <div class="result results_links results_links_deep web-result ">
+                  <div class="links_main links_deep result__body"> <!-- This is the visible part -->
+                    
+                      <h2 class="result__title">
+                        <a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fstackoverflow.com%2Fquestions%2F76691092%2Fhow%2Ddo%2Di%2Dhandle%2Dtomanyredirects%2Dpanicks%2Din%2Drust&amp;rut=0fc1d0a0059c02186b187f9c2888006bdf180fd5683d44a8e3580963cb599a4b">reqwest - How do I handle ToManyRedirects panicks in Rust ... - Stack ...</a>
+                      </h2>
+
+                    
+
+                    
+                      <div class="result__extras">
+                        <div class="result__extras__url">
+                          <span class="result__icon">
+                            <a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fstackoverflow.com%2Fquestions%2F76691092%2Fhow%2Ddo%2Di%2Dhandle%2Dtomanyredirects%2Dpanicks%2Din%2Drust&amp;rut=0fc1d0a0059c02186b187f9c2888006bdf180fd5683d44a8e3580963cb599a4b">
+                              <img class="result__icon__img" width="16" height="16" alt="" src="//external-content.duckduckgo.com/ip3/stackoverflow.com.ico" name="i15" />
+                            </a>
+                          </span>
+                          <a class="result__url" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fstackoverflow.com%2Fquestions%2F76691092%2Fhow%2Ddo%2Di%2Dhandle%2Dtomanyredirects%2Dpanicks%2Din%2Drust&amp;rut=0fc1d0a0059c02186b187f9c2888006bdf180fd5683d44a8e3580963cb599a4b">
+                            stackoverflow.com/questions/76691092/how-do-i-handle-tomanyredirects-panicks-in-rust
+                          </a>
+                          
+                        </div>
+                      </div>
+                    
+
+                    
+                      
+                        <a class="result__snippet" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fstackoverflow.com%2Fquestions%2F76691092%2Fhow%2Ddo%2Di%2Dhandle%2Dtomanyredirects%2Dpanicks%2Din%2Drust&amp;rut=0fc1d0a0059c02186b187f9c2888006bdf180fd5683d44a8e3580963cb599a4b">I found a solution by using the &quot;<b>redirect</b>&quot; feature in &quot;<b>reqwest</b>&quot;. Below is the code.</a>
+                      
+                    
+
+                    <div class="clear"></div>
+                  </div>
+                </div>
+              
+            
+              
+                <div class="result results_links results_links_deep web-result ">
+                  <div class="links_main links_deep result__body"> <!-- This is the visible part -->
+                    
+                      <h2 class="result__title">
+                        <a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fblog.csdn.net%2Fgitblog_01134%2Farticle%2Fdetails%2F151251261&amp;rut=3b415831012a3102a1e378aa10498edb3dda0ec13eea2ed8fa4548600a36608d">终极指南：reqwest重定向策略深度剖析与自定义规则实战-CSDN博客</a>
+                      </h2>
+
+                    
+
+                    
+                      <div class="result__extras">
+                        <div class="result__extras__url">
+                          <span class="result__icon">
+                            <a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fblog.csdn.net%2Fgitblog_01134%2Farticle%2Fdetails%2F151251261&amp;rut=3b415831012a3102a1e378aa10498edb3dda0ec13eea2ed8fa4548600a36608d">
+                              <img class="result__icon__img" width="16" height="16" alt="" src="//external-content.duckduckgo.com/ip3/blog.csdn.net.ico" name="i15" />
+                            </a>
+                          </span>
+                          <a class="result__url" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fblog.csdn.net%2Fgitblog_01134%2Farticle%2Fdetails%2F151251261&amp;rut=3b415831012a3102a1e378aa10498edb3dda0ec13eea2ed8fa4548600a36608d">
+                            blog.csdn.net/gitblog_01134/article/details/151251261
+                          </a>
+                          
+                        </div>
+                      </div>
+                    
+
+                    
+                      
+                        <a class="result__snippet" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fblog.csdn.net%2Fgitblog_01134%2Farticle%2Fdetails%2F151251261&amp;rut=3b415831012a3102a1e378aa10498edb3dda0ec13eea2ed8fa4548600a36608d">reqwest是一个功能强大的Rust HTTP客户端，它默认会自动处理HTTP重定向，最大重定向链为10跳。本文将深入探讨reqwest的重定向策略，包括默认行为、自定义规则以及实际应用场景，帮助开发者更好地控制HTTP请求的重定向过程。 一 ...</a>
+                      
+                    
+
+                    <div class="clear"></div>
+                  </div>
+                </div>
+              
+            
+              
+                <div class="result results_links results_links_deep web-result ">
+                  <div class="links_main links_deep result__body"> <!-- This is the visible part -->
+                    
+                      <h2 class="result__title">
+                        <a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fbtlang.org%2Fzh%2Dhans%2Fdocs%2Freqwest%2Fredirect_policy&amp;rut=f7e110c85f3bcea0523be8e49dedd3ac79ee66fb0c1ee4841df3909abefa5fda">reqwest.redirect_policy - BT 编程语言文档</a>
+                      </h2>
+
+                    
+
+                    
+                      <div class="result__extras">
+                        <div class="result__extras__url">
+                          <span class="result__icon">
+                            <a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fbtlang.org%2Fzh%2Dhans%2Fdocs%2Freqwest%2Fredirect_policy&amp;rut=f7e110c85f3bcea0523be8e49dedd3ac79ee66fb0c1ee4841df3909abefa5fda">
+                              <img class="result__icon__img" width="16" height="16" alt="" src="//external-content.duckduckgo.com/ip3/btlang.org.ico" name="i15" />
+                            </a>
+                          </span>
+                          <a class="result__url" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fbtlang.org%2Fzh%2Dhans%2Fdocs%2Freqwest%2Fredirect_policy&amp;rut=f7e110c85f3bcea0523be8e49dedd3ac79ee66fb0c1ee4841df3909abefa5fda">
+                            btlang.org/zh-hans/docs/reqwest/redirect_policy
+                          </a>
+                          
+                        </div>
+                      </div>
+                    
+
+                    
+                      
+                        <a class="result__snippet" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fbtlang.org%2Fzh%2Dhans%2Fdocs%2Freqwest%2Fredirect_policy&amp;rut=f7e110c85f3bcea0523be8e49dedd3ac79ee66fb0c1ee4841df3909abefa5fda">BT是一门极为简洁的解释型编程语言，内核由Rust语言开发，BT的语法吸取了Rust、PHP、JavaScript一些编程语言的优点，使其更为简洁，上手更简单，BT语言十分强大，性能强悍，灵活自由。BT编译器只有一个极为小巧的可执行文件，不需要安装，不需要配置，点开即可运行。</a>
+                      
+                    
+
+                    <div class="clear"></div>
+                  </div>
+                </div>
+              
+            
+
+            
+              
+              
+                <div class="nav-link">
+                  <form action="/html/" method="post">
+                    <input type="submit" class='btn btn--alt' value="Next" />
+                    <input type="hidden" name="q" value="rust reqwest redirect policy" />
+                    <input type="hidden" name="s" value="10" />
+                    <input type="hidden" name="nextParams" value="" />
+                    <input type="hidden" name="v" value="l" />
+                    <input type="hidden" name="o" value="json" />
+                    <input type="hidden" name="dc" value="11" />
+                    <input type="hidden" name="api" value="d.js" />
+                    <input type="hidden" name="vqd" value="4-137450693980063553785023092217943504550" />
+
+                    
+                    
+                    
+                      <input name="kl" value="wt-wt" type="hidden" />
+                    
+                    
+                    
+                    
+                  </form>
+                </div>
+              
+            
+
+            <div class="feedback-btn">
+              <a rel="nofollow" href="//duckduckgo.com/feedback.html" target="_new">Feedback</a>
+            </div>
+            <div class="clear"></div>
+          </div>
+        </div>
+      </div> <!-- links wrapper //-->
+    
+  </div>
+
+  <div id="bottom_spacing2"></div>
+
+  
+    <img src="//duckduckgo.com/t/sl_h"/>
+  
+</body>
+</html>

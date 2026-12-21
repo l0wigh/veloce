@@ -171,3 +171,24 @@ fn providers_are_chosen_by_name() {
     };
     assert!(error.contains("unknown search provider `bing`"), "{error}");
 }
+
+/// A page really answered by DuckDuckGo (21/12/2026), not written by hand.
+#[tokio::test]
+async fn a_real_page_of_duckduckgo_is_read() {
+    let (base, _) = serve(|_| ok("text/html", include_str!("fixtures/duckduckgo-real.html"))).await;
+    let hits = DuckDuckGo::at(&format!("{base}/html/"))
+        .search("rust reqwest redirect policy", 20)
+        .await
+        .unwrap();
+    assert_eq!(hits.len(), 10, "{hits:#?}");
+    assert_eq!(
+        hits[0].url,
+        "https://docs.rs/reqwest/latest/reqwest/redirect/struct.Policy.html"
+    );
+    for hit in &hits {
+        assert!(hit.url.starts_with("http"), "{hit:?}");
+        assert!(!hit.url.contains("duckduckgo.com"), "{hit:?}");
+        assert!(!hit.title.is_empty() && !hit.snippet.is_empty(), "{hit:?}");
+        assert!(!hit.title.contains('<') && !hit.snippet.contains('<'), "{hit:?}");
+    }
+}
