@@ -313,20 +313,6 @@
     box-shadow: var(--tab-bevel);
     color: var(--accent-text);
   }
-  nav li a[aria-current="true"]::before {
-    content: "";
-    position: absolute;
-    top: 50%;
-    left: 0;
-    width: 3px;
-    height: 14px;
-    border-radius: 0 3px 3px 0;
-    background: var(--accent);
-    transform: translateY(-50%);
-  }
-  .collapsed nav li a[aria-current="true"]::before {
-    display: none;
-  }
   /* Same 16×16 pixel icons as the mobile dock. */
   .pix {
     position: relative;
@@ -406,12 +392,14 @@
     border-color: color-mix(in srgb, var(--accent) 60%, transparent);
     background: color-mix(in srgb, var(--accent) 32%, transparent);
   }
-  /* The companion in a mini-LCD tinted with the bot's color. */
+  /* The companion in a mini-LCD tinted with the bot's color, 3px of air around it. */
   .lcd {
     display: inline-flex;
     flex-shrink: 0;
-    width: 24px;
-    height: 24px;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
     overflow: hidden;
     border-radius: 7px;
     background: color-mix(in srgb, var(--tint, transparent) var(--frame-tint), var(--surface-1));
@@ -524,9 +512,6 @@
     .island.bottom,
     .head,
     .new {
-      display: none;
-    }
-    nav li a[aria-current="true"]::before {
       display: none;
     }
     nav,
