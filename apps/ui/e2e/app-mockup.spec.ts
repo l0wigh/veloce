@@ -200,9 +200,10 @@ test("phone: the floating dock, its tabs, the amber dot, room under the content,
     expect(wrap.css.backgroundImage).toMatch(/linear-gradient/);
 
     const tabs = page.locator("nav li a");
-    await expect(tabs).toHaveCount(3);
+    await expect(tabs).toHaveCount(4);
     const active = (await box(page, 'nav li a[aria-current="true"]'))!;
-    near(active.w, 112, 1.1);
+    // (358 − 2 border − 2×5 padding − 3×5 gaps) / 4 tabs.
+    near(active.w, 82.75, 1.1);
     near(active.h, 47, 1.1);
     near(px(active.css.paddingTop), 6);
     near(px(active.css.paddingBottom), 7);
@@ -221,7 +222,7 @@ test("phone: the floating dock, its tabs, the amber dot, room under the content,
     const icons = await page.locator("nav li .pix svg").evaluateAll((all) =>
       all.map((s) => ({ w: s.getBoundingClientRect().width, h: s.getBoundingClientRect().height, r: getComputedStyle(s).shapeRendering })),
     );
-    expect(icons).toEqual([1, 2, 3].map(() => ({ w: 16, h: 16, r: "crispedges" })));
+    expect(icons).toEqual([1, 2, 3, 4].map(() => ({ w: 16, h: 16, r: "crispedges" })));
     const inactive = (await box(page, 'nav li a:not([aria-current="true"])'))!;
     expect(inactive.css.borderTopColor).toBe("rgba(0, 0, 0, 0)");
     expect(inactive.css.fontWeight).toBe("500");

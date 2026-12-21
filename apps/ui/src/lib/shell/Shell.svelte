@@ -19,11 +19,12 @@
 
   const found = $derived(resolve(router.path));
   const tabs = [
+    { id: "overview", href: "/overview", pixel: "overview" },
     { id: "chats", href: "/", pixel: "discussions" },
     { id: "bots", href: "/bots", pixel: "bots" },
     { id: "settings", href: "/settings", pixel: "settings" },
   ] as const;
-  // The tab bar only floats on the three root screens.
+  // The tab bar only floats on the root screens.
   const root = $derived(tabs.some((tab) => tab.href === router.path));
   const pending = $derived(chats.pending.length);
   // The conversation's own island already has its amber "OK" key.
@@ -544,7 +545,7 @@
     }
     ul {
       display: grid;
-      grid-template-columns: repeat(3, 1fr);
+      grid-template-columns: repeat(4, 1fr);
       gap: var(--dock-pad);
       padding: var(--dock-pad);
       border: 1px solid var(--border);

@@ -1,0 +1,389 @@
+<script lang="ts">
+  import { router } from "../../lib/router/router.svelte";
+  import type { Pulse } from "../../lib/proto/Pulse";
+  import type { PulseTool } from "../../lib/proto/PulseTool";
+  import ProcessesButton from "../../lib/shell/ProcessesButton.svelte";
+  import UpdateButton from "../../lib/shell/UpdateButton.svelte";
+  import { chats, conversations, overview, session } from "../../lib/stores";
+    import {
+    Avatar, BotFrame, Button, BusyBars, Card, Chip, EmptyState, Loading, Page, PixelIcon, Section,
+    showError,
+  } from "../../lib/ui";
+  import { asks, elapsed, type Ask } from "./logic";
+  import { t } from "./messages";
+
+  const supported = $derived(session.can("overview.subscribe"));
+  const items = $derived(asks(overview.waiting, conversations.list));
+  const active = $derived(overview.active);
+  const resting = $derived(overview.resting);
+
+  // Durations tick once a second, only while a card shows one.
+  let now = $state(Date.now());
+  $effect(() => {
+    if (active.length === 0) return;
+    now = Date.now();
+    const timer = setInterval(() => (now = Date.now()), 1000);
+    return () => clearInterval(timer);
+  });
+
+  const title = (id: number) => conversations.get(id)?.title || t("untitled");
+  const since = (ms?: number) => (ms === undefined ? "" : t("for", { time: elapsed(now - ms) }));
+  const avatarState = (p: Pulse) =>
+    p.state === "permission" ? "permission" : p.state === "running" ? "stream" : "idle";
+  const toolStatus = (tool: PulseTool) =>
+    t(tool.status === "running" ? "tool_running" : tool.status === "ok" ? "tool_ok" : "tool_error");
+  const goalPhase = (p: NonNullable<Pulse["goal"]>) =>
+    t(({
+      running: "goal_running",
+      paused: "goal_paused_phase",
+      reported: "goal_reported_phase",
+      stopped: "goal_stopped",
+      done: "goal_done",
+    } as const)[p]);
+  const planPhase = (p: NonNullable<Pulse["plan"]>) =>
+    t(({
+      proposed: "plan_proposed_phase",
+      approved: "plan_approved",
+      reported: "plan_reported_phase",
+    } as const)[p]);
+  const label = (a: Ask) =>
+    a.kind === "questions" && a.count
+      ? a.count === 1 ? t("questions_one") : t("questions_n", { n: a.count })
+      : t(a.kind);
+  /** Newest first, the five of them. */
+  const verdicts = (p: Pulse) => [...(p.judged ?? [])].reverse();
+  const refused = (p: Pulse) => (p.judged ?? []).filter((j) => !j.allowed).length;
+
+  let answering = $state<string | null>(null);
+  async function answer(a: Ask, allow: boolean) {
+    if (!a.callId) return;
+    answering = a.key;
+    try {
+      await chats.answer(a.conversation, a.callId, allow);
+    } catch (e) {
+      showError(e);
+    } finally {
+      answering = null;
+    }
+  }
+</script>
+
+{#snippet tool(call: PulseTool)}
+  <span class="tool" data-status={call.status}>
+    {#if call.status === "running"}<BusyBars label={toolStatus(call)} />{/if}
+    <span class="tool-name">{call.name}</span>
+    {#if call.summary}<span class="tool-summary" title={call.summary}>{call.summary}</span>{/if}
+    {#if call.status !== "running"}
+      <Chip tone={call.status === "ok" ? "ok" : "danger"}>{toolStatus(call)}</Chip>
+    {/if}
+  </span>
+{/snippet}
+
+<Page title={t("title")} subtitle={t("subtitle")}>
+  {#snippet actions()}
+    <ProcessesButton place="topbar" />
+    <UpdateButton place="topbar" />
+  {/snippet}
+
+
+  {#if !supported}
+    {#if session.info}<EmptyState title={t("title")} message={t("old_server")} />{:else}<Loading />{/if}
+  {:else if !overview.loaded}
+    <Loading />
+  {:else}
+    {#if items.length > 0}
+      <Section title={t("waiting")}>
+        <ul class="asks">
+          {#each items as a (a.key)}
+            <li class="ask" class:urgent={a.kind === "permission"} data-kind={a.kind}>
+              <a href="/c/{a.conversation}" onclick={router.follow} aria-label="{t("open")}: {title(a.conversation)}">
+                <BotFrame size="sm" bot={a.bot}><Avatar bot={a.bot} size={20} /></BotFrame>
+                <span class="text">
+                  <span class="line"><b>{a.bot}</b> <span class="muted">{title(a.conversation)}</span></span>
+                  {#if a.detail}<span class="detail" title={a.detail}>{a.detail}</span>{/if}
+                </span>
+                <Chip tone={a.kind === "permission" ? "accent" : a.kind === "unread" ? "neutral" : "ok"}>{label(a)}</Chip>
+              </a>
+              {#if a.kind === "permission" && a.callId}
+                <span class="answers">
+                  <Button small variant="success" disabled={answering === a.key} onclick={() => answer(a, true)}>
+                    {t("allow")}
+                  </Button>
+                  <Button small variant="danger" disabled={answering === a.key} onclick={() => answer(a, false)}>
+                    {t("deny")}
+                  </Button>
+                </span>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      </Section>
+    {/if}
+
+    {#if active.length > 0}
+      <Section title={t("active")}>
+        <ul class="cards">
+          {#each active as p (p.conversation)}
+            <li>
+              <Card class="work" data-conversation={p.conversation}>
+                <div class="head">
+                  <BotFrame size="md" bot={p.bot}><Avatar bot={p.bot} size={24} state={avatarState(p)} /></BotFrame>
+                  <a class="who" href="/c/{p.conversation}" onclick={router.follow}>
+                    <b>{p.bot}</b>
+                    <span class="muted">{title(p.conversation)}</span>
+                  </a>
+                </div>
+                <div class="chips">
+                  {#if p.state === "permission" || p.state === "running"}
+                    <Chip tone={p.state === "permission" ? "accent" : "ok"}>
+                      {p.state === "permission" ? t("needs_ok") : t("running")}
+                    </Chip>
+                  {/if}
+                  {#if p.turn_started_at !== undefined}
+                    <span class="timer">{since(p.turn_started_at)}</span>
+                  {/if}
+                  {#if p.goal}<Chip>{t("goal", { phase: goalPhase(p.goal) })}</Chip>{/if}
+                  {#if p.plan}<Chip>{t("plan", { phase: planPhase(p.plan) })}</Chip>{/if}
+                </div>
+                {#if p.last_tool}{@render tool(p.last_tool)}{/if}
+                {#if p.calls?.length}
+                  <ul class="calls" aria-label={t("calls")}>
+                    {#each p.calls as call (call.call_id ?? call.ticket ?? call.started_at)}
+                      <li class="call">
+                        <span class="call-head">
+                          <BotFrame size="xs" bot={call.bot}><Avatar bot={call.bot} size={14} state="stream" /></BotFrame>
+                          <b>{call.bot}</b>
+                          {#if call.background}<Chip>{t("background")}</Chip>{/if}
+                          <span class="timer">{since(call.started_at)}</span>
+                        </span>
+                        {#if call.last_tool}{@render tool(call.last_tool)}{/if}
+                      </li>
+                    {/each}
+                  </ul>
+                {/if}
+                {#if p.judged?.length}
+                  <details class="judge" open={refused(p) > 0}>
+                    <summary>
+                      {t("judge_n", { n: p.judged.length })}
+                      {#if refused(p) > 0}<Chip tone="danger">{t("judge_refused", { n: refused(p) })}</Chip>{/if}
+                    </summary>
+                    <ul>
+                      {#each verdicts(p) as j (j.call_id + j.at)}
+                        <li class:no={!j.allowed}>
+                          <span class="mark" aria-hidden="true"><PixelIcon name={j.allowed ? "check" : "cross"} /></span>
+                          <span class="reason" title={j.reason}>
+                            <b>{j.tool ?? ""}</b> {j.allowed ? t("allowed") : t("refused")} · {j.reason}
+                          </span>
+                        </li>
+                      {/each}
+                    </ul>
+                  </details>
+                {/if}
+              </Card>
+            </li>
+          {/each}
+        </ul>
+      </Section>
+    {/if}
+
+    {#if items.length === 0 && active.length === 0}
+      <EmptyState title={t("nothing_title")} message={t("nothing_message")} />
+    {/if}
+
+    {#if resting.length > 0}
+      <details class="rest">
+        <summary>{t("resting")} ({resting.length})</summary>
+        <ul class="asks">
+          {#each resting as p (p.conversation)}
+            <li class="ask">
+              <a href="/c/{p.conversation}" onclick={router.follow}>
+                <BotFrame size="sm" bot={p.bot}><Avatar bot={p.bot} size={20} /></BotFrame>
+                <span class="text">
+                  <span class="line"><b>{p.bot}</b> <span class="muted">{title(p.conversation)}</span></span>
+                  {#if p.last_tool}<span class="detail">{p.last_tool.name} · {p.last_tool.summary}</span>{/if}
+                </span>
+              </a>
+            </li>
+          {/each}
+        </ul>
+      </details>
+    {/if}
+  {/if}
+</Page>
+
+<style>
+  ul {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .cards {
+    gap: var(--space-3);
+  }
+  .muted {
+    color: var(--text-2);
+  }
+  b {
+    font-weight: 650;
+  }
+  .ask {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-width: 0;
+    padding: var(--space-2) var(--space-3);
+    border: var(--hairline) solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface-1);
+  }
+  .ask.urgent {
+    border-color: color-mix(in srgb, var(--accent-warn) 45%, transparent);
+  }
+  .ask a {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-width: 0;
+    min-height: var(--touch-sm);
+    color: inherit;
+    text-decoration: none;
+  }
+  .text {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .line,
+  .detail,
+  .tool-summary,
+  .tool-name,
+  .reason {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .detail {
+    color: var(--text-2);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+  }
+  .answers {
+    display: flex;
+    gap: var(--space-2);
+  }
+  :global(.work) {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+    overflow: hidden;
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-width: 0;
+  }
+  .who {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    color: inherit;
+    text-decoration: none;
+  }
+  .who b,
+  .who span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .timer {
+    color: var(--text-2);
+    font-size: var(--text-xs);
+    font-variant-numeric: tabular-nums;
+  }
+  .tool {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    font-size: var(--text-sm);
+  }
+  .tool-name {
+    flex-shrink: 0;
+    max-width: 40%;
+    font-family: var(--font-mono);
+    font-weight: 600;
+  }
+  .tool-summary {
+    flex: 1;
+    min-width: 0;
+    color: var(--text-2);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+  }
+  .calls {
+    gap: var(--space-2);
+    padding-left: var(--space-3);
+    border-left: 2px solid var(--border);
+  }
+  .call {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    min-width: 0;
+  }
+  .call-head {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    font-size: var(--text-sm);
+  }
+  .judge summary,
+  .rest summary {
+    min-height: var(--touch-sm);
+    color: var(--text-2);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .judge ul {
+    gap: var(--space-1);
+    margin-top: var(--space-2);
+  }
+  .judge li {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    font-size: var(--text-xs);
+  }
+  .judge li.no {
+    padding: var(--space-1) var(--space-2);
+    border-radius: var(--radius-sm, 6px);
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+  .mark {
+    display: inline-flex;
+    flex-shrink: 0;
+  }
+  .reason {
+    flex: 1;
+    min-width: 0;
+  }
+  .rest ul {
+    margin-top: var(--space-2);
+  }
+</style>

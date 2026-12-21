@@ -3,6 +3,7 @@ import { messages } from "../i18n";
 export const t = messages(
   {
     nav: "Main menu",
+    overview: "Overview",
     chats: "Chats",
     bots: "Bots",
     settings: "Settings",
@@ -40,6 +41,7 @@ export const t = messages(
   },
   {
     nav: "Menu principal",
+    overview: "Vue d'ensemble",
     chats: "Discussions",
     bots: "Bots",
     settings: "Réglages",

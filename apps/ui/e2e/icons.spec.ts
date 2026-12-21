@@ -47,7 +47,7 @@ const SIDEBAR = "nav ul li svg";
 async function phoneRects(browsers: { paired: (o: typeof PHONE) => Promise<Page> }) {
   const phone = await browsers.paired(PHONE);
   await phone.goto("/");
-  await expect(phone.locator(SIDEBAR)).toHaveCount(3);
+  await expect(phone.locator(SIDEBAR)).toHaveCount(4);
   return rects(phone, SIDEBAR);
 }
 
@@ -65,7 +65,7 @@ for (const name of THEMES) {
         await page.getByRole("button", { name: "Fold the sidebar" }).click();
         await expect(page.getByRole("button", { name: "Show the sidebar" })).toBeVisible();
       }
-      await expect(page.locator(SIDEBAR)).toHaveCount(3);
+      await expect(page.locator(SIDEBAR)).toHaveCount(4);
       expect(await page.locator("nav li path").count()).toBe(0);
       expect(await rects(page, SIDEBAR)).toEqual(dock);
       const all = await tabs(page);
@@ -84,22 +84,22 @@ for (const name of THEMES) {
           expect(Math.abs(tab.svg.cy - tab.label.cy), where).toBeLessThanOrEqual(1);
         }
       }
-      // fill = currentColor: idle (Bots), hovered (Bots), current (Chats).
-      const bots = page.locator("nav ul li a").nth(1);
+      // fill = currentColor: idle (Bots), hovered (Bots), current (Chats). Overview comes first.
+      const bots = page.locator("nav ul li a").nth(2);
       const state = async (i: number) => (await tabs(page))[i];
-      let tab = await state(1);
+      let tab = await state(2);
       expect(tab.iconColor).toBe(tab.linkColor);
       expect(tab.fills.every((f) => f === tab.linkColor)).toBe(true);
       const idle = tab.linkColor;
       await bots.hover();
-      await expect.poll(async () => (await state(1)).linkColor).not.toBe(idle);
-      tab = await state(1);
+      await expect.poll(async () => (await state(2)).linkColor).not.toBe(idle);
+      tab = await state(2);
       expect(tab.iconColor).toBe(tab.linkColor);
       expect(tab.fills.every((f) => f === tab.linkColor)).toBe(true);
       await page.mouse.move(700, 400);
-      await expect.poll(async () => (await state(1)).linkColor).toBe(idle);
-      await expect(page.locator("nav ul li a").first()).toHaveAttribute("aria-current", "true");
-      tab = await state(0);
+      await expect.poll(async () => (await state(2)).linkColor).toBe(idle);
+      await expect(page.locator("nav ul li a").nth(1)).toHaveAttribute("aria-current", "true");
+      tab = await state(1);
       expect(tab.iconColor).toBe(tab.linkColor);
       expect(tab.fills.every((f) => f === tab.linkColor)).toBe(true);
     }

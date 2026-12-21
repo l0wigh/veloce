@@ -11,6 +11,7 @@ import type { FsListing } from "../proto/FsListing";
 import type { Message } from "../proto/Message";
 import type { Note } from "../proto/Note";
 import type { Pairing } from "../proto/Pairing";
+import type { Pulse } from "../proto/Pulse";
 import type { Question } from "../proto/Question";
 import type { Reply } from "../proto/Reply";
 import type { InstallProgress } from "../proto/InstallProgress";
@@ -109,6 +110,8 @@ export interface Methods {
     Conversation
   >;
   "conversation.open": M<{ conversation: number }, Opened>;
+  /** The human read it: it is no longer `unread`. Absent from an older server. */
+  "conversation.read": M<{ conversation: number }, Conversation>;
   "conversation.rename": M<{ conversation: number; title: string }, Conversation>;
   "conversation.set_folder": M<{ conversation: number; folder: string | null }, Conversation>;
   "conversation.set_reasoning": M<{ conversation: number; reasoning: Effort | null }, Conversation>;
@@ -139,6 +142,8 @@ export interface Methods {
   "goal.close": M<{ conversation: number }, Conversation>;
   "conversation.delete": M<{ conversation: number }, null>;
   "activity.subscribe": M<None, Activity[]>;
+  /** What each open conversation is doing; `pulse` notifications follow. Absent from an older server. */
+  "overview.subscribe": M<None, Pulse[]>;
   "message.send": M<
     { conversation: number; text: string; reasoning?: Effort; attachments?: string[] },
     null
@@ -208,6 +213,8 @@ export type Notification =
   | { method: "conversations_deleted"; params: { conversations: number[] } }
   | { method: "lagged"; params: { conversation: number } }
   | { method: "activity"; params: Activity }
+  | { method: "pulse"; params: Pulse }
+  | { method: "conversation_updated"; params: { conversation: Conversation } }
   | { method: "update"; params: UpdateStatus }
   | { method: "processes"; params: { processes: ProcessInfo[] } }
   | { method: "device_paired"; params: { device: Device } }

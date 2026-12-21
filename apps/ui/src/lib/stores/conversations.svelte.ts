@@ -112,6 +112,19 @@ export class ConversationStore {
     this.replace(await this.client.call("goal.close", { conversation: id }));
   }
 
+  /**
+   * The human reads the conversation: it is no longer unread, on any device.
+   * Silent when the server is older or the call fails: the dot only stays.
+   */
+  async markRead(id: number) {
+    if (!this.client.can("conversation.read")) return;
+    try {
+      this.replace(await this.client.call("conversation.read", { conversation: id }));
+    } catch {
+      // A deleted conversation, or a connection that went away.
+    }
+  }
+
   async remove(id: number) {
     // Forgotten first, so that `closed` does not reopen it.
     this.chats.forget(id);
@@ -195,6 +208,10 @@ export class ConversationStore {
     } else if (n.method === "activity") {
       this.set(n.params.conversation, n.params.state, n.params.awaiting_answer, n.params.goal);
       if (n.params.state === "idle" || !this.get(n.params.conversation)) this.soon();
+    } else if (n.method === "conversation_updated") {
+      // Another device read it, or a turn ended: only a conversation we know is replaced.
+      if (this.get(n.params.conversation.id)) this.replace(n.params.conversation);
+      else this.soon();
     } else if (n.method === "closed") {
       this.soon();
     } else if (n.method === "event") {

@@ -1,0 +1,72 @@
+// What each open conversation is doing, in short: the data of the overview page.
+import type { Pulse } from "../proto/Pulse";
+import type { RpcClient } from "../rpc/client";
+
+/** Sorted, oldest turn first: the cards keep their place while others come and go. */
+const byStart = (a: Pulse, b: Pulse) =>
+  (a.turn_started_at ?? 0) - (b.turn_started_at ?? 0) || a.conversation - b.conversation;
+
+export class OverviewStore {
+  /** The last pulse of every conversation the server has open. */
+  pulses = $state.raw(new Map<number, Pulse>());
+  loaded = $state(false);
+
+  private all = $derived([...this.pulses.values()]);
+  /** Something waits for the human. */
+  waiting = $derived(this.all.filter(waits).sort(byStart));
+  /** Working, or blocked on a permission. */
+  active = $derived(this.all.filter(works).sort(byStart));
+  /** Nothing runs and nothing is asked. */
+  resting = $derived(this.all.filter((p) => !works(p) && !waits(p)).sort(byStart));
+
+  constructor(private readonly client: RpcClient) {
+    client.onNotification((n) => {
+      if (n.method === "pulse") this.set(n.params);
+    });
+    client.onReady(() => void this.sync());
+  }
+
+  get(conversation: number): Pulse | undefined {
+    return this.pulses.get(conversation);
+  }
+
+  clear() {
+    this.pulses = new Map();
+    this.loaded = false;
+  }
+
+  private set(pulse: Pulse) {
+    const next = new Map(this.pulses);
+    next.set(pulse.conversation, pulse);
+    this.pulses = next;
+  }
+
+  /** The snapshot replaces everything: what is missing from it is closed. */
+  private async sync() {
+    if (!this.client.can("overview.subscribe")) {
+      this.clear();
+      return;
+    }
+    const pulses = await this.client.call("overview.subscribe").catch(() => null);
+    if (!pulses) return;
+    this.pulses = new Map(pulses.map((p) => [p.conversation, p]));
+    this.loaded = true;
+  }
+}
+
+/** The bot works, waits for a permission, or has a bot working for it in the background. */
+export function works(p: Pulse): boolean {
+  return p.state === "running" || p.state === "permission" || (p.calls?.length ?? 0) > 0;
+}
+
+/** Something is asked of the human. */
+export function waits(p: Pulse): boolean {
+  return (
+    !!p.permission ||
+    !!p.awaiting_answer ||
+    p.plan === "proposed" ||
+    p.plan === "reported" ||
+    p.goal === "reported" ||
+    p.goal === "paused"
+  );
+}

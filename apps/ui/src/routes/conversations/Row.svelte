@@ -48,6 +48,7 @@
     </BotFrame>
   {/snippet}
   <span class="line">
+    {#if c.unread}<i class="unread" role="img" aria-label={t("unread")} title={t("unread")}></i>{/if}
     <span class="title">{title}</span>
     {#if c.updated_at}<span class="date">{relativeDate(c.updated_at, now)}</span>{/if}
   </span>
@@ -106,6 +107,15 @@
   .title {
     flex: 1;
     font-weight: 650;
+  }
+  /* A small square-ish dot, as the marks of the sidebar: unread, not urgent. */
+  .unread {
+    align-self: center;
+    flex-shrink: 0;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
   }
   .date {
     flex-shrink: 0;

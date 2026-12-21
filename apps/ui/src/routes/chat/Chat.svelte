@@ -39,7 +39,26 @@
   const id = $derived(Number(params.id));
 
   $effect(() => void chats.open(id));
+
   const view = $derived(chats.views[id]);
+
+  // The human is looking at it: it is read, now and whenever a turn ends meanwhile.
+  let foreground = $state(document.visibilityState === "visible");
+  $effect(() => {
+    const update = () => (foreground = document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", update);
+    return () => document.removeEventListener("visibilitychange", update);
+  });
+  const shown = $derived(foreground && !!view && !view.loading);
+  // On display, on return to the front, and at the end of a turn (`running` changes).
+  $effect(() => {
+    if (shown && !view?.running) void conversations.markRead(id);
+  });
+  // The server says it turned unread while it is shown (a turn of a consulted bot, a goal).
+  const unread = $derived(conversations.get(id)?.unread ?? false);
+  $effect(() => {
+    if (shown && unread) void conversations.markRead(id);
+  });
   const conversation = $derived(view?.conversation);
   const bot = $derived(conversation?.bot ?? "");
   const running = $derived(view?.running ?? false);
