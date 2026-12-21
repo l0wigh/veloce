@@ -1,6 +1,6 @@
 //! Conversations, turns and permissions.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use anyhow::Context as _;
@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use veloce_core::attachments::is_id;
 use veloce_core::hub::Hub;
-use veloce_proto::{Activity, ConversationState, Effort};
+use veloce_proto::{Activity, ConversationState, Effort, Pulse};
 
 use super::rpc::{Client, Outcome, Params, Reply, event, notification, relay, reply, unknown};
 use super::{Notice, bots};
@@ -39,6 +39,7 @@ pub const METHODS: &[&str] = &[
     "permission.answer",
     "question.answer",
     "activity.subscribe",
+    "overview.subscribe",
 ];
 
 pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
@@ -177,6 +178,19 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
             }
             reply(now)
         }
+        "overview.subscribe" => {
+            // As above: listening before looking.
+            let changes = hub.watch_pulses();
+            let now = hub.pulses();
+            if !client.overviewing {
+                client.overviewing = true;
+                let (answered, after) = oneshot::channel();
+                client.answered = Some(answered);
+                let task = overview(hub, changes, now.clone(), after, client.out.clone());
+                client.tasks.push(tokio::spawn(task));
+            }
+            reply(now)
+        }
         "permission.answer" => {
             let allow = p.flag("allow")?;
             let call = p.text("call_id")?.to_owned();
@@ -277,12 +291,145 @@ async fn activity(
     }
 }
 
+/// What to say after pulses were lost: the current ones, and an idle pulse
+/// for the conversations closed meanwhile.
+fn caught_up_pulses(known: &HashMap<i64, Pulse>, now: Vec<Pulse>) -> Vec<Pulse> {
+    let mut closed: Vec<Pulse> = known
+        .values()
+        .filter(|p| now.iter().all(|n| n.conversation != p.conversation))
+        .map(|p| Pulse {
+            state: ConversationState::Idle,
+            awaiting_answer: false,
+            turn_started_at: None,
+            calls: Vec::new(),
+            permission: None,
+            ..p.clone()
+        })
+        .collect();
+    closed.sort_by_key(|p| p.conversation);
+    closed.into_iter().chain(now).collect()
+}
+
+/// `pulse` notifications, as `activity` does for the states.
+async fn overview(
+    hub: Arc<Hub>,
+    mut changes: broadcast::Receiver<Pulse>,
+    first: Vec<Pulse>,
+    answered: oneshot::Receiver<()>,
+    out: mpsc::Sender<String>,
+) {
+    let mut known: HashMap<i64, Pulse> = first.into_iter().map(|p| (p.conversation, p)).collect();
+    let _ = answered.await;
+    loop {
+        let news = match changes.recv().await {
+            Ok(change) => vec![change],
+            Err(broadcast::error::RecvError::Lagged(_)) => {
+                changes = changes.resubscribe();
+                caught_up_pulses(&known, hub.pulses())
+            }
+            Err(broadcast::error::RecvError::Closed) => return,
+        };
+        for change in news {
+            known.insert(change.conversation, change.clone());
+            if out
+                .send(notification("pulse", json!(change)))
+                .await
+                .is_err()
+            {
+                return;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use veloce_core::Team;
 
     use super::super::Server;
     use super::*;
+
+    fn pulse(conversation: i64, state: ConversationState) -> Pulse {
+        Pulse {
+            conversation,
+            bot: "a".into(),
+            state,
+            awaiting_answer: false,
+            turn_started_at: None,
+            last_tool: None,
+            calls: Vec::new(),
+            judged: Vec::new(),
+            permission: None,
+            questions: 0,
+            goal: None,
+            plan: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_slow_overview_is_given_the_current_pulses_again() {
+        let home = std::env::temp_dir().join(format!("veloce-conv-pulse-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("bots")).unwrap();
+        std::fs::write(
+            home.join("config.toml"),
+            "[providers.mock]\nkind = \"mock\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            home.join("bots/a.toml"),
+            "name='a'\nprovider='mock'\nmodel='m'\n",
+        )
+        .unwrap();
+        let mut team = Team::new(home.clone(), None, None);
+        team.attachments = veloce_core::Attachments::new(home.join("cache"));
+        team.open_store().unwrap();
+        let hub = Arc::new(Hub::new(team));
+        let id = hub.create("a", None).unwrap().id;
+        let _open = hub.open(id).unwrap();
+
+        // The listener knew a conversation (7) that is closed now.
+        let mut busy = pulse(7, ConversationState::Running);
+        busy.calls.push(veloce_proto::PulseCall {
+            bot: "x".into(),
+            call_id: None,
+            ticket: None,
+            background: false,
+            started_at: 1,
+            last_tool: None,
+        });
+        let (changes, slow) = broadcast::channel(2);
+        let (out, mut heard) = mpsc::channel(16);
+        let (answered, after) = oneshot::channel();
+        drop(answered);
+        for n in 0..5 {
+            changes
+                .send(pulse(100 + n, ConversationState::Idle))
+                .unwrap();
+        }
+        tokio::spawn(overview(hub.clone(), slow, vec![busy], after, out));
+
+        let mut told = Vec::new();
+        for _ in 0..2 {
+            let line = tokio::time::timeout(std::time::Duration::from_secs(5), heard.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            let line: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(line["method"], "pulse");
+            told.push(serde_json::from_value::<Pulse>(line["params"].clone()).unwrap());
+        }
+        // The closed one is idle with nothing under way, the open one is as it is.
+        assert_eq!(told[0].conversation, 7);
+        assert_eq!(told[0].state, ConversationState::Idle);
+        assert!(told[0].calls.is_empty());
+        assert_eq!(told[1].conversation, id);
+        assert_eq!(told[1].bot, "a");
+        // And it goes on afterwards.
+        changes.send(pulse(id, ConversationState::Running)).unwrap();
+        let line = heard.recv().await.unwrap();
+        assert!(line.contains("running"), "{line}");
+    }
 
     #[tokio::test]
     async fn a_goal_is_started_stopped_and_closed_by_the_methods() {

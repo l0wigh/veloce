@@ -20,6 +20,7 @@ const CONV_DOMAINS: &[&str] = &[
     "turn",
     "permission",
     "activity",
+    "overview",
     "plan",
     "goal",
     "question",
@@ -206,6 +207,8 @@ pub struct Client {
     pub tasks: Vec<JoinHandle<()>>,
     /// `activity.subscribe` already answered on this connection.
     pub watching: bool,
+    /// `overview.subscribe` already answered on this connection.
+    pub overviewing: bool,
     /// Dropped once the answer, and what follows it, is queued: a task waiting
     /// on it then notifies only after the result it completes.
     pub answered: Option<oneshot::Sender<()>>,
@@ -227,6 +230,7 @@ impl Client {
             open: HashMap::new(),
             tasks: Vec::new(),
             watching: false,
+            overviewing: false,
             answered: None,
         }
     }

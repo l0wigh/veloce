@@ -70,6 +70,7 @@ Errors: `-32601` unknown method (also a method of this document that this versio
 | `goal.resume` | `conversation` | `Conversation`. Resumes a paused goal: a turn starts at once. Refused unless the phase is `paused` and nothing runs |
 | `goal.close` | `conversation` | `Conversation`. The human confirms the goal the bot reported (`done`); nothing is sent to the bot. Refused unless the phase is `reported` |
 | `activity.subscribe` | | `[Activity]` `{conversation, state, awaiting_answer, goal}` of the conversations open on the server, then `activity` notifications |
+| `overview.subscribe` | | `[Pulse]` of the conversations open on the server, then `pulse` notifications. See **Overview** |
 | `message.send` | `conversation`, `text`, `reasoning?` (this turn only), `attachments?` (at most 20 ids) | `null`; accepted during a turn, see below |
 | `turn.cancel` | `conversation` | `null` |
 | `turn.undo` | `conversation` | `Undone` `{restored, skipped}`: reverts `write`/`edit` of the last turn of this conversation that wrote (files changed since are skipped); refused while a turn runs in its folder |
@@ -189,6 +190,19 @@ In the history, an answer is a part `{"type": "answer", "call_id", "ticket", "bo
 `{"method":"lagged","params":{"conversation":1}}`: the interface has fallen behind; reopen the conversation.
 
 `{"method":"activity","params":{"conversation":1,"state":"idle"|"running"|"permission","awaiting_answer":false,"goal":"running"}}`: after `activity.subscribe`. `goal` (absent without a goal) is the phase of its goal. `awaiting_answer` (absent when false) is true once the turn that asked a series is over, and false again as soon as a message or replies leave.
+
+**Overview.** `overview.subscribe` answers with one `Pulse` per conversation open on the server, then sends `{"method":"pulse","params":Pulse}` for each change; a `pulse` replaces the one before it for the same `conversation`. It is a summary, not the stream of events. The server keeps it in memory: it covers only open conversations and starts again from nothing at a restart. There is no unsubscribe; the notifications stop with the connection (as `activity`).
+
+`Pulse` = `{conversation, bot, state, awaiting_answer?, turn_started_at?, last_tool?, calls?, judged?, permission?, questions?, goal?, plan?}`; the `?` fields are absent when empty or false.
+- `state`, `awaiting_answer` and `goal` are those of `activity`; `plan` is the phase of the plan (`proposed`, `approved`, `reported`).
+- `turn_started_at`: milliseconds since the epoch at which the conversation stopped being idle; absent when idle.
+- `last_tool`: `{call_id, name, summary, status}` of the last tool of the bot; `summary` is the arguments as one line of JSON, cut at 200 characters (`…` ends a cut one); `status` is `running`, `ok` or `error`. It stays after the turn; a tool still running when the turn ends becomes `error`.
+- `calls`: the bots it consulted (`ask`) that are not done: `{bot, call_id?, ticket?, background?, started_at, last_tool?}`. `ticket` and `background` are set once the ask goes on in the background. At the end of a turn the calls in the foreground are dropped, those in the background stay until their answer.
+- `judged`: the last five verdicts of the judge, the oldest first: `{call_id, tool?, allowed, reason, at}`; `tool` is absent if the server did not see the call.
+- `permission`: the request that waits for `permission.answer`: `{call_id, summary, reason, expires_at?}`.
+- `questions`: number of questions of the series that waits for the human (with `awaiting_answer`). It is absent after a restart of the server, while `awaiting_answer` is still true.
+
+A conversation is sent at most twice a second, but for a change of state, of permission, of questions, of goal or of plan, which is sent at once. The last change is never held back for good: it is sent when the delay is over. A client too slow to read loses nothing for good: the server then sends the current `Pulse` of every open conversation, and an idle one (`state` `idle`, no `calls`, no `permission`) for those closed meanwhile.
 
 `{"method":"update","params":UpdateStatus}`: sent to every connection at each change.
 

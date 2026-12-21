@@ -18,6 +18,7 @@ pub mod mcp_config;
 mod plan;
 mod plan_file;
 mod pricing;
+mod pulse;
 pub mod questions;
 pub mod room;
 pub mod session;

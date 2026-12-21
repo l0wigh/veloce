@@ -977,6 +977,130 @@ pub struct Activity {
     pub awaiting_answer: bool,
 }
 
+/// How the last tool call of a conversation stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub enum ToolStatus {
+    Running,
+    Ok,
+    Error,
+}
+
+/// A tool call, as the overview shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct PulseTool {
+    pub call_id: String,
+    pub name: String,
+    /// The arguments on one line, cut short.
+    pub summary: String,
+    pub status: ToolStatus,
+}
+
+/// A bot consulted by the bot of the conversation (`ask`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct PulseCall {
+    pub bot: String,
+    /// The `ask` call being served.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub call_id: Option<String>,
+    /// Ticket of an ask that goes on in the background.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, type = "number"))]
+    pub ticket: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(optional, as = "Option<bool>"))]
+    pub background: bool,
+    /// Milliseconds since the epoch.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub started_at: u64,
+    /// The last tool the consulted bot called.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub last_tool: Option<PulseTool>,
+}
+
+/// A verdict of the judge.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct PulseJudged {
+    pub call_id: String,
+    /// Name of the tool, if the server saw the call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub tool: Option<String>,
+    pub allowed: bool,
+    pub reason: String,
+    /// Milliseconds since the epoch.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub at: u64,
+}
+
+/// A permission that waits for the human.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct PulsePermission {
+    pub call_id: String,
+    pub summary: String,
+    pub reason: String,
+    /// Unix time in seconds at which it is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, type = "number"))]
+    pub expires_at: Option<u64>,
+}
+
+/// What an open conversation is doing, in short: `overview.subscribe` and
+/// `pulse` notifications. Kept in memory by the server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Pulse {
+    #[cfg_attr(test, ts(type = "number"))]
+    pub conversation: i64,
+    pub bot: String,
+    pub state: ConversationState,
+    /// As [`Activity::awaiting_answer`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(optional, as = "Option<bool>"))]
+    pub awaiting_answer: bool,
+    /// Milliseconds since the epoch at which the work under way began;
+    /// absent when idle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, type = "number"))]
+    pub turn_started_at: Option<u64>,
+    /// The last tool of the bot: it stays after the turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub last_tool: Option<PulseTool>,
+    /// The bots consulted and not done yet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(optional, as = "Option<Vec<PulseCall>>"))]
+    pub calls: Vec<PulseCall>,
+    /// The last five verdicts of the judge, the oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(optional, as = "Option<Vec<PulseJudged>>"))]
+    pub judged: Vec<PulseJudged>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub permission: Option<PulsePermission>,
+    /// Number of questions (`ask_user`) of the series that waits for the human.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[cfg_attr(test, ts(optional, as = "Option<usize>"))]
+    pub questions: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub goal: Option<GoalPhase>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub plan: Option<PlanPhase>,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
 /// Where a process started with `keep` stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -1282,6 +1406,12 @@ mod bindings {
             Event,
             ConversationState,
             Activity,
+            ToolStatus,
+            PulseTool,
+            PulseCall,
+            PulseJudged,
+            PulsePermission,
+            Pulse,
             ProcessState,
             ProcessInfo,
             Device,

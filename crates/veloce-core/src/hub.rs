@@ -8,17 +8,20 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use tokio::sync::{broadcast, mpsc};
+use tokio::time::Instant;
 use veloce_memory::{UsageRow, chat_key};
 use veloce_policy::Checkpoints;
 use veloce_proto::{
     Activity, Command, ContentPart, Conversation, ConversationState, Effort, Event, GoalPhase,
-    GoalReason, GoalState, Message, Note, PlanPhase, PlanState, Reply, Trace, Undone,
+    GoalReason, GoalState, Message, Note, PlanPhase, PlanState, Pulse, PulsePermission, Reply,
+    Trace, Undone,
 };
 use veloce_tools::{Doomed, Processes, Removal};
 
 use crate::config::ConfigError;
 use crate::goal;
 use crate::journal::Journal;
+use crate::pulse::Tracker;
 use crate::questions::{self, Standing};
 use crate::session::{Handle, Marks, Session};
 use crate::team::Team;
@@ -27,6 +30,9 @@ use crate::team::Team;
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(600);
 /// Longest title, in characters.
 const MAX_TITLE: usize = 200;
+/// Least delay between two pulses of a conversation, but for the changes
+/// that cannot wait.
+const PULSE_EVERY: Duration = Duration::from_millis(500);
 
 /// What may be worth telling someone who is away.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,6 +83,7 @@ struct Live {
     /// the turn that carried it has nothing more to tell.
     goal_told: AtomicBool,
     activity: broadcast::Sender<Activity>,
+    pulses: broadcast::Sender<Pulse>,
     /// To keep what consulted bots did and how they look.
     team: Team,
 }
@@ -101,6 +108,17 @@ struct Status {
     /// First and last event of each call served by a consulted bot, in
     /// milliseconds: the journal does not date what it holds.
     spans: HashMap<String, (u64, u64)>,
+    /// What the events say of the work under way.
+    pulse: Tracker,
+    /// Milliseconds at which the conversation stopped being idle.
+    started: Option<u64>,
+    /// Last pulse sent, and when.
+    told_pulse: Option<Pulse>,
+    pulse_sent: Option<Instant>,
+    /// A change of the pulse waits to be sent, by `flush`.
+    pulse_dirty: bool,
+    /// A `flush` is scheduled.
+    pulse_armed: bool,
 }
 
 impl Status {
@@ -120,6 +138,63 @@ impl Status {
     fn awaiting_answer(&self) -> bool {
         self.awaiting && self.state() == ConversationState::Idle
     }
+
+    fn pulse(&self, conversation: i64, bot: &str) -> Pulse {
+        let awaiting_answer = self.awaiting_answer();
+        Pulse {
+            conversation,
+            bot: bot.to_owned(),
+            state: self.state(),
+            awaiting_answer,
+            turn_started_at: self.started,
+            last_tool: self.pulse.last_tool.clone(),
+            calls: self.pulse.calls.clone(),
+            judged: self.pulse.judged.clone(),
+            permission: self
+                .pending
+                .as_ref()
+                .and_then(|(call_id, event)| match peeled(event) {
+                    Event::PermissionAsked {
+                        summary,
+                        reason,
+                        expires_at,
+                        ..
+                    } => Some(PulsePermission {
+                        call_id: call_id.clone(),
+                        summary: summary.clone(),
+                        reason: reason.clone(),
+                        expires_at: *expires_at,
+                    }),
+                    _ => None,
+                }),
+            questions: if awaiting_answer {
+                self.pulse.questions
+            } else {
+                0
+            },
+            goal: self.goal,
+            plan: self.pulse.plan,
+        }
+    }
+}
+
+/// The event that a consulted bot sent, inside its wrapping.
+fn peeled(mut event: &Event) -> &Event {
+    while let Event::Delegated { event: inner, .. } = event {
+        event = inner;
+    }
+    event
+}
+
+/// A change that the overview must not hold back.
+fn urgent(told: &Pulse, now: &Pulse) -> bool {
+    told.state != now.state
+        || told.awaiting_answer != now.awaiting_answer
+        || told.permission.as_ref().map(|p| &p.call_id)
+            != now.permission.as_ref().map(|p| &p.call_id)
+        || told.questions != now.questions
+        || told.goal != now.goal
+        || told.plan != now.plan
 }
 
 /// A poisoned lock still holds usable data.
@@ -151,6 +226,8 @@ pub struct Hub {
     open: Mutex<HashMap<i64, Arc<Live>>>,
     /// Never blocks: a subscriber too slow loses the oldest changes.
     activity: broadcast::Sender<Activity>,
+    /// Same, for the summaries of the overview.
+    pulses: broadcast::Sender<Pulse>,
     notices: broadcast::Sender<Notice>,
     /// Held while a turn starts and while one is undone: never both at once.
     /// `true` while new turns are refused, see [`Hub::close`].
@@ -299,7 +376,12 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
         }
         // Kept and sent under one lock: a window arriving gets it either way,
         // never both.
-        live.update(|s| {
+        // Streaming text says nothing to the overview.
+        let streaming = matches!(event, Event::Delta { .. } | Event::ReasoningDelta { .. });
+        live.update_as(!streaming, |s| {
+            if !streaming {
+                s.pulse.apply(&event, now_ms());
+            }
             if let Some(call_id) = asking {
                 s.pending = Some((call_id, event.clone()));
             }
@@ -327,6 +409,7 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
             if event.ends_turn() || matches!(event, Event::Passed { .. }) {
                 s.turns = s.turns.saturating_sub(1);
                 s.pending = None;
+                s.pulse.end_turn(false);
                 live.keep_traces(s);
                 live.keep_notes(s, &event);
                 s.journal.turn_over();
@@ -338,11 +421,13 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
             // Nobody listening is not an error.
             let _ = live.events.send(event);
         });
+        live.arm();
     }
     // The session is gone: nothing runs anymore.
     if let Some(live) = live.upgrade() {
         live.update(|s| {
             (s.turns, s.pending) = (0, None);
+            s.pulse.end_turn(true);
             live.keep_traces(s);
             s.journal.clear();
         });
@@ -440,21 +525,80 @@ impl Live {
     /// Changes the status, publishing the state if it is another one. The
     /// lock is held while publishing, so that changes arrive in order.
     fn update<T>(&self, change: impl FnOnce(&mut Status) -> T) -> T {
+        self.update_as(true, change)
+    }
+
+    /// `touched` is false for a change that cannot alter the pulse.
+    fn update_as<T>(&self, touched: bool, change: impl FnOnce(&mut Status) -> T) -> T {
         let mut status = lock(&self.status);
         let done = change(&mut status);
         let state = status.state();
         let awaiting = status.awaiting_answer();
         let goal = status.goal;
-        if status.told.unwrap_or(ConversationState::Idle) != state
+        let changed = status.told.unwrap_or(ConversationState::Idle) != state
             || status.told_awaiting != awaiting
-            || status.told_goal != goal
-        {
+            || status.told_goal != goal;
+        if changed {
             status.told = Some(state);
             status.told_awaiting = awaiting;
             status.told_goal = goal;
             self.publish(state, awaiting, goal);
         }
+        if touched || changed {
+            status.started = match state {
+                ConversationState::Idle => None,
+                _ => status.started.or_else(|| Some(now_ms())),
+            };
+            self.send_pulse(&mut status, false);
+        }
         done
+    }
+
+    /// Sends the pulse if it changed: at once if it is urgent or if the last
+    /// one is old enough (or if `force`), else it is left to [`Self::arm`].
+    fn send_pulse(&self, status: &mut Status, force: bool) {
+        let pulse = status.pulse(self.id, &self.bot);
+        let told = status.told_pulse.as_ref();
+        if told == Some(&pulse) {
+            status.pulse_dirty = false;
+            return;
+        }
+        let now = Instant::now();
+        let due = status.pulse_sent.is_none_or(|t| now - t >= PULSE_EVERY);
+        if force || due || told.is_none_or(|t| urgent(t, &pulse)) {
+            status.told_pulse = Some(pulse.clone());
+            status.pulse_sent = Some(now);
+            status.pulse_dirty = false;
+            // Nobody subscribed is not an error.
+            let _ = self.pulses.send(pulse);
+        } else {
+            status.pulse_dirty = true;
+        }
+    }
+
+    /// Makes sure that a pulse held back is sent in time: the last change is
+    /// never lost.
+    fn arm(self: &Arc<Self>) {
+        let wait = {
+            let mut status = lock(&self.status);
+            if !status.pulse_dirty || status.pulse_armed {
+                return;
+            }
+            status.pulse_armed = true;
+            let since = status.pulse_sent.map_or(PULSE_EVERY, |t| t.elapsed());
+            PULSE_EVERY.saturating_sub(since)
+        };
+        let live = Arc::downgrade(self);
+        tokio::spawn(async move {
+            tokio::time::sleep(wait).await;
+            if let Some(live) = live.upgrade() {
+                let mut status = lock(&live.status);
+                status.pulse_armed = false;
+                if status.pulse_dirty {
+                    live.send_pulse(&mut status, true);
+                }
+            }
+        });
     }
 
     fn publish(&self, state: ConversationState, awaiting_answer: bool, goal: Option<GoalPhase>) {
@@ -516,6 +660,12 @@ impl Drop for Live {
         };
         if told.is_some_and(|s| s != ConversationState::Idle) {
             self.publish(ConversationState::Idle, false, goal);
+            let mut pulse = lock(&self.status).pulse(self.id, &self.bot);
+            pulse.state = ConversationState::Idle;
+            pulse.turn_started_at = None;
+            pulse.calls.clear();
+            pulse.permission = None;
+            let _ = self.pulses.send(pulse);
         }
     }
 }
@@ -528,6 +678,7 @@ impl Hub {
             team,
             open: Mutex::default(),
             activity: broadcast::channel(256).0,
+            pulses: broadcast::channel(256).0,
             notices: broadcast::channel(64).0,
             folders: Mutex::default(),
             deleting: Mutex::default(),
@@ -1054,6 +1205,13 @@ impl Hub {
         self.activity.subscribe()
     }
 
+    /// Summaries of what the open conversations do, for the overview. A
+    /// change is sent at most twice a second per conversation, unless it
+    /// cannot wait; the last one is never lost.
+    pub fn watch_pulses(&self) -> broadcast::Receiver<Pulse> {
+        self.pulses.subscribe()
+    }
+
     /// Permissions asked and turns ended, in any conversation.
     pub fn notices(&self) -> broadcast::Receiver<Notice> {
         self.notices.subscribe()
@@ -1075,6 +1233,17 @@ impl Hub {
             })
             .collect();
         all.sort_by_key(|a| a.conversation);
+        all
+    }
+
+    /// The pulse of every open conversation.
+    pub fn pulses(&self) -> Vec<Pulse> {
+        let mut all: Vec<Pulse> = lock(&self.open)
+            .values()
+            .filter(|live| !live.commands.is_closed())
+            .map(|live| lock(&live.status).pulse(live.id, &live.bot))
+            .collect();
+        all.sort_by_key(|p| p.conversation);
         all
     }
 
@@ -1220,6 +1389,7 @@ impl Hub {
                 told_awaiting: conversation.awaiting_answer,
                 goal,
                 told_goal: goal,
+                pulse: Tracker::new(conversation.plan_state.as_ref().map(|p| p.phase)),
                 ..Status::default()
             }),
             marks,
@@ -1227,6 +1397,7 @@ impl Hub {
             plan_told: AtomicBool::new(false),
             goal_told: AtomicBool::new(false),
             activity: self.activity.clone(),
+            pulses: self.pulses.clone(),
             team: self.team.clone(),
         });
         tokio::spawn(forward(Arc::downgrade(&live), events));
