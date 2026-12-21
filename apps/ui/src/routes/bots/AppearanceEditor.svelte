@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Appearance } from "../../lib/proto/Appearance";
   import {
-    ACCENT_COLORS, BODY_COLORS, BRUSHES, cellAt, defaultLook, EYE_COLORS, GRID, SILHOUETTES,
+    ACCENT_COLORS, BODY_COLORS, BRUSHES, cellAt, CHARACTERS, defaultLook, EYE_COLORS, GRID, SILHOUETTES,
     sameLook, withCell, type AvatarState, type Cell,
   } from "../../lib/avatar/look";
   import Avatar from "../../lib/avatar/Avatar.svelte";
@@ -41,6 +41,10 @@
 
   function shape(rows: readonly string[]) {
     look = { ...shown, grid: [...rows] };
+  }
+  /** A character: its drawing and its colors, all still editable. */
+  function character(c: Appearance) {
+    look = { ...c, grid: [...c.grid] };
   }
   function pick(key: "body" | "accent" | "eyes", color: string) {
     look = { ...shown, [key]: color };
@@ -172,6 +176,29 @@
               >
                 <BotFrame size="lg" look={shown}>
                   <Avatar bot={name || "?"} look={{ ...shown, grid: [...s.rows] }} size={28} />
+                </BotFrame>
+              </button>
+            {/each}
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="lbl">{t("characters")}</span>
+          <div class="row">
+            {#each CHARACTERS as c (c.id)}
+              {@const label = t(`char_${c.id}` as Parameters<typeof t>[0])}
+              <button
+                type="button"
+                class="shape"
+                class:on={sameLook(shown, c.look)}
+                aria-label={label}
+                title={label}
+                aria-pressed={sameLook(shown, c.look)}
+                onclick={() => character(c.look)}
+                {disabled}
+              >
+                <BotFrame size="lg" look={c.look}>
+                  <Avatar bot={name || "?"} look={c.look} size={28} />
                 </BotFrame>
               </button>
             {/each}

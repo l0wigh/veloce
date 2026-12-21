@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultLook, SILHOUETTES } from "../avatar/look";
+import { CHARACTERS, defaultLook, SILHOUETTES } from "../avatar/look";
 import { match } from "./match";
 
 describe("match", () => {
@@ -19,6 +19,11 @@ describe("default companion", () => {
     for (const s of SILHOUETTES) {
       expect(s.rows).toHaveLength(12);
       for (const row of s.rows) expect(row).toMatch(/^[.123]{12}$/);
+    }
+    for (const c of CHARACTERS) {
+      expect(c.look.grid).toHaveLength(12);
+      for (const row of c.look.grid) expect(row).toMatch(/^[.123]{12}$/);
+      for (const color of [c.look.body, c.look.accent, c.look.eyes]) expect(color).toMatch(/^#[0-9A-F]{6}$/);
     }
   });
 });
