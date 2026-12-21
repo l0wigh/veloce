@@ -5,7 +5,7 @@
   import ProcessesButton from "../../lib/shell/ProcessesButton.svelte";
   import UpdateButton from "../../lib/shell/UpdateButton.svelte";
   import { chats, conversations, overview, session } from "../../lib/stores";
-    import {
+  import {
     Avatar, BotFrame, Button, BusyBars, Card, Chip, EmptyState, Loading, Page, PixelIcon, Section,
     showError,
   } from "../../lib/ui";
