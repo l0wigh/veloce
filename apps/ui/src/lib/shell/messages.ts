@@ -38,6 +38,8 @@ export const t = messages(
     processes_short: "Processes",
     process_lines: "Last lines",
     process_stop: "Stop",
+    process_restart: "Restart",
+    process_unknown: "unknown",
   },
   {
     nav: "Menu principal",
@@ -76,5 +78,7 @@ export const t = messages(
     processes_short: "Processus",
     process_lines: "Dernières lignes",
     process_stop: "Arrêter",
+    process_restart: "Relancer",
+    process_unknown: "inconnu",
   },
 );

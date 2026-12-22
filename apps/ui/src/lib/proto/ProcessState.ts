@@ -3,4 +3,4 @@
 /**
  * Where a process started with `keep` stands.
  */
-export type ProcessState = "running" | "exited" | "stopped";
+export type ProcessState = "running" | "exited" | "stopped" | "unknown";

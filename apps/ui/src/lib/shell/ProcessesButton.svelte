@@ -69,7 +69,7 @@
   <div class={place}>
     <Button block={place === "sidebar"} onclick={() => (open = true)}>
       {t(place === "topbar" ? "processes_short" : "processes")}
-      <span class="count">{processes.running}</span>
+      <span class="count">{processes.list.length}</span>
     </Button>
   </div>
 
@@ -80,14 +80,20 @@
           <li aria-label="p{p.number}">
             <code>{p.command}</code>
             <p>
-              p{p.number} · {p.bot} · {duration(p)}<br />
+              p{p.number} · {p.bot} · {duration(p)}{#if p.state === "unknown"} · {t("process_unknown")}{/if}<br />
               {p.project}
             </p>
             <div class="actions">
               <Button small onclick={() => show(p.number)}>{t("process_lines")}</Button>
-              <Button small variant="danger" busy={sending} onclick={() => act(() => processes.stop(p.number))}>
-                {t("process_stop")}
-              </Button>
+              {#if p.state === "running"}
+                <Button small variant="danger" busy={sending} onclick={() => act(() => processes.stop(p.number))}>
+                  {t("process_stop")}
+                </Button>
+              {:else}
+                <Button small busy={sending} onclick={() => act(() => processes.restart(p.number))}>
+                  {t("process_restart")}
+                </Button>
+              {/if}
             </div>
             {#if shown === p.number}
               <pre>{lines}</pre>

@@ -1169,6 +1169,8 @@ pub enum ProcessState {
     Exited,
     /// Stopped by a bot, the human, or Veloce as it closed.
     Stopped,
+    /// The server went away while it ran: it may still be alive.
+    Unknown,
 }
 
 /// A process that outlives the turn which started it, as `process.list` and

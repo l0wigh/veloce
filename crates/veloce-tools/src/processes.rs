@@ -3,7 +3,9 @@
 //! while its leader has not been reaped: its number cannot be another's then.
 //!
 //! The registry is kept in the Veloce directory, without any process id: a
-//! number read back from a file may belong to anyone.
+//! number read back from a file may belong to anyone. One that was running when
+//! the server went away comes back unknown: it may have survived, and nothing
+//! proves otherwise.
 
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
@@ -158,6 +160,7 @@ fn ending(info: &ProcessInfo) -> String {
     match (info.state, info.code) {
         (ProcessState::Running, _) => "running".into(),
         (ProcessState::Stopped, _) => "stopped".into(),
+        (ProcessState::Unknown, _) => "state unknown".into(),
         (ProcessState::Exited, Some(code)) => format!("exited with status {code}"),
         (ProcessState::Exited, None) => "exited".into(),
     }
@@ -187,9 +190,11 @@ impl Processes {
                 continue;
             };
             let mut reported = saved["reported"] == true;
-            // The server that ran it is gone, and it with it.
+            // The server that ran it is gone; the process may have survived it.
+            // No number of it was kept, so its end cannot be proven: unknown.
+            // No end is known, so there is nothing left to tell of one.
             if info.state == ProcessState::Running {
-                (info.state, reported) = (ProcessState::Stopped, true);
+                (info.state, reported) = (ProcessState::Unknown, true);
             }
             state.last = state.last.max(info.number);
             let entry = Entry {
@@ -419,6 +424,13 @@ impl Processes {
         {
             let state = self.lock();
             let entry = state.entries.get(&number).ok_or_else(|| unknown(number))?;
+            // No number of it was kept: it cannot be signalled, and calling it
+            // stopped would be a proof we do not have.
+            if entry.info.state == ProcessState::Unknown {
+                return Err(format!(
+                    "p{number} may still be running: its state is unknown and no process number was kept to signal it"
+                ));
+            }
             if let Some(stop) = &entry.stop {
                 let _ = stop.send(true);
             }
@@ -763,6 +775,17 @@ mod tests {
         processes.get(number).unwrap()
     }
 
+    /// Opens the registry again once the previous server has let it go.
+    async fn reopen(root: &Path) -> Arc<Processes> {
+        for _ in 0..100 {
+            if let Some(processes) = Processes::open(root) {
+                return processes;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the registry stays locked");
+    }
+
     #[tokio::test]
     async fn five_at_most_run_in_a_project_however_they_are_started() {
         let root = folder("limit");
@@ -866,7 +889,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn after_a_restart_entries_are_stopped_and_numbers_go_on() {
+    async fn after_a_restart_entries_are_unknown_and_numbers_go_on() {
         let root = folder("restart");
         let processes = Processes::open(&root).unwrap();
         let mine = owner(&root, "a", 1);
@@ -878,18 +901,23 @@ mod tests {
         drop(processes);
         // As a server killed while it ran would leave it.
         std::fs::write(root.join("processes/processes.json"), saved).unwrap();
-        let processes = {
-            let mut found = None;
-            for _ in 0..100 {
-                found = found.or_else(|| Processes::open(&root));
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-            found.unwrap()
-        };
-        let info = processes.get(1).unwrap();
-        assert_eq!(info.state, ProcessState::Stopped);
+        let processes = reopen(&root).await;
+        // Running when the server went away is unknown, not a proven stop.
+        assert_eq!(processes.get(1).unwrap().state, ProcessState::Unknown);
         assert_eq!(processes.deaths(&mine), None);
-        assert_eq!(processes.start("sleep 30", mine).unwrap(), 2);
+        // No number of it was kept: it cannot be stopped.
+        assert!(processes.stop(1).await.is_err());
+        // A clean restart does not launder it into a proven stop either.
+        assert_eq!(processes.start("sleep 30", mine.clone()).unwrap(), 2);
+        processes.shutdown().await;
+        drop(processes);
+        let processes = reopen(&root).await;
+        assert_eq!(processes.get(1).unwrap().state, ProcessState::Unknown);
+        assert_eq!(processes.get(2).unwrap().state, ProcessState::Stopped);
+        // An explicit restart runs the recorded command again.
+        processes.restart(1).unwrap();
+        assert_eq!(processes.get(1).unwrap().state, ProcessState::Running);
+        assert_eq!(processes.start("sleep 30", mine).unwrap(), 3);
         processes.shutdown().await;
     }
 
@@ -917,6 +945,58 @@ mod tests {
             .build()
             .unwrap();
         assert!(after.block_on(gone(&pid)));
+    }
+
+    #[test]
+    fn a_setsid_descendant_outlives_the_server_killed_while_it_ran() {
+        // Known limit, documented in docs/PROGRESS.md (bloc 3): when the server
+        // goes away the group is killed, but a descendant that called setsid
+        // sits in its own session and is not signalled.
+        let root = folder("setsid");
+        let escaped = root.join("ws/escaped");
+        let grouped = root.join("ws/grouped");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let processes = Processes::open(&root).unwrap();
+        runtime.block_on(async {
+            // The escaped one writes its number once setsid has run: waiting
+            // for the file makes the kill below deterministic.
+            let line = "setsid sh -c 'echo $$ > escaped; exec sleep 30' & \
+             sleep 30 & echo $! > grouped; wait";
+            processes.start(line, owner(&root, "a", 1)).unwrap();
+            // Without yielding: the task never runs.
+            while !std::fs::read_to_string(&escaped).is_ok_and(|s| s.ends_with('\n'))
+                || !std::fs::read_to_string(&grouped).is_ok_and(|s| s.ends_with('\n'))
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        // The server goes away without a word: runtime and registry dropped.
+        drop(runtime);
+        drop(processes);
+        let after = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        // The group is killed with the server...
+        let grouped = std::fs::read_to_string(&grouped).unwrap();
+        assert!(after.block_on(gone(&grouped)));
+        // ...but the setsid descendant is not: it may still be running.
+        let pid = std::fs::read_to_string(&escaped).unwrap();
+        let status = format!("/proc/{}/status", pid.trim());
+        assert!(
+            std::fs::read_to_string(&status).is_ok_and(|s| !s.contains("State:\tZ")),
+            "the setsid descendant is gone"
+        );
+        // What the registry makes of it: unknown, never a proven stop.
+        let processes = after.block_on(reopen(&root));
+        assert_eq!(processes.get(1).unwrap().state, ProcessState::Unknown);
+        // Cleaned up by hand: nothing in the registry can reach it.
+        let number: i32 = pid.trim().parse().unwrap();
+        // SAFETY: `kill` has no memory precondition.
+        unsafe { libc::kill(number, libc::SIGKILL) };
     }
 
     #[tokio::test]
