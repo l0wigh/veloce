@@ -7,19 +7,23 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
+use chrono::Local;
+use futures::future::{BoxFuture, FutureExt};
 use tokio::sync::{broadcast, mpsc};
 use tokio::time::Instant;
 use veloce_memory::{UsageRow, chat_key};
 use veloce_policy::{Checkpoints, turn_id};
 use veloce_proto::{
-    Activity, Command, ContentPart, Conversation, ConversationState, Effort, Event, GoalPhase,
-    GoalReason, GoalState, Message, Note, PlanPhase, PlanState, Pulse, PulsePermission, Reply,
-    TaskInfo, Trace, Undone,
+    Activity, Command, ContentPart, Conversation, ConversationState, CronJob, Effort, Event,
+    GoalPhase, GoalReason, GoalState, Message, Note, Overlap, PlanPhase, PlanState, Pulse,
+    PulsePermission, Reply, Role, TaskInfo, TaskState, Trace, Undone,
 };
 use veloce_tools::{Doomed, Processes, Removal};
 
 use crate::agent::{Desk, Origin, Tally};
 use crate::config::ConfigError;
+use crate::cron;
+use crate::cron_tool;
 use crate::goal;
 use crate::journal::Journal;
 use crate::later::Consultation;
@@ -451,6 +455,19 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
     }
 }
 
+/// The text of a message: its text parts, joined.
+fn text_of(message: &Message) -> String {
+    message
+        .content
+        .iter()
+        .filter_map(|part| match part {
+            ContentPart::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("")
+}
+
 /// Milliseconds since the epoch.
 fn now_ms() -> u64 {
     std::time::UNIX_EPOCH
@@ -828,6 +845,173 @@ impl Hub {
             .spawn_durable(&created, None, format!("restart-{id}"), build)
             .map_err(Self::memory)?;
         Ok(created)
+    }
+
+    /// The cron jobs of every bot, as persisted.
+    pub fn cronjobs(&self) -> Result<Vec<CronJob>, ConfigError> {
+        Ok(self.team.store()?.cronjobs().map_err(Self::memory)?)
+    }
+
+    /// Syncs the `[[cron]]` tables of every bot file into the database, at
+    /// startup before the watcher starts: new jobs are upserted, jobs removed
+    /// from a file are disabled, and a job whose next run is past gets one
+    /// from now — what passed while the server was down is not replayed.
+    pub fn sync_cronjobs(self: &Arc<Self>) -> Result<(), ConfigError> {
+        cron_tool::wire(self);
+        let config = self.team.config()?;
+        let store = self.team.store()?;
+        for (name, bot) in &config.bots {
+            if let Err(e) = cron::sync(store, name, &bot.cron) {
+                eprintln!("cron jobs of {name} not synced: {e}");
+            }
+        }
+        Ok(())
+    }
+
+    /// Runs one cron job now, the way the watcher, an RPC `cron.run` and the
+    /// `cron` tool all do: the conversation is resolved (a dedicated
+    /// `cron: <name>` one is created at the first run and reused after), a
+    /// durable ticket of kind `cron` is registered, and a turn of the bot is
+    /// started in the conversation through its session — it alone can write
+    /// there, the archive of an open conversation being locked by its live
+    /// session.
+    ///
+    /// The ticket follows the turn through `spawn_durable`: the monitor below
+    /// answers with the message stored right after the prompt, once no turn is
+    /// outstanding any more, and the ticket is written `done` with that
+    /// answer, truncated. Limits, documented: `task.stop` cuts the monitor,
+    /// not the turn already running in the session; and the answer is delivered
+    /// to the next turn of the conversation, as any durable ticket's is.
+    pub async fn run_cron(&self, id: &str) -> Result<TaskInfo, ConfigError> {
+        let store = self.team.store()?;
+        let job = store
+            .cronjob(id)
+            .map_err(Self::memory)?
+            .ok_or_else(|| Self::memory(format!("no cron job `{id}`")))?;
+        if !job.enabled {
+            return Err(Self::memory(format!("cron job `{id}` is disabled")));
+        }
+        // The bot may have been retired since the job was synced.
+        self.team.config()?.bot(&job.bot)?;
+        let tasks = self.tasks()?.clone();
+        // Overlap: while the previous run still goes, this one is skipped and
+        // only the next run is moved.
+        if job.on_overlap == Overlap::Skip
+            && let Some(ticket) = job.last_ticket
+            && let Ok(Some(info)) = tasks.get(ticket)
+            && info.state == TaskState::Running
+        {
+            let next = cron::next_run(&job.schedule, Local::now()).map_err(Self::memory)?;
+            cron::set_next_run(store, &job, next).map_err(Self::memory)?;
+            return Err(Self::memory(format!(
+                "cron job `{id}` skipped: ticket #{ticket} is still running"
+            )));
+        }
+        // The conversation: the stored one while it exists, else a dedicated
+        // one, created at the first run and reused after.
+        let conversation = match job.conversation {
+            Some(id) if store.conversation(id).map_err(Self::memory)?.is_some() => id,
+            _ => {
+                let created = store
+                    .create_conversation(&job.bot, None)
+                    .map_err(Self::memory)?;
+                store
+                    .rename(created.id, &format!("cron: {}", job.name))
+                    .map_err(Self::memory)?;
+                store
+                    .set_cronjob_conversation(id, created.id)
+                    .map_err(Self::memory)?;
+                created.id
+            }
+        };
+        // Subscribed before the send: no event of the turn is missed. The
+        // ticket is registered once the conversation is known to open, so a
+        // failure here leaves no ticket running for nothing.
+        let (live, _) = self.live(conversation)?;
+        let mut received = live.events.subscribe();
+        let mark = store
+            .load(&chat_key(conversation))
+            .map_err(Self::memory)?
+            .1
+            .last()
+            .map_or(0, |(id, _)| *id);
+        let created = tasks
+            .insert(conversation, &job.bot, &job.bot, cron::KIND, &job.prompt)
+            .map_err(Self::memory)?;
+        if let Err(e) = self
+            .send_with(conversation, job.prompt.clone(), None, Vec::new())
+            .await
+        {
+            let _ = tasks.set_state(created.id, TaskState::Done, Some(e.to_string()), Some(true));
+            return Err(e);
+        }
+        let watched = live.clone();
+        let history = store.clone();
+        let prompt = job.prompt.clone();
+        let build = move |_: mpsc::Sender<Event>,
+                          _: Desk|
+              -> BoxFuture<'static, Result<String, String>> {
+            async move {
+                // A session runs one turn at a time and every sent message
+                // counts until its turn ends: when none is outstanding any
+                // more, ours has been answered.
+                loop {
+                    match received.recv().await {
+                        Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {
+                            if lock(&watched.status).turns == 0 {
+                                break;
+                            }
+                        }
+                        Err(broadcast::error::RecvError::Closed) => {
+                            return Err("the conversation was closed".into());
+                        }
+                    }
+                }
+                // The answer: the message stored right after our prompt.
+                let (_, saved) = history.load(&chat_key(conversation))?;
+                let asked = saved.iter().position(|(id, message)| {
+                    *id > mark && message.role == Role::User && text_of(message).contains(&prompt)
+                });
+                let answer = asked
+                    .and_then(|i| saved.get(i + 1))
+                    .filter(|(_, message)| message.role == Role::Assistant);
+                match answer {
+                    Some((_, message)) => Ok(veloce_tools::truncate(text_of(message))),
+                    None => Err("the turn ended without an answer".into()),
+                }
+            }
+            .boxed()
+        };
+        tasks
+            .spawn_durable(&created, None, format!("cron-{}", created.id), build)
+            .map_err(Self::memory)?;
+        let next = cron::next_run(&job.schedule, Local::now()).map_err(Self::memory)?;
+        store
+            .set_cronjob_run(id, cron::unix_now(), next, created.id)
+            .map_err(Self::memory)?;
+        store
+            .prune_tasks(conversation, cron::KIND, cron::PRUNE_TICKETS)
+            .map_err(Self::memory)?;
+        store
+            .prune_messages(conversation, cron::PRUNE_MESSAGES)
+            .map_err(Self::memory)?;
+        Ok(created)
+    }
+
+    /// Runs every due cron job and returns how many started. Called by the
+    /// server watcher on each tick; a job that fails is logged and left for
+    /// the next tick.
+    pub async fn run_due_crons(self: &Arc<Self>) -> Result<usize, ConfigError> {
+        cron_tool::wire(self);
+        let jobs = self.team.store()?.cronjobs().map_err(Self::memory)?;
+        let mut ran = 0;
+        for job in cron::due(&jobs, cron::unix_now()) {
+            match self.run_cron(&job.id).await {
+                Ok(_) => ran += 1,
+                Err(e) => eprintln!("cron job {} not run: {e}", job.id),
+            }
+        }
+        Ok(ran)
     }
 
     /// Stops the processes of what is about to be deleted.

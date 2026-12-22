@@ -21,6 +21,7 @@ use crate::attachments::Attachments;
 use crate::pricing::{self, Pricing};
 
 use crate::context::{self, Archive, Lightening, RECALL, recall_def, session_of};
+use crate::cron_tool::CronTool;
 use crate::goal;
 use crate::judge::{Case, deny, judge};
 use crate::later::{Asks, Consultation, JOB, Job, Place, Source};
@@ -346,6 +347,11 @@ impl Agent {
             .any(|t| matches!(t.def().name.as_str(), SHELL | ASK))
         {
             tools.push(Arc::new(Job));
+        }
+        // `cron` manages the jobs of the bot's own file; a bot without any
+        // declared is not offered the tool.
+        if !self.bot.cron.is_empty() {
+            tools.push(Arc::new(CronTool::new(&self.bot.name, self.ledger.clone())));
         }
         self.tools = tools;
         self.guard = Some((policy, context));
