@@ -467,7 +467,7 @@ impl Proc {
         // Always there, even without tools (an empty list): the server of the
         // config would else fail to start, and Vibe wait for it.
         let (socket, listener) = Socket::bind_in(&dir.0)?;
-        tasks.spawn(claude_mcp::serve(socket, listener, tools, sender));
+        tasks.spawn(claude_mcp::serve_many(socket, listener, tools, sender));
         let mut command = Command::new(program);
         command
             .current_dir(&dir.0)

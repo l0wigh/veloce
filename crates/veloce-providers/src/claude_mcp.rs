@@ -106,6 +106,31 @@ pub(crate) async fn serve(
         return;
     };
     drop((listener, socket));
+    connection(stream, tools, calls).await;
+}
+
+/// Serves every connection to `socket`, for Vibe: it starts the bridge once
+/// to list the tools, then again to call them. The socket is in a private
+/// folder of the program.
+pub(crate) async fn serve_many(
+    socket: Socket,
+    listener: UnixListener,
+    tools: Vec<ToolDef>,
+    calls: UnboundedSender<McpCall>,
+) {
+    let _socket = socket;
+    let mut connections = tokio::task::JoinSet::new();
+    while let Ok((stream, _)) = listener.accept().await {
+        connections.spawn(connection(stream, tools.clone(), calls.clone()));
+        while connections.try_join_next().is_some() {}
+    }
+}
+
+async fn connection(
+    stream: tokio::net::UnixStream,
+    tools: Vec<ToolDef>,
+    calls: UnboundedSender<McpCall>,
+) {
     let (read, mut write) = stream.into_split();
     let (out, mut queue) = mpsc::unbounded_channel::<Value>();
     let writer = async move {
@@ -181,6 +206,40 @@ mod tests {
     /// The socket of the bridge speaks MCP and nothing else: no `mcp.*` method
     /// of the web interface (nor any other RPC) answers there, and a tool call
     /// by such a name is only an unknown tool.
+    /// Vibe lists the tools through one bridge, then calls them through
+    /// another: the second connection is served too.
+    #[tokio::test]
+    async fn vibe_reaches_the_tools_after_listing_them() {
+        let (socket, listener) = Socket::bind().unwrap();
+        let path = socket.path();
+        let tool = ToolDef {
+            name: "read".into(),
+            description: "d".into(),
+            schema: json!({"type": "object"}),
+        };
+        let (calls, mut seen) = mpsc::unbounded_channel();
+        tokio::spawn(serve_many(socket, listener, vec![tool], calls));
+        let ask = async |line: &str| {
+            let stream = UnixStream::connect(&path).await.unwrap();
+            let (read, mut write) = stream.into_split();
+            write
+                .write_all(format!("{line}\n").as_bytes())
+                .await
+                .unwrap();
+            (BufReader::new(read).lines(), write)
+        };
+        let (mut lines, write) = ask(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#).await;
+        let answer: Value =
+            serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+        assert_eq!(answer["result"]["tools"][0]["name"], "read");
+        drop((lines, write));
+        let _second = ask(
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"read","arguments":{}}}"#,
+        )
+        .await;
+        assert_eq!(seen.recv().await.unwrap().name, "read");
+    }
+
     #[tokio::test]
     async fn the_bridge_exposes_no_rpc_of_the_interface() {
         let (socket, listener) = Socket::bind().unwrap();

@@ -83,10 +83,25 @@ fn body(request: &Request) -> Value {
     body
 }
 
+/// Mistral refuses `reasoning_content` in the history (422 `extra_forbidden`):
+/// its thinking is not sent back.
+fn drop_reasoning(body: &mut Value) {
+    if let Some(messages) = body["messages"].as_array_mut() {
+        for m in messages {
+            if let Some(m) = m.as_object_mut() {
+                m.remove("reasoning_content");
+            }
+        }
+    }
+}
+
 /// `reasoning_effort`, or the `reasoning` object of OpenRouter. Ollama and the
 /// other compatible servers take the former.
-fn attempts(request: &Request, openrouter: bool) -> Vec<Attempt> {
-    let plain = body(request);
+fn attempts(request: &Request, openrouter: bool, mistral: bool) -> Vec<Attempt> {
+    let mut plain = body(request);
+    if mistral {
+        drop_reasoning(&mut plain);
+    }
     let Some(effort) = request.reasoning else {
         return vec![Attempt::plain(plain)];
     };
@@ -239,7 +254,11 @@ fn usage(u: &Value) -> Usage {
 
 impl Provider for OpenAiCompat {
     fn stream(&self, request: Request) -> ChunkStream {
-        let attempts = attempts(&request, self.url.contains("openrouter.ai"));
+        let attempts = attempts(
+            &request,
+            self.url.contains("openrouter.ai"),
+            self.url.contains("api.mistral.ai"),
+        );
         let fallback = self.reasoning.clone();
         let mut http = self.client.post(&self.url);
         if let Some(key) = &self.api_key {
@@ -340,6 +359,17 @@ mod tests {
             out[1],
             serde_json::json!({"role": "user", "content": "one\ntwo"})
         );
+    }
+
+    #[test]
+    fn mistral_gets_no_reasoning_content_back() {
+        let mut body = serde_json::json!({"messages": [
+            {"role": "assistant", "content": "", "tool_calls": [], "reasoning_content": "thought"},
+            {"role": "user", "content": "hi"},
+        ]});
+        super::drop_reasoning(&mut body);
+        assert!(!body.to_string().contains("reasoning_content"));
+        assert_eq!(body["messages"][1]["content"], "hi");
     }
 }
 
