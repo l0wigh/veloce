@@ -1,5 +1,6 @@
 // What the settings screens compute, apart from their markup.
 import type { ProviderInfo } from "../../lib/proto/ProviderInfo";
+import type { Allowance } from "../../lib/proto/Allowance";
 import type { ProviderState } from "../../lib/proto/ProviderState";
 
 /** Offered in this order, the easiest to get started with first. */
@@ -9,6 +10,7 @@ export const KNOWN = [
   "openai",
   "gemini",
   "mistral",
+  "mistral-vibe",
   "openrouter",
   "ollama",
   "opencode-go",
@@ -22,6 +24,7 @@ const LABELS: Record<Known, string> = {
   openai: "OpenAI",
   gemini: "Google Gemini",
   mistral: "Mistral (API)",
+  "mistral-vibe": "Mistral (Vibe)",
   openrouter: "OpenRouter",
   ollama: "Ollama",
   "opencode-go": "OpenCode Go",
@@ -35,6 +38,7 @@ const DEFAULT_MODELS: Record<Known, string> = {
   openai: "gpt-6.1-sol",
   gemini: "",
   mistral: "mistral-small-latest",
+  "mistral-vibe": "mistral-5-0-flash",
   openrouter: "anthropic/claude-sonnet-5.5",
   ollama: "qwen3",
   "opencode-go": "deepseek-v4.1-flash",
@@ -55,8 +59,11 @@ export function sortProviders(providers: ProviderInfo[]): ProviderInfo[] {
 
 export type KeyState = "saved" | "missing" | "subscription" | "none";
 
+/** Providers that run a program signed in with a subscription: no key. */
+export const isSubscription = (kind: string) => kind === "claude-code" || kind === "mistral-vibe";
+
 export function keyState(provider: ProviderInfo): KeyState {
-  if (provider.kind === "claude-code") return "subscription";
+  if (isSubscription(provider.kind)) return "subscription";
   if (!provider.key_env) return "none";
   return provider.has_key ? "saved" : "missing";
 }
@@ -126,4 +133,13 @@ export function stateTone(state: ProviderState): "ok" | "neutral" | "danger" {
 /** The lines of an installation, the last ones only: the first lines scroll away. */
 export function keepLines(lines: readonly string[], line: string, max = 200): string[] {
   return [...lines, line].slice(-max);
+}
+
+/**
+ * What to warn about in a Vibe allowance: usage past 100 % is billed (pay-as-you-go),
+ * or it is used up and Vibe pauses until the reset.
+ */
+export function allowanceNotice(a: Allowance): "billed" | "empty" | null {
+  if (a.pay_as_you_go) return "billed";
+  return a.used_percent >= 100 ? "empty" : null;
 }

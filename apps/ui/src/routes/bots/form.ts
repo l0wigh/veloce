@@ -140,6 +140,7 @@ const PROVIDER_NAMES: Record<string, string> = {
   anthropic: "Anthropic (Claude)",
   gemini: "Google Gemini",
   mistral: "Mistral (API)",
+  "mistral-vibe": "Mistral (Vibe)",
   openai: "OpenAI",
   openrouter: "OpenRouter",
   opencode: "OpenCode Zen",

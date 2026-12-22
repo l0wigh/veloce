@@ -7,9 +7,13 @@
 </script>
 
 {#if provider.kind === "claude-code"}
-  <p>{t("claude_login")}</p>
+  <p>{t("subscription_login")}</p>
   <code class="mono">veloce login claude</code>
   <p class="muted">{t("claude_note")}</p>
+{:else if provider.kind === "mistral-vibe"}
+  <p>{t("subscription_login")}</p>
+  <code class="mono">veloce login mistral-vibe</code>
+  <p class="muted">{t("vibe_note")}</p>
 {:else if provider.name === "ollama"}
   <p>{t("ollama_note")}</p>
   <code class="mono">ollama pull qwen3</code>

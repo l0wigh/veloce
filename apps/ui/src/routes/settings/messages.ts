@@ -36,6 +36,8 @@ export const t = messages(
 
     provider_anthropic: "Claude models. Needs an API key from console.anthropic.com, paid per use.",
     "provider_claude-code": "Uses your Claude subscription. No key, but one sign-in in a terminal.",
+    provider_mistral: "Mistral models through the API. Needs an API key from console.mistral.ai, paid per use.",
+    "provider_mistral-vibe": "Uses your Mistral Vibe subscription. No key, but one sign-in in a terminal.",
     provider_openai: "GPT models. Needs an API key from platform.openai.com, paid per use.",
     provider_gemini: "Google models. Needs an API key from aistudio.google.com.",
     provider_openrouter: "Many models with one key. Needs an API key from openrouter.ai, paid per use.",
@@ -44,9 +46,10 @@ export const t = messages(
     provider_opencode: "Many models, paid per use. Needs an API key from opencode.ai.",
     provider_custom: "Added by you: {url}",
 
-    claude_login:
+    subscription_login:
       "On the computer where Veloce runs, open a terminal, type this command and follow the instructions. You only do it once.",
     claude_note: "Claude Code (the “claude” program) must be installed there. Personal use only.",
+    vibe_note: "Mistral Vibe (the “vibe-acp” program) must be installed there. Personal use only.",
     ollama_note:
       "No key needed. Install Ollama (ollama.com) on the computer where Veloce runs, then download a model there, for example:",
     no_key_needed: "No key needed.",
@@ -93,13 +96,17 @@ export const t = messages(
     status_program_missing: "Program missing",
     status_broken: "Problem",
     status_version: "Version {version}",
-    claude_missing:
-      "The “claude” program is not installed on the computer where Veloce runs. Veloce can install it for you, with the official installer of Anthropic.",
-    claude_install: "Install",
-    claude_installing: "Installing…",
-    claude_install_log: "Progress of the installation",
-    claude_install_done: "Claude Code is installed.",
-    claude_install_failed: "The installation failed: {error}",
+    program_missing:
+      "The “{program}” program is not installed on the computer where Veloce runs. Veloce can install it for you, with the official installer of {maker}.",
+    program_install: "Install",
+    program_installing: "Installing…",
+    program_install_log: "Progress of the installation",
+    program_install_done: "{name} is installed.",
+    program_install_failed: "The installation failed: {error}",
+    allowance_resets: "Vibe allowance: {used}% used, resets on {date}",
+    allowance_used: "Vibe allowance: {used}% used",
+    allowance_billed: "Pay-as-you-go is on: usage past 100% is billed.",
+    allowance_empty: "Allowance used up: the bots on mistral-vibe are paused until it resets.",
     add_key: "Add key",
     replace_key: "Replace key",
     key_of: "Key for {name}",
@@ -211,6 +218,8 @@ export const t = messages(
 
     provider_anthropic: "Modèles Claude. Il faut une clé API de console.anthropic.com, payée à l'usage.",
     "provider_claude-code": "Utilise votre abonnement Claude. Pas de clé, mais une connexion dans un terminal.",
+    provider_mistral: "Modèles Mistral par l'API. Il faut une clé API de console.mistral.ai, payée à l'usage.",
+    "provider_mistral-vibe": "Utilise votre abonnement Mistral Vibe. Pas de clé, mais une connexion dans un terminal.",
     provider_openai: "Modèles GPT. Il faut une clé API de platform.openai.com, payée à l'usage.",
     provider_gemini: "Modèles de Google. Il faut une clé API de aistudio.google.com.",
     provider_openrouter: "Beaucoup de modèles avec une seule clé. Clé API de openrouter.ai, payée à l'usage.",
@@ -219,9 +228,10 @@ export const t = messages(
     provider_opencode: "Beaucoup de modèles, payés à l'usage. Il faut une clé API de opencode.ai.",
     provider_custom: "Ajouté par vous : {url}",
 
-    claude_login:
+    subscription_login:
       "Sur l'ordinateur où tourne Veloce, ouvrez un terminal, tapez cette commande et suivez les instructions. C'est à faire une seule fois.",
     claude_note: "Claude Code (le programme « claude ») doit y être installé. Usage personnel uniquement.",
+    vibe_note: "Mistral Vibe (le programme « vibe-acp ») doit y être installé. Usage personnel uniquement.",
     ollama_note:
       "Pas de clé. Installez Ollama (ollama.com) sur l'ordinateur où tourne Veloce, puis téléchargez-y un modèle, par exemple :",
     no_key_needed: "Aucune clé n'est nécessaire.",
@@ -267,13 +277,17 @@ export const t = messages(
     status_program_missing: "Programme manquant",
     status_broken: "Problème",
     status_version: "Version {version}",
-    claude_missing:
-      "Le programme « claude » n'est pas installé sur l'ordinateur où tourne Veloce. Veloce peut l'installer pour vous, avec l'installateur officiel d'Anthropic.",
-    claude_install: "Installer",
-    claude_installing: "Installation…",
-    claude_install_log: "Progression de l'installation",
-    claude_install_done: "Claude Code est installé.",
-    claude_install_failed: "L'installation a échoué : {error}",
+    program_missing:
+      "Le programme « {program} » n'est pas installé sur l'ordinateur où tourne Veloce. Veloce peut l'installer pour vous, avec l'installateur officiel de {maker}.",
+    program_install: "Installer",
+    program_installing: "Installation…",
+    program_install_log: "Progression de l'installation",
+    program_install_done: "{name} est installé.",
+    program_install_failed: "L'installation a échoué : {error}",
+    allowance_resets: "Poche Vibe : {used} % utilisés, remise à zéro le {date}",
+    allowance_used: "Poche Vibe : {used} % utilisés",
+    allowance_billed: "Paiement au-delà du forfait activé : l'usage après 100 % est facturé",
+    allowance_empty: "Poche épuisée : les bots sur mistral-vibe sont en pause jusqu'à la remise à zéro",
     add_key: "Ajouter la clé",
     replace_key: "Changer la clé",
     key_of: "Clé pour {name}",

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ProviderInfo } from "../../lib/proto/ProviderInfo";
-import { defaultModel, keepLines, keyState, stateTone, keyVariable, money, sortProviders, toName, parseAmount, parseSteps } from "./helpers";
+import { allowanceNotice, defaultModel, isSubscription, keepLines, keyState, stateTone, keyVariable, money, sortProviders, toName, parseAmount, parseSteps } from "./helpers";
 
 const provider = (name: string, more: Partial<ProviderInfo> = {}): ProviderInfo => ({
   name,
@@ -80,5 +80,33 @@ describe("provider status", () => {
   it("keeps the last lines of an installation", () => {
     expect(keepLines(["a"], "b")).toEqual(["a", "b"]);
     expect(keepLines(["a", "b", "c"], "d", 3)).toEqual(["b", "c", "d"]);
+  });
+});
+
+describe("Mistral Vibe", () => {
+  it("is offered after the Mistral API, as a subscription with its own default model", () => {
+    const list = [
+      provider("opencode"),
+      provider("mistral-vibe", { kind: "mistral-vibe" }),
+      provider("mistral"),
+      provider("claude-code", { kind: "claude-code" }),
+    ];
+    expect(sortProviders(list).map((p) => p.name)).toEqual(["claude-code", "mistral", "mistral-vibe", "opencode"]);
+    expect(keyState(list[1])).toBe("subscription");
+    expect(isSubscription("claude-code")).toBe(true);
+    expect(isSubscription("openai")).toBe(false);
+    expect(defaultModel("mistral-vibe", [])).toBe("mistral-5-0-flash");
+    expect(defaultModel("mistral-vibe", ["mistral-large-4-0", "mistral-5-0-flash"])).toBe("mistral-5-0-flash");
+  });
+
+  it("warns about the bill with pay-as-you-go, and about the pause when it is used up", () => {
+    const a = (used_percent: number, pay_as_you_go = false) => ({ used_percent, resets: null, pay_as_you_go });
+    expect(allowanceNotice(a(12))).toBeNull();
+    expect(allowanceNotice(a(99))).toBeNull();
+    expect(allowanceNotice(a(100))).toBe("empty");
+    expect(allowanceNotice(a(130))).toBe("empty");
+    // Billed past 100 %: not paused.
+    expect(allowanceNotice(a(100, true))).toBe("billed");
+    expect(allowanceNotice(a(5, true))).toBe("billed");
   });
 });

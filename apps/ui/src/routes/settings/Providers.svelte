@@ -5,7 +5,9 @@
   import {
     Button, Card, Chip, confirm, errorText, Input, Modal, Notice, Section, Select, showError, Spinner, toasts,
   } from "../../lib/ui";
-  import { keepLines, keyState, keyVariable, label, sortProviders, stateTone, toName } from "./helpers";
+  import {
+    allowanceNotice, keepLines, keyState, keyVariable, label, sortProviders, stateTone, toName,
+  } from "./helpers";
   import KeyNote from "./KeyNote.svelte";
   import { t } from "./messages";
 
@@ -23,12 +25,18 @@
 
   /** Where each provider stands: connected or not, program installed or not. */
   let statuses = $state.raw<ProviderStatus[]>([]);
-  /** `claude` is being installed: from the click to the end. */
-  let starting = $state(false);
+  /** The provider whose program is being installed here: from the click to the end. */
+  let starting = $state("");
+  /** The provider the log and the result below are about. */
+  let target = $state("");
   let log = $state.raw<string[]>([]);
   let installed = $state(false);
   let installError = $state("");
-  const installing = $derived(starting || statuses.some((s) => s.installing));
+  /** One installation at a time, whatever the program. */
+  const busyInstalling = $derived(!!starting || statuses.some((s) => s.installing));
+  const installingOf = (name: string) => starting === name || !!statusOf(name)?.installing;
+  /** Maker of the installer of each subscription program. */
+  const MAKERS: Record<string, string> = { "claude-code": "Anthropic", "mistral-vibe": "Mistral" };
   const statusOf = (name: string) => statuses.find((s) => s.name === name);
 
   const newName = $derived(toName(name));
@@ -59,13 +67,26 @@
     void loadStatus();
   });
 
+  // The allowance of Vibe is read in the background: it comes with a later call.
+  let waits = 0;
+  $effect(() => {
+    const waiting = statuses.some((s) => s.kind === "mistral-vibe" && s.state === "connected" && !s.allowance);
+    if (!waiting || waits >= 6) return;
+    const timer = setTimeout(() => {
+      waits += 1;
+      void loadStatus();
+    }, 6000);
+    return () => clearTimeout(timer);
+  });
+
   // The installer's lines and its end come as notifications.
   $effect(() =>
     client.onNotification((n) => {
       if (n.method !== "providers.install") return;
+      target = n.params.provider;
       log = keepLines(log, n.params.text);
       if (n.params.phase === "line") return;
-      starting = false;
+      starting = "";
       installed = n.params.phase === "done";
       installError = installed ? "" : n.params.text;
       void loadStatus();
@@ -77,7 +98,7 @@
     if (!starting) return;
     const timer = setInterval(async () => {
       await loadStatus();
-      if (!statuses.some((s) => s.installing)) starting = false;
+      if (!statuses.some((s) => s.installing)) starting = "";
     }, 3000);
     return () => clearInterval(timer);
   });
@@ -86,11 +107,12 @@
     installError = "";
     installed = false;
     log = [];
-    starting = true;
+    target = provider.name;
+    starting = provider.name;
     try {
       await client.call("providers.install", { provider: provider.name });
     } catch (e) {
-      starting = false;
+      starting = "";
       installError = errorText(e);
     }
   }
@@ -214,30 +236,50 @@
           {/if}
         </div>
         {#if !p.builtin && p.base_url}<p class="muted mono url">{p.base_url}</p>{/if}
-        {#if state === "subscription" && (status?.state === "program_missing" || installing)}
+        {#if state === "subscription" && (status?.state === "program_missing" || installingOf(p.name))}
           <div class="stack">
-            <p>{t("claude_missing")}</p>
+            <p>{t("program_missing", { program: status?.program ?? p.name, maker: MAKERS[p.kind] ?? p.name })}</p>
             {#if session.can("providers.install")}
               <div>
-                <Button small variant="primary" busy={installing} disabled={installing} onclick={() => install(p)}>
-                  {installing ? t("claude_installing") : t("claude_install")}
+                <Button
+                  small
+                  variant="primary"
+                  busy={installingOf(p.name)}
+                  disabled={busyInstalling}
+                  onclick={() => install(p)}
+                >
+                  {installingOf(p.name) ? t("program_installing") : t("program_install")}
                 </Button>
               </div>
             {/if}
           </div>
         {:else if state === "subscription" && status?.state === "connected"}
           {#if status.version}<p class="muted">{t("status_version", { version: status.version })}</p>{/if}
+          {#if status.allowance}
+            {@const allowance = status.allowance}
+            {@const notice = allowanceNotice(allowance)}
+            <p>
+              {allowance.resets
+                ? t("allowance_resets", { used: allowance.used_percent, date: allowance.resets })
+                : t("allowance_used", { used: allowance.used_percent })}
+            </p>
+            {#if notice === "billed"}
+              <Notice>{t("allowance_billed")}</Notice>
+            {:else if notice === "empty"}
+              <Notice tone="danger" role="alert">{t("allowance_empty")}</Notice>
+            {/if}
+          {/if}
         {:else if state === "subscription"}
           <div class="stack"><KeyNote provider={p} /></div>
         {/if}
-        {#if state === "subscription" && installed && !installing}
-          <Notice tone="ok">{t("claude_install_done")}</Notice>
+        {#if state === "subscription" && target === p.name && installed && !installingOf(p.name)}
+          <Notice tone="ok">{t("program_install_done", { name: label(p.name) })}</Notice>
         {/if}
-        {#if state === "subscription" && installError}
-          <Notice tone="danger" role="alert">{t("claude_install_failed", { error: installError })}</Notice>
+        {#if state === "subscription" && target === p.name && installError}
+          <Notice tone="danger" role="alert">{t("program_install_failed", { error: installError })}</Notice>
         {/if}
-        {#if state === "subscription" && log.length && (installing || installError)}
-          <pre class="log mono" aria-label={t("claude_install_log")}>{log.join("\n")}</pre>
+        {#if state === "subscription" && target === p.name && log.length && (installingOf(p.name) || installError)}
+          <pre class="log mono" aria-label={t("program_install_log")}>{log.join("\n")}</pre>
         {/if}
         {#if ((state === "saved" || state === "missing") && session.can("provider.set_key")) || (!p.builtin && session.can("provider.remove"))}
           <div class="row actions">
