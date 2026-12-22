@@ -781,3 +781,10 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 - **Fixes after the real tests:** the Mistral API no longer receives `reasoning_content` in the history (422 `extra_forbidden`); the `mistral-vibe` MCP bridge serves every connection, so listing tools and calling them work in separate connections.
 - **Verified:** full test pass on the release commit (see `ops/full-tests/summary`); targeted tests for the two fixes.
 - **Not verified:** which allowance `mistral-vibe` consumes (API usage observed, to investigate later); several real `vibe-acp` at once; real Exa → DuckDuckGo fallback and iPhone/Safari for the 0.11.0 changes.
+
+## 2026-12-22 — Reliability branch: durable tickets (cadrage)
+- Branch fiabilite-tickets-durables from 01005c7 (0.12.0 released, master == origin). Approved plan: five blocks, heart = durable ask/subagent tickets; reuse tickets, overview, process registry and export/import; no parallel system. Nothing pushed without the human's explicit agreement.
+- **Done (cadrage):** spec written at ../specs/fiabilite.md (states, owners, stop rights, restart behavior, permissions while away, proto/RPC/UI, room spending cap, restore proof); backlog of NOTES-athena.md audited by nova — 18 entries removed with evidence (judge JSON 0.6.0, traces in export 4d80118, processes panel 0.10.0, MCP 0.8.0, plan/goal modes, web tools 0.11.0, tolerant config 0.10.0, ...), doubtful ones kept and annotated.
+- **In progress:** lot 2a (orion) — SQLite table tasks, TaskState/TaskInfo, Pulse.tasks, RPC task.list; lot 2b next: tickets outliving the calling turn in later.rs/agent.rs.
+- **Not verified:** nothing of the branch yet; no test run on this branch so far.
+
