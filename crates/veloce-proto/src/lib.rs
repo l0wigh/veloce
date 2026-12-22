@@ -438,11 +438,93 @@ pub struct BotSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub role: Option<String>,
+    /// Cron jobs of the bot file, declared as `[[cron]]` tables.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(optional, as = "Option<Vec<CronSpec>>"))]
+    pub cron: Vec<CronSpec>,
     /// Pixel companion drawn by the user; absent, the interface computes one
     /// from the name. Kept last: in a bot file it is a table.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub appearance: Option<Appearance>,
+}
+
+/// What a cron job does when its previous run is still in progress.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub enum Overlap {
+    /// The occurrence is skipped while the previous run is still running.
+    #[default]
+    Skip,
+    /// Each occurrence starts a run, even if the previous one is still running.
+    Allow,
+}
+
+/// A `[[cron]]` table of a bot file: a schedule that asks the bot something.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(deny_unknown_fields)]
+pub struct CronSpec {
+    /// Unique name within the bot; the job id is `<bot>/<name>`.
+    pub name: String,
+    /// Cron expression of 5 fields, in the server timezone.
+    pub schedule: String,
+    /// What the bot is asked at each run.
+    pub prompt: String,
+    /// Id or title of the conversation to write in; absent, the bot chooses
+    /// it with the human through the `cron` tool.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
+    pub conversation: Option<String>,
+    /// Whether the job runs; true by default.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// Whether to replay the runs missed while the server was down; false by default.
+    #[serde(default)]
+    pub catch_up: bool,
+    /// What to do when the previous run is still in progress; `skip` by default.
+    #[serde(default)]
+    pub on_overlap: Overlap,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// A cron job, as persisted and as `cron.list` gives it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct CronJob {
+    /// `<bot>/<name>`.
+    pub id: String,
+    /// The bot that owns the job.
+    pub bot: String,
+    /// The name of the `[[cron]]` table in the bot file.
+    pub name: String,
+    /// Cron expression of 5 fields, in the server timezone.
+    pub schedule: String,
+    /// What the bot is asked at each run.
+    pub prompt: String,
+    /// Id of the resolved conversation; None before the first run or the choice of the bot.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional, type = "number | null"))]
+    pub conversation: Option<i64>,
+    pub enabled: bool,
+    pub catch_up: bool,
+    pub on_overlap: Overlap,
+    /// Unix time, in seconds, of the last run.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional, type = "number | null"))]
+    pub last_run: Option<i64>,
+    /// Unix time, in seconds, of the next run.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional, type = "number | null"))]
+    pub next_run: Option<i64>,
+    /// Id of the ticket of the last run.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional, type = "number | null"))]
+    pub last_ticket: Option<i64>,
 }
 
 /// Side of the companion grid.
@@ -1137,7 +1219,7 @@ pub struct TaskInfo {
     pub caller: String,
     /// The bot called, or `bot#n` for a subagent.
     pub target: String,
-    /// `ask` or `subagent`.
+    /// `ask`, `subagent` or `cron`.
     pub kind: String,
     pub state: TaskState,
     /// Milliseconds since the epoch.
@@ -1469,6 +1551,9 @@ mod bindings {
             UpdateHow,
             UpdateStatus,
             BotSpec,
+            Overlap,
+            CronSpec,
+            CronJob,
             Appearance,
             Usage,
             PlanPhase,
