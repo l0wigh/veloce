@@ -56,17 +56,52 @@ const TOOL_TIMEOUT: Duration = Duration::from_secs(TOOL_WAIT.as_secs() + 60);
 /// The `config.toml` of the home: the settings and our MCP server, which is
 /// declared here and not in `session/new` to have its own timeouts. It runs in
 /// the folder of the program, where the socket is: the path is relative.
-fn config(bridge: &Path) -> String {
+///
+/// Vibe keeps the tool list of a server for 24 h, under a key made of its
+/// config: `--tools` (ignored by the bridge) gives each tool set its own key.
+fn config(bridge: &Path, tools: &[crate::ToolDef]) -> String {
     let quote = |text: &str| serde_json::to_string(text).unwrap_or_default();
     format!(
         "{SETTINGS}\n[[mcp_servers]]\nname = {}\ntransport = \"stdio\"\ncommand = {}\n\
-         args = [\"mcp-bridge\", \"--socket\", {}]\nstartup_timeout_sec = 30\n\
+         args = [\"mcp-bridge\", \"--socket\", {}, \"--tools\", {}]\nstartup_timeout_sec = 30\n\
          tool_timeout_sec = {}\n",
         quote(SERVER),
         quote(&bridge.to_string_lossy()),
         quote(SOCKET),
+        quote(&tools_key(tools)),
         TOOL_TIMEOUT.as_secs(),
     )
+}
+
+/// First 16 hex digits of the SHA-256 of the tool set as JSON; the empty set
+/// has its own value too.
+fn tools_key(tools: &[crate::ToolDef]) -> String {
+    use sha2::{Digest, Sha256};
+    let json = serde_json::to_vec(tools).unwrap_or_default();
+    Sha256::digest(json)
+        .iter()
+        .take(8)
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// One lock by `VIBE_HOME`, held from the write of its `config.toml` to the
+/// answer of `session/new`: `vibe-acp` reads the file at its start, and the
+/// file is shared by programs with other tool sets.
+async fn lock_home(home: &Path) -> tokio::sync::OwnedMutexGuard<()> {
+    static LOCKS: Mutex<Vec<(PathBuf, Arc<tokio::sync::Mutex<()>>)>> = Mutex::new(Vec::new());
+    let lock = {
+        let mut locks = LOCKS.lock().unwrap_or_else(PoisonError::into_inner);
+        match locks.iter().find(|(path, _)| path == home) {
+            Some((_, lock)) => lock.clone(),
+            None => {
+                let lock = Arc::new(tokio::sync::Mutex::new(()));
+                locks.push((home.to_owned(), lock.clone()));
+                lock
+            }
+        }
+    };
+    lock.lock_owned().await
 }
 
 /// Longest silence accepted from the program.
@@ -172,15 +207,19 @@ impl MistralVibe {
     /// killed after. `None` when the answer is not a reading (not signed in,
     /// not a Vibe plan…). It sets nothing and sends nothing else.
     pub async fn allowance(&self) -> Result<Option<Allowance>, VibeError> {
-        let mut proc = Proc::spawn(
-            &self.command,
-            &self.workdir,
-            &self.home,
-            &self.bridge,
-            Vec::new(),
-        )
-        .await?;
-        proc.handshake().await?;
+        let mut proc = {
+            let _home = lock_home(&self.home).await;
+            let mut proc = Proc::spawn(
+                &self.command,
+                &self.workdir,
+                &self.home,
+                &self.bridge,
+                Vec::new(),
+            )
+            .await?;
+            proc.handshake().await?;
+            proc
+        };
         proc.ask(vec![text_block("/usage".into())]);
         let asked = proc.next_id;
         let deadline = Instant::now() + IDLE;
@@ -275,7 +314,7 @@ fn write_config(home: &Path, config: &str) -> std::io::Result<()> {
 /// each start: `veloce login` runs `vibe --setup` with it.
 pub fn prepare_home(home: &Path) -> std::io::Result<()> {
     let bridge = this_program().unwrap_or_else(|_| "veloce".into());
-    write_config(home, &config(&bridge))
+    write_config(home, &config(&bridge, &[]))
 }
 
 /// A private empty folder for one program. Removed on drop.
@@ -404,6 +443,8 @@ impl Proc {
         request: &Request,
         thinking: &str,
     ) -> Result<Self, VibeError> {
+        // Held until `session/new` is answered (`open` goes a little further).
+        let _home = lock_home(home).await;
         let mut proc = Self::spawn(program, workdir, home, bridge, request.tools.clone()).await?;
         proc.open(request, thinking).await?;
         Ok(proc)
@@ -417,7 +458,7 @@ impl Proc {
         bridge: &Path,
         tools: Vec<crate::ToolDef>,
     ) -> Result<Self, VibeError> {
-        write_config(home, &config(bridge))?;
+        write_config(home, &config(bridge, &tools))?;
         let dir = WorkDir::create(workdir)?;
         let mut tasks = JoinSet::new();
         let (sender, calls) = mpsc::unbounded_channel();
@@ -1105,6 +1146,32 @@ impl Provider for MistralVibe {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tool(name: &str) -> crate::ToolDef {
+        crate::ToolDef {
+            name: name.into(),
+            description: String::new(),
+            schema: json!({}),
+        }
+    }
+
+    fn args_of(tools: &[crate::ToolDef]) -> String {
+        let text = config(Path::new("/bin/veloce"), tools);
+        let line = text.lines().find(|l| l.starts_with("args = ")).unwrap();
+        line.to_owned()
+    }
+
+    #[test]
+    fn each_tool_set_has_its_own_fingerprint() {
+        let shell = [tool("shell")];
+        let both = [tool("shell"), tool("read")];
+        assert_ne!(args_of(&shell), args_of(&both));
+        assert_ne!(args_of(&[]), args_of(&shell));
+        assert_eq!(args_of(&shell), args_of(&[tool("shell")]));
+        assert!(args_of(&[]).contains("\"--tools\", \""));
+        assert_eq!(tools_key(&[]).len(), 16);
+        assert!(tools_key(&both).bytes().all(|b| b.is_ascii_hexdigit()));
+    }
 
     #[test]
     fn reasoning_levels_map_to_the_three_of_vibe() {

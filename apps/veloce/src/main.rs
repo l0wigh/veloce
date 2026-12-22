@@ -195,6 +195,10 @@ enum Cmd {
     McpBridge {
         #[arg(long)]
         socket: std::path::PathBuf,
+        // Only tells tool sets apart in the config of a program that caches
+        // the tools of its servers (Vibe): not used.
+        #[arg(long)]
+        tools: Option<String>,
     },
 }
 
@@ -1187,7 +1191,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         Cmd::Lang(command) => lang(command),
-        Cmd::McpBridge { socket } => mcp_bridge::run(&socket),
+        Cmd::McpBridge { socket, .. } => mcp_bridge::run(&socket),
         Cmd::ApplyUpdate(job) => {
             apply::apply(&job, &mut apply::Systemd::new(job.listen));
             Ok(())
