@@ -99,7 +99,10 @@
                 onchange={() => (picked = name)}
               />
               <BotFrame size="md" bot={name}><Avatar bot={name} size={24} /></BotFrame>
-              <span>{name}</span>
+              <span class="who">
+                <span>{name}</span>
+                {#if bots.roles[name]}<small class="muted">{bots.roles[name]}</small>{/if}
+              </span>
             </label>
           {/each}
         </div>
@@ -163,9 +166,16 @@
     font-weight: 600;
     cursor: pointer;
   }
-  label span {
+  .who {
+    display: flex;
+    flex-direction: column;
     min-width: 0;
     overflow-wrap: anywhere;
+  }
+  .who small {
+    font-size: var(--text-xs);
+    font-weight: 400;
+    line-height: 1.25;
   }
   label.selected {
     border-color: var(--accent);
