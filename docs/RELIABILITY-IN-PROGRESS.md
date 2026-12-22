@@ -17,7 +17,7 @@ agreement.
 | Lot 2b — durable `ask`/`subagent` tickets (survive the calling turn, stoppable from any turn, restart, permission auto-refusal) | committed (`1184935`), reviewed by athena, targeted tests re-run green |
 | Lot 2c — overview UI (state, result, Stop/Restart buttons) | committed (`dd22da0`), verified by athena (vitest 353/353, svelte-check 0/0) |
 | Block 3 — process state `unknown` after a restart (keep processes) | committed (`186063f`), verified by athena; setsid descendant limit documented in PROGRESS.md |
-| Block 4 — per-room cost grouping and optional room cap | in progress (orion) |
+| Block 4 — per-room cost grouping and optional room cap | committed (986c89b), verified by orion (targeted tests) |
 | Block 5 — export/import proof incl. the `tasks` table | not started |
 
 ## API surface (for cronjobs and other conversations)
