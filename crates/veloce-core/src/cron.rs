@@ -207,7 +207,8 @@ mod tests {
             job("c", Some(200)),
             job("d", None),
         ];
-        let picked: Vec<&str> = due(&jobs, 150).iter().map(|j| j.id.as_str()).collect();
+        let due_jobs = due(&jobs, 150);
+        let picked: Vec<&str> = due_jobs.iter().map(|j| j.id.as_str()).collect();
         assert_eq!(picked, ["a"]);
     }
 

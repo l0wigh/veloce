@@ -365,6 +365,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "croner"
+version = "5.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4b4433a7d26c27ea90f2314a2086bee02498f918365739d13d29dbb903534bb9"
+dependencies = [
+ "chrono",
+ "jiff",
+ "serde",
+]
+
+[[package]]
 name = "crossterm"
 version = "0.29.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2961,6 +2972,8 @@ name = "veloce-core"
 version = "0.12.0"
 dependencies = [
  "base64 0.23.1",
+ "chrono",
+ "croner",
  "futures",
  "libc",
  "rusqlite",
