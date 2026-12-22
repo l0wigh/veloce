@@ -24,6 +24,7 @@ use crate::journal::Journal;
 use crate::pulse::Tracker;
 use crate::questions::{self, Standing};
 use crate::session::{Handle, Marks, Session};
+use crate::tasks::TaskStore;
 use crate::team::Team;
 
 /// Without an answer within this delay, a permission request is refused.
@@ -151,6 +152,7 @@ impl Status {
             turn_started_at: self.started,
             last_tool: self.pulse.last_tool.clone(),
             calls: self.pulse.calls.clone(),
+            tasks: Vec::new(),
             judged: self.pulse.judged.clone(),
             permission: self
                 .pending
@@ -717,6 +719,15 @@ impl Hub {
     /// Veloce directory holds them.
     pub fn processes(&self) -> Option<&Arc<Processes>> {
         self.team.processes.as_ref()
+    }
+
+    /// The durable tickets, kept in the database; absent until a server opens
+    /// the registry.
+    pub fn tasks(&self) -> Result<&Arc<TaskStore>, ConfigError> {
+        self.team
+            .tasks
+            .as_ref()
+            .ok_or_else(|| Self::memory("no task registry".into()))
     }
 
     /// Stops the processes of what is about to be deleted.

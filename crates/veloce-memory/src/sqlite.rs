@@ -4,7 +4,8 @@ use std::sync::{Mutex, MutexGuard};
 
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 use veloce_proto::{
-    ContentPart, Conversation, Effort, Event, GoalState, Message, PlanState, Role, Trace,
+    ContentPart, Conversation, Effort, Event, GoalState, Message, PlanState, Role, TaskInfo,
+    TaskState, Trace,
 };
 
 use crate::usage::Sum;
@@ -83,6 +84,19 @@ CREATE TABLE IF NOT EXISTS usage(
     cache_read INTEGER NOT NULL,
     cache_write INTEGER NOT NULL,
     cost_microusd INTEGER);
+CREATE TABLE IF NOT EXISTS tasks(
+    id INTEGER PRIMARY KEY,
+    conversation INTEGER NOT NULL,
+    caller TEXT NOT NULL,
+    target TEXT NOT NULL,
+    kind TEXT,
+    input TEXT,
+    state TEXT,
+    result TEXT NULL,
+    is_error INTEGER NULL,
+    created INTEGER,
+    ended INTEGER NULL);
+CREATE INDEX IF NOT EXISTS tasks_conv ON tasks(conversation, id);
 ";
 
 pub struct Store {
@@ -318,6 +332,54 @@ fn role_name(role: Role) -> &'static str {
         Role::User => "user",
         Role::Assistant => "assistant",
         Role::Tool => "tool",
+    }
+}
+
+/// The input of a ticket is kept short: it is shown and replayed.
+const MAX_INPUT: usize = 2000;
+
+/// `input` cut short, on a char boundary.
+fn truncate(input: &str) -> &str {
+    let mut end = input.len().min(MAX_INPUT);
+    while !input.is_char_boundary(end) {
+        end -= 1;
+    }
+    &input[..end]
+}
+
+/// A row of `tasks`, as a [`TaskInfo`]; the input stays in the registry.
+fn task(row: &Row<'_>) -> rusqlite::Result<TaskInfo> {
+    let state = row.get::<_, Option<String>>(5)?.unwrap_or_default();
+    Ok(TaskInfo {
+        id: row.get(0)?,
+        conversation: row.get(1)?,
+        caller: row.get(2)?,
+        target: row.get(3)?,
+        kind: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+        state: task_state(&state),
+        result: row.get(6)?,
+        is_error: row.get(7)?,
+        created: row.get::<_, Option<i64>>(8)?.unwrap_or_default(),
+        ended: row.get(9)?,
+    })
+}
+
+/// The state of a ticket, as written in the registry.
+fn task_state(name: &str) -> TaskState {
+    match name {
+        "done" => TaskState::Done,
+        "stopped" => TaskState::Stopped,
+        "interrupted" => TaskState::Interrupted,
+        _ => TaskState::Running,
+    }
+}
+
+fn task_state_name(state: TaskState) -> &'static str {
+    match state {
+        TaskState::Running => "running",
+        TaskState::Done => "done",
+        TaskState::Stopped => "stopped",
+        TaskState::Interrupted => "interrupted",
     }
 }
 
@@ -576,6 +638,113 @@ impl Store {
         }
         tx.commit().map_err(text)?;
         Ok(paused)
+    }
+
+    /// The durable tickets of a conversation, the oldest first.
+    pub fn tasks(&self, conversation: i64) -> Result<Vec<TaskInfo>> {
+        let db = self.lock();
+        let mut statement = db
+            .prepare(
+                "SELECT id, conversation, caller, target, kind, state, result, is_error,
+                        created, ended
+                 FROM tasks WHERE conversation = ?1 ORDER BY id",
+            )
+            .map_err(text)?;
+        let rows = statement.query_map([conversation], task).map_err(text)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(text)
+    }
+
+    /// Registers a durable ticket, `running`, and returns it with its number:
+    /// one more than the largest known, never reused.
+    pub fn insert_task(
+        &self,
+        conversation: i64,
+        caller: &str,
+        target: &str,
+        kind: &str,
+        input: &str,
+    ) -> Result<TaskInfo> {
+        let mut db = self.lock();
+        let tx = db.transaction().map_err(text)?;
+        let id: i64 = tx
+            .query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM tasks", [], |r| {
+                r.get(0)
+            })
+            .map_err(text)?;
+        let created = now_ms();
+        tx.execute(
+            "INSERT INTO tasks(id, conversation, caller, target, kind, input, state, created)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'running', ?7)",
+            params![
+                id,
+                conversation,
+                caller,
+                target,
+                kind,
+                truncate(input),
+                created
+            ],
+        )
+        .map_err(text)?;
+        tx.commit().map_err(text)?;
+        Ok(TaskInfo {
+            id,
+            conversation,
+            caller: caller.to_owned(),
+            target: target.to_owned(),
+            kind: kind.to_owned(),
+            state: TaskState::Running,
+            created,
+            ended: None,
+            result: None,
+            is_error: None,
+        })
+    }
+
+    /// Changes the state of a ticket, with its result once over; `ended` is
+    /// set then, and cleared if it runs again.
+    pub fn set_task_state(
+        &self,
+        id: i64,
+        state: TaskState,
+        result: Option<&str>,
+        is_error: Option<bool>,
+    ) -> Result<()> {
+        let ended = if state == TaskState::Running {
+            None
+        } else {
+            Some(now_ms())
+        };
+        self.lock()
+            .execute(
+                "UPDATE tasks SET state = ?1, result = ?2, is_error = ?3, ended = ?4
+                 WHERE id = ?5",
+                params![task_state_name(state), result, is_error, ended, id],
+            )
+            .map(drop)
+            .map_err(text)
+    }
+
+    /// A server that starts again: no ticket runs anymore. Those that were
+    /// running are interrupted, never replayed. Returns their numbers.
+    pub fn interrupt_running_tasks(&self) -> Result<Vec<i64>> {
+        let db = self.lock();
+        let running: Vec<i64> = {
+            let mut query = db
+                .prepare("SELECT id FROM tasks WHERE state = 'running'")
+                .map_err(text)?;
+            query
+                .query_map([], |r| r.get(0))
+                .map_err(text)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(text)?
+        };
+        db.execute(
+            "UPDATE tasks SET state = 'interrupted', ended = ?1 WHERE state = 'running'",
+            [now_ms()],
+        )
+        .map_err(text)?;
+        Ok(running)
     }
 
     fn change_state<T: serde::Serialize + serde::de::DeserializeOwned>(

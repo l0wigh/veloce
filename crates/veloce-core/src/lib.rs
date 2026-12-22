@@ -24,6 +24,7 @@ pub mod room;
 pub mod session;
 pub mod skills;
 mod strip;
+mod tasks;
 pub mod team;
 
 pub use agent::Agent;
@@ -32,5 +33,6 @@ pub use config::{Config, ConfigError, RoomMode, RoomSpec};
 pub use room::Room;
 pub use session::{Handle, Session};
 pub use skills::Skills;
+pub use tasks::TaskStore;
 pub use team::{ProviderFactory, Team};
 pub use veloce_memory::{Memory, MemoryStore, Store};

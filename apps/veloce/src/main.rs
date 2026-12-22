@@ -631,7 +631,12 @@ fn server(listen: std::net::SocketAddr, stdio: bool) -> Result<()> {
     let mut team = team(None)?;
     // Each conversation brings its own folder.
     (team.folder, team.project) = (None, None);
-    team.open_store()?;
+    let store = team.open_store()?;
+    // A ticket that was running when the server stopped is interrupted,
+    // never replayed.
+    team.tasks = Some(std::sync::Arc::new(
+        veloce_core::TaskStore::open(store).map_err(anyhow::Error::msg)?,
+    ));
     // A field of `config.toml` that Veloce does not know is ignored, not hidden.
     if let Ok(config) = team.config() {
         for warning in &config.warnings {

@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use veloce_core::attachments::is_id;
 use veloce_core::hub::Hub;
-use veloce_proto::{Activity, ConversationState, Effort, Pulse};
+use veloce_proto::{Activity, ConversationState, Effort, Pulse, TaskState};
 
 use super::rpc::{Client, Outcome, Params, Reply, event, notification, relay, reply, unknown};
 use super::{Notice, bots};
@@ -36,6 +36,7 @@ pub const METHODS: &[&str] = &[
     "message.send",
     "turn.cancel",
     "turn.undo",
+    "task.list",
     "permission.answer",
     "question.answer",
     "activity.subscribe",
@@ -171,6 +172,15 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
             reply(Value::Null)
         }
         "turn.undo" => reply(hub.undo(p.conversation()?)?),
+        "task.list" => {
+            let id = p.conversation()?;
+            let state: Option<TaskState> = p.parsed("state")?;
+            let mut tasks = hub.tasks()?.list(id).map_err(anyhow::Error::msg)?;
+            if let Some(state) = state {
+                tasks.retain(|t| t.state == state);
+            }
+            reply(tasks)
+        }
         "activity.subscribe" => {
             // Listening before looking: no change falls in between.
             let changes = hub.watch();
@@ -385,6 +395,7 @@ mod tests {
             turn_started_at: None,
             last_tool: None,
             calls: Vec::new(),
+            tasks: Vec::new(),
             judged: Vec::new(),
             permission: None,
             questions: 0,
@@ -842,5 +853,114 @@ mod tests {
             .await
             .unwrap_err();
         assert!(e.contains("already answered"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn tasks_are_listed_through_the_rpc() {
+        assert!(METHODS.contains(&"task.list"));
+        let home = std::env::temp_dir().join(format!("veloce-conv-tasks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("bots")).unwrap();
+        std::fs::write(
+            home.join("config.toml"),
+            "[providers.mock]\nkind = \"mock\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            home.join("bots/a.toml"),
+            "name='a'\nprovider='mock'\nmodel='m'\n",
+        )
+        .unwrap();
+        let cache = home.join("cache");
+        let mut team = Team::new(home, None, None);
+        team.attachments = veloce_core::Attachments::new(cache);
+        let store = team.open_store().unwrap();
+        team.tasks = Some(Arc::new(veloce_core::TaskStore::open(store).unwrap()));
+        let server = Server {
+            hub: Arc::new(Hub::new(team)),
+            token: String::new(),
+            public_url: None,
+            address: None,
+            notices: broadcast::channel(1).0,
+            push: super::super::push::Push::idle(),
+            oauth: Default::default(),
+            installs: Default::default(),
+            allowances: Default::default(),
+            updates: super::super::updates::Updates::new(None, broadcast::channel(1).0),
+        };
+        let mut client = Client::new(Arc::new(server), mpsc::channel(1).0, None);
+        let hub = client.server.hub.clone();
+        let mut ask = async |method: &str, params: Value| {
+            call(&mut client, method, Params(&params))
+                .await
+                .map(|r| r.result)
+                .map_err(|e| e.message)
+        };
+        let id = ask("conversation.create", json!({"bot": "a"}))
+            .await
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap();
+        let other = ask("conversation.create", json!({"bot": "a"}))
+            .await
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap();
+        let registry = hub.tasks().unwrap().clone();
+        let done = registry.insert(id, "a", "b", "ask", "a question").unwrap();
+        registry
+            .set_state(
+                done.id,
+                TaskState::Done,
+                Some("an answer".into()),
+                Some(false),
+            )
+            .unwrap();
+        let running = registry
+            .insert(id, "a", "c", "subagent", "another")
+            .unwrap();
+        registry
+            .insert(other, "a", "b", "ask", "elsewhere")
+            .unwrap();
+
+        // The conversation sees its own tickets, the oldest first.
+        let listed = ask("task.list", json!({"conversation": id})).await.unwrap();
+        let listed = listed.as_array().unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0]["id"], json!(done.id));
+        assert_eq!(listed[0]["state"], "done");
+        assert_eq!(listed[0]["result"], "an answer");
+        assert_eq!(listed[0]["is_error"], json!(false));
+        assert!(listed[0]["ended"].is_number());
+        assert_eq!(listed[1]["id"], json!(running.id));
+        assert_eq!(listed[1]["state"], "running");
+        // What a ticket has not got is absent, not null.
+        assert!(listed[1].get("result").is_none());
+        assert!(listed[1].get("ended").is_none());
+        assert!(listed[1].get("is_error").is_none());
+
+        // A state filters; an unknown one is refused.
+        let filtered = ask("task.list", json!({"conversation": id, "state": "running"}))
+            .await
+            .unwrap();
+        assert_eq!(filtered.as_array().unwrap().len(), 1);
+        assert_eq!(filtered[0]["id"], json!(running.id));
+        let none = ask("task.list", json!({"conversation": id, "state": "stopped"}))
+            .await
+            .unwrap();
+        assert_eq!(none, json!([]));
+        assert!(
+            ask("task.list", json!({"conversation": id, "state": "nope"}))
+                .await
+                .is_err()
+        );
+        // Another conversation sees only its own.
+        let elsewhere = ask("task.list", json!({"conversation": other}))
+            .await
+            .unwrap();
+        assert_eq!(elsewhere.as_array().unwrap().len(), 1);
+        assert_eq!(elsewhere[0]["conversation"], json!(other));
+        // A conversation is required.
+        assert!(ask("task.list", json!({})).await.is_err());
     }
 }

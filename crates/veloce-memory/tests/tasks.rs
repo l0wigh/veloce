@@ -1,0 +1,74 @@
+//! The registry of durable tickets: an older database gains the table.
+
+use std::path::PathBuf;
+
+use veloce_memory::Store;
+use veloce_proto::TaskState;
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("veloce-tasks-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn an_older_database_gains_the_tasks_table() {
+    let path = scratch("migrate").join("veloce.db");
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE conversations(id INTEGER PRIMARY KEY, bot TEXT NOT NULL, folder TEXT,
+                 title TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL DEFAULT 0);
+             INSERT INTO conversations(bot, title) VALUES ('a', 'old');",
+        )
+        .unwrap();
+    let store = Store::open(&path).unwrap();
+    // What the old base held is still there.
+    assert_eq!(store.conversation(1).unwrap().unwrap().bot, "a");
+    // The table is really there.
+    let count: i64 = rusqlite::Connection::open(&path)
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'tasks'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 1);
+
+    // A ticket is written, listed, and ended.
+    let task = store.insert_task(1, "a", "b", "ask", "a question").unwrap();
+    assert_eq!((task.id, task.state), (1, TaskState::Running));
+    assert_eq!(task.ended, None);
+    store
+        .set_task_state(task.id, TaskState::Done, Some("an answer"), Some(false))
+        .unwrap();
+    let listed = store.tasks(1).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].state, TaskState::Done);
+    assert_eq!(listed[0].result.as_deref(), Some("an answer"));
+    assert_eq!(listed[0].is_error, Some(false));
+    assert!(listed[0].ended.is_some());
+    // Another conversation sees nothing.
+    assert!(store.tasks(2).unwrap().is_empty());
+
+    // The input is kept short.
+    let long = "x".repeat(10_000);
+    let cut = store.insert_task(1, "a", "b", "ask", &long).unwrap();
+    let kept: String = rusqlite::Connection::open(&path)
+        .unwrap()
+        .query_row("SELECT input FROM tasks WHERE id = ?1", [cut.id], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(kept.len(), 2000);
+
+    // A server that starts again interrupts what was running, and only that.
+    let interrupted = store.interrupt_running_tasks().unwrap();
+    assert_eq!(interrupted, vec![cut.id]);
+    let listed = store.tasks(1).unwrap();
+    assert_eq!(listed[0].state, TaskState::Done);
+    assert_eq!(listed[1].state, TaskState::Interrupted);
+    assert!(listed[1].ended.is_some());
+}

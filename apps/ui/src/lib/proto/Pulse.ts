@@ -6,6 +6,7 @@ import type { PulseCall } from "./PulseCall";
 import type { PulseJudged } from "./PulseJudged";
 import type { PulsePermission } from "./PulsePermission";
 import type { PulseTool } from "./PulseTool";
+import type { TaskInfo } from "./TaskInfo";
 
 /**
  * What an open conversation is doing, in short: `overview.subscribe` and
@@ -29,6 +30,10 @@ last_tool?: PulseTool,
  * The bots consulted and not done yet.
  */
 calls?: Array<PulseCall>, 
+/**
+ * The durable tickets of the conversation.
+ */
+tasks?: Array<TaskInfo>, 
 /**
  * The last five verdicts of the judge, the oldest first.
  */

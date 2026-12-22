@@ -24,6 +24,7 @@ const CONV_DOMAINS: &[&str] = &[
     "plan",
     "goal",
     "question",
+    "task",
 ];
 
 #[cfg(test)]

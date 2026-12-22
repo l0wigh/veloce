@@ -19,6 +19,7 @@ use crate::config::{self, Config, ConfigError};
 use crate::docs;
 use crate::images::{SendFile, ShowHtml, ShowImage};
 use crate::skills::{self, Skills};
+use crate::tasks::TaskStore;
 
 pub(crate) const ASK: &str = "ask";
 
@@ -52,6 +53,9 @@ pub struct Team {
     /// Processes that outlive turns; absent where nothing could show or stop
     /// them, and `keep` is then refused.
     pub processes: Option<Arc<Processes>>,
+    /// The durable tickets, kept in the database; absent until a server opens
+    /// the registry ([`TaskStore::open`]).
+    pub tasks: Option<Arc<TaskStore>>,
     /// The MCP servers, shared by every conversation and bot of this team
     /// (its clones). `shutdown` it when Veloce stops.
     pub mcp: veloce_mcp::Manager,
@@ -96,6 +100,7 @@ impl Team {
             store: None,
             attachments: Attachments::from_env(),
             processes: None,
+            tasks: None,
             // Variables of `env_from` / `bearer_env`: those given from the interface
             // or `~/.veloce/env`, then the environment.
             mcp: veloce_mcp::Manager::new(veloce_mcp::Options::default(), crate::config::secret)

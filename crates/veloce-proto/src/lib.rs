@@ -1087,6 +1087,10 @@ pub struct Pulse {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(test, ts(optional, as = "Option<Vec<PulseCall>>"))]
     pub calls: Vec<PulseCall>,
+    /// The durable tickets of the conversation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(test, ts(optional, as = "Option<Vec<TaskInfo>>"))]
+    pub tasks: Vec<TaskInfo>,
     /// The last five verdicts of the judge, the oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(test, ts(optional, as = "Option<Vec<PulseJudged>>"))]
@@ -1104,6 +1108,51 @@ pub struct Pulse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub plan: Option<PlanPhase>,
+}
+
+/// How a durable ticket stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub enum TaskState {
+    Running,
+    /// The result arrived.
+    Done,
+    /// Stopped on request.
+    Stopped,
+    /// The server stopped while it ran; never replayed.
+    Interrupted,
+}
+
+/// A durable ticket: an ask or a subagent that outlives the turn which
+/// started it, as `task.list` gives it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct TaskInfo {
+    #[cfg_attr(test, ts(type = "number"))]
+    pub id: i64,
+    #[cfg_attr(test, ts(type = "number"))]
+    pub conversation: i64,
+    /// The bot that entrusted the work.
+    pub caller: String,
+    /// The bot called, or `bot#n` for a subagent.
+    pub target: String,
+    /// `ask` or `subagent`.
+    pub kind: String,
+    pub state: TaskState,
+    /// Milliseconds since the epoch.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub created: i64,
+    /// Milliseconds since the epoch, once over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, type = "number"))]
+    pub ended: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub result: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, as = "Option<bool>"))]
+    pub is_error: Option<bool>,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -1438,6 +1487,8 @@ mod bindings {
             PulseJudged,
             PulsePermission,
             Pulse,
+            TaskState,
+            TaskInfo,
             ProcessState,
             ProcessInfo,
             Device,
