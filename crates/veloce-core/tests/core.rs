@@ -29,6 +29,7 @@ fn bot() -> BotSpec {
         mcp: Vec::new(),
         reasoning: None,
         role: None,
+        cron: Vec::new(),
         appearance: None,
     }
 }

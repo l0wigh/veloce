@@ -1041,6 +1041,7 @@ fn create(team: &Team, config: &Config, parent: &BotSpec, args: &Value) -> Resul
         mcp: parent.mcp.clone(),
         reasoning: None,
         role: None,
+        cron: Vec::new(),
         appearance: None,
     };
     if let Some(provider) = chosen_provider(config, &parent.provider, args)? {
