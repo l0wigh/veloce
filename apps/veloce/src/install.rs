@@ -1,5 +1,6 @@
-//! `veloce install claude`, and `providers.install`: the same code installs
-//! Claude Code with the official installer of Anthropic, without a human.
+//! `veloce install claude|vibe`, and `providers.install`: the same code installs
+//! Claude Code with the official installer of Anthropic, or Mistral Vibe with
+//! the one of Mistral (`uv`, then `vibe` and `vibe-acp`), without a human.
 //!
 //! The installer is a shell script downloaded over HTTPS and run by `bash`
 //! with its input from a pipe, as `curl … | bash` does. It never runs with
@@ -7,32 +8,96 @@
 //! installs into `~/.local/bin`. Nothing comes from the client: not the URL,
 //! not a path, not an argument.
 //!
-//! For tests only, two variables replace the script (a local file instead of
-//! the download) and the shell that runs it; a test must also use a
-//! temporary `HOME`.
+//! For tests only, variables replace the script (a local file instead of
+//! the download) and the shell that runs it (`VELOCE_TEST_CLAUDE_INSTALLER_*`,
+//! `VELOCE_TEST_VIBE_INSTALLER_*`); a test must also use a temporary `HOME`.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail, ensure};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::mpsc;
+use veloce_core::config::ProviderKind;
 use veloce_i18n::t;
 
 use crate::providers::{find_program, version};
 
-/// The official installer. HTTPS only.
+/// The official installer of Claude Code. HTTPS only.
 pub const INSTALLER_URL: &str = "https://claude.ai/install.sh";
+/// The one of Mistral Vibe (it redirects to GitHub, over HTTPS too).
+pub const VIBE_INSTALLER_URL: &str = "https://mistral.ai/vibe/install.sh";
 
-/// Variables read by tests only: a release build ignores them (`debug_assertions`
-/// is off), so that nobody can point the installer at another script.
-const TEST_FILE: &str = "VELOCE_TEST_CLAUDE_INSTALLER_FILE";
-const TEST_SHELL: &str = "VELOCE_TEST_CLAUDE_INSTALLER_SHELL";
-const TEST_URL: &str = "VELOCE_TEST_CLAUDE_INSTALLER_URL";
+/// A program that veloce knows how to install: the only thing a client names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Program {
+    Claude,
+    Vibe,
+}
+
+impl Program {
+    pub fn of_kind(kind: ProviderKind) -> Option<Self> {
+        match kind {
+            ProviderKind::ClaudeCode => Some(Self::Claude),
+            ProviderKind::MistralVibe => Some(Self::Vibe),
+            _ => None,
+        }
+    }
+
+    /// The programs it puts in `~/.local/bin`; the first one answers `--version`.
+    fn binaries(self) -> &'static [&'static str] {
+        match self {
+            Self::Claude => &["claude"],
+            Self::Vibe => &["vibe-acp", "vibe"],
+        }
+    }
+
+    fn url(self) -> &'static str {
+        match self {
+            Self::Claude => INSTALLER_URL,
+            Self::Vibe => VIBE_INSTALLER_URL,
+        }
+    }
+
+    /// For a human.
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude Code",
+            Self::Vibe => "Mistral Vibe",
+        }
+    }
+
+    /// `veloce login <this>`.
+    pub fn login_name(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Vibe => "mistral-vibe",
+        }
+    }
+
+    /// `veloce install <this>`.
+    pub fn install_name(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Vibe => "vibe",
+        }
+    }
+
+    /// Variables read by tests only: a release build ignores them
+    /// (`debug_assertions` is off), so that nobody can point the installer at
+    /// another script.
+    fn test_var(self, what: &str) -> String {
+        let program = match self {
+            Self::Claude => "CLAUDE",
+            Self::Vibe => "VIBE",
+        };
+        format!("VELOCE_TEST_{program}_INSTALLER_{what}")
+    }
+}
 
 const MAX_SCRIPT: usize = 2_000_000;
 const MAX_LINE: usize = 400;
@@ -49,6 +114,7 @@ pub enum Source {
 /// What is downloaded, and what runs it.
 #[derive(Debug, Clone)]
 pub struct Installer {
+    pub program: Program,
     pub source: Source,
     pub shell: String,
     /// Replaces `HOME` and `PATH` for the installer and the search of
@@ -58,9 +124,10 @@ pub struct Installer {
 }
 
 impl Installer {
-    pub fn official() -> Self {
+    pub fn official(program: Program) -> Self {
         Self {
-            source: Source::Url(INSTALLER_URL.into()),
+            program,
+            source: Source::Url(program.url().into()),
             shell: "bash".into(),
             home: None,
             path: None,
@@ -77,18 +144,23 @@ impl Installer {
         self.path.clone().unwrap_or_else(real)
     }
 
-    /// The directory where the installer puts `claude`.
+    /// The directory where the installer puts the program.
     fn local_bin(&self) -> Option<PathBuf> {
         self.home().map(|h| h.join(".local").join("bin"))
     }
 
-    /// `claude` in the `PATH`, else in `~/.local/bin`.
+    /// The program in the `PATH`, else in `~/.local/bin`; all of its binaries
+    /// must be there. Gives the first.
     pub fn locate(&self) -> Option<PathBuf> {
         let path = self.path();
-        find_program("claude", &path).or_else(|| {
-            let file = self.local_bin()?.join("claude");
-            find_program(file.to_str()?, &path)
-        })
+        let mut found = self.program.binaries().iter().map(|name| {
+            find_program(name, &path).or_else(|| {
+                let file = self.local_bin()?.join(name);
+                find_program(file.to_str()?, &path)
+            })
+        });
+        let first = found.next()??;
+        found.all(|other| other.is_some()).then_some(first)
     }
 
     fn in_path(&self, dir: &Path) -> bool {
@@ -96,22 +168,28 @@ impl Installer {
     }
 
     /// The official one, unless a test variable says otherwise (debug builds only).
-    pub fn from_env() -> Self {
-        Self::with_vars(cfg!(debug_assertions), |name| std::env::var_os(name))
+    pub fn from_env(program: Program) -> Self {
+        Self::with_vars(program, cfg!(debug_assertions), |name| {
+            std::env::var_os(name)
+        })
     }
 
-    fn with_vars(tests: bool, var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Self {
-        let mut installer = Self::official();
+    fn with_vars(
+        program: Program,
+        tests: bool,
+        var: impl Fn(&str) -> Option<std::ffi::OsString>,
+    ) -> Self {
+        let mut installer = Self::official(program);
         if !tests {
             return installer;
         }
-        if let Some(url) = var(TEST_URL) {
+        if let Some(url) = var(&program.test_var("URL")) {
             installer.source = Source::Url(url.to_string_lossy().into_owned());
         }
-        if let Some(file) = var(TEST_FILE) {
+        if let Some(file) = var(&program.test_var("FILE")) {
             installer.source = Source::File(file.into());
         }
-        if let Some(shell) = var(TEST_SHELL) {
+        if let Some(shell) = var(&program.test_var("SHELL")) {
             installer.shell = shell.to_string_lossy().into_owned();
         }
         installer
@@ -134,57 +212,85 @@ pub enum Done {
 
 impl Done {
     /// The sentence that ends the installation, for a human.
-    pub fn message(&self) -> String {
+    pub fn message(&self, program: Program) -> String {
+        let name = program.display_name();
         match self {
-            Done::Already { path, version } => {
-                t!("install.already", path = path.display(), version = version)
-            }
-            Done::Installed { path, version } => {
-                t!("install.done", path = path.display(), version = version)
-            }
+            Done::Already { path, version } => t!(
+                "install.already",
+                name = name,
+                path = path.display(),
+                version = version
+            ),
+            Done::Installed { path, version } => t!(
+                "install.done",
+                name = name,
+                path = path.display(),
+                version = version
+            ),
         }
     }
 }
 
-/// What a server needs to install: the installer, and the slot.
+/// What a server needs to install: the installers, and the slot.
 pub struct Installs {
-    pub installer: Installer,
+    pub claude: Installer,
+    pub vibe: Installer,
     pub busy: Busy,
 }
 
 impl Default for Installs {
     fn default() -> Self {
         Self {
-            installer: Installer::from_env(),
+            claude: Installer::from_env(Program::Claude),
+            vibe: Installer::from_env(Program::Vibe),
             busy: Busy::default(),
         }
     }
 }
 
-/// One installation at a time, for a whole server.
+impl Installs {
+    pub fn installer(&self, program: Program) -> &Installer {
+        match program {
+            Program::Claude => &self.claude,
+            Program::Vibe => &self.vibe,
+        }
+    }
+}
+
+/// One installation at a time, for a whole server, whatever the program.
 #[derive(Default)]
-pub struct Busy(Arc<AtomicBool>);
+pub struct Busy(Arc<std::sync::Mutex<Option<Program>>>);
 
 /// Held while an installation runs.
-pub struct Running(Arc<AtomicBool>);
+pub struct Running(Arc<std::sync::Mutex<Option<Program>>>);
 
 impl Busy {
-    pub fn begin(&self) -> Option<Running> {
-        (!self.0.swap(true, Ordering::AcqRel)).then(|| Running(self.0.clone()))
+    pub fn begin(&self, program: Program) -> Option<Running> {
+        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        slot.is_none().then(|| {
+            *slot = Some(program);
+            Running(self.0.clone())
+        })
     }
 
+    /// The program being installed, if any.
+    pub fn running(&self) -> Option<Program> {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[cfg(test)]
     pub fn is_running(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        self.running().is_some()
     }
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::Release);
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 }
 
-/// Installs `claude`, calling `line` with each line the installer writes.
+/// Installs the program, calling `line` with each line the installer writes.
 /// Does nothing if it is installed, unless `force`.
 pub async fn run(installer: &Installer, force: bool, mut line: impl FnMut(String)) -> Result<Done> {
     if !force && let Some(path) = installer.locate() {
@@ -192,12 +298,23 @@ pub async fn run(installer: &Installer, force: bool, mut line: impl FnMut(String
         return Ok(Done::Already { path, version });
     }
     let script = fetch(&installer.source).await?;
-    tokio::time::timeout(TIMEOUT, execute(installer, script, &mut line))
+    let ran = tokio::time::timeout(TIMEOUT, execute(installer, script, &mut line))
         .await
-        .map_err(|_| anyhow::anyhow!(t!("install.timeout")))??;
+        .map_err(|_| anyhow::anyhow!(t!("install.timeout")))?;
+    // The script of Vibe ends with an error when `~/.local/bin` is not in the
+    // `PATH`, once everything is installed: what matters is that it is there.
+    if let Err(e) = ran
+        && (installer.program != Program::Vibe || installer.locate().is_none())
+    {
+        return Err(e);
+    }
     let path = installer.locate().with_context(|| {
         let dir = installer.local_bin().unwrap_or_default();
-        t!("install.not_found", dir = dir.display())
+        t!(
+            "install.not_found",
+            program = installer.program.binaries()[0],
+            dir = dir.display()
+        )
     })?;
     let Some(version) = version(&path).await else {
         bail!(t!("install.no_version", path = path.display()));
@@ -205,7 +322,11 @@ pub async fn run(installer: &Installer, force: bool, mut line: impl FnMut(String
     if let Some(dir) = path.parent()
         && !installer.in_path(dir)
     {
-        line(t!("install.not_in_path", dir = dir.display()));
+        line(t!(
+            "install.not_in_path",
+            dir = dir.display(),
+            program = installer.program.binaries()[0]
+        ));
     }
     Ok(Done::Installed { path, version })
 }
@@ -374,16 +495,23 @@ fn clean(bytes: &[u8]) -> Option<String> {
     (!out.is_empty()).then(|| out.to_owned())
 }
 
-/// `veloce install claude [--force]`.
-pub fn claude(force: bool) -> Result<()> {
-    let installer = Installer::from_env();
+/// `veloce install claude|vibe [--force]`.
+pub fn program(program: Program, force: bool) -> Result<()> {
+    let installer = Installer::from_env(program);
     let done = crate::block_on(async {
-        println!("{}", t!("install.starting", url = source_label(&installer)));
+        println!(
+            "{}",
+            t!(
+                "install.starting",
+                name = program.display_name(),
+                url = source_label(&installer)
+            )
+        );
         run(&installer, force, |text| println!("  {text}")).await
     })?;
-    println!("{}", done.message());
+    println!("{}", done.message(program));
     if matches!(done, Done::Installed { .. }) {
-        println!("{}", t!("install.next"));
+        println!("{}", t!("install.next", login = program.login_name()));
     }
     Ok(())
 }

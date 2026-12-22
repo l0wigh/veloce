@@ -15,6 +15,7 @@ use veloce_core::{Config, Team};
 use veloce_i18n::t;
 use veloce_proto::{BotSpec, Effort, Profile, ProviderInfo};
 
+use crate::install::Program;
 use crate::out::{self, Style, Tone};
 
 const POLICIES: &[(&str, Profile)] = &[
@@ -88,8 +89,9 @@ fn store_checked(global: &Path, var: &str, key: &str) -> Result<PathBuf> {
 /// Whether a provider can be used, as a tone and a sentence.
 fn state(config: &Config, provider: &str) -> (Tone, String) {
     match config.providers.get(provider) {
-        Some(p) if p.kind == ProviderKind::ClaudeCode => {
-            (Tone::Ok, t!("setup.provider.subscription"))
+        Some(p) if Program::of_kind(p.kind).is_some() => {
+            let login = Program::of_kind(p.kind).map_or("", Program::login_name);
+            (Tone::Ok, t!("setup.provider.subscription", login = login))
         }
         _ => match key_of(config, provider) {
             Some(var) if has_key(&var) => (Tone::Ok, t!("setup.provider.ready")),

@@ -1256,6 +1256,23 @@ pub struct ProviderStatus {
     pub detail: Option<String>,
     /// The bots that use it.
     pub bots: Vec<String>,
+    /// `mistral-vibe`: how much of the Vibe subscription is used. Absent until
+    /// the first reading is done, and when it cannot be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub allowance: Option<Allowance>,
+}
+
+/// The part of a Vibe subscription already used, as Vibe says it itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Allowance {
+    /// 0 to 100 or more.
+    pub used_percent: u8,
+    /// The day it starts again, as Vibe writes it (`22 Jan 2027`).
+    pub resets: Option<String>,
+    /// Usage past 100 % is billed.
+    pub pay_as_you_go: bool,
 }
 
 /// Where an installation stands, sent by the `providers.install` notification.
@@ -1430,6 +1447,7 @@ mod bindings {
             ProviderInfo,
             ProviderState,
             ProviderStatus,
+            Allowance,
             InstallProgress,
             FsEntry,
             FsListing,

@@ -43,8 +43,10 @@ Part of the Veloce reference (`veloce.md` lists the others).
 | `veloce doctor [--json]` | checks the installation; non-zero exit on error |
 | `veloce uninstall [--purge] [--yes]` | removes service and binary; data kept unless `--purge` |
 | `veloce login claude` | human only: signs in with the installed `claude` program |
+| `veloce login mistral-vibe` | human only: runs `vibe --setup` (device flow, `VIBE_HOME` of Veloce), then shows the state; asks nothing of the model |
 | `veloce login` | where each provider stands (connected, not connected, program missing), with the command to run next; never prints an account, an e-mail or a key |
 | `veloce install claude [--force]` | human only: installs Claude Code with the official installer (`https://claude.ai/install.sh`, HTTPS only, into `~/.local/bin`, never `sudo`), then checks `claude --version`; does nothing if `claude` is found, unless `--force` |
+| `veloce install vibe [--force]` | human only: installs Mistral Vibe with the official installer (`https://mistral.ai/vibe/install.sh`, HTTPS only: `uv`, then `vibe` and `vibe-acp` into `~/.local/bin`, never `sudo`); does nothing if both are found, unless `--force` |
 | `veloce lang list`, `veloce lang template <code>` | translations of the interface (human) |
 
 ## Driving Veloce from a program

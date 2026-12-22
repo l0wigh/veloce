@@ -78,6 +78,8 @@ pub struct Server {
     pub oauth: mcp::StateStore,
     /// What `providers.install` runs, and the one installation at a time.
     pub installs: crate::install::Installs,
+    /// What was last read of the Vibe subscriptions (`providers.status`).
+    pub allowances: Arc<crate::providers::Allowances>,
 }
 
 impl Server {
@@ -102,6 +104,7 @@ impl Server {
         Ok(Arc::new(Self {
             oauth: mcp::StateStore::default(),
             installs: Default::default(),
+            allowances: Default::default(),
             push,
             hub,
             token,

@@ -217,12 +217,23 @@ enum InstallCmd {
         #[arg(long)]
         force: bool,
     },
+    /// Mistral Vibe (`vibe` and `vibe-acp`), with the official installer of
+    /// Mistral (HTTPS, `uv` into ~/.local/bin, never with sudo). Does nothing
+    /// if they are installed.
+    Vibe {
+        /// Installs it again even if it is already there.
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 #[derive(Subcommand)]
 enum LoginCmd {
     /// Claude subscription, through the installed `claude` program.
     Claude,
+    /// Mistral Vibe subscription, through the installed `vibe` program.
+    #[command(name = "mistral-vibe")]
+    MistralVibe,
 }
 
 #[derive(Subcommand)]
@@ -1150,8 +1161,14 @@ fn main() -> Result<()> {
         Cmd::Login {
             command: Some(LoginCmd::Claude),
         } => login::claude(),
+        Cmd::Login {
+            command: Some(LoginCmd::MistralVibe),
+        } => login::vibe(),
         Cmd::Login { command: None } => login::status(),
-        Cmd::Install(InstallCmd::Claude { force }) => install::claude(force),
+        Cmd::Install(InstallCmd::Claude { force }) => {
+            install::program(install::Program::Claude, force)
+        }
+        Cmd::Install(InstallCmd::Vibe { force }) => install::program(install::Program::Vibe, force),
         Cmd::Bot(command) => bot(command),
         Cmd::Undo => {
             let global = config::global_dir().context(t!("app.no_home"))?;

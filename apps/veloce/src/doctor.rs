@@ -10,6 +10,7 @@ use veloce_core::config::{self, UpdateConfig};
 use veloce_core::{Config, Team};
 use veloce_i18n::t;
 
+use crate::install::Program;
 use crate::out::{self, Style, Tone};
 use crate::providers::{self, Check as Found};
 use crate::{service, update, web};
@@ -292,13 +293,18 @@ fn check_mcp(report: &mut Report, config: &Config, global: &Path, project: Optio
 
 fn check_provider(config: &Config, global: &Path, name: &str) -> Result<(Status, String)> {
     let probe = crate::block_on(async { Ok(providers::probe(config, global, name).await) })?;
+    let program = match probe.kind.as_str() {
+        "mistral-vibe" => Program::Vibe,
+        _ => Program::Claude,
+    };
+    let (name, login) = (program.display_name(), program.login_name());
     Ok(match probe.check {
         Found::Refused(e) => (Status::Error, e.to_string()),
         Found::Ready { key_env: Some(var) } => (Status::Ok, t!("doctor.provider.key", var = var)),
         Found::Ready { key_env: None } => (Status::Ok, t!("doctor.provider.no_key")),
         Found::ProgramMissing { command } => (
             Status::Error,
-            t!("doctor.claude.not_found", command = command),
+            t!("doctor.claude.not_found", command = command, name = name),
         ),
         Found::Failed { command, error } => (
             Status::Error,
@@ -308,7 +314,7 @@ fn check_provider(config: &Config, global: &Path, name: &str) -> Result<(Status,
             Status::Error,
             t!("doctor.claude.timeout", command = command),
         ),
-        Found::SignedOut => (Status::Error, t!("doctor.claude.signed_out")),
+        Found::SignedOut => (Status::Error, t!("doctor.claude.signed_out", login = login)),
         Found::SignedIn { command } => (Status::Ok, t!("doctor.claude.ok", command = command)),
     })
 }

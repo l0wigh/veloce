@@ -29,10 +29,10 @@ no_key = "no API key needed"
 
 [doctor.claude]
 ok = "{command} is signed in"
-not_found = "program `{command}` not found: install Claude Code, or set `command` for this provider"
+not_found = "program `{command}` not found: install {name}, or set `command` for this provider"
 failed = "could not run {command}: {error}"
 timeout = "`{command} auth status` did not answer in time"
-signed_out = "not signed in: run `veloce login claude`"
+signed_out = "not signed in: run `veloce login {login}`"
 
 [doctor.update]
 current = "no newer release"

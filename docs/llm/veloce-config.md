@@ -41,6 +41,31 @@ A key of `config.toml` that Veloce does not know is ignored, not an error: `velo
 it at start and `veloce doctor` shows it as a warning (`unknown field "foo" in [web]`). A wrong
 type or a bad value is still an error. Bot, room and policy files stay strict.
 
+### Mistral with a Vibe subscription (`mistral-vibe`)
+```toml
+[providers.mistral-vibe]
+kind = "mistral-vibe"           # no API key; runs the installed `vibe-acp` program
+# command = "vibe-acp"
+```
+- Calls draw on the Vibe allowance of the Mistral account (a share of the plan, in per cent), not
+  on the API: there is no price per token, so `veloce usage` has no cost for them. Models:
+  `mistral-5-0-flash` (default), `mistral-5-0-nano`, `mistral-large-4-0`, `zai-glm-5-3`,
+  `zai-glm-5-3-flash`, `deepseek-v4-1-flash-1017`.
+- The program is installed with `veloce install vibe` (or the Install button of Settings: `uv`, then
+  `vibe` and `vibe-acp` in `~/.local/bin`); the human signs in once with `veloce login mistral-vibe`
+  (`vibe --setup`, device flow). Veloce keeps its own `VIBE_HOME`, `~/.config/veloce/mistral-vibe`
+  (or under `XDG_CONFIG_HOME`), apart from any other Vibe of the machine. Veloce never reads a token:
+  the state is "connected" when `oidc_tokens.json` exists there and is not empty. It hides
+  `MISTRAL_API_KEY` and `VIBE_AUTH_MECHANISM` from the program, and writes the `config.toml` of that
+  home (no update check, no telemetry, no tool of Vibe's own, only Veloce's).
+- Settings shows the share used and the reset date (`Vibe plan: 12% used, resets on 22 Jan 2027`),
+  read with the `/usage` command of Vibe, which it answers itself without calling the model: at most
+  once every 10 minutes, in the background, only when connected. At 100 % without pay-as-you-go, Vibe
+  pauses until the reset and the bots on `mistral-vibe` fail with a limit error; with pay-as-you-go,
+  usage past 100 % is billed.
+- Limits: a start-up of a few seconds per conversation, then the session is kept; personal use only.
+  Linux only.
+
 ### Prices
 The cost of each model call is computed when it is recorded, in US dollars. OpenCode publishes
 its prices in `/models` (hourly factors included): they are kept in `~/.veloce/prices/`,

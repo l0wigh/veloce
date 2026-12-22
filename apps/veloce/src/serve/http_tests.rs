@@ -47,6 +47,7 @@ pub(super) async fn start_with(name: &str, public_url: Option<&str>) -> Running 
         push: super::super::push::Push::idle(),
         oauth: Default::default(),
         installs: Default::default(),
+        allowances: Default::default(),
         updates: super::super::updates::Updates::new(None, broadcast::channel(16).0),
     });
     tokio::spawn(accept(listener, server.clone()));

@@ -9,7 +9,8 @@
 //!
 //! Called as `vibe-acp mcp-bridge --socket S`, it is the bridge of the tools:
 //! it copies its standard streams to the unix socket `S` (relative to its
-//! folder), as `veloce` does. The tools server is read from `config.toml`.
+//! folder), as `veloce` does. A `/usage` prompt gets the text of `allowance.txt`
+//! if there is one. The tools server is read from `config.toml`.
 //!
 //! Actions: `{"text"}`, `{"thought"}`, `{"internal"}` (a call of `search_tool_functions`),
 //! `{"tool", "args"}` (announced, permission asked, then run through MCP if it
@@ -143,6 +144,19 @@ impl Agent {
                 "session/set_mode" => json!({}),
                 "session/set_config_option" => json!({"configOptions": []}),
                 "session/prompt" => {
+                    // `/usage` is answered by the program itself, from
+                    // `allowance.txt`, without the scenario.
+                    let asked = message["params"]["prompt"][0]["text"].as_str();
+                    if let (Some("/usage"), Ok(text)) = (
+                        asked,
+                        std::fs::read_to_string(self.dir.join("allowance.txt")),
+                    ) {
+                        self.update(json!({"sessionUpdate": "agent_message_chunk",
+                            "content": {"type": "text", "text": text.trim_end()}}));
+                        send(&json!({"jsonrpc": "2.0", "id": id,
+                            "result": {"stopReason": "end_turn"}}));
+                        continue;
+                    }
                     self.prompt(&id);
                     continue;
                 }

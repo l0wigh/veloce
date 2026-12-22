@@ -9,4 +9,5 @@ io = "impossible de lancer Claude Code : {error}"
 bridge = "les outils n'ont pas pu être branchés à Claude Code (`veloce mcp-bridge`)"
 
 [login]
+vibe_missing = "programme `{command}` introuvable : lancez `veloce install vibe`, ou mettez-le dans votre PATH"
 failed = "`{command}` a échoué ({status})"

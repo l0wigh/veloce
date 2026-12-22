@@ -405,6 +405,7 @@ mod tests {
             push: super::super::push::Push::idle(),
             oauth: Default::default(),
             installs: Default::default(),
+            allowances: Default::default(),
             updates: super::super::updates::Updates::new(
                 None,
                 tokio::sync::broadcast::channel(1).0,

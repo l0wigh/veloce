@@ -681,3 +681,84 @@ async fn another_use_of_the_conversation_leaves_its_session_in_place() {
     assert_eq!(prompts.len(), 3);
     assert_eq!(prompts[2], [json!({"type": "text", "text": "q2"})]);
 }
+
+fn say_usage(fake: &Fake, text: &str) {
+    std::fs::write(fake.0.join("allowance.txt"), text).unwrap();
+}
+
+#[tokio::test]
+async fn the_allowance_is_read_with_the_usage_command_only() {
+    let fake = Fake::new("allowance", json!([]));
+    say_usage(
+        &fake,
+        "Vibe plan: 12% used, resets on 22 Jan 2027. Pay-as-you-go is on: usage past 100% is billed.",
+    );
+    let allowance = fake.provider().allowance().await.unwrap();
+    assert_eq!(
+        allowance,
+        Some(veloce_providers::Allowance {
+            used_percent: 12,
+            resets: Some("22 Jan 2027".into()),
+            pay_as_you_go: true,
+        })
+    );
+    // Nothing else was said to the program, and no model was asked for.
+    assert_eq!(
+        fake.methods(),
+        ["initialize", "session/new", "session/prompt"]
+    );
+    assert_eq!(
+        fake.prompts(),
+        [[json!({"type": "text", "text": "/usage"})]]
+    );
+    // The program is gone, the sign-in files are as they were.
+    assert_eq!(
+        std::fs::read_to_string(fake.0.join("home/oidc_tokens.json")).unwrap(),
+        "tokens"
+    );
+    // Neither of the keys of the environment reached it.
+    let env = std::fs::read_to_string(fake.0.join("env")).unwrap_or_default();
+    assert!(!env.contains("secret-key"), "{env}");
+}
+
+#[tokio::test]
+async fn other_answers_are_read_or_not() {
+    let cases = [
+        (
+            "Vibe plan: 100% used, resets on 3 Feb 2027. Vibe Code is paused until it resets.",
+            Some((100, Some("3 Feb 2027"), false)),
+        ),
+        ("Vibe plan: 7% used.", Some((7, None, false))),
+        ("Sign in to Mistral to see your Vibe plan usage.", None),
+        ("Couldn't read your Vibe plan usage. Try again later.", None),
+    ];
+    for (n, (text, want)) in cases.into_iter().enumerate() {
+        let fake = Fake::new(&format!("allowance-{n}"), json!([]));
+        say_usage(&fake, text);
+        let got = fake.provider().allowance().await.unwrap();
+        let want = want.map(
+            |(used_percent, resets, pay_as_you_go)| veloce_providers::Allowance {
+                used_percent,
+                resets: resets.map(str::to_owned),
+                pay_as_you_go,
+            },
+        );
+        assert_eq!(got, want, "{text}");
+    }
+}
+
+#[tokio::test]
+async fn a_failing_usage_command_is_an_error() {
+    let fake = Fake::new(
+        "allowance-error",
+        json!([[{"error": {"code": 401, "message": "Not signed in"}}]]),
+    );
+    let error = fake.provider().allowance().await.unwrap_err();
+    assert!(matches!(error, VibeError::NotSignedIn(_)), "{error:?}");
+    let missing = MistralVibe::new("/nonexistent/vibe-acp", fake.0.join("work"))
+        .with_home(fake.0.join("home"));
+    assert!(matches!(
+        missing.allowance().await,
+        Err(VibeError::Missing(_))
+    ));
+}

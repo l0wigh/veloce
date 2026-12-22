@@ -26,7 +26,7 @@ use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, timeout, timeout_at};
-use veloce_proto::{ContentPart, Effort, Message, Reasoning, Role, ToolCall, Usage};
+use veloce_proto::{Allowance, ContentPart, Effort, Message, Reasoning, Role, ToolCall, Usage};
 
 use crate::claude_code::{
     Abort, FOLDER_NOTE, TOOL_WAIT, content, die_with_us, escape, results_of, same_history, tail,
@@ -165,6 +165,65 @@ impl MistralVibe {
     }
 }
 
+impl MistralVibe {
+    /// How much of the Vibe subscription is used, read without any call to the
+    /// model: `/usage` is a command that Vibe answers itself. A program of its
+    /// own runs for it (same home, `config.toml` and private folder), and is
+    /// killed after. `None` when the answer is not a reading (not signed in,
+    /// not a Vibe plan…). It sets nothing and sends nothing else.
+    pub async fn allowance(&self) -> Result<Option<Allowance>, VibeError> {
+        let mut proc = Proc::spawn(
+            &self.command,
+            &self.workdir,
+            &self.home,
+            &self.bridge,
+            Vec::new(),
+        )
+        .await?;
+        proc.handshake().await?;
+        proc.ask(vec![text_block("/usage".into())]);
+        let asked = proc.next_id;
+        let deadline = Instant::now() + IDLE;
+        let mut said = String::new();
+        loop {
+            match proc.next(deadline).await? {
+                None => return Err(VibeError::Silent),
+                Some(Incoming::Update(update)) => {
+                    if update["sessionUpdate"] == "agent_message_chunk"
+                        && let Some(text) = update["content"]["text"].as_str()
+                    {
+                        said.push_str(text);
+                    }
+                }
+                Some(Incoming::Response(id, answer)) if id == asked => {
+                    answer.map_err(|e| classify(&e))?;
+                    return Ok(parse_allowance(&said));
+                }
+                Some(Incoming::Closed) => return Err(proc.exited().await),
+                Some(_) => {}
+            }
+        }
+    }
+}
+
+/// `Vibe plan: 12% used, resets on 22 Jan 2027. Pay-as-you-go is on: …`.
+fn parse_allowance(text: &str) -> Option<Allowance> {
+    let rest = text.trim().strip_prefix("Vibe plan: ")?;
+    let (used, rest) = rest.split_once("% used")?;
+    let used: u32 = used.trim().parse().ok()?;
+    let resets = rest
+        .strip_prefix(", resets on ")
+        .and_then(|r| r.split_once('.'))
+        .map(|(day, _)| day.trim())
+        .filter(|day| !day.is_empty() && day.len() <= 20)
+        .map(str::to_owned);
+    Some(Allowance {
+        used_percent: u8::try_from(used).unwrap_or(u8::MAX),
+        resets,
+        pay_as_you_go: rest.contains("Pay-as-you-go is on"),
+    })
+}
+
 /// How `Request::reasoning` is told to Vibe. Without a level, the cheapest.
 fn thinking_of(level: Option<Effort>) -> &'static str {
     match level {
@@ -210,6 +269,13 @@ fn write_config(home: &Path, config: &str) -> std::io::Result<()> {
         let _ = std::fs::remove_file(&aside);
     }
     written
+}
+
+/// Writes the `config.toml` of veloce in `home`, as the provider does before
+/// each start: `veloce login` runs `vibe --setup` with it.
+pub fn prepare_home(home: &Path) -> std::io::Result<()> {
+    let bridge = this_program().unwrap_or_else(|_| "veloce".into());
+    write_config(home, &config(&bridge))
 }
 
 /// A private empty folder for one program. Removed on drop.
@@ -338,6 +404,19 @@ impl Proc {
         request: &Request,
         thinking: &str,
     ) -> Result<Self, VibeError> {
+        let mut proc = Self::spawn(program, workdir, home, bridge, request.tools.clone()).await?;
+        proc.open(request, thinking).await?;
+        Ok(proc)
+    }
+
+    /// Starts the program, with its folder, its tools server and its `config.toml`.
+    async fn spawn(
+        program: &str,
+        workdir: &Path,
+        home: &Path,
+        bridge: &Path,
+        tools: Vec<crate::ToolDef>,
+    ) -> Result<Self, VibeError> {
         write_config(home, &config(bridge))?;
         let dir = WorkDir::create(workdir)?;
         let mut tasks = JoinSet::new();
@@ -345,12 +424,7 @@ impl Proc {
         // Always there, even without tools (an empty list): the server of the
         // config would else fail to start, and Vibe wait for it.
         let (socket, listener) = Socket::bind_in(&dir.0)?;
-        tasks.spawn(claude_mcp::serve(
-            socket,
-            listener,
-            request.tools.clone(),
-            sender,
-        ));
+        tasks.spawn(claude_mcp::serve(socket, listener, tools, sender));
         let mut command = Command::new(program);
         command
             .current_dir(&dir.0)
@@ -397,7 +471,7 @@ impl Proc {
             let _ = stderr.read_to_end(&mut bytes).await;
             let _ = sender.send(String::from_utf8_lossy(&bytes).trim().to_owned());
         });
-        let mut proc = Self {
+        Ok(Self {
             child,
             out,
             lines,
@@ -411,14 +485,31 @@ impl Proc {
             generated: 0,
             _tasks: tasks,
             _dir: dir,
-        };
-        proc.open(request, thinking).await?;
-        Ok(proc)
+        })
     }
 
     /// Initializes the program and opens the session, asking for nothing that
     /// costs a call to the model.
     async fn open(&mut self, request: &Request, thinking: &str) -> Result<(), VibeError> {
+        self.handshake().await?;
+        let session = self.session.clone();
+        // Asks before every tool, which `route` then answers.
+        self.call(
+            "session/set_mode",
+            json!({"sessionId": session, "modeId": "ask"}),
+        )
+        .await?;
+        self.call(
+            "session/set_config_option",
+            json!({"sessionId": session, "configId": "model", "value": request.model}),
+        )
+        .await?;
+        self.set_thinking(thinking).await;
+        Ok(())
+    }
+
+    /// `initialize` and `session/new`.
+    async fn handshake(&mut self) -> Result<(), VibeError> {
         let capabilities = json!({"fs": {"readTextFile": false, "writeTextFile": false},
                                   "terminal": false});
         self.call(
@@ -438,19 +529,6 @@ impl Proc {
             .as_str()
             .ok_or_else(|| VibeError::Failed("no session".into()))?
             .to_owned();
-        let session = self.session.clone();
-        // Asks before every tool, which `route` then answers.
-        self.call(
-            "session/set_mode",
-            json!({"sessionId": session, "modeId": "ask"}),
-        )
-        .await?;
-        self.call(
-            "session/set_config_option",
-            json!({"sessionId": session, "configId": "model", "value": request.model}),
-        )
-        .await?;
-        self.set_thinking(thinking).await;
         Ok(())
     }
 

@@ -4,18 +4,20 @@
 //! Nothing here keeps or returns an account, an e-mail address or a key:
 //! `claude auth status` names the account, only its `loggedIn` field is read.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use veloce_core::config::ProviderKind;
 use veloce_core::{Config, ConfigError};
-use veloce_proto::{ProviderState, ProviderStatus};
-use veloce_providers::CLAUDE_HIDDEN_ENV;
+use veloce_proto::{Allowance, ProviderState, ProviderStatus};
+use veloce_providers::{CLAUDE_HIDDEN_ENV, MistralVibe, VIBE_HIDDEN_ENV};
 
+use crate::install::Program;
 use crate::setup::kind_name;
 
 const CLAUDE_TIMEOUT: Duration = Duration::from_secs(20);
@@ -49,7 +51,7 @@ pub enum Check {
     },
     /// The declaration is refused (unknown, no URL, key missing…).
     Refused(ConfigError),
-    /// `claude-code`: the program was not found.
+    /// `claude-code`, `mistral-vibe`: the program was not found.
     ProgramMissing {
         command: String,
     },
@@ -78,8 +80,14 @@ pub struct Probe {
     pub key_env: Option<String>,
 }
 
-/// Checks one provider of the config. Runs `claude` for `claude-code`.
+/// Checks one provider of the config. Runs `claude` for `claude-code`, and only
+/// looks at the files of `VIBE_HOME` for `mistral-vibe`.
 pub async fn probe(config: &Config, global: &Path, name: &str) -> Probe {
+    probe_in(config, global, name, &veloce_providers::vibe_home()).await
+}
+
+/// [`probe`] with the `VIBE_HOME` to look in.
+pub async fn probe_in(config: &Config, global: &Path, name: &str, vibe_home: &Path) -> Probe {
     let provider = config.providers.get(name);
     let kind = provider.map_or_else(String::new, |p| kind_name(p.kind).to_owned());
     let key_env = provider.and_then(|p| p.api_key_env.clone());
@@ -97,11 +105,18 @@ pub async fn probe(config: &Config, global: &Path, name: &str) -> Probe {
         let unknown = ConfigError::UnknownProvider(name.to_owned());
         return done(Check::Refused(unknown), None);
     };
-    if provider.kind != ProviderKind::ClaudeCode {
+    let Some(program_kind) = Program::of_kind(provider.kind) else {
         let key_env = provider.api_key_env.clone();
         return done(Check::Ready { key_env }, None);
-    }
-    let command = provider.command.clone().unwrap_or_else(|| "claude".into());
+    };
+    let default = match program_kind {
+        Program::Claude => "claude",
+        Program::Vibe => "vibe-acp",
+    };
+    let command = provider
+        .command
+        .clone()
+        .unwrap_or_else(|| default.to_owned());
     let path = std::env::var_os("PATH").unwrap_or_default();
     let Some(program) = find_program(&command, &path) else {
         let missing = Check::ProgramMissing {
@@ -110,14 +125,92 @@ pub async fn probe(config: &Config, global: &Path, name: &str) -> Probe {
         return done(missing, Some((command, None)));
     };
     let version = version(&program).await;
+    if program_kind == Program::Vibe {
+        let check = if signed_in(vibe_home) {
+            Check::SignedIn {
+                command: command.clone(),
+            }
+        } else {
+            Check::SignedOut
+        };
+        return done(check, Some((command, version)));
+    }
     let check = claude_status(&program, global).await;
     done(check, Some((command, version)))
+}
+
+/// Whether Vibe has signed in: its token file is there and not empty. Only the
+/// existence and the size are looked at, never the content.
+fn signed_in(vibe_home: &Path) -> bool {
+    std::fs::metadata(vibe_home.join("oidc_tokens.json")).is_ok_and(|m| m.is_file() && m.len() > 0)
+}
+
+/// How often the allowance of a Vibe subscription is read, at most.
+const ALLOWANCE_EVERY: Duration = Duration::from_secs(10 * 60);
+
+/// What was last read of the allowance of each `mistral-vibe` provider, and
+/// the reading under way. A reading starts a `vibe-acp` (about 5 s): it is
+/// made on a task of its own, and `providers.status` only returns what is
+/// there: nothing the first time, the value at the next call after it ends.
+pub struct Allowances {
+    /// The `VIBE_HOME` of the providers.
+    pub home: PathBuf,
+    every: Duration,
+    slots: Mutex<HashMap<String, Slot>>,
+}
+
+#[derive(Default)]
+struct Slot {
+    value: Option<Allowance>,
+    read_at: Option<Instant>,
+    running: bool,
+}
+
+impl Default for Allowances {
+    fn default() -> Self {
+        Self::new(veloce_providers::vibe_home(), ALLOWANCE_EVERY)
+    }
+}
+
+impl Allowances {
+    pub fn new(home: PathBuf, every: Duration) -> Self {
+        Self {
+            home,
+            every,
+            slots: Mutex::default(),
+        }
+    }
+
+    /// The last reading of `name`; starts another in the background if the
+    /// last one is older than the delay and none is running.
+    fn current(self: &Arc<Self>, name: &str, vibe: MistralVibe) -> Option<Allowance> {
+        let mut slots = self.slots.lock().unwrap_or_else(|e| e.into_inner());
+        let slot = slots.entry(name.to_owned()).or_default();
+        let old = slot.read_at.is_none_or(|at| at.elapsed() >= self.every);
+        if old && !slot.running {
+            slot.running = true;
+            let (cache, name) = (self.clone(), name.to_owned());
+            tokio::spawn(async move {
+                let reading = vibe.allowance().await;
+                let mut slots = cache.slots.lock().unwrap_or_else(|e| e.into_inner());
+                let slot = slots.entry(name).or_default();
+                slot.running = false;
+                // A failure is tried again after the delay, like a success; the
+                // old value stays meanwhile.
+                slot.read_at = Some(Instant::now());
+                if let Ok(value) = reading {
+                    slot.value = value;
+                }
+            });
+        }
+        slot.value.clone()
+    }
 }
 
 /// `<program> --version`: the first line, if it answers.
 pub async fn version(program: &Path) -> Option<String> {
     let mut run = tokio::process::Command::new(program);
-    for name in CLAUDE_HIDDEN_ENV {
+    for name in CLAUDE_HIDDEN_ENV.into_iter().chain(VIBE_HIDDEN_ENV) {
         run.env_remove(name);
     }
     let run = run
@@ -174,8 +267,26 @@ pub(crate) async fn claude_status(program: &Path, dir: &Path) -> Check {
 }
 
 /// The state of every provider of the config, with the bots that use it.
-/// `installing`: an installation of `claude` is running.
-pub async fn statuses(config: &Config, global: &Path, installing: bool) -> Vec<ProviderStatus> {
+/// `installing`: the program whose installation is running. Without the
+/// allowance of Vibe (it needs a running server to keep it).
+pub async fn statuses(
+    config: &Config,
+    global: &Path,
+    installing: Option<Program>,
+) -> Vec<ProviderStatus> {
+    let home = veloce_providers::vibe_home();
+    statuses_with(config, global, installing, &home, None).await
+}
+
+/// [`statuses`] with the `VIBE_HOME`, and the cache that gives the allowance
+/// of the Vibe providers that are connected.
+pub async fn statuses_with(
+    config: &Config,
+    global: &Path,
+    installing: Option<Program>,
+    vibe_home: &Path,
+    allowances: Option<&Arc<Allowances>>,
+) -> Vec<ProviderStatus> {
     let mut users: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for bot in config.bots.values() {
         users
@@ -189,10 +300,19 @@ pub async fn statuses(config: &Config, global: &Path, installing: bool) -> Vec<P
         if provider.kind == ProviderKind::Mock {
             continue;
         }
-        let probe = probe(config, global, name).await;
+        let probe = probe_in(config, global, name, vibe_home).await;
         let bots = users.remove(name.as_str()).unwrap_or_default();
         let mut status = status_of(name, &probe, bots);
-        status.installing = installing && provider.kind == ProviderKind::ClaudeCode;
+        status.installing = installing.is_some() && installing == Program::of_kind(provider.kind);
+        if provider.kind == ProviderKind::MistralVibe
+            && status.state == ProviderState::Connected
+            && let Some(cache) = allowances
+        {
+            let command = provider.command.as_deref().unwrap_or("vibe-acp");
+            let vibe = MistralVibe::new(command, global.join("mistral-vibe"))
+                .with_home(vibe_home.to_owned());
+            status.allowance = cache.current(name, vibe);
+        }
         all.push(status);
     }
     all
@@ -225,9 +345,10 @@ fn status_of(name: &str, probe: &Probe, bots: Vec<String>) -> ProviderStatus {
         installing: false,
         detail,
         bots,
+        allowance: None,
     }
 }
 
 #[cfg(test)]
 #[path = "providers_tests.rs"]
-mod tests;
+pub(crate) mod tests;

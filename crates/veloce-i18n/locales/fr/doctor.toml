@@ -29,10 +29,10 @@ no_key = "aucune clé API requise"
 
 [doctor.claude]
 ok = "{command} est connecté"
-not_found = "programme `{command}` introuvable : installez Claude Code, ou définissez `command` pour ce provider"
+not_found = "programme `{command}` introuvable : installez {name}, ou définissez `command` pour ce provider"
 failed = "impossible de lancer {command} : {error}"
 timeout = "`{command} auth status` n'a pas répondu à temps"
-signed_out = "non connecté : lancez `veloce login claude`"
+signed_out = "non connecté : lancez `veloce login {login}`"
 
 [doctor.update]
 current = "aucune version plus récente"

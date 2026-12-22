@@ -23,7 +23,11 @@ pub use models::{
 pub use openai::OpenAiCompat;
 pub use opencode::OpencodeZen;
 use responses::Responses;
-pub use vibe::{MistralVibe, VIBE_HIDDEN_ENV, VibeError, default_home as vibe_home};
+pub use veloce_proto::Allowance;
+pub use vibe::{
+    MistralVibe, VIBE_HIDDEN_ENV, VibeError, default_home as vibe_home,
+    prepare_home as vibe_prepare_home,
+};
 
 use futures::stream::BoxStream;
 pub use veloce_proto::ToolDef;

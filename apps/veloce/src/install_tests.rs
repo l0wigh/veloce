@@ -18,9 +18,14 @@ fn with_home<T>(name: &str, body: impl FnOnce(&Path) -> T) -> T {
 /// A script that does what the real installer does: puts `claude` in
 /// `~/.local/bin`; and tries `sudo`, which must fail.
 pub(crate) fn fake_installer(dir: &Path, body: &str) -> Installer {
+    fake_installer_of(Program::Claude, dir, body)
+}
+
+pub(crate) fn fake_installer_of(program: Program, dir: &Path, body: &str) -> Installer {
     let file = dir.join("install.sh");
     std::fs::write(&file, body).unwrap();
     Installer {
+        program,
         source: Source::File(file),
         shell: "sh".into(),
         // Neither the real home nor a real `claude`.
@@ -134,18 +139,22 @@ fn only_https_is_downloaded() {
     let error = block(fetch(&source)).unwrap_err();
     assert!(error.to_string().contains("HTTPS"), "{error}");
     assert!(INSTALLER_URL.starts_with("https://claude.ai/"));
-    assert!(matches!(Installer::official().source, Source::Url(u) if u == INSTALLER_URL));
+    assert!(
+        matches!(Installer::official(Program::Claude).source, Source::Url(u) if u == INSTALLER_URL)
+    );
 }
 
 #[test]
 fn one_installation_at_a_time() {
     let busy = Busy::default();
-    let first = busy.begin().unwrap();
-    assert!(busy.is_running());
-    assert!(busy.begin().is_none());
+    let first = busy.begin(Program::Claude).unwrap();
+    assert_eq!(busy.running(), Some(Program::Claude));
+    // Not even the other program.
+    assert!(busy.begin(Program::Vibe).is_none());
+    assert!(busy.begin(Program::Claude).is_none());
     drop(first);
-    assert!(!busy.is_running());
-    assert!(busy.begin().is_some());
+    assert_eq!(busy.running(), None);
+    assert!(busy.begin(Program::Vibe).is_some());
 }
 
 #[test]
@@ -193,14 +202,92 @@ fn vars(name: &str) -> Option<std::ffi::OsString> {
 
 #[test]
 fn the_test_variables_change_the_installer_when_tests_are_on() {
-    let installer = Installer::with_vars(true, vars);
+    let installer = Installer::with_vars(Program::Claude, true, vars);
     assert!(matches!(installer.source, Source::File(f) if f == Path::new("/tmp/x.sh")));
     assert_eq!(installer.shell, "sh");
 }
 
 #[test]
 fn the_test_variables_do_nothing_when_tests_are_off() {
-    let installer = Installer::with_vars(false, vars);
+    let installer = Installer::with_vars(Program::Claude, false, vars);
     assert!(matches!(installer.source, Source::Url(u) if u == INSTALLER_URL));
-    assert_eq!(installer.shell, Installer::official().shell);
+    assert_eq!(installer.shell, Installer::official(Program::Claude).shell);
+}
+
+/// What the installer of Vibe leaves: `vibe` and `vibe-acp` in `~/.local/bin`.
+pub(crate) const GOOD_VIBE: &str = "echo 'Installing uv'\n\
+    if sudo true 2>/dev/null; then echo SUDO-RAN > \"$HOME/sudo-ran\"; fi\n\
+    mkdir -p \"$HOME/.local/bin\"\n\
+    printf '#!/bin/sh\\necho \"vibe-acp 3.2.7\"\\n' > \"$HOME/.local/bin/vibe-acp\"\n\
+    printf '#!/bin/sh\\necho \"vibe 3.2.7\"\\n' > \"$HOME/.local/bin/vibe\"\n\
+    chmod 755 \"$HOME/.local/bin/vibe-acp\" \"$HOME/.local/bin/vibe\"\n\
+    echo done\n";
+
+#[test]
+fn vibe_installs_both_programs_into_the_home() {
+    with_home("vibe", |home| {
+        let installer = fake_installer_of(Program::Vibe, home, GOOD_VIBE);
+        let mut lines = Vec::new();
+        let done = block(run(&installer, false, |l| lines.push(l))).unwrap();
+        assert_eq!(
+            done,
+            Done::Installed {
+                path: home.join(".local/bin/vibe-acp"),
+                version: "vibe-acp 3.2.7".into()
+            }
+        );
+        assert!(home.join(".local/bin/vibe").is_file());
+        assert!(!home.join("sudo-ran").exists());
+        assert!(done.message(Program::Vibe).contains("Mistral Vibe"));
+        // The hint names the program that was looked for.
+        assert!(lines.last().unwrap().contains("vibe-acp"), "{lines:?}");
+        let again = block(run(&installer, false, |_| panic!("nothing must run"))).unwrap();
+        assert!(matches!(again, Done::Already { .. }), "{again:?}");
+    });
+}
+
+#[test]
+fn vibe_installed_but_its_script_failing_on_the_path_is_fine() {
+    with_home("vibe-path", |home| {
+        // As the real script does when `~/.local/bin` is not in the `PATH`.
+        let installer = fake_installer_of(Program::Vibe, home, &format!("{GOOD_VIBE}exit 1\n"));
+        let done = block(run(&installer, false, |_| {})).unwrap();
+        assert!(matches!(done, Done::Installed { .. }), "{done:?}");
+    });
+}
+
+#[test]
+fn a_failing_script_that_installs_nothing_is_an_error_for_vibe_too() {
+    with_home("vibe-fail", |home| {
+        let installer = fake_installer_of(Program::Vibe, home, "echo broken >&2\nexit 3\n");
+        let error = block(run(&installer, false, |_| {})).unwrap_err();
+        assert!(format!("{error:#}").contains('3'), "{error:#}");
+        // `vibe` alone is not enough: the provider runs `vibe-acp`.
+        let half = "mkdir -p \"$HOME/.local/bin\"\n\
+            printf '#!/bin/sh\\necho 1\\n' > \"$HOME/.local/bin/vibe\"\n\
+            chmod 755 \"$HOME/.local/bin/vibe\"\nexit 1\n";
+        let installer = fake_installer_of(Program::Vibe, home, half);
+        let error = block(run(&installer, false, |_| {})).unwrap_err();
+        assert!(format!("{error:#}").contains("failed"), "{error:#}");
+    });
+}
+
+#[test]
+fn each_program_has_its_own_fixed_https_installer_and_test_variables() {
+    let vibe = Installer::official(Program::Vibe);
+    assert!(matches!(vibe.source, Source::Url(u) if u == "https://mistral.ai/vibe/install.sh"));
+    // Variables of one program do nothing to the other.
+    let installer = Installer::with_vars(Program::Vibe, true, vars);
+    assert!(matches!(installer.source, Source::Url(u) if u == VIBE_INSTALLER_URL));
+    let own = |name: &str| (name == "VELOCE_TEST_VIBE_INSTALLER_FILE").then(|| "/tmp/v.sh".into());
+    let installer = Installer::with_vars(Program::Vibe, true, own);
+    assert!(matches!(installer.source, Source::File(f) if f == Path::new("/tmp/v.sh")));
+    assert_eq!(
+        Program::of_kind(veloce_core::config::ProviderKind::MistralVibe),
+        Some(Program::Vibe)
+    );
+    assert_eq!(
+        Program::of_kind(veloce_core::config::ProviderKind::Anthropic),
+        None
+    );
 }
