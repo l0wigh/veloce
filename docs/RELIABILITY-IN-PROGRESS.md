@@ -14,7 +14,7 @@ agreement.
 | Piece | Status |
 |---|---|
 | Lot 2a — ticket registry (storage only), commit `1521421` | committed and verified (tests re-run by athena) |
-| Lot 2b — durable `ask`/`subagent` tickets (survive the calling turn, stoppable from any turn, restart, permission auto-refusal) | implemented in the working tree, under review by athena, not committed yet |
+| Lot 2b — durable `ask`/`subagent` tickets (survive the calling turn, stoppable from any turn, restart, permission auto-refusal) | committed (`1184935`), reviewed by athena, targeted tests re-run green |
 | Lot 2c — overview UI (state, result, Stop/Restart buttons) | not started |
 | Block 3 — process state `unknown` after a restart | not started |
 | Block 4 — per-room cost grouping and optional room cap | not started |
@@ -41,15 +41,15 @@ Proto (`crates/veloce-proto/src/lib.rs`, committed):
 RPC (`apps/veloce/src/serve/conv.rs` `METHODS`):
 
 - `task.list` (conversation = current one, optional `state` filter) — committed (2a).
-- `task.stop { id }` and `task.restart { id }` — in the working tree (lot 2b, uncommitted).
+- `task.stop { id }` and `task.restart { id }` — committed (lot 2b).
   `task.restart` replays the stored `input` server-side as a NEW ticket; the interface never
   sends text to replay.
 
-Bot tool `job` (lot 2b, uncommitted): accepts a ticket of ANY turn of the same conversation —
+Bot tool `job` (lot 2b, committed): accepts a ticket of ANY turn of the same conversation —
 read state, duration, truncated result; `stop: true` ends it. A ticket of another conversation is
 refused with a clear message.
 
-Semantics (lot 2b, uncommitted):
+Semantics (lot 2b, committed):
 
 - `ask`/`subagent` with `wait: false` on a server with the registry spawn a durable ticket on the
   runtime (tokio task + `AbortHandle` kept in `TaskStore`); the calling turn may end while tickets
@@ -66,9 +66,9 @@ Semantics (lot 2b, uncommitted):
 
 ## Caveats while the branch is in progress
 
-- Lot 2b is not committed yet; its diff is under review (one bug found in review: collision between
-  turn-local ticket numbers, per-turn from 1, and durable ticket numbers, global from 1 — fix
-  in progress, with a non-collision test).
+- Lot 2b is committed (`1184935`); the ticket-number collision found in review (turn-local numbers,
+  per-turn from 1, vs durable numbers, global from 1) is fixed there with an A/B-proven
+  non-collision test.
 - No end-to-end scenario has been run yet (the plan requires one before the branch is done:
   a `wait: false` ask survives the calling turn, another turn sees and stops it, a restart does
   not replay it, etc.).
