@@ -73,7 +73,9 @@ fn a_cron_job_is_written_read_and_updated() {
     assert_eq!(read.last_ticket, Some(2));
 
     // The run state is set apart, the declaration apart.
-    store.set_cronjob_conversation("helper/alpha", 7, true).unwrap();
+    store
+        .set_cronjob_conversation("helper/alpha", 7, true)
+        .unwrap();
     store.set_cronjob_run("helper/alpha", 100, 200, 3).unwrap();
     store.set_cronjob_enabled("helper/alpha", false).unwrap();
     let read = store.cronjob("helper/alpha").unwrap().unwrap();
@@ -84,7 +86,9 @@ fn a_cron_job_is_written_read_and_updated() {
     assert_eq!(read.last_ticket, Some(3));
     assert!(!read.enabled);
     // The next run moves alone, and clears.
-    store.set_cronjob_next_run("helper/alpha", Some(300)).unwrap();
+    store
+        .set_cronjob_next_run("helper/alpha", Some(300))
+        .unwrap();
     assert_eq!(
         store.cronjob("helper/alpha").unwrap().unwrap().next_run,
         Some(300)
@@ -94,7 +98,9 @@ fn a_cron_job_is_written_read_and_updated() {
         store.cronjob("helper/alpha").unwrap().unwrap().next_run,
         None
     );
-    store.set_cronjob_next_run("helper/alpha", Some(200)).unwrap();
+    store
+        .set_cronjob_next_run("helper/alpha", Some(200))
+        .unwrap();
 
     // An upsert updates the declaration and preserves the run state.
     let mut changed = job("helper/alpha");
@@ -154,7 +160,9 @@ fn prune_tasks_keeps_the_most_recent_of_a_kind() {
     for id in 1..=5 {
         store.insert_task(id, 1, "a", "b", "cron", "run").unwrap();
     }
-    store.insert_task(6, 1, "a", "b", "ask", "question").unwrap();
+    store
+        .insert_task(6, 1, "a", "b", "ask", "question")
+        .unwrap();
     store.insert_task(7, 2, "a", "b", "cron", "run").unwrap();
 
     // The three oldest cron tickets of conversation 1 go, the rest stays.

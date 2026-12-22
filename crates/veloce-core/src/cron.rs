@@ -108,10 +108,8 @@ pub fn sync(store: &Store, bot: &str, specs: &[CronSpec]) -> Result<Vec<CronJob>
         // A `catch_up` job keeps a next run already past: the occurrence
         // missed while the server was down runs once, as soon as the watcher
         // ticks. A changed schedule always gets a next run from now.
-        let caught_up = job.enabled
-            && job.catch_up
-            && !changed
-            && job.next_run.is_some_and(|next| next < now);
+        let caught_up =
+            job.enabled && job.catch_up && !changed && job.next_run.is_some_and(|next| next < now);
         if job.enabled && !caught_up && (existing.is_none() || changed || stale) {
             job.next_run = Some(next_run(&job.schedule, Local::now())?);
         }

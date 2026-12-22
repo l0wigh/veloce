@@ -887,7 +887,9 @@ impl Store {
     pub fn cronjobs(&self) -> Result<Vec<CronJob>> {
         let db = self.lock();
         let mut statement = db
-            .prepare(&format!("SELECT {CRONJOB_COLUMNS} FROM cronjobs ORDER BY id"))
+            .prepare(&format!(
+                "SELECT {CRONJOB_COLUMNS} FROM cronjobs ORDER BY id"
+            ))
             .map_err(text)?;
         let rows = statement.query_map([], cronjob).map_err(text)?;
         rows.collect::<rusqlite::Result<_>>().map_err(text)

@@ -891,8 +891,7 @@ impl Hub {
             last_ticket: None,
         };
         if job.enabled {
-            job.next_run =
-                Some(cron::next_run(&job.schedule, Local::now()).map_err(Self::memory)?);
+            job.next_run = Some(cron::next_run(&job.schedule, Local::now()).map_err(Self::memory)?);
         }
         store.upsert_cronjob(&job).map_err(Self::memory)?;
         Ok(job)
@@ -935,7 +934,9 @@ impl Hub {
             stored.cron[index].enabled = enabled;
             config.update_bot(&stored, None)?;
         }
-        store.set_cronjob_enabled(id, enabled).map_err(Self::memory)?;
+        store
+            .set_cronjob_enabled(id, enabled)
+            .map_err(Self::memory)?;
         // Read again: the run state must see the enabled state just written.
         let mut job = store
             .cronjob(id)

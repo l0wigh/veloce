@@ -47,7 +47,9 @@ pub(crate) struct CronTool {
 
 impl CronTool {
     pub(crate) fn new(bot: &str) -> Self {
-        Self { bot: bot.to_owned() }
+        Self {
+            bot: bot.to_owned(),
+        }
     }
 }
 
