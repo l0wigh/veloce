@@ -849,7 +849,7 @@ impl Hub {
 
     /// The cron jobs of every bot, as persisted.
     pub fn cronjobs(&self) -> Result<Vec<CronJob>, ConfigError> {
-        Ok(self.team.store()?.cronjobs().map_err(Self::memory)?)
+        self.team.store()?.cronjobs().map_err(Self::memory)
     }
 
     /// Adds a cron job to `bot`, as the RPC `cron.add` and the `cron` tool do:

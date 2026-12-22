@@ -162,7 +162,7 @@ mod tests {
         ];
         for (schedule, from, expected) in cases {
             assert_eq!(
-                next_run(schedule, from.clone()).unwrap(),
+                next_run(schedule, *from).unwrap(),
                 expected.timestamp(),
                 "{schedule} from {from}"
             );
