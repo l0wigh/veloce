@@ -145,13 +145,14 @@ done = "Updated: {current} → {offered}. Restart `veloce serve` if it is runnin
 
 [app.usage]
 bad_period = "a number followed by h, d or w, such as 7d"
-bad_key = "bot, model, provider, room, conv or day"
+bad_key = "bot, model, provider, room, conv, caller or day"
 none = "No usage recorded for this selection."
 bot = "bot"
 model = "model"
 provider = "provider"
 room = "room"
 conv = "conv"
+caller = "caller"
 day = "day (UTC)"
 calls = "calls"
 input = "input"

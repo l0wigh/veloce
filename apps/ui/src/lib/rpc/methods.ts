@@ -39,7 +39,7 @@ export interface UsageTotals {
   partial: boolean;
 }
 
-export type UsageKey = "bot" | "model" | "provider" | "room" | "conv" | "day";
+export type UsageKey = "bot" | "model" | "provider" | "room" | "conv" | "caller" | "day";
 
 export interface UsageSummary {
   /** Unix time in seconds. */
@@ -66,6 +66,8 @@ export interface Opened {
 export interface Spending {
   turn_usd: number | null;
   day_usd: number | null;
+  /** A ceiling per room, in dollars; `null` when there is none. */
+  rooms_usd: Record<string, number> | null;
   /** Tool steps a turn may take. */
   max_steps: number;
   today_usd: number;
@@ -84,12 +86,24 @@ type None = Record<string, never>;
 export interface Methods {
   "server.hello": M<None, ServerInfo>;
   "usage.summary": M<
-    { since?: string; bot?: string; room?: string; conversation?: number; by?: UsageKey },
+    {
+      since?: string;
+      bot?: string;
+      room?: string;
+      conversation?: number;
+      caller?: string;
+      by?: UsageKey;
+    },
     UsageSummary
   >;
   "spending.get": M<None, Spending>;
   "spending.set": M<
-    { turn_usd: number | null; day_usd: number | null; max_steps: number },
+    {
+      turn_usd: number | null;
+      day_usd: number | null;
+      max_steps: number;
+      rooms_usd: Record<string, number> | null;
+    },
     Spending
   >;
   "fs.list": M<{ path?: string }, FsListing>;

@@ -347,6 +347,7 @@ async fn the_limit_of_a_turn_stops_copies_at_work_and_waiting() {
     let limits = Limits {
         turn_microusd: Some(200),
         day_microusd: None,
+        room_microusd: None,
         max_steps: None,
     };
     limits.save(&f.team.global).unwrap();

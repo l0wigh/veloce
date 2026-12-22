@@ -1,9 +1,10 @@
 //! The server itself: version, usage, folders.
 
+use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use veloce_core::config::ProviderKind;
 use veloce_core::hub::Hub;
 use veloce_core::limits::{DEFAULT_STEPS, Limits, MAX_SET_STEPS, microusd};
@@ -222,6 +223,7 @@ fn summary(hub: &Hub, p: &Value) -> Result<Value> {
         bot: text("bot")?.map(str::to_owned),
         room: text("room")?.map(str::to_owned),
         conversation,
+        caller: text("caller")?.map(str::to_owned),
     };
     let report = usage::report(&hub.usage()?, filter, by.map_err(anyhow::Error::msg)?)?;
     Ok(report.json())
@@ -246,9 +248,15 @@ fn spending(hub: &Hub) -> Result<Value> {
         .map(|bot| &bot.name)
         .collect();
     let dollars = |micro: u64| micro as f64 / 1e6;
+    let rooms = limits.room_microusd.as_ref().map(|caps| {
+        caps.iter()
+            .map(|(room, micro)| (room.clone(), json!(dollars(*micro))))
+            .collect::<Map<String, Value>>()
+    });
     Ok(json!({
         "turn_usd": limits.turn_microusd.map(dollars),
         "day_usd": limits.day_microusd.map(dollars),
+        "rooms_usd": rooms.map_or(Value::Null, Value::Object),
         "max_steps": limits.max_steps.unwrap_or(DEFAULT_STEPS),
         "today_usd": dollars(today.spent_microusd),
         "date": today.date,
@@ -258,8 +266,9 @@ fn spending(hub: &Hub) -> Result<Value> {
     }))
 }
 
-/// `spending.set`: both limits, `null` for none, and the steps of a turn. A
-/// missing one is refused: it would change a limit without a word.
+/// `spending.set`: the limits, `null` for none, the ceiling of each room,
+/// and the steps of a turn. A missing one is refused: it would change a
+/// limit without a word.
 fn set_spending(hub: &Hub, p: &Value) -> Result<Value> {
     let amount = |key: &str| {
         let value = p.get(key).with_context(|| format!("`{key}` is required"))?;
@@ -280,10 +289,33 @@ fn set_spending(hub: &Hub, p: &Value) -> Result<Value> {
         .with_context(|| {
             format!("`max_steps`: a whole number from 1 to {MAX_SET_STEPS} expected")
         })?;
+    let rooms = p.get("rooms_usd").context("`rooms_usd` is required")?;
+    let room_microusd = if rooms.is_null() {
+        None
+    } else {
+        let object = rooms
+            .as_object()
+            .context("`rooms_usd`: null or an object of room -> amount expected")?;
+        let mut caps = BTreeMap::new();
+        for (room, value) in object {
+            let micro = value
+                .as_f64()
+                .and_then(microusd)
+                .with_context(|| format!("`rooms_usd.{room}`: an amount of 0 or more expected"))?;
+            if room.is_empty() {
+                return Err(anyhow::anyhow!(
+                    "`rooms_usd`: an empty room name is refused"
+                ));
+            }
+            caps.insert(room.clone(), micro);
+        }
+        (!caps.is_empty()).then_some(caps)
+    };
     let limits = Limits {
         max_steps: Some(max_steps),
         turn_microusd: amount("turn_usd")?,
         day_microusd: amount("day_usd")?,
+        room_microusd,
     };
     limits.save(&hub.team().global)?;
     spending(hub)
@@ -304,21 +336,29 @@ mod tests {
         team.open_store().unwrap();
         let hub = Hub::new(team);
         assert_eq!(spending(&hub).unwrap()["max_steps"], 200);
-        let set = json!({"turn_usd": 0.5, "day_usd": null, "max_steps": 300});
+        assert_eq!(spending(&hub).unwrap()["rooms_usd"], Value::Null);
+        let set = json!({"turn_usd": 0.5, "day_usd": null, "max_steps": 300, "rooms_usd": null});
         assert_eq!(set_spending(&hub, &set).unwrap()["turn_usd"], 0.5);
-        let steps = |n: Value| json!({"turn_usd": null, "day_usd": null, "max_steps": n});
+        let steps = |n: Value| json!({"turn_usd": null, "day_usd": null, "max_steps": n, "rooms_usd": null});
+        let rooms =
+            |r: Value| json!({"turn_usd": null, "day_usd": null, "max_steps": 5, "rooms_usd": r});
         for refused in [
             json!({}),
             json!({"turn_usd": 1, "max_steps": 5}),
             json!({"turn_usd": null, "day_usd": null}),
-            json!({"turn_usd": -1, "day_usd": null, "max_steps": 5}),
-            json!({"turn_usd": null, "day_usd": "2", "max_steps": 5}),
-            json!({"turn_usd": null, "day_usd": 1e300, "max_steps": 5}),
+            json!({"turn_usd": null, "day_usd": null, "max_steps": 5}),
+            json!({"turn_usd": -1, "day_usd": null, "max_steps": 5, "rooms_usd": null}),
+            json!({"turn_usd": null, "day_usd": "2", "max_steps": 5, "rooms_usd": null}),
+            json!({"turn_usd": null, "day_usd": 1e300, "max_steps": 5, "rooms_usd": null}),
             steps(json!(0)),
             steps(json!(1001)),
             steps(json!(2.5)),
             steps(json!(null)),
             steps(json!("5")),
+            rooms(json!(5)),
+            rooms(json!({"r": -1})),
+            rooms(json!({"r": "2"})),
+            rooms(json!({"": 1})),
         ] {
             assert!(set_spending(&hub, &refused).is_err(), "{refused}");
         }
@@ -327,7 +367,19 @@ mod tests {
         assert_eq!(now["turn_usd"], 0.5);
         assert_eq!(now["day_usd"], Value::Null);
         assert_eq!(now["max_steps"], 300);
+        assert_eq!(now["rooms_usd"], Value::Null);
         assert_eq!(now["error"], Value::Null);
+        // A ceiling per room, in dollars; an empty object clears them.
+        let set = json!({"turn_usd": 0.5, "day_usd": null, "max_steps": 300, "rooms_usd": {"kitchen": 2.5}});
+        let saved = set_spending(&hub, &set).unwrap();
+        assert_eq!(saved["rooms_usd"]["kitchen"], 2.5);
+        let file = std::fs::read_to_string(home.join("spending.json")).unwrap();
+        assert!(file.contains("room_microusd"), "{file}");
+        let cleared = json!({"turn_usd": 0.5, "day_usd": null, "max_steps": 300, "rooms_usd": {}});
+        assert_eq!(
+            set_spending(&hub, &cleared).unwrap()["rooms_usd"],
+            Value::Null
+        );
         std::fs::write(home.join("spending.json"), "no").unwrap();
         assert!(spending(&hub).unwrap()["error"].is_string());
         assert_eq!(spending(&hub).unwrap()["max_steps"], 200);

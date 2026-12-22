@@ -1,4 +1,5 @@
 // What the settings screens compute, apart from their markup.
+import type { UsageKey } from "../../lib/rpc/methods";
 import type { ProviderInfo } from "../../lib/proto/ProviderInfo";
 import type { Allowance } from "../../lib/proto/Allowance";
 import type { ProviderState } from "../../lib/proto/ProviderState";
@@ -142,4 +143,37 @@ export function keepLines(lines: readonly string[], line: string, max = 200): st
 export function allowanceNotice(a: Allowance): "billed" | "empty" | null {
   if (a.pay_as_you_go) return "billed";
   return a.used_percent >= 100 ? "empty" : null;
+}
+
+/** How the usage groups are labeled: bot and model together, or one key. */
+export type UsageGroupBy = "bot_model" | UsageKey;
+
+/** The name of a usage group; `none` for a key no call has (outside a room, …). */
+export function usageGroupLabel(
+  group: Partial<Record<UsageKey, string | number | null>>,
+  by: UsageGroupBy,
+  none: string,
+): string {
+  if (by === "bot_model") {
+    return [group.bot, group.model]
+      .filter((value) => value !== null && value !== undefined)
+      .join(" ");
+  }
+  const value = group[by];
+  return value === null || value === undefined ? none : String(value);
+}
+
+/** Room ceilings as typed: `null` when no row, `undefined` when a row is incomplete. */
+export function parseRoomCaps(
+  rows: { name: string; amount: string }[],
+): Record<string, number> | null | undefined {
+  if (rows.length === 0) return null;
+  const caps: Record<string, number> = {};
+  for (const row of rows) {
+    const name = row.name.trim();
+    const amount = parseAmount(row.amount);
+    if (!name || amount === null || amount === undefined) return undefined;
+    caps[name] = amount;
+  }
+  return caps;
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ProviderInfo } from "../../lib/proto/ProviderInfo";
-import { allowanceNotice, defaultModel, isSubscription, keepLines, keyState, stateTone, keyVariable, money, sortProviders, toName, parseAmount, parseSteps } from "./helpers";
+import { allowanceNotice, defaultModel, isSubscription, keepLines, keyState, stateTone, keyVariable, money, sortProviders, toName, parseAmount, parseRoomCaps, parseSteps, usageGroupLabel } from "./helpers";
 
 const provider = (name: string, more: Partial<ProviderInfo> = {}): ProviderInfo => ({
   name,
@@ -109,4 +109,28 @@ describe("Mistral Vibe", () => {
     expect(allowanceNotice(a(100, true))).toBe("billed");
     expect(allowanceNotice(a(5, true))).toBe("billed");
   });
+});
+
+it("labels the usage groups, with a word for what no call has", () => {
+  const group = { bot: "atlas", model: "m", room: null, caller: "orion" };
+  expect(usageGroupLabel(group, "bot_model", "(none)")).toBe("atlas m");
+  expect(usageGroupLabel(group, "room", "(none)")).toBe("(none)");
+  expect(usageGroupLabel(group, "caller", "(none)")).toBe("orion");
+});
+
+it("reads the ceiling of each room", () => {
+  expect(parseRoomCaps([])).toBeNull();
+  expect(parseRoomCaps([{ name: "kitchen", amount: "2.5" }])).toEqual({ kitchen: 2.5 });
+  expect(parseRoomCaps([{ name: " kitchen ", amount: "0,5" }])).toEqual({ kitchen: 0.5 });
+  for (const refused of [
+    [{ name: "", amount: "1" }],
+    [{ name: "kitchen", amount: "" }],
+    [{ name: "kitchen", amount: "-1" }],
+    [
+      { name: "kitchen", amount: "1" },
+      { name: "", amount: "2" },
+    ],
+  ]) {
+    expect(parseRoomCaps(refused), JSON.stringify(refused)).toBeUndefined();
+  }
 });

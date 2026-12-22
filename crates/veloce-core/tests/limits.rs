@@ -16,6 +16,7 @@ fn limit(f: &Fixture, turn: Option<u64>, day: Option<u64>) {
     let limits = Limits {
         turn_microusd: turn,
         day_microusd: day,
+        room_microusd: None,
         max_steps: None,
     };
     limits.save(&f.team.global).unwrap();

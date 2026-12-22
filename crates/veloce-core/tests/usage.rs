@@ -1,10 +1,11 @@
 //! One row per model call.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use futures::stream;
 use serde_json::{Value, json};
+use veloce_core::limits::Limits;
 use veloce_core::{Handle, Room, RoomMode, RoomSpec, Session, Store, Team, data};
 use veloce_proto::{Command, Event, ToolCall, Usage};
 use veloce_providers::{Chunk, ChunkStream, Provider, Request};
@@ -247,6 +248,78 @@ async fn a_room_names_its_rows() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].room.as_deref(), Some("dev"));
     assert!(rows[0].conversation.is_none());
+}
+
+/// A room turn, until the room is idle again.
+async fn room_say(handle: &mut Handle, text: &str) -> Vec<Event> {
+    handle
+        .commands
+        .send(Command::SendMessage {
+            attachments: Vec::new(),
+            text: text.into(),
+            reasoning: None,
+        })
+        .await
+        .unwrap();
+    let mut events = Vec::new();
+    loop {
+        let event = handle.events.recv().await.unwrap();
+        let idle = matches!(event, Event::Idle);
+        events.push(event);
+        if idle {
+            return events;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_room_ceiling_stops_its_billed_calls() {
+    let (team, _script, store) = team("room-limit", "");
+    // One dollar per million tokens: 110 millionths of a dollar per call.
+    let config = team.global.join("config.toml");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str("[prices.\"s/m\"]\ninput=1.0\noutput=1.0\ncache_read=1.0\ncache_write=1.0\n");
+    std::fs::write(&config, text).unwrap();
+    // A ceiling of 150: two calls (220) pass it, the third is refused.
+    let limits = Limits {
+        room_microusd: Some(BTreeMap::from([("dev".to_owned(), 150)])),
+        ..Limits::default()
+    };
+    limits.save(&team.global).unwrap();
+    let spec = RoomSpec {
+        bots: vec!["a".into(), "b".into()],
+        mode: RoomMode::Mention,
+        lead: None,
+    };
+    let mut handle = Room::new(team.clone(), spec)
+        .unwrap()
+        .remember("dev")
+        .unwrap()
+        .spawn();
+    for text in ["@a hi", "@a again"] {
+        let events = room_say(&mut handle, text).await;
+        assert!(
+            events.iter().any(|e| matches!(e, Event::MessageEnd { .. })),
+            "{text}: {events:?}"
+        );
+    }
+    assert_eq!(store.usage().unwrap().len(), 2);
+    // Past the ceiling, the call is refused before it starts, the room named.
+    let events = room_say(&mut handle, "@a once more").await;
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::Error { message } if message.contains("dev"))),
+        "{events:?}"
+    );
+    assert_eq!(store.usage().unwrap().len(), 2);
+    // A chat of the same bot has no room: the ceiling does not apply to it.
+    let mut chat = Session::from_team(team, "a").unwrap().spawn();
+    let events = say(&mut chat, "hello").await;
+    assert!(
+        matches!(events.last(), Some(Event::MessageEnd { .. })),
+        "{events:?}"
+    );
 }
 
 #[tokio::test]

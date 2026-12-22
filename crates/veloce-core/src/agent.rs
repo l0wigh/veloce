@@ -1067,7 +1067,14 @@ impl Agent {
         }
         self.pricing.as_ref()?;
         let (global, ledger) = (self.limits.as_ref()?, self.ledger.as_ref()?);
-        let reached = || limits::reached(global, ledger, self.turn_spent.load(Ordering::Relaxed));
+        let reached = || {
+            limits::reached(
+                global,
+                ledger,
+                self.turn_spent.load(Ordering::Relaxed),
+                self.origin.room.as_deref(),
+            )
+        };
         // A delegated turn's error also goes back to the calling model.
         if self.checkpoint.is_some() {
             veloce_i18n::in_english(reached)

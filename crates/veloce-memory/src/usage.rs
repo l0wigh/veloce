@@ -193,6 +193,19 @@ impl Store {
     pub fn usage(&self) -> Result<Vec<UsageRow>> {
         rows(&self.lock())
     }
+
+    /// What a room has spent, all its calls with a price together.
+    pub fn spent_in_room(&self, room: &str) -> Result<u64> {
+        let spent: i64 = self
+            .lock()
+            .query_row(
+                "SELECT COALESCE(SUM(cost_microusd), 0) FROM usage WHERE room = ?1",
+                [room],
+                |r| r.get(0),
+            )
+            .map_err(text)?;
+        Ok(u64::try_from(spent).unwrap_or(0))
+    }
 }
 
 /// Which calls to add up; None keeps them all.
@@ -203,6 +216,8 @@ pub struct UsageFilter {
     pub bot: Option<String>,
     pub room: Option<String>,
     pub conversation: Option<i64>,
+    /// Bot that asked, for a delegated turn.
+    pub caller: Option<String>,
 }
 
 impl UsageFilter {
@@ -216,6 +231,10 @@ impl UsageFilter {
             && self
                 .conversation
                 .is_none_or(|c| row.conversation == Some(c))
+            && self
+                .caller
+                .as_ref()
+                .is_none_or(|c| row.caller.as_ref() == Some(c))
     }
 }
 
@@ -226,6 +245,8 @@ pub enum UsageKey {
     Provider,
     Room,
     Conversation,
+    /// Bot that asked, for a delegated turn.
+    Caller,
     /// In UTC.
     Day,
 }
@@ -239,6 +260,7 @@ impl UsageKey {
             Self::Provider => Some(row.provider.clone()),
             Self::Room => row.room.clone(),
             Self::Conversation => row.conversation.map(|c| c.to_string()),
+            Self::Caller => row.caller.clone(),
             Self::Day => Some(date(row.created)),
         }
     }
@@ -378,5 +400,55 @@ mod tests {
             ..UsageFilter::default()
         };
         assert_eq!(summarize(&rows, &later, &[]).1, UsageTotal::default());
+    }
+
+    #[test]
+    fn caller_filters_and_groups() {
+        let row = |caller: Option<&str>, cost| UsageRow {
+            caller: caller.map(str::to_owned),
+            cost_microusd: cost,
+            ..UsageRow::default()
+        };
+        let rows = [
+            row(Some("a"), Some(5)),
+            row(None, Some(7)),
+            row(Some("a"), Some(3)),
+        ];
+        let filter = UsageFilter {
+            caller: Some("a".to_owned()),
+            ..UsageFilter::default()
+        };
+        let (groups, total) = summarize(&rows, &filter, &[UsageKey::Caller]);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].0, [Some("a".to_owned())]);
+        assert_eq!((groups[0].1.calls, groups[0].1.cost_microusd), (2, 8));
+        assert_eq!((total.calls, total.cost_microusd), (2, 8));
+        // Rows outside any delegation group under a null key.
+        let (groups, total) = summarize(&rows, &UsageFilter::default(), &[UsageKey::Caller]);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].0, [None]);
+        assert_eq!(groups[1].0, [Some("a".to_owned())]);
+        assert_eq!(total.calls, 3);
+    }
+
+    #[test]
+    fn a_room_total_adds_up_its_priced_calls() {
+        let path = std::env::temp_dir().join(format!("veloce-room-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let store = Store::open(&path.join("veloce.db")).unwrap();
+        let row = |room: Option<&str>, cost| UsageRow {
+            room: room.map(str::to_owned),
+            cost_microusd: cost,
+            ..UsageRow::default()
+        };
+        store.record_usage(&row(Some("r"), Some(5))).unwrap();
+        store.record_usage(&row(Some("r"), None)).unwrap();
+        store.record_usage(&row(Some("r"), Some(7))).unwrap();
+        store.record_usage(&row(Some("other"), Some(100))).unwrap();
+        store.record_usage(&row(None, Some(100))).unwrap();
+        assert_eq!(store.spent_in_room("r").unwrap(), 12);
+        assert_eq!(store.spent_in_room("other").unwrap(), 100);
+        assert_eq!(store.spent_in_room("nobody").unwrap(), 0);
+        std::fs::remove_dir_all(&path).unwrap();
     }
 }

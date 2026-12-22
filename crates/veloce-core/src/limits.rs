@@ -1,7 +1,8 @@
-//! Optional spending limits, per turn and per day, and the tool steps of a turn.
+//! Optional spending limits, per turn, per day and per room, and the tool steps of a turn.
 //! Kept in a file of their own: older versions refuse a `config.toml` with
 //! fields they do not know.
 
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -17,11 +18,14 @@ pub const DEFAULT_STEPS: u32 = 200;
 pub const MAX_SET_STEPS: u32 = 1000;
 
 /// Millionths of a dollar; `None` is no limit, 0 allows no billed call.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Limits {
     pub turn_microusd: Option<u64>,
     pub day_microusd: Option<u64>,
+    /// A ceiling per room; `None` is no ceiling per room.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room_microusd: Option<BTreeMap<String, u64>>,
     /// 1 to `MAX_SET_STEPS`; absent, `DEFAULT_STEPS`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_steps: Option<u32>,
@@ -97,8 +101,14 @@ fn dollars(microusd: u64) -> String {
     format!("{:.4}", microusd as f64 / 1e6)
 }
 
-/// Why no billed model call may start now, for a turn that spent `turn`.
-pub(crate) fn reached(global: &Path, store: &Store, turn: u64) -> Option<String> {
+/// Why no billed model call may start now, for a turn that spent `turn`,
+/// in the room `room` when the turn has one.
+pub(crate) fn reached(
+    global: &Path,
+    store: &Store,
+    turn: u64,
+    room: Option<&str>,
+) -> Option<String> {
     let limits = match Limits::load(global) {
         Ok(limits) => limits,
         Err(message) => return Some(message),
@@ -110,14 +120,34 @@ pub(crate) fn reached(global: &Path, store: &Store, turn: u64) -> Option<String>
             limit = dollars(max)
         ));
     }
-    let max = limits.day_microusd?;
-    match store.today() {
-        Ok(today) if today.spent_microusd >= max => Some(veloce_i18n::t!(
-            "core.limits.day",
-            spent = dollars(today.spent_microusd),
-            limit = dollars(max),
-            date = today.date,
-            zone = today.zone
+    if let Some(max) = limits.day_microusd {
+        match store.today() {
+            Ok(today) if today.spent_microusd >= max => {
+                return Some(veloce_i18n::t!(
+                    "core.limits.day",
+                    spent = dollars(today.spent_microusd),
+                    limit = dollars(max),
+                    date = today.date,
+                    zone = today.zone
+                ));
+            }
+            Ok(_) => {}
+            Err(e) => return Some(veloce_i18n::t!("core.limits.unknown_total", error = e)),
+        }
+    }
+    let (room, max) = room.and_then(|name| {
+        limits
+            .room_microusd
+            .as_ref()?
+            .get(name)
+            .map(|max| (name, *max))
+    })?;
+    match store.spent_in_room(room) {
+        Ok(spent) if spent >= max => Some(veloce_i18n::t!(
+            "core.limits.room",
+            room = room,
+            spent = dollars(spent),
+            limit = dollars(max)
         )),
         Ok(_) => None,
         Err(e) => Some(veloce_i18n::t!("core.limits.unknown_total", error = e)),
@@ -147,10 +177,11 @@ mod tests {
         let limits = Limits {
             turn_microusd: Some(5),
             day_microusd: None,
+            room_microusd: None,
             max_steps: None,
         };
         limits.save(&home).unwrap();
-        assert_eq!(Limits::load(&home), Ok(limits));
+        assert_eq!(Limits::load(&home), Ok(limits.clone()));
         assert_eq!(std::fs::read_dir(&home).unwrap().count(), 1);
         for bad in [
             "",
@@ -161,24 +192,57 @@ mod tests {
             r#"{"max_steps":0}"#,
             r#"{"max_steps":1001}"#,
             r#"{"max_steps":2.5}"#,
+            r#"{"room_microusd":5}"#,
+            r#"{"room_microusd":{"r":-1}}"#,
         ] {
             std::fs::write(home.join(FILE), bad).unwrap();
             assert!(Limits::load(&home).is_err(), "{bad}");
             assert_eq!(steps(&home), DEFAULT_STEPS, "{bad}");
         }
-        // Written before the steps could be set.
+        // Written before the steps and the room ceilings could be set.
         let old = r#"{"turn_microusd":5,"day_microusd":null}"#;
         std::fs::write(home.join(FILE), old).unwrap();
-        assert_eq!(Limits::load(&home), Ok(limits));
+        assert_eq!(Limits::load(&home), Ok(limits.clone()));
         assert_eq!(steps(&home), DEFAULT_STEPS);
         for set in [1, MAX_SET_STEPS] {
             let limits = Limits {
                 max_steps: Some(set),
-                ..limits
+                ..limits.clone()
             };
             limits.save(&home).unwrap();
             assert_eq!(steps(&home), set);
         }
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_room_ceiling_refuses_its_billed_calls() {
+        let home = std::env::temp_dir().join(format!("veloce-limits-room-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let store = Store::open(&home.join("veloce.db")).unwrap();
+        let limits = Limits {
+            room_microusd: Some(BTreeMap::from([("kitchen".to_owned(), 10)])),
+            ..Limits::default()
+        };
+        limits.save(&home).unwrap();
+        let row = |room: Option<&str>, cost| veloce_memory::UsageRow {
+            room: room.map(str::to_owned),
+            cost_microusd: cost,
+            ..veloce_memory::UsageRow::default()
+        };
+        store.record_usage(&row(Some("kitchen"), Some(4))).unwrap();
+        // An unpriced call is not counted, as with the other limits.
+        store.record_usage(&row(Some("kitchen"), None)).unwrap();
+        store.record_usage(&row(Some("other"), Some(100))).unwrap();
+        assert_eq!(reached(&home, &store, 0, Some("kitchen")), None);
+        // No ceiling for that room, or no room at all: no refusal.
+        assert_eq!(reached(&home, &store, 0, Some("other")), None);
+        assert_eq!(reached(&home, &store, 0, None), None);
+        store.record_usage(&row(Some("kitchen"), Some(6))).unwrap();
+        let message = reached(&home, &store, 0, Some("kitchen")).unwrap();
+        assert!(message.contains("kitchen"), "{message}");
+        assert_eq!(reached(&home, &store, 0, Some("other")), None);
         std::fs::remove_dir_all(&home).unwrap();
     }
 }

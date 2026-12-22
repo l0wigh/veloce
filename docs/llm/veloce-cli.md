@@ -19,7 +19,7 @@ Part of the Veloce reference (`veloce.md` lists the others).
 | `veloce room join <name>` | follow and take part (human) |
 | `veloce memory list`, `veloce memory search <q>`, `veloce memory forget <id>` | memory |
 | `veloce skill list`, `veloce skill show <n>`, `veloce skill diff <n>`, `veloce skill rollback <n>` | skills |
-| `veloce usage [--since 7d] [--bot b] [--room r] [--conv N] [--by bot\|model\|provider\|room\|conv\|day] [--json]` | tokens and cost; 30 days by bot and model |
+| `veloce usage [--since 7d] [--bot b] [--room r] [--conv N] [--caller c] [--by bot\|model\|provider\|room\|conv\|caller\|day] [--json]` | tokens and cost; 30 days by bot and model |
 | `veloce undo` | reverts `write`/`edit` of the last turn in this folder, not shell commands |
 | `veloce export <file> [--bots a,b [--skills x] [--level bot\|memory\|full]]` | backup, or bot pack |
 | `veloce import <file> [--folder d] [--yes]` | restores a backup (empty install only) or adds a pack |

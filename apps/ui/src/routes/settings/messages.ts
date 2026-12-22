@@ -144,6 +144,16 @@ export const t = messages(
     estimate: "Estimated by Veloce in US dollars. Your provider's invoice is what counts.",
     tokens_note: "Read and written are counted in tokens, roughly pieces of words.",
     no_usage: "Nothing used during this period.",
+    group_by: "Group by",
+    group_bot_model: "Bot and model",
+    group_bot: "Bot",
+    group_model: "Model",
+    group_provider: "Provider",
+    group_room: "Room",
+    group_conv: "Conversation",
+    group_caller: "Caller (delegated turn)",
+    group_day: "Day (UTC)",
+    group_none: "(none)",
 
     install: "Install as an app",
     install_done: "Veloce is installed: you are using the app.",
@@ -174,6 +184,14 @@ export const t = messages(
     limit_steps_help:
       "Protection against a bot going in circles, for every bot, Claude Code included. From 1 to 1000, 200 by default. A higher value can cost more.",
     limit_steps_invalid: "Type a whole number from 1 to 1000.",
+    limit_rooms: "Per room, in US dollars",
+    limit_rooms_help:
+      "A ceiling per room: once the room has spent that much in total, no billed call starts in it, for its turns and the bots they consult. No row: no ceiling per room.",
+    limit_room_name: "Room",
+    limit_room_amount: "Ceiling",
+    limit_room_add: "Add a room",
+    limit_room_remove: "Remove",
+    limit_rooms_invalid: "Each room needs a name and an amount of 0 or more.",
     limits_save: "Save limits",
     limits_saved: "Limits saved.",
 
@@ -325,6 +343,16 @@ export const t = messages(
     estimate: "Estimation de Veloce en dollars américains. Seule la facture du fournisseur fait foi.",
     tokens_note: "Lus et écrits sont comptés en tokens, à peu près des morceaux de mots.",
     no_usage: "Aucune consommation sur cette période.",
+    group_by: "Regrouper par",
+    group_bot_model: "Bot et modèle",
+    group_bot: "Bot",
+    group_model: "Modèle",
+    group_provider: "Provider",
+    group_room: "Room",
+    group_conv: "Conversation",
+    group_caller: "Appelant (tour délégué)",
+    group_day: "Jour (UTC)",
+    group_none: "(aucun)",
 
     install: "Installer comme application",
     install_done: "Veloce est installé : vous utilisez l'application.",
@@ -355,6 +383,14 @@ export const t = messages(
     limit_steps_help:
       "Protection contre un bot qui tourne en boucle, pour tous les bots, Claude Code compris. De 1 à 1000, 200 par défaut. Une valeur plus haute peut coûter plus cher.",
     limit_steps_invalid: "Indiquez un nombre entier de 1 à 1000.",
+    limit_rooms: "Par room, en dollars américains",
+    limit_rooms_help:
+      "Un plafond par room : une fois ce total dépensé dans la room, aucun appel facturé n'y démarre, pour ses tours et les bots qu'ils consultent. Aucune ligne : pas de plafond par room.",
+    limit_room_name: "Room",
+    limit_room_amount: "Plafond",
+    limit_room_add: "Ajouter une room",
+    limit_room_remove: "Retirer",
+    limit_rooms_invalid: "Chaque room demande un nom et un montant de 0 ou plus.",
     limits_save: "Enregistrer les plafonds",
     limits_saved: "Plafonds enregistrés.",
 

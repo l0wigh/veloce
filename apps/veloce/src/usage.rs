@@ -21,7 +21,10 @@ pub struct Args {
     /// Only this conversation.
     #[arg(long)]
     conv: Option<i64>,
-    /// Groups by bot, model, provider, room, conv or day; bot and model by default.
+    /// Only this caller: the bot that asked, for a delegated turn.
+    #[arg(long)]
+    caller: Option<String>,
+    /// Groups by bot, model, provider, room, conv, caller or day; bot and model by default.
     #[arg(long, value_parser = parse_key)]
     by: Option<UsageKey>,
     /// Machine-readable output.
@@ -50,6 +53,7 @@ pub(crate) fn parse_key(name: &str) -> Result<UsageKey, String> {
         "provider" => Ok(UsageKey::Provider),
         "room" => Ok(UsageKey::Room),
         "conv" => Ok(UsageKey::Conversation),
+        "caller" => Ok(UsageKey::Caller),
         "day" => Ok(UsageKey::Day),
         _ => Err(t!("app.usage.bad_key")),
     }
@@ -63,6 +67,7 @@ fn names(key: UsageKey) -> (&'static str, String) {
         UsageKey::Provider => ("provider", t!("app.usage.provider")),
         UsageKey::Room => ("room", t!("app.usage.room")),
         UsageKey::Conversation => ("conv", t!("app.usage.conv")),
+        UsageKey::Caller => ("caller", t!("app.usage.caller")),
         UsageKey::Day => ("day", t!("app.usage.day")),
     }
 }
@@ -166,6 +171,7 @@ pub fn run(args: Args) -> Result<()> {
         bot: args.bot,
         room: args.room,
         conversation: args.conv,
+        caller: args.caller,
     };
     let rows = store.usage().map_err(anyhow::Error::msg)?;
     let report = report(&rows, filter, args.by)?;

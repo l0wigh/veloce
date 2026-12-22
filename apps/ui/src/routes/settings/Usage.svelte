@@ -4,31 +4,39 @@
     Button, Card, errorText, Notice, Section, Select, Spinner,
   } from "../../lib/ui";
   import type { UsageSummary, UsageTotals } from "../../lib/rpc/methods";
-  import { count, money } from "./helpers";
+  import { count, money, usageGroupLabel, type UsageGroupBy } from "./helpers";
   import { t } from "./messages";
 
   const PERIODS = ["7d", "30d", "90d", "365d"] as const;
+  const GROUPS: UsageGroupBy[] = [
+    "bot_model", "bot", "model", "provider", "room", "conv", "caller", "day",
+  ];
 
   let period = $state<(typeof PERIODS)[number]>("30d");
+  let by = $state<UsageGroupBy>("bot_model");
   let summary = $state.raw<UsageSummary | null>(null);
   let failed = $state("");
   let asked = 0;
 
   const periods = $derived(PERIODS.map((p) => ({ value: p, label: t(`period_${p}`) })));
+  const groups = $derived(GROUPS.map((g) => ({ value: g, label: t(`group_${g}`) })));
 
-  async function load(since: string) {
+  async function load(since: string, group: UsageGroupBy) {
     const request = ++asked;
     summary = null;
     failed = "";
     try {
-      const result = await client.call("usage.summary", { since });
+      const result = await client.call("usage.summary", {
+        since,
+        by: group === "bot_model" ? undefined : group,
+      });
       if (request === asked) summary = result;
     } catch (e) {
       if (request === asked) failed = errorText(e);
     }
   }
   $effect(() => {
-    if (session.can("usage.summary")) void load(period);
+    if (session.can("usage.summary")) void load(period, by);
   });
 
   function cost(totals: UsageTotals): string {
@@ -62,10 +70,11 @@
 {#if session.can("usage.summary")}
   <Section title={t("usage")}>
     <Select label={t("period")} options={periods} bind:value={period} />
+    <Select label={t("group_by")} options={groups} bind:value={by} />
     {#if failed}
       <Notice tone="danger" role="alert">
         {failed}
-        {#snippet action()}<Button small onclick={() => load(period)}>{t("retry")}</Button>{/snippet}
+        {#snippet action()}<Button small onclick={() => load(period, by)}>{t("retry")}</Button>{/snippet}
       </Notice>
     {:else if !summary}
       <Spinner />
@@ -75,7 +84,7 @@
       <Card>{@render figures(summary.total)}</Card>
       {#each summary.groups as group, i (i)}
         <Card>
-          <p class="name"><strong>{group.bot}</strong> <span class="muted mono">{group.model}</span></p>
+          <p class="name"><strong>{usageGroupLabel(group, by, t("group_none"))}</strong></p>
           {@render figures(group)}
         </Card>
       {/each}
