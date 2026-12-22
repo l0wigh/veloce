@@ -90,7 +90,7 @@ impl Agent {
     /// A copy with nothing of the conversation and no more rights than this
     /// bot has at this moment: its policy, folder and tools, not a new reading
     /// of the configuration.
-    fn copy(&self, team: &Team) -> Result<Agent, String> {
+    pub(crate) fn copy(&self, team: &Team) -> Result<Agent, String> {
         // A provider of its own, as two at once must not share one.
         let provider = veloce_i18n::in_english(|| {
             team.config()
@@ -121,7 +121,7 @@ impl Agent {
     }
 
     /// Gives `other`, about to work for this turn, what the turn shares.
-    pub(super) fn lend(&self, other: &mut Agent, checkpoint: &str) {
+    pub(crate) fn lend(&self, other: &mut Agent, checkpoint: &str) {
         // The same point for `undo`.
         other.checkpoint = Some(checkpoint.to_owned());
         other.issued = self.issued.clone();
@@ -167,39 +167,70 @@ impl Agent {
         let number = self.crew.started.fetch_add(1, Ordering::Relaxed) + 1;
         // `#` is in no bot name: interfaces tell a copy by it.
         let name = format!("{}#{number}", self.bot.name);
-        let consultation = Consultation {
-            agent: copy,
-            memory: None,
-            input: task.to_owned(),
-            id,
-            call_id: call.id.clone(),
-            bot: name.clone(),
-            events: events.clone(),
-            desk: desk.clone(),
-            asking: self.tally.clone(),
-            place: None,
-            slot: Some(self.crew.slots.clone()),
-        }
-        .run();
-        self.hand_over(id, call, name, wait, consultation, events)
+        let input = task.to_owned();
+        let tally = self.tally.clone();
+        let slots = self.crew.slots.clone();
+        let bot = name.clone();
+        let call_id = call.id.clone();
+        let build = move |events: mpsc::Sender<Event>, desk: Desk| {
+            Consultation {
+                agent: copy,
+                memory: None,
+                input,
+                id,
+                call_id,
+                bot,
+                events,
+                desk,
+                asking: tally,
+                place: None,
+                slot: Some(slots),
+            }
+            .run()
+        };
+        self.hand_over(id, call, name, "subagent", task, wait, build, events, desk)
             .await
     }
 
     /// Waits for a consultation, or lets it work on and gives a ticket.
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn hand_over(
         &self,
         id: u64,
         call: &ToolCall,
         name: String,
+        kind: &'static str,
+        input: &str,
         wait: bool,
-        consultation: BoxFuture<'static, Result<String, String>>,
+        build: impl FnOnce(mpsc::Sender<Event>, Desk) -> BoxFuture<'static, Result<String, String>>
+        + Send
+        + 'static,
         events: &mpsc::Sender<Event>,
+        desk: &Desk,
     ) -> Result<String, String> {
         if wait {
-            return consultation.await;
+            return build(events.clone(), desk.clone()).await;
         }
+        // A server that keeps the registry: the ticket outlives the turn, and
+        // any turn of the conversation can read or stop it.
+        if let Some((tasks, conversation)) = self.durable() {
+            let info = tasks.insert(conversation, &self.bot.name, &name, kind, input)?;
+            let ticket = tasks.spawn_durable(&info, Some(id), call.id.clone(), build)?;
+            let sent = Event::AskSent {
+                id,
+                call_id: call.id.clone(),
+                ticket,
+                bot: name.clone(),
+                command: None,
+            };
+            let _ = events.send(sent).await;
+            return Ok(format!(
+                "#{ticket} sent to {name}; its answer will come to you, do not wait or ask again"
+            ));
+        }
+        // No registry: as before, the ticket belongs to the turn.
         let asks = &self.state.asks;
-        let ticket = asks.ticket();
+        let ticket = asks.ticket(None)?;
         let sent = Event::AskSent {
             id,
             call_id: call.id.clone(),
@@ -209,10 +240,20 @@ impl Agent {
         };
         let _ = events.send(sent).await;
         let source = crate::later::Source::Bot(name.clone());
-        asks.launch(consultation, call.id.clone(), ticket, source)?;
+        asks.launch(
+            build(events.clone(), desk.clone()),
+            call.id.clone(),
+            ticket,
+            source,
+        )?;
         Ok(format!(
             "#{ticket} sent to {name}; its answer will come to you, do not wait or ask again"
         ))
+    }
+
+    /// The slots that limit how many copies run at once, for a restarted one.
+    pub(crate) fn crew_slots(&self) -> Arc<Semaphore> {
+        self.crew.slots.clone()
     }
 }
 

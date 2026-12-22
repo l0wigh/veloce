@@ -654,39 +654,70 @@ impl Store {
         rows.collect::<rusqlite::Result<_>>().map_err(text)
     }
 
-    /// Registers a durable ticket, `running`, and returns it with its number:
-    /// one more than the largest known, never reused.
+    /// One ticket, whatever its conversation; `None` if the number is unknown.
+    pub fn task(&self, id: i64) -> Result<Option<TaskInfo>> {
+        let db = self.lock();
+        let mut statement = db
+            .prepare(
+                "SELECT id, conversation, caller, target, kind, state, result, is_error,
+                        created, ended
+                 FROM tasks WHERE id = ?1",
+            )
+            .map_err(text)?;
+        let mut rows = statement.query_map([id], task).map_err(text)?;
+        match rows.next() {
+            Some(row) => row.map(Some).map_err(text),
+            None => Ok(None),
+        }
+    }
+
+    /// The input a ticket was given, kept in the registry to replay it.
+    pub fn task_input(&self, id: i64) -> Result<Option<String>> {
+        match self
+            .lock()
+            .query_row("SELECT input FROM tasks WHERE id = ?1", [id], |r| r.get(0))
+        {
+            Ok(input) => Ok(Some(input)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(text(e)),
+        }
+    }
+
+    /// The largest ticket number known, 0 if none: where the numbering
+    /// starts when a server opens the registry.
+    pub fn max_task_id(&self) -> Result<i64> {
+        self.lock()
+            .query_row("SELECT COALESCE(MAX(id), 0) FROM tasks", [], |r| r.get(0))
+            .map_err(text)
+    }
+
+    /// Registers a durable ticket, `running`, with the number given: the
+    /// caller keeps the numbering, and never reuses a number.
     pub fn insert_task(
         &self,
+        id: i64,
         conversation: i64,
         caller: &str,
         target: &str,
         kind: &str,
         input: &str,
     ) -> Result<TaskInfo> {
-        let mut db = self.lock();
-        let tx = db.transaction().map_err(text)?;
-        let id: i64 = tx
-            .query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM tasks", [], |r| {
-                r.get(0)
-            })
-            .map_err(text)?;
         let created = now_ms();
-        tx.execute(
-            "INSERT INTO tasks(id, conversation, caller, target, kind, input, state, created)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'running', ?7)",
-            params![
-                id,
-                conversation,
-                caller,
-                target,
-                kind,
-                truncate(input),
-                created
-            ],
-        )
-        .map_err(text)?;
-        tx.commit().map_err(text)?;
+        self.lock()
+            .execute(
+                "INSERT INTO tasks(id, conversation, caller, target, kind, input, state, created)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'running', ?7)",
+                params![
+                    id,
+                    conversation,
+                    caller,
+                    target,
+                    kind,
+                    truncate(input),
+                    created
+                ],
+            )
+            .map_err(text)?;
         Ok(TaskInfo {
             id,
             conversation,

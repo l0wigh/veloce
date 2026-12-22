@@ -1,11 +1,20 @@
 //! The durable tickets: interrupted when the server that ran them is gone,
-//! listed per conversation, numbered without reuse.
+//! listed per conversation, numbered without reuse. And their behavior on a
+//! server that keeps the registry: an ask with `wait: false` outlives its
+//! turn, and any turn of the conversation can read or stop it.
+
+mod script;
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
-use veloce_core::{Store, TaskStore, Team};
-use veloce_proto::TaskState;
+use script::*;
+use serde_json::{Value, json};
+use tokio::sync::Semaphore;
+use veloce_core::hub::Hub;
+use veloce_core::{Session, Store, TaskStore, Team};
+use veloce_proto::{ContentPart, Conversation, Event, TaskState};
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("veloce-core-tasks-{name}-{}", std::process::id()));
@@ -71,4 +80,449 @@ fn tickets_are_listed_per_conversation_and_numbers_are_never_reused() {
     drop(tasks);
     let reopened = TaskStore::open(store).unwrap();
     assert_eq!(reopened.insert(1, "a", "b", "ask", "four").unwrap().id, 4);
+}
+
+/// A fixture whose team keeps the registry of durable tickets, and the
+/// conversation of `lead` in it.
+fn durable(test: &str, policy: &str) -> (Fixture, Arc<TaskStore>, Conversation) {
+    let mut f = fixture(test, policy);
+    let tasks = Arc::new(TaskStore::open(f.store.clone()).unwrap());
+    f.team.tasks = Some(tasks.clone());
+    let conversation = f.team.conversation("lead", true).unwrap();
+    (f, tasks, conversation)
+}
+
+/// An `ask` that does not wait for the bot called.
+fn later(bot: &str, question: &str) -> (&'static str, Value) {
+    (
+        "ask",
+        json!({"bot": bot, "question": question, "wait": false}),
+    )
+}
+
+/// A fixture whose team keeps the registry, and whose `lead` can also run
+/// shell commands in the background.
+fn durable_shell(test: &str, policy: &str) -> (Fixture, Arc<TaskStore>, Conversation) {
+    let mut f = fixture(test, policy);
+    let home = f.folder.parent().unwrap().join("home");
+    let spec = format!(
+        "name='lead'\nprovider='s'\nmodel='lead'\npolicy='{policy}'\n\
+         tools=['ask','read','shell']\n"
+    );
+    std::fs::write(home.join("bots/lead.toml"), spec).unwrap();
+    let tasks = Arc::new(TaskStore::open(f.store.clone()).unwrap());
+    f.team.tasks = Some(tasks.clone());
+    let conversation = f.team.conversation("lead", true).unwrap();
+    (f, tasks, conversation)
+}
+
+/// A `shell` command that runs in the background.
+fn behind(command: &str) -> (&'static str, Value) {
+    ("shell", json!({"command": command, "wait": false}))
+}
+
+/// A `job` call on a ticket.
+fn job(ticket: u32, stop: bool) -> (&'static str, Value) {
+    ("job", json!({"ticket": ticket, "stop": stop}))
+}
+
+/// A reply held until the test releases it.
+fn held() -> (Arc<Semaphore>, Gate) {
+    let held = Arc::new(Semaphore::new(0));
+    (held.clone(), Gate::Held(held))
+}
+
+/// Waits until `found` holds, in real time.
+async fn wait_for(mut found: impl FnMut() -> bool) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !found() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("never happened");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_durable_ask_outlives_its_turn_and_answers_at_the_next_one() {
+    let (f, tasks, conversation) = durable("durable-outlives", "yolo");
+    let (held, gate) = held();
+    f.script.calls("lead", vec![later("x", "a question")]);
+    f.script.text("lead", "on it");
+    f.script.on("x", gate, Reply::Text("found"));
+    let mut handle = Session::resume(f.team.clone(), &conversation)
+        .unwrap()
+        .spawn();
+
+    // The turn ends without waiting: the ticket stays running, and nothing
+    // says it was stopped before answering.
+    send(&mut handle, message("go")).await;
+    let events = finish(&mut handle).await;
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::AskSent { ticket: 1, bot, .. } if bot == "x")),
+        "{events:#?}"
+    );
+    let listed = tasks.list(conversation.id).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].state, TaskState::Running);
+    assert_eq!(listed[0].result, None);
+    for request in f.script.requests("lead") {
+        assert!(
+            !request
+                .messages
+                .iter()
+                .flat_map(|m| &m.content)
+                .any(|p| matches!(p, ContentPart::Answer { .. })),
+            "{request:?}"
+        );
+    }
+
+    // No turn runs: the answer is written in the registry, shown to nobody.
+    held.add_permits(1);
+    let meanwhile = settled(&mut handle).await;
+    assert!(
+        !meanwhile
+            .iter()
+            .any(|e| matches!(e, Event::AskAnswered { .. })),
+        "{meanwhile:#?}"
+    );
+    let listed = tasks.list(conversation.id).unwrap();
+    assert_eq!(listed[0].state, TaskState::Done);
+    assert_eq!(listed[0].result.as_deref(), Some("found"));
+    assert_eq!(listed[0].is_error, Some(false));
+
+    // The next turn is told of the answer at its start, in ticket order.
+    f.script.text("lead", "thanks");
+    send(&mut handle, message("next")).await;
+    let events = finish(&mut handle).await;
+    assert!(
+        events.iter().any(
+            |e| matches!(e, Event::AskAnswered { ticket: 1, content, .. } if content == "found")
+        ),
+        "{events:#?}"
+    );
+    let last = f.script.requests("lead").pop().unwrap();
+    assert!(
+        last.messages.iter().flat_map(|m| &m.content).any(
+            |p| matches!(p, ContentPart::Answer { ticket: 1, content, .. } if content == "found")
+        ),
+        "{last:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_later_turn_reads_and_stops_a_durable_ticket() {
+    let (f, tasks, conversation) = durable("durable-stop", "yolo");
+    let (held, gate) = held();
+    f.script.calls("lead", vec![later("x", "a question")]);
+    f.script.text("lead", "on it");
+    f.script.on("x", gate, Reply::Text("found"));
+    let mut handle = Session::resume(f.team.clone(), &conversation)
+        .unwrap()
+        .spawn();
+    send(&mut handle, message("go")).await;
+    finish(&mut handle).await;
+    assert_eq!(
+        tasks.list(conversation.id).unwrap()[0].state,
+        TaskState::Running
+    );
+
+    // A new turn reads the ticket the earlier turn left running.
+    f.script.calls("lead", vec![("job", json!({"ticket": 1}))]);
+    f.script.text("lead", "seen");
+    send(&mut handle, message("check")).await;
+    let events = finish(&mut handle).await;
+    let read = events.iter().find_map(|e| match e {
+        Event::ToolResult {
+            content,
+            is_error: false,
+            ..
+        } => Some(content.clone()),
+        _ => None,
+    });
+    assert!(read.unwrap().contains("still working"), "{events:#?}");
+
+    // Another turn stops it: the registry says stopped.
+    f.script
+        .calls("lead", vec![("job", json!({"ticket": 1, "stop": true}))]);
+    f.script.text("lead", "stopped");
+    send(&mut handle, message("stop it")).await;
+    finish(&mut handle).await;
+    let listed = tasks.list(conversation.id).unwrap();
+    assert_eq!(listed[0].state, TaskState::Stopped);
+    assert_eq!(listed[0].result.as_deref(), Some("stopped on request"));
+
+    // The abort really cut the delegated turn: releasing it changes nothing.
+    held.add_permits(1);
+    settled(&mut handle).await;
+    let listed = tasks.list(conversation.id).unwrap();
+    assert_eq!(listed[0].state, TaskState::Stopped);
+    assert_eq!(listed[0].result.as_deref(), Some("stopped on request"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_ticket_of_another_conversation_is_refused() {
+    let (f, tasks, conversation) = durable("durable-refused", "yolo");
+    let (held, gate) = held();
+    f.script.calls("lead", vec![later("y", "a question")]);
+    f.script.text("lead", "on it");
+    f.script.on("y", gate, Reply::Text("found"));
+    let mut handle = Session::resume(f.team.clone(), &conversation)
+        .unwrap()
+        .spawn();
+    send(&mut handle, message("go")).await;
+    finish(&mut handle).await;
+    assert_eq!(
+        tasks.list(conversation.id).unwrap()[0].state,
+        TaskState::Running
+    );
+
+    // Another bot, in another conversation: `job` refuses the ticket.
+    let other = f.team.conversation("x", true).unwrap();
+    f.script.calls("x", vec![("job", json!({"ticket": 1}))]);
+    f.script.text("x", "never mind");
+    let mut handle = Session::resume(f.team.clone(), &other).unwrap().spawn();
+    send(&mut handle, message("go")).await;
+    let events = finish(&mut handle).await;
+    assert!(
+        events.iter().any(|e| matches!(e, Event::ToolResult { content, is_error: true, .. } if content.contains("another conversation"))),
+        "{events:#?}"
+    );
+    // The ticket is untouched.
+    assert_eq!(
+        tasks.list(conversation.id).unwrap()[0].state,
+        TaskState::Running
+    );
+    held.add_permits(1);
+    settled(&mut handle).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_background_permission_is_refused_at_its_expiry() {
+    let (f, tasks, conversation) = durable("durable-permission", "strict");
+    let (held, gate) = held();
+    f.script.calls("lead", vec![later("x", "a question")]);
+    f.script.text("lead", "on it");
+    // Once released, x tries to write outside the project.
+    f.script
+        .on("x", gate, Reply::Calls(vec![write("../out.txt", "x")]));
+    f.script.text("x", "could not write");
+    let mut handle = Session::resume(f.team.clone(), &conversation)
+        .unwrap()
+        .spawn();
+    send(&mut handle, message("go")).await;
+    finish(&mut handle).await;
+
+    // No turn runs: the permission request is shown to nobody.
+    held.add_permits(1);
+    let seen = settled(&mut handle).await;
+    assert!(
+        !seen
+            .iter()
+            .any(|e| matches!(e, Event::PermissionAsked { .. })),
+        "{seen:#?}"
+    );
+
+    // Nobody answers: at the expiry the request is refused, and x goes on.
+    tokio::time::advance(Duration::from_secs(601)).await;
+    let seen = settled(&mut handle).await;
+    assert!(
+        !seen
+            .iter()
+            .any(|e| matches!(e, Event::PermissionAsked { .. })),
+        "{seen:#?}"
+    );
+    assert!(!f.folder.join("../out.txt").exists());
+    let requests = f.script.requests("x");
+    assert_eq!(requests.len(), 2, "{requests:#?}");
+    assert!(
+        results(&requests[1].messages)
+            .iter()
+            .any(|(_, is_error)| *is_error),
+        "{requests:#?}"
+    );
+    let listed = tasks.list(conversation.id).unwrap();
+    assert_eq!(listed[0].state, TaskState::Done);
+    assert_eq!(listed[0].result.as_deref(), Some("could not write"));
+}
+
+#[tokio::test]
+async fn a_restart_replays_the_kept_input_and_can_be_stopped() {
+    let (f, tasks, conversation) = durable("durable-restart", "yolo");
+    let old = tasks
+        .insert(conversation.id, "lead", "x", "ask", "the original question")
+        .unwrap();
+    tasks
+        .set_state(
+            old.id,
+            TaskState::Done,
+            Some("an answer".into()),
+            Some(false),
+        )
+        .unwrap();
+    let hub = Hub::new(f.team.clone());
+    let (held, gate) = held();
+    f.script.on("x", gate, Reply::Text("replayed"));
+
+    // The restart is a new ticket, and replays the kept input server side.
+    let new = hub.restart_task(conversation.id, old.id).await.unwrap();
+    assert_ne!(new.id, old.id);
+    assert_eq!(new.state, TaskState::Running);
+    wait_for(|| !f.script.requests("x").is_empty()).await;
+    let requests = f.script.requests("x");
+    assert_eq!(requests.len(), 1, "{requests:#?}");
+    assert!(
+        requests[0]
+            .messages
+            .last()
+            .unwrap()
+            .plain_text()
+            .contains("the original question"),
+        "{requests:#?}"
+    );
+
+    // Its reply is held: the hub stops the ticket, and the work is really cut.
+    let stopped = hub.stop_task(conversation.id, new.id).unwrap();
+    assert_eq!(stopped.state, TaskState::Stopped);
+    held.add_permits(1);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let listed = tasks.list(conversation.id).unwrap();
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0].id, old.id);
+    assert_eq!(listed[0].state, TaskState::Done);
+    assert_eq!(listed[1].id, new.id);
+    assert_eq!(listed[1].state, TaskState::Stopped);
+    assert_eq!(listed[1].result.as_deref(), Some("stopped on request"));
+}
+
+#[tokio::test]
+async fn a_durable_ticket_and_a_background_command_never_share_a_number() {
+    let (f, tasks, conversation) = durable_shell("collision", "yolo");
+    let (_held, gate) = held();
+    // The command ends only when the test writes the file `go`.
+    let go = f.folder.join("go");
+    let line = format!(
+        "while [ ! -e '{go}' ]; do sleep 0.01; done; echo shell-done",
+        go = go.display()
+    );
+    // One turn: a durable ask, a background command, then `job` on both.
+    f.script.calls("lead", vec![later("x", "a question")]);
+    f.script.calls("lead", vec![behind(&line)]);
+    f.script.calls("lead", vec![job(1, true), job(2, false)]);
+    f.script.text("lead", "on it");
+    f.script.text("lead", "still on it");
+    f.script.on("x", gate, Reply::Text("found"));
+    let mut handle = Session::resume(f.team.clone(), &conversation)
+        .unwrap()
+        .spawn();
+    send(&mut handle, message("go")).await;
+
+    // The durable ask is ticket 1, the command of the same turn ticket 2:
+    // one numbering space, so the two never collide.
+    let mut events = until(&mut handle, |e| {
+        matches!(
+            e,
+            Event::AskSent {
+                command: Some(_),
+                ..
+            }
+        )
+    })
+    .await;
+    let sent: Vec<(u32, String, bool)> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::AskSent {
+                ticket,
+                bot,
+                command,
+                ..
+            } => Some((*ticket, bot.clone(), command.is_some())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        [(1, "x".to_owned(), false), (2, String::new(), true)],
+        "{events:#?}"
+    );
+
+    // `job` on the durable ticket stops it, not the command; `job` on the
+    // command's ticket reads the command, still running.
+    events.extend(
+        until(&mut handle, |e| {
+            matches!(e, Event::AskAnswered { ticket: 1, .. })
+        })
+        .await,
+    );
+    let results: Vec<&str> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::ToolResult { content, .. } => Some(content.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        results.iter().any(|r| r.contains("#1: x is stopped")),
+        "{results:?}"
+    );
+    assert!(
+        results.iter().any(|r| r.contains("#2 running for")),
+        "{results:?}"
+    );
+    let listed = tasks.list(conversation.id).unwrap();
+    assert_eq!(listed.len(), 1, "{listed:#?}");
+    assert_eq!(listed[0].id, 1);
+    assert_eq!(listed[0].state, TaskState::Stopped);
+    assert_eq!(listed[0].result.as_deref(), Some("stopped on request"));
+
+    // The answer of the durable ticket did not pass for the command's: the
+    // turn still waits for the command, whose answer has not come.
+    let meanwhile = settled(&mut handle).await;
+    assert!(!meanwhile.iter().any(|e| e.ends_turn()), "{meanwhile:#?}");
+    assert!(
+        !meanwhile
+            .iter()
+            .any(|e| matches!(e, Event::AskAnswered { ticket: 2, .. })),
+        "{meanwhile:#?}"
+    );
+
+    // The command ends when told: its answer is ticket 2's, and the turn ends.
+    std::fs::write(&go, "").unwrap();
+    events.extend(finish(&mut handle).await);
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            Event::AskAnswered { ticket: 2, content, .. } if content.contains("shell-done")
+        )),
+        "{events:#?}"
+    );
+    let last = f.script.requests("lead").pop().unwrap();
+    let answers: Vec<(u32, String)> = last
+        .messages
+        .iter()
+        .flat_map(|m| &m.content)
+        .filter_map(|p| match p {
+            ContentPart::Answer {
+                ticket, content, ..
+            } => Some((*ticket, content.clone())),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        answers
+            .iter()
+            .any(|(t, c)| *t == 1 && c.contains("stopped on request")),
+        "{answers:?}"
+    );
+    assert!(
+        answers
+            .iter()
+            .any(|(t, c)| *t == 2 && c.contains("shell-done")),
+        "{answers:?}"
+    );
+    // The command was never registered: only the durable ticket is.
+    assert_eq!(tasks.list(conversation.id).unwrap().len(), 1);
 }

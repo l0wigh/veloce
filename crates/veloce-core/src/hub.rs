@@ -10,25 +10,25 @@ use std::time::Duration;
 use tokio::sync::{broadcast, mpsc};
 use tokio::time::Instant;
 use veloce_memory::{UsageRow, chat_key};
-use veloce_policy::Checkpoints;
+use veloce_policy::{Checkpoints, turn_id};
 use veloce_proto::{
     Activity, Command, ContentPart, Conversation, ConversationState, Effort, Event, GoalPhase,
     GoalReason, GoalState, Message, Note, PlanPhase, PlanState, Pulse, PulsePermission, Reply,
-    Trace, Undone,
+    TaskInfo, Trace, Undone,
 };
 use veloce_tools::{Doomed, Processes, Removal};
 
+use crate::agent::{Desk, Origin, Tally};
 use crate::config::ConfigError;
 use crate::goal;
 use crate::journal::Journal;
+use crate::later::Consultation;
 use crate::pulse::Tracker;
 use crate::questions::{self, Standing};
 use crate::session::{Handle, Marks, Session};
-use crate::tasks::TaskStore;
+use crate::tasks::{ANSWER_TIMEOUT, TaskStore};
 use crate::team::Team;
 
-/// Without an answer within this delay, a permission request is refused.
-const ANSWER_TIMEOUT: Duration = Duration::from_secs(600);
 /// Longest title, in characters.
 const MAX_TITLE: usize = 200;
 /// Least delay between two pulses of a conversation, but for the changes
@@ -122,6 +122,8 @@ struct Status {
     pulse_dirty: bool,
     /// A `flush` is scheduled.
     pulse_armed: bool,
+    /// The durable tickets of the conversation, shown in the pulse.
+    tasks: Option<Arc<TaskStore>>,
 }
 
 impl Status {
@@ -152,7 +154,11 @@ impl Status {
             turn_started_at: self.started,
             last_tool: self.pulse.last_tool.clone(),
             calls: self.pulse.calls.clone(),
-            tasks: Vec::new(),
+            tasks: self
+                .tasks
+                .as_ref()
+                .and_then(|t| t.list(conversation).ok())
+                .unwrap_or_default(),
             judged: self.pulse.judged.clone(),
             permission: self
                 .pending
@@ -193,6 +199,7 @@ fn peeled(mut event: &Event) -> &Event {
 /// A change that the overview must not hold back.
 fn urgent(told: &Pulse, now: &Pulse) -> bool {
     told.state != now.state
+        || told.tasks != now.tasks
         || told.awaiting_answer != now.awaiting_answer
         || told.permission.as_ref().map(|p| &p.call_id)
             != now.permission.as_ref().map(|p| &p.call_id)
@@ -728,6 +735,99 @@ impl Hub {
             .tasks
             .as_ref()
             .ok_or_else(|| Self::memory("no task registry".into()))
+    }
+
+    /// Stops a durable ticket of a conversation: cuts its work, writes
+    /// `stopped`.
+    pub fn stop_task(&self, conversation: i64, id: i64) -> Result<TaskInfo, ConfigError> {
+        let tasks = self.tasks()?;
+        let info = tasks
+            .get(id)
+            .map_err(Self::memory)?
+            .ok_or_else(|| Self::memory(format!("no ticket #{id}")))?;
+        if info.conversation != conversation {
+            return Err(Self::memory(format!(
+                "ticket #{id} belongs to another conversation"
+            )));
+        }
+        tasks.stop(id).map_err(Self::memory)
+    }
+
+    /// Replays a durable ticket as a new one, with the input kept in the
+    /// registry, run server side: never any text from the interface.
+    pub async fn restart_task(&self, conversation: i64, id: i64) -> Result<TaskInfo, ConfigError> {
+        let tasks = self.tasks()?.clone();
+        let info = tasks
+            .get(id)
+            .map_err(Self::memory)?
+            .ok_or_else(|| Self::memory(format!("no ticket #{id}")))?;
+        if info.conversation != conversation {
+            return Err(Self::memory(format!(
+                "ticket #{id} belongs to another conversation"
+            )));
+        }
+        let input = tasks
+            .input(id)
+            .map_err(Self::memory)?
+            .ok_or_else(|| Self::memory(format!("no ticket #{id}")))?;
+        let stored = self
+            .team
+            .store()?
+            .conversation(conversation)
+            .map_err(Self::memory)?
+            .ok_or_else(|| Self::memory(not_found(conversation)))?;
+        let team = self.team.in_folder(stored.folder.as_deref())?;
+        let model = stored.provider.clone().zip(stored.model.clone());
+        let mut caller = team.agent_on(&info.caller, model.as_ref())?;
+        caller.origin = Origin {
+            conversation: Some(conversation),
+            ..Origin::default()
+        };
+        caller.plan.store(stored.plan, Ordering::SeqCst);
+        // The bot called on, as the calling bot would have lent it.
+        let checkpoint = turn_id();
+        let mut target = if info.kind == "subagent" {
+            caller.copy(&team).map_err(Self::memory)?
+        } else {
+            caller
+                .delegate
+                .as_ref()
+                .ok_or_else(|| Self::memory("ask is not available".into()))?
+                .agent(&info.target)
+                .map_err(Self::memory)?
+        };
+        caller.lend(&mut target, &checkpoint);
+        let memory = team
+            .store
+            .clone()
+            .map(|store| (store, format!("{}/{}", chat_key(conversation), info.target)));
+        let slot = (info.kind == "subagent").then(|| caller.crew_slots());
+        let bot = info.target.clone();
+        let asking = Arc::new(Mutex::new(Tally::default()));
+        let created = tasks
+            .insert(conversation, &info.caller, &info.target, &info.kind, &input)
+            .map_err(Self::memory)?;
+        let call_id = format!("restart-{id}");
+        let build = move |events: mpsc::Sender<Event>, desk: Desk| {
+            Consultation {
+                agent: target,
+                memory,
+                input,
+                id: 0,
+                call_id,
+                bot,
+                events,
+                desk,
+                asking,
+                place: None,
+                slot,
+            }
+            .run()
+        };
+        tasks
+            .spawn_durable(&created, None, format!("restart-{id}"), build)
+            .map_err(Self::memory)?;
+        Ok(created)
     }
 
     /// Stops the processes of what is about to be deleted.
@@ -1439,6 +1539,7 @@ impl Hub {
                 goal,
                 told_goal: goal,
                 pulse: Tracker::new(conversation.plan_state.as_ref().map(|p| p.phase)),
+                tasks: self.team.tasks.clone(),
                 ..Status::default()
             }),
             marks,
@@ -1451,6 +1552,27 @@ impl Hub {
             team: self.team.clone(),
         });
         tokio::spawn(forward(Arc::downgrade(&live), events));
+        // A ticket that changes republishes the pulse of the conversation.
+        if let Some(tasks) = &self.team.tasks {
+            let mut changes = tasks.subscribe();
+            let weak = Arc::downgrade(&live);
+            tokio::spawn(async move {
+                loop {
+                    match changes.recv().await {
+                        Ok(changed) if changed == id => {
+                            let Some(live) = weak.upgrade() else {
+                                return;
+                            };
+                            live.update(|_| ());
+                            live.arm();
+                        }
+                        Ok(_) => {}
+                        Err(broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(broadcast::error::RecvError::Closed) => return,
+                    }
+                }
+            });
+        }
         open.insert(id, live.clone());
         Ok((live, conversation))
     }

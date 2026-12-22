@@ -30,6 +30,7 @@ use crate::plan_file;
 use crate::questions;
 use crate::session::Inbox;
 use crate::skills;
+use crate::tasks::{Active, TaskStore};
 use crate::team::{ASK, Delegate, Team};
 
 mod subagent;
@@ -191,6 +192,11 @@ pub struct Agent {
     checkpoint: Option<String>,
     tally: Arc<Mutex<Tally>>,
     state: Turn,
+    /// The durable tickets of the conversation, if a server keeps them.
+    pub(crate) tasks: Option<Arc<TaskStore>>,
+    /// Answers of durable tickets arrived while no turn ran, said at the
+    /// start of this one.
+    injected: Vec<ContentPart>,
     passed: bool,
     /// Ids of the tool calls so far, shared with the bots called on: an answer
     /// to a permission request names a call, and must never fit a later one.
@@ -314,6 +320,8 @@ impl Agent {
             checkpoint: None,
             tally: Arc::default(),
             state: Turn::default(),
+            tasks: None,
+            injected: Vec::new(),
             passed: false,
             issued: Arc::default(),
         }
@@ -420,6 +428,18 @@ impl Agent {
             role: Role::User,
             content,
         });
+        self.injected.clear();
+        // What durable tickets answered while no turn ran is said at the
+        // start of this one, in ticket order.
+        if self.checkpoint.is_none() {
+            self.injected = self.drain_durable();
+            if !self.injected.is_empty() {
+                self.history.push(Message {
+                    role: Role::Tool,
+                    content: self.injected.clone(),
+                });
+            }
+        }
         self.state = Turn::default();
         self.passed = false;
         self.halt.store(false, Ordering::SeqCst);
@@ -449,6 +469,7 @@ impl Agent {
     /// Stores the turn, finished or interrupted. Without an answer, the received
     /// message is removed, unless the bot chose to pass: it did read it then.
     pub(crate) fn finish(&mut self) -> Outcome {
+        self.deactivate_durable();
         self.state.close();
         let late = self.state.asks.close();
         let id = self.state.id;
@@ -505,6 +526,7 @@ impl Agent {
     ) -> Event {
         self.state.id = id;
         let background = self.state.asks.start();
+        self.activate_durable(id, events);
         tokio::select! {
             biased;
             end = self.steps(id, events, desk, inbox) => end,
@@ -543,6 +565,12 @@ impl Agent {
             bot: self.bot.name.clone(),
         };
         let _ = events.send(start).await;
+        // The answers of durable tickets that arrived while no turn ran.
+        for answer in std::mem::take(&mut self.injected) {
+            if let Some(event) = answer_event(id, &answer) {
+                let _ = events.send(event).await;
+            }
+        }
         let checkpoint = self.checkpoint.clone().unwrap_or_else(turn_id);
         self.refresh_mcp(events).await;
         let mut total = Usage::default();
@@ -947,7 +975,6 @@ impl Agent {
             let Some(answer) = self.state.asks.ready.pop_front() else {
                 return;
             };
-            self.state.asks.delivered += 1;
             if let Some(event) = answer_event(id, &answer) {
                 self.state.beside([answer]);
                 permit.send(event);
@@ -1382,7 +1409,7 @@ impl Agent {
                     let stop = call.arguments["stop"] == true;
                     processes.job(&owner, number, stop).await
                 }
-                None => self.state.asks.job(&call.arguments),
+                None => self.job(&call.arguments),
             };
         }
         if keep {
@@ -1729,21 +1756,28 @@ impl Agent {
         // The judge goes by what the human asked, not by the words of a model.
         other.judged_on = Some(self.request());
         let memory = delegate.team.store.clone().zip(self.archive.as_ref());
-        let consultation = Consultation {
-            agent: other,
-            memory: memory.map(|(store, archive)| (store, format!("{}/{name}", archive.key()))),
-            input: format!("{}: {question}", self.bot.name),
-            id,
-            call_id: call.id.clone(),
-            bot: name.clone(),
-            events: events.clone(),
-            desk: desk.clone(),
-            asking: self.tally.clone(),
-            place,
-            slot: None,
-        }
-        .run();
-        self.hand_over(id, call, name, wait, consultation, events)
+        let memory = memory.map(|(store, archive)| (store, format!("{}/{name}", archive.key())));
+        let input = format!("{}: {question}", self.bot.name);
+        let tally = self.tally.clone();
+        let bot = name.clone();
+        let call_id = call.id.clone();
+        let build = move |events: mpsc::Sender<Event>, desk: Desk| {
+            Consultation {
+                agent: other,
+                memory,
+                input,
+                id,
+                call_id,
+                bot,
+                events,
+                desk,
+                asking: tally,
+                place,
+                slot: None,
+            }
+            .run()
+        };
+        self.hand_over(id, call, name, "ask", &question, wait, build, events, desk)
             .await
     }
 
@@ -1758,7 +1792,10 @@ impl Agent {
         let order = Order::parse(&call.arguments, context.limits)?;
         let (line, note) = (order.command.clone(), order.note());
         let monitor = Monitor::default();
-        let ticket = self.state.asks.ticket();
+        // When the registry exists, the number comes from it, as the durable
+        // tickets' does: one numbering space, so the two never collide.
+        let registry = self.durable().map(|(tasks, _)| tasks);
+        let ticket = self.state.asks.ticket(registry.as_deref())?;
         let sent = Event::AskSent {
             id,
             call_id: call.id.clone(),
@@ -1778,6 +1815,78 @@ impl Agent {
         )
         .trim_end()
         .to_owned())
+    }
+
+    /// `job` on a ticket: this turn's commands and bots first, then the
+    /// durable tickets of the conversation, whichever turn started them.
+    fn job(&self, args: &serde_json::Value) -> Result<String, String> {
+        let ticket = args["ticket"]
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or("argument `ticket` (integer) required")?;
+        let stop = args["stop"] == true;
+        if let Some(answer) = self.state.asks.job(ticket, stop)? {
+            return Ok(answer);
+        }
+        let Some((tasks, conversation)) = self.durable() else {
+            return Err(format!(
+                "no background ticket #{ticket} of yours: it is unknown, or its turn is over"
+            ));
+        };
+        tasks.job(conversation, ticket, stop)
+    }
+
+    /// The durable tickets of the conversation, if this bot runs one on a
+    /// server that keeps the registry.
+    fn durable(&self) -> Option<(Arc<TaskStore>, i64)> {
+        let tasks = self.tasks.clone()?;
+        let conversation = self.origin.conversation?;
+        Some((tasks, conversation))
+    }
+
+    /// Gives the turn as the destination of what the durable tickets of the
+    /// conversation say, until `finish`.
+    fn activate_durable(&self, id: u64, events: &mpsc::Sender<Event>) {
+        if self.checkpoint.is_some() {
+            return;
+        }
+        let Some((tasks, conversation)) = self.durable() else {
+            return;
+        };
+        // Through a queue: a full interface channel must not block a ticket.
+        let (tx, mut rx) = mpsc::unbounded_channel::<Event>();
+        let sink = events.clone();
+        tokio::spawn(async move {
+            while let Some(event) = rx.recv().await {
+                if sink.send(event).await.is_err() {
+                    return;
+                }
+            }
+        });
+        let turn = Active {
+            id,
+            events: tx,
+            answers: self.state.asks.answer_sink(),
+        };
+        tasks.conversation(conversation).activate(turn);
+    }
+
+    fn deactivate_durable(&self) {
+        if self.checkpoint.is_some() {
+            return;
+        }
+        let Some((tasks, conversation)) = self.durable() else {
+            return;
+        };
+        tasks.conversation(conversation).deactivate(self.state.id);
+    }
+
+    /// The answers of durable tickets that arrived while no turn ran.
+    fn drain_durable(&self) -> Vec<ContentPart> {
+        let Some((tasks, conversation)) = self.durable() else {
+            return Vec::new();
+        };
+        tasks.conversation(conversation).drain()
     }
 }
 

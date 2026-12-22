@@ -284,6 +284,7 @@ impl Team {
             builtins_with(&plain, config.search_provider()).map_err(ConfigError::Tool)?;
         let mut agent = Agent::new(bot.clone(), &persona, provider);
         agent.ledger = self.store.clone();
+        agent.tasks = self.tasks.clone();
         agent.processes = self.processes.clone();
         agent.pricing = config.pricing(&bot.provider, &self.global);
         agent.limits = Some(self.global.clone());

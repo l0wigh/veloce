@@ -37,6 +37,8 @@ pub const METHODS: &[&str] = &[
     "turn.cancel",
     "turn.undo",
     "task.list",
+    "task.stop",
+    "task.restart",
     "permission.answer",
     "question.answer",
     "activity.subscribe",
@@ -180,6 +182,16 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
                 tasks.retain(|t| t.state == state);
             }
             reply(tasks)
+        }
+        "task.stop" => {
+            let id = p.conversation()?;
+            let ticket = p.number("id")?;
+            reply(hub.stop_task(id, ticket)?)
+        }
+        "task.restart" => {
+            let id = p.conversation()?;
+            let ticket = p.number("id")?;
+            reply(hub.restart_task(id, ticket).await?)
         }
         "activity.subscribe" => {
             // Listening before looking: no change falls in between.
@@ -962,5 +974,133 @@ mod tests {
         assert_eq!(elsewhere[0]["conversation"], json!(other));
         // A conversation is required.
         assert!(ask("task.list", json!({})).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn tasks_are_stopped_and_restarted_through_the_rpc() {
+        assert!(METHODS.contains(&"task.stop"));
+        assert!(METHODS.contains(&"task.restart"));
+        let home =
+            std::env::temp_dir().join(format!("veloce-conv-tasks-stop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("bots")).unwrap();
+        std::fs::write(
+            home.join("config.toml"),
+            "[providers.mock]\nkind = \"mock\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            home.join("bots/a.toml"),
+            "name='a'\nprovider='mock'\nmodel='m'\ntools=['ask']\n",
+        )
+        .unwrap();
+        std::fs::write(
+            home.join("bots/b.toml"),
+            "name='b'\nprovider='mock'\nmodel='m'\n",
+        )
+        .unwrap();
+        let cache = home.join("cache");
+        let mut team = Team::new(home, None, None);
+        team.attachments = veloce_core::Attachments::new(cache);
+        let store = team.open_store().unwrap();
+        team.tasks = Some(Arc::new(veloce_core::TaskStore::open(store).unwrap()));
+        let server = Server {
+            hub: Arc::new(Hub::new(team)),
+            token: String::new(),
+            public_url: None,
+            address: None,
+            notices: broadcast::channel(1).0,
+            push: super::super::push::Push::idle(),
+            oauth: Default::default(),
+            installs: Default::default(),
+            allowances: Default::default(),
+            updates: super::super::updates::Updates::new(None, broadcast::channel(1).0),
+        };
+        let mut client = Client::new(Arc::new(server), mpsc::channel(1).0, None);
+        let hub = client.server.hub.clone();
+        let mut ask = async |method: &str, params: Value| {
+            call(&mut client, method, Params(&params))
+                .await
+                .map(|r| r.result)
+                .map_err(|e| e.message)
+        };
+        let id = ask("conversation.create", json!({"bot": "a"}))
+            .await
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap();
+        let other = ask("conversation.create", json!({"bot": "a"}))
+            .await
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap();
+        let registry = hub.tasks().unwrap().clone();
+        let done = registry.insert(id, "a", "b", "ask", "a question").unwrap();
+        registry
+            .set_state(
+                done.id,
+                TaskState::Done,
+                Some("an answer".into()),
+                Some(false),
+            )
+            .unwrap();
+        let elsewhere = registry
+            .insert(other, "a", "b", "ask", "elsewhere")
+            .unwrap();
+
+        // Stop: an unknown ticket, another conversation's, one not running.
+        let e = ask("task.stop", json!({"conversation": id, "id": 999}))
+            .await
+            .unwrap_err();
+        assert!(e.contains("no ticket"), "{e}");
+        let e = ask("task.stop", json!({"conversation": id, "id": elsewhere.id}))
+            .await
+            .unwrap_err();
+        assert!(e.contains("another conversation"), "{e}");
+        let e = ask("task.stop", json!({"conversation": id, "id": done.id}))
+            .await
+            .unwrap_err();
+        assert!(e.contains("not running"), "{e}");
+
+        // Restart: an unknown ticket, another conversation's.
+        let e = ask("task.restart", json!({"conversation": id, "id": 999}))
+            .await
+            .unwrap_err();
+        assert!(e.contains("no ticket"), "{e}");
+        let e = ask(
+            "task.restart",
+            json!({"conversation": id, "id": elsewhere.id}),
+        )
+        .await
+        .unwrap_err();
+        assert!(e.contains("another conversation"), "{e}");
+
+        // Restart replays the kept input server side, as a new ticket.
+        let restarted = ask("task.restart", json!({"conversation": id, "id": done.id}))
+            .await
+            .unwrap();
+        let new = restarted["id"].as_i64().unwrap();
+        assert_ne!(new, done.id);
+        assert_eq!(restarted["state"], json!("running"));
+        // The replay runs: b is asked the kept input, and answers.
+        let mut seen = Value::Null;
+        for _ in 0..500 {
+            let listed = ask("task.list", json!({"conversation": id})).await.unwrap();
+            let found = listed
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["id"] == json!(new))
+                .cloned();
+            match found {
+                Some(t) if t["state"] != json!("running") => {
+                    seen = t;
+                    break;
+                }
+                _ => tokio::time::sleep(std::time::Duration::from_millis(20)).await,
+            }
+        }
+        assert_eq!(seen["state"], json!("done"), "{seen}");
+        assert_eq!(seen["result"], json!("(mock) a question"));
     }
 }

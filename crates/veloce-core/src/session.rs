@@ -181,6 +181,9 @@ pub(crate) async fn drive(
         Pending::Queue(_) => None,
     };
     let desk = Arc::new(tokio::sync::Mutex::new(permission_rx));
+    // Read before the turn borrows the agent: a background ticket's
+    // permission request is answered here too.
+    let tasks = agent.tasks.clone();
     let turn = agent.respond(id, events, desk, inbox);
     tokio::pin!(turn);
     loop {
@@ -190,7 +193,12 @@ pub(crate) async fn drive(
             command = commands.recv() => match command? {
                 Command::Cancel => return Some(Event::Cancelled { id }),
                 Command::Permission { call_id, allow } => {
-                    let _ = permission_tx.send((call_id, allow));
+                    let routed = tasks
+                        .as_ref()
+                        .is_some_and(|t| t.answer_permission(&call_id, allow));
+                    if !routed {
+                        let _ = permission_tx.send((call_id, allow));
+                    }
                 }
                 other => match &mut pending {
                     Pending::Queue(queued) => queued.push_back(other),

@@ -21,6 +21,7 @@ use veloce_proto::{ContentPart, Event, ToolDef};
 use veloce_tools::{Call, Context, Monitor, Tool};
 
 use crate::agent::{Agent, Desk, Tally, add_usage};
+use crate::tasks::TaskStore;
 
 /// Over once a call to a bot, and those made to it before, are over.
 type Over = Shared<BoxFuture<'static, ()>>;
@@ -165,9 +166,19 @@ impl Asks {
         run(launched)
     }
 
-    /// The number of a new background task.
-    pub fn ticket(&self) -> u32 {
-        self.sent.fetch_add(1, Ordering::Relaxed) + 1
+    /// The number of a new background task, counted among those sent. When a
+    /// registry of durable tickets exists, the number is drawn from it: a
+    /// ticket of the turn then never shares one with a durable ticket.
+    pub fn ticket(&self, tasks: Option<&TaskStore>) -> Result<u32, String> {
+        match tasks {
+            Some(tasks) => {
+                let number = u32::try_from(tasks.next_ticket())
+                    .map_err(|_| "ticket number too large".to_owned())?;
+                self.sent.fetch_add(1, Ordering::Relaxed);
+                Ok(number)
+            }
+            None => Ok(self.sent.fetch_add(1, Ordering::Relaxed) + 1),
+        }
     }
 
     /// Whether some answers are still to be given to the model.
@@ -220,51 +231,48 @@ impl Asks {
         Ok(())
     }
 
-    /// What `job` answers. Only the commands of this turn are known.
-    pub fn job(&self, args: &Value) -> Result<String, String> {
-        let ticket = args["ticket"]
-            .as_u64()
-            .and_then(|n| u32::try_from(n).ok())
-            .ok_or("argument `ticket` (integer) required")?;
+    /// What `job` answers. Only the commands of this turn are known:
+    /// `None` if the ticket is not of this turn.
+    pub fn job(&self, ticket: u32, stop: bool) -> Result<Option<String>, String> {
         let jobs = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
         let Some((line, monitor)) = jobs.get(&ticket) else {
-            return self.bot_job(ticket, args["stop"] == true);
+            return self.bot_job(ticket, stop);
         };
         let ran = monitor.elapsed().as_secs();
         if monitor.is_over() {
-            return Ok(format!(
+            return Ok(Some(format!(
                 "#{ticket} is over after {ran} s; its result comes to you on its own"
-            ));
+            )));
         }
-        if args["stop"] == true {
+        if stop {
             monitor.stop();
-            return Ok(format!(
+            return Ok(Some(format!(
                 "#{ticket} is being stopped; its output will come to you as its result"
-            ));
+            )));
         }
         let tail = monitor.tail(TAIL);
-        Ok(format!("#{ticket} running for {ran} s: {line}\n{tail}"))
+        Ok(Some(format!(
+            "#{ticket} running for {ran} s: {line}\n{tail}"
+        )))
     }
 
     /// `job` on the ticket of a bot called in the background.
-    fn bot_job(&self, ticket: u32, stop: bool) -> Result<String, String> {
+    fn bot_job(&self, ticket: u32, stop: bool) -> Result<Option<String>, String> {
         let bots = self.bots.lock().unwrap_or_else(PoisonError::into_inner);
         let Some((bot, handle, over)) = bots.get(&ticket) else {
-            return Err(format!(
-                "no background ticket #{ticket} of yours: it is unknown, or its turn is over"
-            ));
+            return Ok(None);
         };
         let open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
         if over.load(Ordering::Relaxed) || !open.iter().any(|(t, ..)| *t == ticket) {
             return Err(format!("#{ticket} ({bot}) is already over"));
         }
         if !stop {
-            return Ok(format!("#{ticket}: {bot} is still working"));
+            return Ok(Some(format!("#{ticket}: {bot} is still working")));
         }
         handle.abort();
-        Ok(format!(
+        Ok(Some(format!(
             "#{ticket}: {bot} is stopped; its answer will be \"stopped on request\""
-        ))
+        )))
     }
 
     /// Takes the answers that have come.
@@ -277,9 +285,19 @@ impl Asks {
     fn receive(&mut self, answer: ContentPart) {
         if let ContentPart::Answer { ticket, .. } = &answer {
             let open = self.open.get_mut().unwrap_or_else(PoisonError::into_inner);
+            // Only what this turn launched counts towards `unanswered`: the
+            // answer of a durable ticket is delivered without being waited for.
+            if open.iter().any(|(t, ..)| *t == *ticket) {
+                self.delivered += 1;
+            }
             open.retain(|(t, ..)| t != ticket);
         }
         self.ready.push_back(answer);
+    }
+
+    /// Where the answers of this turn's background work go.
+    pub fn answer_sink(&self) -> mpsc::UnboundedSender<ContentPart> {
+        self.answers.0.clone()
     }
 
     /// The turn is over: the answers not given to the model yet, in ticket

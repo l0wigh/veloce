@@ -38,7 +38,9 @@ fn an_older_database_gains_the_tasks_table() {
     assert_eq!(count, 1);
 
     // A ticket is written, listed, and ended.
-    let task = store.insert_task(1, "a", "b", "ask", "a question").unwrap();
+    let task = store
+        .insert_task(1, 1, "a", "b", "ask", "a question")
+        .unwrap();
     assert_eq!((task.id, task.state), (1, TaskState::Running));
     assert_eq!(task.ended, None);
     store
@@ -55,7 +57,8 @@ fn an_older_database_gains_the_tasks_table() {
 
     // The input is kept short.
     let long = "x".repeat(10_000);
-    let cut = store.insert_task(1, "a", "b", "ask", &long).unwrap();
+    let cut = store.insert_task(2, 1, "a", "b", "ask", &long).unwrap();
+    assert_eq!(store.max_task_id().unwrap(), 2);
     let kept: String = rusqlite::Connection::open(&path)
         .unwrap()
         .query_row("SELECT input FROM tasks WHERE id = ?1", [cut.id], |r| {
@@ -71,4 +74,37 @@ fn an_older_database_gains_the_tasks_table() {
     assert_eq!(listed[0].state, TaskState::Done);
     assert_eq!(listed[1].state, TaskState::Interrupted);
     assert!(listed[1].ended.is_some());
+}
+
+#[test]
+fn one_ticket_and_its_kept_input_are_read_back() {
+    let path = scratch("one").join("veloce.db");
+    let store = Store::open(&path).unwrap();
+    // Unknown numbers read as none.
+    assert_eq!(store.task(99).unwrap(), None);
+    assert_eq!(store.task_input(99).unwrap(), None);
+
+    // One ticket, whatever its conversation, with the input kept to replay it.
+    let task = store
+        .insert_task(1, 1, "a", "b", "ask", "a question")
+        .unwrap();
+    let read = store.task(task.id).unwrap().unwrap();
+    assert_eq!(read.id, task.id);
+    assert_eq!(read.conversation, 1);
+    assert_eq!(read.caller, "a");
+    assert_eq!(read.target, "b");
+    assert_eq!(read.kind, "ask");
+    assert_eq!(read.state, TaskState::Running);
+    assert_eq!(
+        store.task_input(task.id).unwrap().as_deref(),
+        Some("a question")
+    );
+
+    // The kept input is the truncated one.
+    let long = "x".repeat(10_000);
+    let cut = store
+        .insert_task(2, 2, "a", "c", "subagent", &long)
+        .unwrap();
+    assert_eq!(store.task_input(cut.id).unwrap().unwrap().len(), 2000);
+    assert_eq!(store.task(cut.id).unwrap().unwrap().conversation, 2);
 }
