@@ -27,6 +27,13 @@ the available bots.
 Only if you were given `subagent`. It runs a copy of you, with your file, shell and web tools and
 nothing of the conversation: write the whole task. 4 run at once. `wait` works as for `ask`.
 
+## cron(action, ...)
+Only if you were given `cron`. It manages the cron jobs of your own bot file, the `[[cron]]`
+tables: `list` shows them, `add` creates one (name, schedule, prompt, and optionally
+conversation, enabled, catch_up, on_overlap), `remove` deletes one, `enable` sets whether one
+runs, `run` starts one now. At each occurrence of its schedule, a job asks you its prompt in its
+conversation — a dedicated one unless you set another. The schedule is in the server timezone.
+
 ## Rooms
 In a room, several bots and the human read the same messages.
 - Incoming messages start with their author. Do not prefix your own.
