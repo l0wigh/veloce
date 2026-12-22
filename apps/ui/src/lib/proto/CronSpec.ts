@@ -18,8 +18,9 @@ schedule: string,
  */
 prompt: string, 
 /**
- * Id or title of the conversation to write in; absent, the bot chooses
- * it with the human through the `cron` tool.
+ * Id or title of the conversation to write in; absent, a dedicated
+ * `cron: <name>` one is created at the first run and reused after. The
+ * bot may set one with the human through the `cron` tool.
  */
 conversation?: string, 
 /**

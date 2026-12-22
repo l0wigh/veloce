@@ -33,8 +33,7 @@ conversation?: number | null,
  * Whether the conversation is dedicated to this job: its messages are
  * purged at each run. False while the conversation is shared.
  */
-dedicated: boolean, 
-enabled: boolean, catch_up: boolean, on_overlap: Overlap, 
+dedicated: boolean, enabled: boolean, catch_up: boolean, on_overlap: Overlap, 
 /**
  * Unix time, in seconds, of the last run.
  */

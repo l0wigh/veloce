@@ -15,7 +15,7 @@ caller: string,
  */
 target: string, 
 /**
- * `ask` or `subagent`.
+ * `ask`, `subagent` or `cron`.
  */
 kind: string, state: TaskState, 
 /**
