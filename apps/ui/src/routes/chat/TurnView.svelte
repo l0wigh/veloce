@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { AvatarState } from "../../lib/avatar/look";
+  import { bots } from "../../lib/stores";
   import { copyOf, type Awaited, type ToolBlock, type Turn } from "../../lib/stores/transcript";
   import { Avatar, BotFrame, Chip, CopyButton, Markdown, PixelIcon, ScrollX, Spinner } from "../../lib/ui";
   import { visible } from "../permissions/visible";
@@ -83,6 +84,9 @@
       <Avatar bot={copyOf(turn.bot)?.bot ?? turn.bot} state={avatar} size={24} />
     </BotFrame>
     <strong>{turn.bot}</strong>
+    {#if bots.roles[copyOf(turn.bot)?.bot ?? turn.bot]}
+      <span class="role muted">{bots.roles[copyOf(turn.bot)?.bot ?? turn.bot]}</span>
+    {/if}
   </header>
   {/if}
 
@@ -215,6 +219,13 @@
   header strong {
     font-size: var(--text-sm);
     font-weight: 600;
+  }
+  header .role {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-size: var(--text-xs);
   }
   footer {
     column-gap: var(--space-3);

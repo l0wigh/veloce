@@ -434,6 +434,10 @@ pub struct BotSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub reasoning: Option<Effort>,
+    /// What the bot is for, in a few words ("Lead Dev"): shown after its name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub role: Option<String>,
     /// Pixel companion drawn by the user; absent, the interface computes one
     /// from the name. Kept last: in a bot file it is a table.
     #[serde(default, skip_serializing_if = "Option::is_none")]

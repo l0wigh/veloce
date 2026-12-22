@@ -4,7 +4,7 @@
   import type { PulseTool } from "../../lib/proto/PulseTool";
   import ProcessesButton from "../../lib/shell/ProcessesButton.svelte";
   import UpdateButton from "../../lib/shell/UpdateButton.svelte";
-  import { chats, conversations, overview, session } from "../../lib/stores";
+  import { bots, chats, conversations, overview, session } from "../../lib/stores";
   import {
     Avatar, BotFrame, Button, BusyBars, Card, Chip, EmptyState, Loading, Page, PixelIcon, Section,
     showError,
@@ -129,7 +129,7 @@
                 <div class="head">
                   <BotFrame size="md" bot={p.bot}><Avatar bot={p.bot} size={24} state={avatarState(p)} /></BotFrame>
                   <a class="who" href="/c/{p.conversation}" onclick={router.follow}>
-                    <b>{p.bot}</b>
+                    <b>{p.bot}{#if bots.roles[p.bot]}<span class="role muted"> · {bots.roles[p.bot]}</span>{/if}</b>
                     <span class="muted">{title(p.conversation)}</span>
                   </a>
                 </div>
@@ -295,8 +295,11 @@
     color: inherit;
     text-decoration: none;
   }
+  .who .role {
+    font-weight: 400;
+  }
   .who b,
-  .who span {
+  .who > span {
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;

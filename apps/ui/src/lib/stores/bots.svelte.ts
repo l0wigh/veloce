@@ -9,6 +9,8 @@ export class BotStore {
   loaded = $state(false);
   /** Drawn companions, by bot; a bot that is not here has the default one. */
   looks = $state<Record<string, Appearance>>({});
+  /** What each bot is for ("Lead Dev"), by bot; absent when it has none. */
+  roles = $state<Record<string, string>>({});
 
   constructor(private readonly client: RpcClient) {
     client.onReady(() => void this.refresh().catch(() => {}));
@@ -20,14 +22,19 @@ export class BotStore {
     // The same on every device: it comes from the bot's file. A bot that
     // cannot be read keeps what it had.
     const found = await Promise.all(
-      this.names.map((bot) => this.get(bot).then((d) => [bot, d.spec.appearance] as const, () => null)),
+      this.names.map((bot) => this.get(bot).then((d) => [bot, d.spec] as const, () => null)),
     );
     const looks: Record<string, Appearance> = {};
+    const roles: Record<string, string> = {};
     for (const [i, one] of found.entries()) {
-      const look = one ? one[1] : this.looks[this.names[i]];
-      if (look) looks[this.names[i]] = look;
+      const name = this.names[i];
+      const look = one ? one[1].appearance : this.looks[name];
+      if (look) looks[name] = look;
+      const role = one ? one[1].role : this.roles[name];
+      if (role) roles[name] = role;
     }
     this.looks = looks;
+    this.roles = roles;
   }
 
   async get(bot: string): Promise<BotDetails> {
@@ -39,6 +46,8 @@ export class BotStore {
   #remember(bot: string, details: BotDetails) {
     const { [bot]: _, ...others } = this.looks;
     this.looks = details.spec.appearance ? { ...others, [bot]: details.spec.appearance } : others;
+    const { [bot]: __, ...rest } = this.roles;
+    this.roles = details.spec.role ? { ...rest, [bot]: details.spec.role } : rest;
   }
 
   async create(spec: BotSpec, personaText?: string) {
@@ -62,6 +71,7 @@ export class BotStore {
   clear() {
     this.names = [];
     this.looks = {};
+    this.roles = {};
     this.loaded = false;
   }
 }

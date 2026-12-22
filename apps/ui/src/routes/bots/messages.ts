@@ -50,6 +50,9 @@ export const t = messages(
     key_replace: "Replace the key",
     key_command: "{name} needs a key. On the computer running Veloce, run: veloce provider key {id}",
 
+    role: "Role",
+    role_hint: "Optional. A few words shown after its name, and to the other bots.",
+    role_example: "Lead Dev",
     persona: "Personality",
     persona_hint:
       "Who it is and how it should behave. The first line tells other bots what it is good at.",
@@ -201,6 +204,9 @@ export const t = messages(
     key_command:
       "{name} a besoin d'une clé. Sur l'ordinateur où tourne Veloce, lancez : veloce provider key {id}",
 
+    role: "Rôle",
+    role_hint: "Facultatif. Quelques mots affichés après son nom, et donnés aux autres bots.",
+    role_example: "Lead Dev",
     persona: "Personnalité",
     persona_hint:
       "Qui il est et comment il doit se comporter. La première ligne indique aux autres bots ce qu'il sait faire.",

@@ -299,6 +299,7 @@ pub fn new_bot(team: &Team, new: New) -> Result<()> {
         judge_model: None,
         mcp: Vec::new(),
         reasoning: None,
+        role: None,
         appearance: None,
         can_create_bots: false,
         parent: None,

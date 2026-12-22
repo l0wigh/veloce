@@ -102,7 +102,7 @@
             href="/c/{c.id}"
             onclick={router.follow}
             aria-current={router.path === `/c/${c.id}`}
-            {title}
+            title={bots.roles[c.bot] ? `${title} — ${c.bot}, ${bots.roles[c.bot]}` : `${title} — ${c.bot}`}
             aria-label={title}
           >
             <span class="lcd" style:--tint={(bots.looks[c.bot] ?? defaultLook(c.bot)).body}>

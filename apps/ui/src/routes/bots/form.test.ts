@@ -26,6 +26,13 @@ describe("bot form", () => {
     expect(toSpec(toForm(spec), spec)).toEqual(spec);
   });
 
+  it("trims the role, and an empty one is no role", () => {
+    expect(toSpec({ ...toForm(full), role: " Lead Dev " }, full).role).toBe("Lead Dev");
+    const had = { ...full, role: "Cook" };
+    expect(toForm(had).role).toBe("Cook");
+    expect("role" in toSpec({ ...toForm(had), role: "  " }, had)).toBe(false);
+  });
+
   it("drops the thinking level once back to automatic", () => {
     const spec = toSpec({ ...toForm(full), reasoning: undefined }, full);
     expect("reasoning" in JSON.parse(JSON.stringify(spec))).toBe(false);

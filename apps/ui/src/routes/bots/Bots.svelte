@@ -30,7 +30,7 @@
 </script>
 
 {#snippet who(name: string, bot: BotDetails | null | undefined)}
-  <strong>{name}</strong>
+  <strong>{name}{#if bot?.spec.role}<span class="role muted"> · {bot.spec.role}</span>{/if}</strong>
   {#if bot}<small class="muted">{bot.spec.model}</small>{/if}
 {/snippet}
 
@@ -102,6 +102,9 @@
     margin: 0;
     padding: 0;
     list-style: none;
+  }
+  .role {
+    font-weight: 400;
   }
   strong,
   small {

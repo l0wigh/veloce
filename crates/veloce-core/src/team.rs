@@ -717,7 +717,10 @@ fn peers(config: &Config, me: &str) -> String {
                 .chars()
                 .take(80)
                 .collect();
-            format!("- {}: {about}", b.name)
+            match &b.role {
+                Some(role) => format!("- {} ({role}): {about}", b.name),
+                None => format!("- {}: {about}", b.name),
+            }
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -1031,6 +1034,7 @@ fn create(team: &Team, config: &Config, parent: &BotSpec, args: &Value) -> Resul
         judge_model: parent.judge_model.clone(),
         mcp: parent.mcp.clone(),
         reasoning: None,
+        role: None,
         appearance: None,
     };
     if let Some(provider) = chosen_provider(config, &parent.provider, args)? {
@@ -1064,6 +1068,27 @@ pub(crate) mod tests {
         )
         .unwrap();
         Team::new(home.clone(), None, Some(home))
+    }
+
+    #[test]
+    fn the_other_bots_are_listed_with_their_role() {
+        let team = team_with_servers("roles");
+        let home = team.global.clone();
+        std::fs::write(
+            home.join("bots/b.toml"),
+            "name='b'\nprovider='s'\nmodel='m'\nrole='Lead Dev'\n",
+        )
+        .unwrap();
+        std::fs::write(
+            home.join("bots/c.toml"),
+            "name='c'\nprovider='s'\nmodel='m'\n",
+        )
+        .unwrap();
+        let config = team.config().unwrap();
+        let list = peers(&config, "a");
+        assert!(list.contains("- b (Lead Dev): "), "{list}");
+        assert!(list.contains("- c: "), "{list}");
+        assert!(!list.contains("- a"), "{list}");
     }
 
     #[test]

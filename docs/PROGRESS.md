@@ -763,3 +763,8 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 - **Verified:** fmt, clippy `-D warnings`, 768 Rust tests (2 ignored, real network), vitest 337, svelte-check 0 errors, e2e 136 passed / 2 skipped after a fix (the hidden free-color field was 14px on phones, now 16px), musl release build.
 - **Downgrade:** 0.10.0 can still write to a 0.11.0 database (the two new columns are nullable, 0.10.0 names its columns); checked with its statements on a copy.
 - **Not verified:** a real fallback from Exa to DuckDuckGo and several bots searching at once (fake servers only); Exa's real free limit; `send_file` with a real `claude`; renders on iPhone/Safari.
+
+## 2026-12-22 — 0.11.0: a role for each bot
+- `role` in `BotSpec` (optional, `role = "Lead Dev"` in `bots/<bot>.toml`, not written when empty). Trimmed, one line, 40 characters at most (`serve/bots.rs`). A "Rôle" field in the bot editor; shown after the name in the bot list, the chat header of each turn, the overview cards and the tooltip of the sidebar squares. The list of bots that `ask` gives now reads `- name (role): first line of the persona`.
+- **Downgrade:** 0.10.0 refuses unknown fields in bot files: before going back, run `sed -i '/^role = /d' ~/.veloce/bots/*.toml`. Bots without a role are not concerned.
+- Verified: Rust tests of veloce-core, veloce and veloce-memory, clippy `-D warnings`, fmt, svelte-check, vitest 338, e2e `bots`, `bots-look`, `app-mockup` (the phone grid test now centers the grid first: the new field pushed it under the top bar).

@@ -24,10 +24,13 @@ for (const [name, device] of [["phone", PHONE], ["desktop", DESKTOP]] as const) 
     await page.getByRole("button", { name: /^Thinking:/ }).click();
     await page.getByRole("option", { name: "Light" }).click();
     await page.getByLabel(/^Personality/).fill("A patient cook.");
+    await page.getByLabel(/^Role/).fill("  Head cook ");
     await page.getByRole("button", { name: "Create the bot" }).click();
     await expect(page).toHaveURL(/\/bots$/);
     await expect(page.getByRole("link", { name: /chef/ })).toBeVisible();
     expect(read("bots/chef.toml")).toContain('reasoning = "low"');
+    expect(read("bots/chef.toml")).toContain('role = "Head cook"');
+    await expect(page.getByRole("link", { name: /chef/ })).toContainText("Head cook");
     expect(read("personas/chef.md")).toContain("A patient cook.");
 
     await page.getByRole("link", { name: /chef/ }).click();
@@ -43,6 +46,7 @@ for (const [name, device] of [["phone", PHONE], ["desktop", DESKTOP]] as const) 
     await newConversation(page, "chef");
     await say(page, "chef", "soup?");
     await expect(page.getByText("Hello from the fake model.")).toBeVisible();
+    await expect(page.locator("article header .role")).toHaveText("Head cook");
 
     await page.goto("/bots");
     await page.getByRole("button", { name: "Delete chef" }).click();

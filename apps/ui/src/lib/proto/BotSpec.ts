@@ -48,6 +48,10 @@ mcp?: Array<string>,
  */
 reasoning?: Effort, 
 /**
+ * What the bot is for, in a few words ("Lead Dev"): shown after its name.
+ */
+role?: string, 
+/**
  * Pixel companion drawn by the user; absent, the interface computes one
  * from the name. Kept last: in a bot file it is a table.
  */

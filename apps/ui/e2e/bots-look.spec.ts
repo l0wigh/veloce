@@ -130,6 +130,8 @@ test("the grid is usable with a finger on a phone", async ({ veloce, browsers })
   const page = await browsers.paired(PHONE);
   await page.goto("/bots/atlas");
   await page.getByRole("button", { name: "Shape 1" }).click();
+  // The touches below are aimed at the screen: the grid must be on it, clear of the top bar.
+  await page.locator(".grid").evaluate((g) => g.scrollIntoView({ block: "center" }));
   const grid = await box(page, ".grid");
   const c0 = (await box(page, ".cell", 0))!;
   // 390px wide: cells of at least 22px, no sideways overflow.

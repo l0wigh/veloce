@@ -1036,7 +1036,10 @@ mod tests {
         };
         bot.appearance = Some(look.clone());
         bot.reasoning = None;
+        assert!(!bot_text(&bot).unwrap().contains("role"));
+        bot.role = Some("Lead Dev".into());
         let text = bot_text(&bot).unwrap();
+        assert!(text.contains("role = \"Lead Dev\""), "{text}");
         let back = parse_bot(path, &text).unwrap();
         assert_eq!(back.appearance, Some(look));
         assert_eq!(back, bot);

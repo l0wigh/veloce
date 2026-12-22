@@ -123,6 +123,9 @@ fn details(config: &Config, team: &Team, name: &str) -> Result<BotDetails> {
     })
 }
 
+/// Longest role, in characters: it is written after the name.
+const ROLE_MAX: usize = 40;
+
 /// Checks what a definition holds, and tidies it.
 fn check(config: &Config, mut spec: BotSpec) -> Result<BotSpec> {
     ensure!(
@@ -150,6 +153,16 @@ fn check(config: &Config, mut spec: BotSpec) -> Result<BotSpec> {
         spec.context_window != Some(0),
         t!("setup.web.bad_number", field = "context_window")
     );
+    spec.role = spec
+        .role
+        .map(|role| role.trim().to_owned())
+        .filter(|role| !role.is_empty());
+    if let Some(role) = &spec.role {
+        ensure!(
+            role.chars().count() <= ROLE_MAX && !role.chars().any(char::is_control),
+            t!("setup.web.bad_role", max = ROLE_MAX)
+        );
+    }
     if let Some(look) = &spec.appearance {
         ensure!(
             look.check().is_ok(),
@@ -410,6 +423,31 @@ mod tests {
 
     fn bot(name: &str) -> Value {
         json!({"name": name, "provider": "mock", "model": "mock", "tools": ["read", "read"]})
+    }
+
+    #[tokio::test]
+    async fn a_role_is_tidied_and_checked() {
+        let (mut client, home) = client("role");
+        let c = &mut client;
+        let mut spec = bot("a");
+        spec["role"] = json!("  Lead Dev ");
+        let made = ask(c, "bot.create", json!({"spec": spec})).await.unwrap();
+        assert_eq!(made["spec"]["role"], "Lead Dev");
+        let file = std::fs::read_to_string(home.join("bots/a.toml")).unwrap();
+        assert!(file.contains("role = \"Lead Dev\""), "{file}");
+        spec["role"] = json!("   ");
+        let made = ask(c, "bot.update", json!({"spec": spec})).await.unwrap();
+        assert!(made["spec"].get("role").is_none(), "{made}");
+        for bad in ["x".repeat(41), "two\nlines".to_owned()] {
+            spec["role"] = json!(bad);
+            assert!(
+                ask(c, "bot.update", json!({"spec": spec})).await.is_err(),
+                "{bad}"
+            );
+        }
+        spec["role"] = json!("é".repeat(40));
+        assert!(ask(c, "bot.update", json!({"spec": spec})).await.is_ok());
+        let _ = std::fs::remove_dir_all(home);
     }
 
     #[tokio::test]

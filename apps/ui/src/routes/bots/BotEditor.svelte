@@ -157,6 +157,14 @@
               />
             {/if}
           </div>
+          <Input
+            label={t("role")}
+            hint={t("role_hint")}
+            placeholder={t("role_example")}
+            bind:value={form.role}
+            maxlength={40}
+            disabled={readonly}
+          />
         </div>
       </Card>
 
