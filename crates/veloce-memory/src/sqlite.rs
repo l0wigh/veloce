@@ -4,8 +4,8 @@ use std::sync::{Mutex, MutexGuard};
 
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 use veloce_proto::{
-    ContentPart, Conversation, Effort, Event, GoalState, Message, PlanState, Role, TaskInfo,
-    TaskState, Trace,
+    ContentPart, Conversation, CronJob, Effort, Event, GoalState, Message, Overlap, PlanState,
+    Role, TaskInfo, TaskState, Trace,
 };
 
 use crate::usage::Sum;
@@ -97,6 +97,19 @@ CREATE TABLE IF NOT EXISTS tasks(
     created INTEGER,
     ended INTEGER NULL);
 CREATE INDEX IF NOT EXISTS tasks_conv ON tasks(conversation, id);
+CREATE TABLE IF NOT EXISTS cronjobs(
+    id TEXT PRIMARY KEY,
+    bot TEXT NOT NULL,
+    name TEXT NOT NULL,
+    schedule TEXT NOT NULL,
+    prompt TEXT NOT NULL,
+    conversation INTEGER,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    catch_up INTEGER NOT NULL DEFAULT 0,
+    on_overlap TEXT NOT NULL DEFAULT 'skip',
+    last_run INTEGER,
+    next_run INTEGER,
+    last_ticket INTEGER);
 ";
 
 pub struct Store {
@@ -380,6 +393,41 @@ fn task_state_name(state: TaskState) -> &'static str {
         TaskState::Done => "done",
         TaskState::Stopped => "stopped",
         TaskState::Interrupted => "interrupted",
+    }
+}
+
+/// The columns of `cronjobs`, in the order the `cronjob` mapping reads them.
+const CRONJOB_COLUMNS: &str = "id, bot, name, schedule, prompt, conversation, enabled,
+    catch_up, on_overlap, last_run, next_run, last_ticket";
+
+/// A row of `cronjobs`, as a `CronJob`.
+fn cronjob(row: &Row<'_>) -> rusqlite::Result<CronJob> {
+    // An overlap this version does not know is `skip`.
+    let overlap = row.get::<_, String>(8)?;
+    Ok(CronJob {
+        id: row.get(0)?,
+        bot: row.get(1)?,
+        name: row.get(2)?,
+        schedule: row.get(3)?,
+        prompt: row.get(4)?,
+        conversation: row.get(5)?,
+        enabled: row.get(6)?,
+        catch_up: row.get(7)?,
+        on_overlap: match overlap.as_str() {
+            "allow" => Overlap::Allow,
+            _ => Overlap::Skip,
+        },
+        last_run: row.get(9)?,
+        next_run: row.get(10)?,
+        last_ticket: row.get(11)?,
+    })
+}
+
+/// The overlap of a cron job, as written in the registry.
+fn overlap_name(overlap: Overlap) -> &'static str {
+    match overlap {
+        Overlap::Skip => "skip",
+        Overlap::Allow => "allow",
     }
 }
 
@@ -776,6 +824,151 @@ impl Store {
         )
         .map_err(text)?;
         Ok(running)
+    }
+
+    /// Inserts a cron job or updates its declaration. The run state of an
+    /// existing job (conversation, last_run, next_run, last_ticket) is
+    /// preserved: only what the bot file declares is overwritten.
+    pub fn upsert_cronjob(&self, job: &CronJob) -> Result<()> {
+        self.lock()
+            .execute(
+                "INSERT INTO cronjobs(id, bot, name, schedule, prompt, conversation, enabled,
+                         catch_up, on_overlap, last_run, next_run, last_ticket)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                 ON CONFLICT(id) DO UPDATE SET
+                     bot = excluded.bot,
+                     name = excluded.name,
+                     schedule = excluded.schedule,
+                     prompt = excluded.prompt,
+                     enabled = excluded.enabled,
+                     catch_up = excluded.catch_up,
+                     on_overlap = excluded.on_overlap",
+                params![
+                    job.id,
+                    job.bot,
+                    job.name,
+                    job.schedule,
+                    job.prompt,
+                    job.conversation,
+                    job.enabled,
+                    job.catch_up,
+                    overlap_name(job.on_overlap),
+                    job.last_run,
+                    job.next_run,
+                    job.last_ticket
+                ],
+            )
+            .map(drop)
+            .map_err(text)
+    }
+
+    /// All cron jobs, sorted by id.
+    pub fn cronjobs(&self) -> Result<Vec<CronJob>> {
+        let db = self.lock();
+        let mut statement = db
+            .prepare(&format!("SELECT {CRONJOB_COLUMNS} FROM cronjobs ORDER BY id"))
+            .map_err(text)?;
+        let rows = statement.query_map([], cronjob).map_err(text)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(text)
+    }
+
+    /// One cron job; `None` if the id is unknown.
+    pub fn cronjob(&self, id: &str) -> Result<Option<CronJob>> {
+        self.lock()
+            .query_row(
+                &format!("SELECT {CRONJOB_COLUMNS} FROM cronjobs WHERE id = ?1"),
+                [id],
+                cronjob,
+            )
+            .optional()
+            .map_err(text)
+    }
+
+    /// Whether a cron job runs; a disabled job keeps its run state.
+    pub fn set_cronjob_enabled(&self, id: &str, enabled: bool) -> Result<()> {
+        self.lock()
+            .execute(
+                "UPDATE cronjobs SET enabled = ?1 WHERE id = ?2",
+                params![enabled, id],
+            )
+            .map(drop)
+            .map_err(text)
+    }
+
+    /// The conversation a cron job writes in, once the bot has chosen it.
+    pub fn set_cronjob_conversation(&self, id: &str, conversation: i64) -> Result<()> {
+        self.lock()
+            .execute(
+                "UPDATE cronjobs SET conversation = ?1 WHERE id = ?2",
+                params![conversation, id],
+            )
+            .map(drop)
+            .map_err(text)
+    }
+
+    /// The state of the last run and the date of the next one.
+    pub fn set_cronjob_run(
+        &self,
+        id: &str,
+        last_run: i64,
+        next_run: i64,
+        last_ticket: i64,
+    ) -> Result<()> {
+        self.lock()
+            .execute(
+                "UPDATE cronjobs SET last_run = ?1, next_run = ?2, last_ticket = ?3
+                 WHERE id = ?4",
+                params![last_run, next_run, last_ticket, id],
+            )
+            .map(drop)
+            .map_err(text)
+    }
+
+    /// A job removed from the bot file; its tickets stay in the registry.
+    pub fn delete_cronjob(&self, id: &str) -> Result<()> {
+        self.lock()
+            .execute("DELETE FROM cronjobs WHERE id = ?1", [id])
+            .map(drop)
+            .map_err(text)
+    }
+
+    /// Keeps the `keep` most recent tickets of `kind` in the conversation and
+    /// deletes the older ones. Returns the number of tickets deleted.
+    pub fn prune_tasks(&self, conversation: i64, kind: &str, keep: usize) -> Result<usize> {
+        self.lock()
+            .execute(
+                "DELETE FROM tasks WHERE conversation = ?1 AND kind = ?2 AND id NOT IN (
+                     SELECT id FROM tasks WHERE conversation = ?1 AND kind = ?2
+                     ORDER BY id DESC LIMIT ?3)",
+                params![conversation, kind, keep as i64],
+            )
+            .map_err(text)
+    }
+
+    /// Keeps the `keep` last messages of the conversation and deletes the
+    /// older ones, with their indexed text. Returns the number of messages
+    /// deleted.
+    pub fn prune_messages(&self, conversation: i64, keep: usize) -> Result<usize> {
+        let conv = chat_key(conversation);
+        let mut db = self.lock();
+        let tx = db.transaction().map_err(text)?;
+        // The indexed text goes first, as when a conversation is dropped.
+        tx.execute(
+            "DELETE FROM messages_fts WHERE rowid IN (
+                 SELECT id FROM messages WHERE conv = ?1 AND id NOT IN (
+                     SELECT id FROM messages WHERE conv = ?1 ORDER BY id DESC LIMIT ?2))",
+            params![conv, keep as i64],
+        )
+        .map_err(text)?;
+        let deleted = tx
+            .execute(
+                "DELETE FROM messages WHERE conv = ?1 AND id NOT IN (
+                     SELECT id FROM messages WHERE conv = ?1 ORDER BY id DESC LIMIT ?2)",
+                params![conv, keep as i64],
+            )
+            .map_err(text)?;
+        tx.commit().map_err(text)?;
+        Ok(deleted)
     }
 
     fn change_state<T: serde::Serialize + serde::de::DeserializeOwned>(
