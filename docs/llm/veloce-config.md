@@ -63,6 +63,10 @@ kind = "mistral-vibe"           # no API key; runs the installed `vibe-acp` prog
   once every 10 minutes, in the background, only when connected. At 100 % without pay-as-you-go, Vibe
   pauses until the reset and the bots on `mistral-vibe` fail with a limit error; with pay-as-you-go,
   usage past 100 % is billed.
+- Tools: Vibe hides MCP tools behind its tool search (2 extra model calls, once per session) and
+  caches each server's tool list for 24 h; Veloce gives each tool set its own `--tools` fingerprint
+  and names the real tools (`veloce_<tool>`) in the first message, so small models do not call
+  Vibe's own `bash`.
 - Limits: a start-up of a few seconds per conversation, then the session is kept; personal use only.
   Linux only.
 
