@@ -14,8 +14,8 @@ use tokio::time::Instant;
 use veloce_memory::{UsageRow, chat_key};
 use veloce_policy::{Checkpoints, turn_id};
 use veloce_proto::{
-    Activity, Command, ContentPart, Conversation, ConversationState, CronJob, Effort, Event,
-    GoalPhase, GoalReason, GoalState, Message, Note, Overlap, PlanPhase, PlanState, Pulse,
+    Activity, Command, ContentPart, Conversation, ConversationState, CronJob, CronSpec, Effort,
+    Event, GoalPhase, GoalReason, GoalState, Message, Note, Overlap, PlanPhase, PlanState, Pulse,
     PulsePermission, Reply, Role, TaskInfo, TaskState, Trace, Undone,
 };
 use veloce_tools::{Doomed, Processes, Removal};
@@ -850,6 +850,75 @@ impl Hub {
     /// The cron jobs of every bot, as persisted.
     pub fn cronjobs(&self) -> Result<Vec<CronJob>, ConfigError> {
         Ok(self.team.store()?.cronjobs().map_err(Self::memory)?)
+    }
+
+    /// Adds a cron job to `bot`, as the RPC `cron.add` and the `cron` tool do:
+    /// the bot must exist, the schedule is validated, an id already taken is
+    /// refused, and an enabled job gets its first next run. The job lives in
+    /// the database only: the `[[cron]]` tables of the bot file, synced at
+    /// startup, stay the declaration.
+    pub fn add_cron_job(&self, bot: &str, spec: CronSpec) -> Result<CronJob, ConfigError> {
+        self.team.config()?.bot(bot)?;
+        cron::validate_schedule(&spec.schedule).map_err(Self::memory)?;
+        let store = self.team.store()?;
+        let id = format!("{bot}/{}", spec.name);
+        if store.cronjob(&id).map_err(Self::memory)?.is_some() {
+            return Err(Self::memory(format!("a cron job `{id}` already exists")));
+        }
+        let mut job = CronJob {
+            id,
+            bot: bot.to_owned(),
+            name: spec.name,
+            schedule: spec.schedule,
+            prompt: spec.prompt,
+            conversation: cron::resolve_conversation(store, spec.conversation.as_deref()),
+            enabled: spec.enabled,
+            catch_up: spec.catch_up,
+            on_overlap: spec.on_overlap,
+            last_run: None,
+            next_run: None,
+            last_ticket: None,
+        };
+        if job.enabled {
+            job.next_run =
+                Some(cron::next_run(&job.schedule, Local::now()).map_err(Self::memory)?);
+        }
+        store.upsert_cronjob(&job).map_err(Self::memory)?;
+        Ok(job)
+    }
+
+    /// Removes a cron job, as the RPC `cron.remove` does. Its tickets are
+    /// kept; a `[[cron]]` table of the bot file would declare it again at the
+    /// next sync.
+    pub fn remove_cron_job(&self, id: &str) -> Result<(), ConfigError> {
+        let store = self.team.store()?;
+        if store.cronjob(id).map_err(Self::memory)?.is_none() {
+            return Err(Self::memory(format!("no cron job `{id}`")));
+        }
+        store.delete_cronjob(id).map_err(Self::memory)
+    }
+
+    /// Sets whether a cron job runs, as the RPC `cron.enable` does: enabling a
+    /// job that never ran gives it a first next run. Returns the job as it is
+    /// now.
+    pub fn set_cron_job_enabled(&self, id: &str, enabled: bool) -> Result<CronJob, ConfigError> {
+        let store = self.team.store()?;
+        if store.cronjob(id).map_err(Self::memory)?.is_none() {
+            return Err(Self::memory(format!("no cron job `{id}`")));
+        }
+        store.set_cronjob_enabled(id, enabled).map_err(Self::memory)?;
+        // Read again: a whole rewrite of the row must see the enabled state
+        // just written.
+        let mut job = store
+            .cronjob(id)
+            .map_err(Self::memory)?
+            .ok_or_else(|| Self::memory(format!("no cron job `{id}`")))?;
+        if enabled && job.next_run.is_none() {
+            let next = cron::next_run(&job.schedule, Local::now()).map_err(Self::memory)?;
+            cron::set_next_run(store, &job, next).map_err(Self::memory)?;
+            job.next_run = Some(next);
+        }
+        Ok(job)
     }
 
     /// Syncs the `[[cron]]` tables of every bot file into the database, at

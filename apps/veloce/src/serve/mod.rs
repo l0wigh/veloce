@@ -11,6 +11,7 @@ mod bots;
 mod complete;
 mod connections;
 mod conv;
+mod cron;
 pub mod devices;
 mod http;
 mod mcp;
@@ -142,6 +143,7 @@ pub async fn listen(hub: Arc<Hub>, address: SocketAddr, token: String) -> Result
     server.updates.start();
     processes::watch(&server.hub, server.notices.clone());
     conv::watch(&server.hub, server.notices.clone());
+    cron::watch(&server.hub, server.notices.clone());
     mcp::watch(&server);
     server.push.clone().watch(server.hub.notices());
     let hub = server.hub.clone();

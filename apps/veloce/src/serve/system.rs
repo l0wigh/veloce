@@ -67,6 +67,7 @@ fn hello(hub: &Hub) -> Result<ServerInfo> {
         updates::METHODS,
         processes::METHODS,
         push::METHODS,
+        super::cron::METHODS,
         super::mcp::METHODS,
         super::connections::METHODS,
     ];

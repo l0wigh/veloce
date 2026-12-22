@@ -10,7 +10,7 @@ use tokio::task::JoinHandle;
 use veloce_proto::{Envelope, Event};
 
 use super::{
-    Notice, Server, bots, connections, conv, devices, mcp, processes, push, system, updates,
+    Notice, Server, bots, connections, conv, cron, devices, mcp, processes, push, system, updates,
 };
 
 /// The first words of the methods that `conv::call` answers.
@@ -27,6 +27,9 @@ const CONV_DOMAINS: &[&str] = &[
     "task",
 ];
 
+/// The domain of the methods that `cron::call` answers.
+const CRON_DOMAIN: &str = "cron";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -38,6 +41,16 @@ mod tests {
         for method in conv::METHODS {
             let domain = method.split_once('.').unwrap().0;
             assert!(CONV_DOMAINS.contains(&domain), "{method} is not routed");
+        }
+    }
+
+    /// A method announced by `cron::METHODS` must reach `cron::call`, not fall
+    /// to the system's "unknown method".
+    #[test]
+    fn every_cron_method_is_routed_to_its_module() {
+        for method in cron::METHODS {
+            let domain = method.split_once('.').unwrap().0;
+            assert_eq!(domain, CRON_DOMAIN, "{method} is not routed");
         }
     }
 }
@@ -279,6 +292,7 @@ impl Client {
             Some("process") => processes::call(self, method, p).await,
             Some("push") => push::call(self, method, p).await,
             Some("mcp") => mcp::call(self, method, p).await,
+            Some(CRON_DOMAIN) => cron::call(self, method, p).await,
             _ => system::call(self, method, p).await,
         }
     }

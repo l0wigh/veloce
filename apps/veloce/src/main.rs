@@ -655,6 +655,11 @@ fn server(listen: std::net::SocketAddr, stdio: bool) -> Result<()> {
         Ok(_) => {}
         Err(e) => eprintln!("goals not paused: {e}"),
     }
+    // The `[[cron]]` tables of the bot files are synced into the database
+    // before the watcher starts; a failure is logged, not fatal.
+    if let Err(e) = hub.sync_cronjobs() {
+        eprintln!("cron jobs not synced: {e}");
+    }
     // Several threads: a slow tool must not freeze the other windows.
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
