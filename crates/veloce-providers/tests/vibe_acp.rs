@@ -321,9 +321,23 @@ async fn a_tool_call_goes_through_the_bridge_and_its_result_back() {
     assert_eq!(server["name"], "veloce");
     assert_eq!(server["transport"], "stdio");
     assert_eq!(server["command"], fake.0.join("vibe-acp").to_str().unwrap());
+    // `--tools` gives each tool set its own entry in Vibe's tools cache.
+    let args = server["args"].as_array().unwrap();
     assert_eq!(
-        server["args"],
-        json!(["mcp-bridge", "--socket", "mcp.sock"])
+        args[..4],
+        [
+            json!("mcp-bridge"),
+            json!("--socket"),
+            json!("mcp.sock"),
+            json!("--tools")
+        ]
+    );
+    assert_eq!(args[4].as_str().unwrap().len(), 16);
+    // The model is told the real names of its tools.
+    assert!(
+        fake.received()
+            .iter()
+            .any(|m| m.to_string().contains("Your only tools are: veloce_read"))
     );
     assert!(server["tool_timeout_sec"].as_u64().unwrap() >= TOOL_WAIT.as_secs() + 60);
     assert!(server["startup_timeout_sec"].as_u64().unwrap() >= 30);

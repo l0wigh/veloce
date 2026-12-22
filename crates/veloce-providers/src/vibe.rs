@@ -26,7 +26,9 @@ use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, timeout, timeout_at};
-use veloce_proto::{Allowance, ContentPart, Effort, Message, Reasoning, Role, ToolCall, Usage};
+use veloce_proto::{
+    Allowance, ContentPart, Effort, Message, Reasoning, Role, ToolCall, ToolDef, Usage,
+};
 
 use crate::claude_code::{
     Abort, FOLDER_NOTE, TOOL_WAIT, content, die_with_us, escape, results_of, same_history, tail,
@@ -922,6 +924,18 @@ fn take(lives: &Mutex<Vec<Live>>, request: &Request) -> Option<Taken> {
     None
 }
 
+/// Vibe hides MCP tools behind its tool search, and its prompt speaks of its
+/// own tools (`bash`…), which are off: a small model then calls `bash` and is
+/// denied. The note names the real ones.
+fn tools_note(tools: &[ToolDef]) -> String {
+    let names: Vec<String> = tools.iter().map(|t| format!("veloce_{}", t.name)).collect();
+    format!(
+        "\n\nYour only tools are: {}. Find them with `search_tool_functions` before the \
+first call. Vibe's own tools (bash, read_file, write_file, grep…) are disabled: never call them.",
+        names.join(", ")
+    )
+}
+
 fn text_block(text: String) -> Value {
     json!({"type": "text", "text": text})
 }
@@ -935,6 +949,7 @@ fn prompt_of(request: &Request, from: usize) -> Vec<Value> {
         let mut system = request.system.clone();
         if !request.tools.is_empty() {
             system.push_str(FOLDER_NOTE);
+            system.push_str(&tools_note(&request.tools));
         }
         if !system.trim().is_empty() {
             // Not an entry of the history: another name for the element.
