@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Conversation } from "../../lib/proto/Conversation";
 import type { Pulse } from "../../lib/proto/Pulse";
-import { asks, elapsed } from "./logic";
+import type { TaskInfo } from "../../lib/proto/TaskInfo";
+import { asks, canRestart, canStop, elapsed, taskDuration, taskResult } from "./logic";
 
 const pulse = (conversation: number, more: Partial<Pulse> = {}): Pulse => ({
   conversation,
@@ -15,6 +16,16 @@ const conv = (id: number, unread = false): Conversation => ({
   folder: null,
   title: "T",
   ...(unread ? { unread } : {}),
+});
+const task = (id: number, more: Partial<TaskInfo> = {}): TaskInfo => ({
+  id,
+  conversation: 1,
+  caller: "coder",
+  target: "writer",
+  kind: "ask",
+  state: "running",
+  created: 1_000,
+  ...more,
 });
 
 describe("asks", () => {
@@ -60,5 +71,56 @@ describe("elapsed", () => {
     expect(elapsed(42_900)).toBe("42s");
     expect(elapsed(185_000)).toBe("3m 05s");
     expect(elapsed(3_720_000)).toBe("1h 02m");
+  });
+});
+
+describe("taskDuration", () => {
+  it("measures from created to now while running", () => {
+    expect(taskDuration(task(1, { created: 1_000 }), 43_000)).toBe("42s");
+  });
+
+  it("measures from created to ended once finished", () => {
+    expect(taskDuration(task(1, { created: 1_000, ended: 186_000, state: "done" }), 999_999)).toBe("3m 05s");
+  });
+
+  it("never goes negative", () => {
+    expect(taskDuration(task(1, { created: 5_000 }), 1_000)).toBe("0s");
+  });
+});
+
+describe("taskResult", () => {
+  it("returns empty when there is no result", () => {
+    expect(taskResult(task(1))).toBe("");
+  });
+
+  it("collapses whitespace to one line", () => {
+    expect(taskResult(task(1, { result: "line one\nline two\n\nline three" }))).toBe("line one line two line three");
+  });
+
+  it("truncates long results", () => {
+    const long = "x".repeat(200);
+    const result = taskResult(task(1, { result: long }), 120);
+    expect(result.length).toBe(120);
+    expect(result.endsWith("…")).toBe(true);
+  });
+
+  it("keeps short results whole", () => {
+    expect(taskResult(task(1, { result: "ok" }))).toBe("ok");
+  });
+});
+
+describe("canStop / canRestart", () => {
+  it("only running tickets can be stopped", () => {
+    expect(canStop(task(1, { state: "running" }))).toBe(true);
+    expect(canStop(task(1, { state: "done" }))).toBe(false);
+    expect(canStop(task(1, { state: "stopped" }))).toBe(false);
+    expect(canStop(task(1, { state: "interrupted" }))).toBe(false);
+  });
+
+  it("only finished tickets can be restarted", () => {
+    expect(canRestart(task(1, { state: "running" }))).toBe(false);
+    expect(canRestart(task(1, { state: "done" }))).toBe(true);
+    expect(canRestart(task(1, { state: "stopped" }))).toBe(true);
+    expect(canRestart(task(1, { state: "interrupted" }))).toBe(true);
   });
 });

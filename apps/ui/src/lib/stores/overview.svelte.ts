@@ -1,5 +1,6 @@
 // What each open conversation is doing, in short: the data of the overview page.
 import type { Pulse } from "../proto/Pulse";
+import type { TaskInfo } from "../proto/TaskInfo";
 import type { RpcClient } from "../rpc/client";
 
 /** Sorted, oldest turn first: the cards keep their place while others come and go. */
@@ -18,6 +19,12 @@ export class OverviewStore {
   active = $derived(this.all.filter(works).sort(byStart));
   /** Nothing runs and nothing is asked. */
   resting = $derived(this.all.filter((p) => !works(p) && !waits(p)).sort(byStart));
+  /** Every durable ticket of every open conversation, the oldest first. */
+  tasks = $derived(
+    this.all
+      .flatMap((p) => (p.tasks ?? []).map((t) => ({ ...t, conversation: p.conversation })))
+      .sort((a, b) => a.created - b.created || a.id - b.id),
+  );
 
   constructor(private readonly client: RpcClient) {
     client.onNotification((n) => {
@@ -33,6 +40,14 @@ export class OverviewStore {
   clear() {
     this.pulses = new Map();
     this.loaded = false;
+  }
+
+  stopTask(conversation: number, id: number) {
+    return this.client.call("task.stop", { conversation, id });
+  }
+
+  restartTask(conversation: number, id: number) {
+    return this.client.call("task.restart", { conversation, id });
   }
 
   private set(pulse: Pulse) {

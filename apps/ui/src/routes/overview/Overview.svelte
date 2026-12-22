@@ -9,18 +9,19 @@
     Avatar, BotFrame, Button, BusyBars, Card, Chip, EmptyState, Loading, Page, PixelIcon, Section,
     showError,
   } from "../../lib/ui";
-  import { asks, elapsed, type Ask } from "./logic";
+  import { asks, canRestart, canStop, elapsed, taskDuration, taskResult, type Ask } from "./logic";
   import { t } from "./messages";
 
   const supported = $derived(session.can("overview.subscribe"));
   const items = $derived(asks(overview.waiting, conversations.list));
   const active = $derived(overview.active);
   const resting = $derived(overview.resting);
+  const tasks = $derived(overview.tasks);
 
-  // Durations tick once a second, only while a card shows one.
+  // Durations tick once a second, only while a card or a task shows one.
   let now = $state(Date.now());
   $effect(() => {
-    if (active.length === 0) return;
+    if (active.length === 0 && tasks.length === 0) return;
     now = Date.now();
     const timer = setInterval(() => (now = Date.now()), 1000);
     return () => clearInterval(timer);
@@ -66,6 +67,41 @@
       answering = null;
     }
   }
+
+  let taskBusy = $state<number | null>(null);
+  async function stopTask(conversation: number, id: number) {
+    taskBusy = id;
+    try {
+      await overview.stopTask(conversation, id);
+    } catch (e) {
+      showError(e);
+    } finally {
+      taskBusy = null;
+    }
+  }
+  async function restartTask(conversation: number, id: number) {
+    taskBusy = id;
+    try {
+      await overview.restartTask(conversation, id);
+    } catch (e) {
+      showError(e);
+    } finally {
+      taskBusy = null;
+    }
+  }
+
+  const taskStateLabel = (state: string) => {
+    switch (state) {
+      case "running": return t("task_running");
+      case "done": return t("task_done");
+      case "stopped": return t("task_stopped");
+      case "interrupted": return t("task_interrupted");
+      default: return state;
+    }
+  };
+  const taskStateTone = (state: string): "neutral" | "accent" | "ok" | "danger" | "info" =>
+    state === "running" ? "ok" : state === "done" ? "neutral" : state === "stopped" ? "accent" : "danger";
+  const taskKindLabel = (kind: string) => (kind === "ask" ? t("task_ask") : t("task_subagent"));
 </script>
 
 {#snippet tool(call: PulseTool)}
@@ -186,7 +222,51 @@
       </Section>
     {/if}
 
-    {#if items.length === 0 && active.length === 0}
+    {#if tasks.length > 0}
+      <Section title={t("tasks")}>
+        <ul class="tasks">
+          {#each tasks as task (task.id)}
+            <li class="task" data-state={task.state}>
+              <div class="task-head">
+                <span class="task-id">#{task.id}</span>
+                <b>{task.target}</b>
+                <Chip tone={taskStateTone(task.state)}>{taskStateLabel(task.state)}</Chip>
+                {#if task.is_error}<Chip tone="danger">{t("task_error")}</Chip>{/if}
+                <span class="timer">{taskDuration(task, now)}</span>
+              </div>
+              <div class="task-detail">
+                <span class="muted">{title(task.conversation)}</span>
+                <span class="muted">·</span>
+                <span class="muted">{taskKindLabel(task.kind)}</span>
+                {#if task.caller !== task.target}
+                  <span class="muted">·</span>
+                  <span class="muted">{task.caller} →</span>
+                {/if}
+              </div>
+              {#if task.result}
+                <p class="task-result" class:error={task.is_error} title={task.result}>
+                  {taskResult(task)}
+                </p>
+              {/if}
+              <div class="task-actions">
+                {#if canStop(task)}
+                  <Button small variant="danger" busy={taskBusy === task.id} onclick={() => stopTask(task.conversation, task.id)}>
+                    {t("task_stop")}
+                  </Button>
+                {/if}
+                {#if canRestart(task)}
+                  <Button small busy={taskBusy === task.id} onclick={() => restartTask(task.conversation, task.id)}>
+                    {t("task_restart")}
+                  </Button>
+                {/if}
+              </div>
+            </li>
+          {/each}
+        </ul>
+      </Section>
+    {/if}
+
+    {#if items.length === 0 && active.length === 0 && tasks.length === 0}
       <EmptyState title={t("nothing_title")} message={t("nothing_message")} />
     {/if}
 
@@ -387,5 +467,55 @@
   }
   .rest ul {
     margin-top: var(--space-2);
+  }
+  .tasks {
+    gap: var(--space-2);
+  }
+  .task {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-width: 0;
+    padding: var(--space-2) var(--space-3);
+    border: var(--hairline) solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface-1);
+  }
+  .task-head {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    font-size: var(--text-sm);
+  }
+  .task-id {
+    color: var(--text-2);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    font-weight: 600;
+  }
+  .task-detail {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    font-size: var(--text-xs);
+  }
+  .task-result {
+    margin: 0;
+    overflow: hidden;
+    color: var(--text-2);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .task-result.error {
+    color: var(--danger);
+  }
+  .task-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
   }
 </style>

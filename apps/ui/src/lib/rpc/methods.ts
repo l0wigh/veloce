@@ -20,6 +20,7 @@ import type { ProviderStatus } from "../proto/ProviderStatus";
 import type { ProcessInfo } from "../proto/ProcessInfo";
 import type { ServerInfo } from "../proto/ServerInfo";
 import type { SkillInfo } from "../proto/SkillInfo";
+import type { TaskInfo } from "../proto/TaskInfo";
 import type { Trace } from "../proto/Trace";
 import type { Undone } from "../proto/Undone";
 import type { UpdateStatus } from "../proto/UpdateStatus";
@@ -155,6 +156,10 @@ export interface Methods {
   >;
   "turn.cancel": M<{ conversation: number }, null>;
   "turn.undo": M<{ conversation: number }, Undone>;
+  /** Stop a durable ticket of the conversation. */
+  "task.stop": M<{ conversation: number; id: number }, TaskInfo>;
+  /** Replay the recorded input of a durable ticket, server-side. */
+  "task.restart": M<{ conversation: number; id: number }, TaskInfo>;
   "permission.answer": M<
     { conversation: number; call_id: string; allow: boolean; always?: boolean },
     boolean

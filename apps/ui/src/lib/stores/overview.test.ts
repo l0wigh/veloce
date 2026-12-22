@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Conversation } from "../proto/Conversation";
 import type { Pulse } from "../proto/Pulse";
+import type { TaskInfo } from "../proto/TaskInfo";
 import { ChatStore } from "./chats.svelte";
 import { ConversationStore } from "./conversations.svelte";
 import { fakeClient, settle } from "./fake";
@@ -17,6 +18,16 @@ const conv = (id: number, more: Partial<Conversation> = {}): Conversation => ({
   bot: "coder",
   folder: null,
   title: `T${id}`,
+  ...more,
+});
+const task = (id: number, more: Partial<TaskInfo> = {}): TaskInfo => ({
+  id,
+  conversation: 1,
+  caller: "coder",
+  target: "writer",
+  kind: "ask",
+  state: "running",
+  created: 1_000,
   ...more,
 });
 
@@ -92,6 +103,47 @@ describe("OverviewStore", () => {
     overview.clear();
     expect(overview.pulses.size).toBe(0);
     expect(overview.loaded).toBe(false);
+  });
+
+  it("collects the durable tickets of every conversation, oldest first", async () => {
+    const { overview, socket } = setup();
+    socket().reply("overview.subscribe", [
+      pulse(1, { tasks: [task(3, { created: 3_000 }), task(1, { created: 1_000 })] }),
+      pulse(2, { tasks: [task(2, { created: 2_000, conversation: 2 })] }),
+      pulse(3),
+    ]);
+    await settle();
+    expect(overview.tasks.map((t) => t.id)).toEqual([1, 2, 3]);
+    expect(overview.tasks[1].conversation).toBe(2);
+  });
+
+  it("sees a ticket change when the pulse is republished", async () => {
+    const { overview, socket } = setup();
+    socket().reply("overview.subscribe", [pulse(1, { tasks: [task(1)] })]);
+    await settle();
+    expect(overview.tasks[0].state).toBe("running");
+    socket().notify("pulse", pulse(1, { tasks: [task(1, { state: "done", ended: 5_000 })] }));
+    expect(overview.tasks[0].state).toBe("done");
+  });
+
+  it("stops a ticket through task.stop", async () => {
+    const { overview, socket } = setup();
+    socket().reply("overview.subscribe", [pulse(1, { tasks: [task(1)] })]);
+    await settle();
+    const done = overview.stopTask(1, 1);
+    expect(socket().sent.find((r) => r.method === "task.stop")?.params).toEqual({ conversation: 1, id: 1 });
+    socket().reply("task.stop", task(1, { state: "stopped", ended: 5_000 }));
+    await done;
+  });
+
+  it("restarts a ticket through task.restart", async () => {
+    const { overview, socket } = setup();
+    socket().reply("overview.subscribe", [pulse(1, { tasks: [task(1, { state: "done", ended: 5_000 })] })]);
+    await settle();
+    const done = overview.restartTask(1, 1);
+    expect(socket().sent.find((r) => r.method === "task.restart")?.params).toEqual({ conversation: 1, id: 1 });
+    socket().reply("task.restart", task(1, { state: "running", ended: undefined }));
+    await done;
   });
 });
 

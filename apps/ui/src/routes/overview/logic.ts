@@ -1,6 +1,8 @@
 // What the overview page lists, as plain data.
 import type { Conversation } from "../../lib/proto/Conversation";
 import type { Pulse } from "../../lib/proto/Pulse";
+import type { TaskInfo } from "../../lib/proto/TaskInfo";
+import type { TaskState } from "../../lib/proto/TaskState";
 
 export type AskKind =
   | "permission"
@@ -73,4 +75,27 @@ export function elapsed(ms: number): string {
   if (h > 0) return `${h}h ${String(m).padStart(2, "0")}m`;
   if (m > 0) return `${m}m ${String(s).padStart(2, "0")}s`;
   return `${s}s`;
+}
+
+/** How long a ticket has run (or ran), in the same shape as elapsed(). */
+export function taskDuration(task: TaskInfo, now: number): string {
+  const end = task.ended ?? now;
+  return elapsed(end - task.created);
+}
+
+/** The result of a ticket, truncated to one line. */
+export function taskResult(task: TaskInfo, max = 120): string {
+  if (!task.result) return "";
+  const oneLine = task.result.replace(/\s+/g, " ").trim();
+  return oneLine.length > max ? oneLine.slice(0, max - 1) + "…" : oneLine;
+}
+
+/** Whether a ticket can be stopped (only running ones). */
+export function canStop(task: TaskInfo): boolean {
+  return task.state === "running";
+}
+
+/** Whether a ticket can be restarted (finished ones: done, stopped, interrupted). */
+export function canRestart(task: TaskInfo): boolean {
+  return task.state !== "running";
 }
