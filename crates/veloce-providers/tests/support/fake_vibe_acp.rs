@@ -8,7 +8,8 @@
 //!   its environment, `permissions.jsonl`: the answers given to it.
 //!
 //! Called as `vibe-acp mcp-bridge --socket S`, it is the bridge of the tools:
-//! it copies its standard streams to the unix socket `S`, as `veloce` does.
+//! it copies its standard streams to the unix socket `S` (relative to its
+//! folder), as `veloce` does. The tools server is read from `config.toml`.
 //!
 //! Actions: `{"text"}`, `{"thought"}`, `{"internal"}` (a call of `search_tool_functions`),
 //! `{"tool", "args"}` (announced, permission asked, then run through MCP if it
@@ -134,7 +135,9 @@ impl Agent {
                 "initialize" => json!({"protocolVersion": 1, "authMethods": [],
                     "agentInfo": {"name": "fake", "version": "0"}}),
                 "session/new" => {
-                    self.server = message["params"]["mcpServers"].get(0).cloned();
+                    // Like Vibe: servers come from the config of its home.
+                    assert_eq!(message["params"]["mcpServers"], json!([]));
+                    self.server = config_server(&self.dir);
                     json!({"sessionId": "fake-session"})
                 }
                 "session/set_mode" => json!({}),
@@ -256,6 +259,23 @@ impl Agent {
             "status": status, "_meta": {"tool_name": tool}}),
         );
     }
+}
+
+/// The first `[[mcp_servers]]` of `$VIBE_HOME/config.toml`, as JSON (only the
+/// `key = value` lines veloce writes), also kept in `server.json`. It must give
+/// our tools a timeout that outlasts the longest wait for their results.
+fn config_server(dir: &Path) -> Option<Value> {
+    let home = std::env::var("VIBE_HOME").expect("no VIBE_HOME");
+    let text = std::fs::read_to_string(Path::new(&home).join("config.toml")).unwrap();
+    let (_, table) = text.split_once("[[mcp_servers]]\n")?;
+    let mut server = serde_json::Map::new();
+    for line in table.lines() {
+        let (key, value) = line.split_once(" = ")?;
+        server.insert(key.to_owned(), serde_json::from_str(value).ok()?);
+    }
+    let server = Value::Object(server);
+    std::fs::write(dir.join("server.json"), server.to_string()).unwrap();
+    Some(server)
 }
 
 /// `vibe-acp mcp-bridge --socket S`: copies bytes, nothing else.

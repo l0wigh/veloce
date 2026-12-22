@@ -8,7 +8,9 @@ use std::time::Duration;
 use futures::StreamExt;
 use serde_json::{Value, json};
 use veloce_proto::{ContentPart, Effort, Message, Reasoning, Role, ToolCall, Usage};
-use veloce_providers::{Chunk, MistralVibe, Provider, ProviderError, Request, ToolDef, VibeError};
+use veloce_providers::{
+    Chunk, MistralVibe, Provider, ProviderError, Request, TOOL_WAIT, ToolDef, VibeError,
+};
 
 static SECRETS: Once = Once::new();
 
@@ -231,10 +233,14 @@ async fn text_with_reasoning_and_usage_through_the_whole_setup() {
     assert!(env.contains(&format!("VIBE_HOME={}", home.display())));
     // Its settings, written for it; the sign-in is left alone.
     let config = home.join("config.toml");
-    assert_eq!(
-        std::fs::read_to_string(&config).unwrap(),
-        "enable_update_checks = false\nenable_telemetry = false\n\
-         enabled_tools = [\"veloce_*\"]\n\n[session_logging]\ngenerate_titles = false\n"
+    let written = std::fs::read_to_string(&config).unwrap();
+    assert!(
+        written.starts_with(
+            "enable_update_checks = false\nenable_telemetry = false\n\
+             enabled_tools = [\"veloce_*\"]\n\n[session_logging]\ngenerate_titles = false\n\n\
+             [[mcp_servers]]\n"
+        ),
+        "{written}"
     );
     assert_eq!(
         std::fs::metadata(&config).unwrap().permissions().mode() & 0o777,
@@ -254,6 +260,17 @@ async fn text_with_reasoning_and_usage_through_the_whole_setup() {
     assert_eq!(
         std::fs::metadata(&cwd).unwrap().permissions().mode() & 0o777,
         0o700
+    );
+    // A bridge program that moved is written again.
+    assert!(written.contains(fake.0.join("vibe-acp").to_str().unwrap()));
+    let mut alone = request(vec![user("again")]);
+    alone.session = None;
+    let moved = fake.provider().with_bridge("/moved/veloce".into());
+    ok(&moved, alone).await;
+    let rewritten = std::fs::read_to_string(&config).unwrap();
+    assert!(
+        rewritten.contains("command = \"/moved/veloce\""),
+        "{rewritten}"
     );
 }
 
@@ -294,11 +311,33 @@ async fn a_tool_call_goes_through_the_bridge_and_its_result_back() {
         fake.permissions(),
         [json!({"option": "allow_once", "tool": "mcp_veloce.read"})]
     );
-    // The program was given the bridge of the tools.
-    let server = &fake.received()[1]["params"]["mcpServers"][0];
+    // None given in `session/new`: the tools server is in the config of the
+    // home, with a timeout that outlasts the wait for our results, and a
+    // socket named relatively, in the folder of the program.
+    assert_eq!(fake.received()[1]["params"]["mcpServers"], json!([]));
+    let server: Value =
+        serde_json::from_str(&std::fs::read_to_string(fake.0.join("server.json")).unwrap())
+            .unwrap();
     assert_eq!(server["name"], "veloce");
-    assert_eq!(server["args"][0], "mcp-bridge");
-    assert_eq!(server["args"][1], "--socket");
+    assert_eq!(server["transport"], "stdio");
+    assert_eq!(server["command"], fake.0.join("vibe-acp").to_str().unwrap());
+    assert_eq!(
+        server["args"],
+        json!(["mcp-bridge", "--socket", "mcp.sock"])
+    );
+    assert!(server["tool_timeout_sec"].as_u64().unwrap() >= TOOL_WAIT.as_secs() + 60);
+    assert!(server["startup_timeout_sec"].as_u64().unwrap() >= 30);
+    let config = std::fs::read_to_string(fake.0.join("home/config.toml")).unwrap();
+    assert!(
+        config.contains("enabled_tools = [\"veloce_*\"]"),
+        "{config}"
+    );
+    // The program ran in its own folder, where the socket was.
+    let cwd = std::fs::read_to_string(fake.0.join("cwd")).unwrap();
+    assert!(
+        cwd.starts_with(fake.0.join("work").to_str().unwrap()),
+        "{cwd}"
+    );
 
     // The next request brings the result, which Vibe gets: no new prompt.
     let mut next = asked.clone();
@@ -530,4 +569,115 @@ async fn a_missing_program_is_told() {
     }
     let _ = std::fs::remove_dir_all(std::env::temp_dir().join("veloce-vibe-none-home"));
     let _ = std::fs::remove_dir_all(std::env::temp_dir().join("veloce-vibe-none"));
+}
+
+fn with_notes(text: &str, notes: &[&str]) -> Message {
+    let mut message = user(text);
+    for note in notes {
+        message.content.push(ContentPart::Text {
+            text: (*note).into(),
+        });
+    }
+    message
+}
+
+#[tokio::test]
+async fn notes_added_to_the_last_message_do_not_end_the_session() {
+    let fake = Fake::new("notes", json!([[{"text": "one"}], [{"text": "two"}]]));
+    let provider = fake.provider();
+    // A note of the turn goes with the message sent, not with the history.
+    ok(
+        &provider,
+        request(vec![with_notes("q1", &["[goal] keep going"])]),
+    )
+    .await;
+    let chunks = ok(
+        &provider,
+        request(vec![
+            user("q1"),
+            assistant("one"),
+            with_notes("q2", &["[plan mode]", "[process 3 died]"]),
+        ]),
+    )
+    .await;
+    assert_eq!(text_of(&chunks), "two");
+    assert_eq!(fake.starts(), 1);
+    assert_eq!(fake.prompts().len(), 2);
+
+    // Anything else that differs is another history.
+    let fake = Fake::new("notes-other", json!([[{"text": "one"}], [{"text": "two"}]]));
+    let provider = fake.provider();
+    ok(&provider, request(vec![with_notes("q1", &["note"])])).await;
+    ok(
+        &provider,
+        request(vec![user("q1 edited"), assistant("one"), user("q2")]),
+    )
+    .await;
+    assert_eq!(fake.starts(), 2);
+}
+
+#[tokio::test]
+async fn tool_results_still_resume_a_program_asked_with_notes() {
+    let fake = Fake::new(
+        "notes-tool",
+        json!([[
+            {"tool": "mcp_veloce.read", "args": {"path": "a.txt"}},
+            {"echo": "It says: "},
+        ]]),
+    );
+    let provider = fake.provider();
+    let mut asked = request(vec![with_notes("read a.txt", &["[plan mode]"])]);
+    asked.tools = vec![read_tool()];
+    let chunks = ok(&provider, asked.clone()).await;
+    let Some(Chunk::ToolCall(call)) = chunks.iter().find(|c| matches!(c, Chunk::ToolCall(_)))
+    else {
+        panic!("no call: {chunks:?}");
+    };
+    // The notes are only on the last user message: the next step has none.
+    let mut next = asked.clone();
+    next.messages = vec![
+        user("read a.txt"),
+        Message {
+            role: Role::Assistant,
+            content: vec![ContentPart::ToolCall(call.clone())],
+        },
+        Message {
+            role: Role::Tool,
+            content: vec![ContentPart::ToolResult {
+                call_id: call.id.clone(),
+                content: "hello file".into(),
+                is_error: false,
+            }],
+        },
+    ];
+    let chunks = ok(&provider, next).await;
+    assert_eq!(text_of(&chunks), "It says: hello file");
+    assert_eq!(fake.starts(), 1);
+    assert_eq!(fake.prompts().len(), 1);
+}
+
+#[tokio::test]
+async fn another_use_of_the_conversation_leaves_its_session_in_place() {
+    let fake = Fake::new(
+        "reflection",
+        json!([[{"text": "one"}], [{"text": "thought"}], [{"text": "two"}]]),
+    );
+    let provider = fake.provider();
+    ok(&provider, request(vec![user("q1")])).await;
+    // A reflection: same conversation, another system prompt.
+    let mut reflection = request(vec![user("think")]);
+    reflection.system = "reflect".into();
+    ok(&provider, reflection).await;
+    assert_eq!(fake.starts(), 2);
+    // The conversation goes on in its first session: no new `initialize`.
+    let chunks = ok(
+        &provider,
+        request(vec![user("q1"), assistant("one"), user("q2")]),
+    )
+    .await;
+    assert_eq!(text_of(&chunks), "two");
+    assert_eq!(fake.starts(), 2);
+    let prompts = fake.prompts();
+    assert_eq!(prompts.len(), 3);
+    assert_eq!(prompts[2], [json!({"type": "text", "text": "q2"})]);
 }

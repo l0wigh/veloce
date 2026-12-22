@@ -2,7 +2,7 @@
 //! copies bytes between its standard streams and our unix socket.
 
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -14,10 +14,16 @@ use veloce_proto::ToolDef;
 
 /// Name under which `claude` knows the server: its tools are `mcp__veloce__*`.
 pub(crate) const SERVER: &str = "veloce";
+/// Name of the socket in its folder.
+pub(crate) const NAME: &str = "mcp.sock";
 pub(crate) const PREFIX: &str = "mcp__veloce__";
 
 /// A private directory holding the socket. Removed on drop.
-pub(crate) struct Socket(PathBuf);
+pub(crate) struct Socket {
+    dir: PathBuf,
+    /// Whether the directory was made for the socket, and goes with it.
+    owned: bool,
+}
 
 impl Socket {
     /// Not in the veloce directory: the path of a unix socket is limited to
@@ -38,21 +44,33 @@ impl Socket {
         ));
         // Not recursive: an existing directory, maybe someone else's, fails.
         std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
-        let socket = Self(dir);
+        Self::listen(dir, true)
+    }
+
+    /// `mcp.sock` in a folder that is there already, and stays: a program
+    /// started in it reaches the socket by its relative name.
+    pub fn bind_in(dir: &Path) -> std::io::Result<(Self, UnixListener)> {
+        Self::listen(dir.to_path_buf(), false)
+    }
+
+    fn listen(dir: PathBuf, owned: bool) -> std::io::Result<(Self, UnixListener)> {
+        let socket = Self { dir, owned };
         let listener = UnixListener::bind(socket.path())?;
         std::fs::set_permissions(socket.path(), std::fs::Permissions::from_mode(0o600))?;
         Ok((socket, listener))
     }
 
     pub fn path(&self) -> PathBuf {
-        self.0.join("mcp.sock")
+        self.dir.join(NAME)
     }
 }
 
 impl Drop for Socket {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(self.path());
-        let _ = std::fs::remove_dir(&self.0);
+        if self.owned {
+            let _ = std::fs::remove_dir(&self.dir);
+        }
     }
 }
 

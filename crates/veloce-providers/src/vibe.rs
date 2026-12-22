@@ -29,9 +29,10 @@ use tokio::time::{Instant, timeout, timeout_at};
 use veloce_proto::{ContentPart, Effort, Message, Reasoning, Role, ToolCall, Usage};
 
 use crate::claude_code::{
-    Abort, FOLDER_NOTE, TOOL_WAIT, content, die_with_us, escape, results_of, tail, this_program,
+    Abort, FOLDER_NOTE, TOOL_WAIT, content, die_with_us, escape, results_of, same_history, tail,
+    this_program,
 };
-use crate::claude_mcp::{self, McpCall, SERVER, Socket};
+use crate::claude_mcp::{self, McpCall, NAME as SOCKET, SERVER, Socket};
 use crate::{Chunk, ChunkStream, Provider, Request};
 
 /// Variables removed from the environment of `vibe-acp`: with them it would
@@ -41,12 +42,32 @@ pub const VIBE_HIDDEN_ENV: [&str; 2] = ["MISTRAL_API_KEY", "VIBE_AUTH_MECHANISM"
 /// What veloce asks of Vibe, in `config.toml` of its home: no call to the model
 /// that nobody asked for (titles, update checks, telemetry), and no tool of its
 /// own, only ours.
-const CONFIG: &str = "enable_update_checks = false\n\
+const SETTINGS: &str = "enable_update_checks = false\n\
 enable_telemetry = false\n\
 enabled_tools = [\"veloce_*\"]\n\
 \n\
 [session_logging]\n\
 generate_titles = false\n";
+
+/// How long Vibe waits for one of our tools: as long as veloce does, and a
+/// minute more. A server given in `session/new` would get its default minute.
+const TOOL_TIMEOUT: Duration = Duration::from_secs(TOOL_WAIT.as_secs() + 60);
+
+/// The `config.toml` of the home: the settings and our MCP server, which is
+/// declared here and not in `session/new` to have its own timeouts. It runs in
+/// the folder of the program, where the socket is: the path is relative.
+fn config(bridge: &Path) -> String {
+    let quote = |text: &str| serde_json::to_string(text).unwrap_or_default();
+    format!(
+        "{SETTINGS}\n[[mcp_servers]]\nname = {}\ntransport = \"stdio\"\ncommand = {}\n\
+         args = [\"mcp-bridge\", \"--socket\", {}]\nstartup_timeout_sec = 30\n\
+         tool_timeout_sec = {}\n",
+        quote(SERVER),
+        quote(&bridge.to_string_lossy()),
+        quote(SOCKET),
+        TOOL_TIMEOUT.as_secs(),
+    )
+}
 
 /// Longest silence accepted from the program.
 const IDLE: Duration = Duration::from_secs(300);
@@ -153,9 +174,10 @@ fn thinking_of(level: Option<Effort>) -> &'static str {
     }
 }
 
-/// Writes the settings of veloce in `VIBE_HOME`, if they are not there yet.
+/// Writes the settings of veloce in `VIBE_HOME`, if they are not there as they
+/// are. A bridge program that moved changes them.
 /// The sign-in files next to it are never touched.
-fn write_config(home: &Path) -> std::io::Result<()> {
+fn write_config(home: &Path, config: &str) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
     std::fs::DirBuilder::new()
@@ -163,7 +185,7 @@ fn write_config(home: &Path) -> std::io::Result<()> {
         .mode(0o700)
         .create(home)?;
     let path = home.join("config.toml");
-    if std::fs::read_to_string(&path).is_ok_and(|current| current == CONFIG) {
+    if std::fs::read_to_string(&path).is_ok_and(|current| current == config) {
         return Ok(());
     }
     // Written aside, then renamed: never a half file for a program starting.
@@ -179,7 +201,7 @@ fn write_config(home: &Path) -> std::io::Result<()> {
         .mode(0o600)
         .open(&aside)
         .and_then(|mut file| {
-            file.write_all(CONFIG.as_bytes())?;
+            file.write_all(config.as_bytes())?;
             file.sync_all()
         })
         .and_then(|()| std::fs::set_permissions(&aside, std::fs::Permissions::from_mode(0o600)))
@@ -316,26 +338,19 @@ impl Proc {
         request: &Request,
         thinking: &str,
     ) -> Result<Self, VibeError> {
-        write_config(home)?;
+        write_config(home, &config(bridge))?;
         let dir = WorkDir::create(workdir)?;
         let mut tasks = JoinSet::new();
         let (sender, calls) = mpsc::unbounded_channel();
-        let mut servers = Vec::new();
-        if !request.tools.is_empty() {
-            let (socket, listener) = Socket::bind()?;
-            servers.push(json!({
-                "name": SERVER,
-                "command": bridge,
-                "args": ["mcp-bridge", "--socket", socket.path()],
-                "env": [],
-            }));
-            tasks.spawn(claude_mcp::serve(
-                socket,
-                listener,
-                request.tools.clone(),
-                sender,
-            ));
-        }
+        // Always there, even without tools (an empty list): the server of the
+        // config would else fail to start, and Vibe wait for it.
+        let (socket, listener) = Socket::bind_in(&dir.0)?;
+        tasks.spawn(claude_mcp::serve(
+            socket,
+            listener,
+            request.tools.clone(),
+            sender,
+        ));
         let mut command = Command::new(program);
         command
             .current_dir(&dir.0)
@@ -397,18 +412,13 @@ impl Proc {
             _tasks: tasks,
             _dir: dir,
         };
-        proc.open(request, &servers, thinking).await?;
+        proc.open(request, thinking).await?;
         Ok(proc)
     }
 
     /// Initializes the program and opens the session, asking for nothing that
     /// costs a call to the model.
-    async fn open(
-        &mut self,
-        request: &Request,
-        servers: &[Value],
-        thinking: &str,
-    ) -> Result<(), VibeError> {
+    async fn open(&mut self, request: &Request, thinking: &str) -> Result<(), VibeError> {
         let capabilities = json!({"fs": {"readTextFile": false, "writeTextFile": false},
                                   "terminal": false});
         self.call(
@@ -422,7 +432,7 @@ impl Proc {
         .await?;
         let cwd = self._dir.0.clone();
         let created = self
-            .call("session/new", json!({"cwd": cwd, "mcpServers": servers}))
+            .call("session/new", json!({"cwd": cwd, "mcpServers": []}))
             .await?;
         self.session = created["sessionId"]
             .as_str()
@@ -723,7 +733,7 @@ fn extension(live: &Live, request: &Request) -> Option<usize> {
         || old.system != request.system
         || old.tools != request.tools
         || request.messages.len() <= seen + 1
-        || request.messages[..seen] != old.messages[..]
+        || !same_history(&old.messages, &request.messages[..seen])
         || reply.role != Role::Assistant
         || reply
             .content
@@ -736,8 +746,8 @@ fn extension(live: &Live, request: &Request) -> Option<usize> {
     Some(seen + 1)
 }
 
-/// Takes the program that `request` goes on with. A program whose conversation
-/// went another way is of no use any more: it is stopped.
+/// Takes the program that `request` goes on with. A program with the same setup
+/// whose conversation went another way is of no use any more: it is stopped.
 fn take(lives: &Mutex<Vec<Live>>, request: &Request) -> Option<Taken> {
     let tools = !request.tools.is_empty();
     let answered: Vec<&str> = request
@@ -768,7 +778,20 @@ fn take(lives: &Mutex<Vec<Live>>, request: &Request) -> Option<Taken> {
         }
     }
     let key = request.session.as_ref()?;
-    while let Some(i) = list.iter().position(|l| l.key.as_ref() == Some(key)) {
+    // Only a program with this very setup is of no use when the history went
+    // another way; one with another setup (the thoughts of a bot) is another
+    // use of the conversation, which comes back.
+    let mut i = 0;
+    while i < list.len() {
+        let l = &list[i];
+        if l.key.as_ref() != Some(key)
+            || l.request.model != request.model
+            || l.request.system != request.system
+            || l.request.tools != request.tools
+        {
+            i += 1;
+            continue;
+        }
         let mut found = list.remove(i);
         if found.waiting.is_none()
             && let Some(from) = extension(&found, request)

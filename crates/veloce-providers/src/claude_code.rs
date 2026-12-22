@@ -725,6 +725,26 @@ fn results(parked: &Parked, request: &Request) -> Option<Vec<(ToolCall, String, 
     results_of(&parked.request, &parked.calls, request)
 }
 
+/// Whether `new` is the history `old` was sent with. The notes of a turn (plan,
+/// goal, processes) are added to the last user message of what is sent and not
+/// kept: that message may come back without them, as trailing text parts.
+pub(crate) fn same_history(old: &[Message], new: &[Message]) -> bool {
+    let (Some((old_last, old_head)), Some((new_last, new_head))) =
+        (old.split_last(), new.split_last())
+    else {
+        return old.is_empty() && new.is_empty();
+    };
+    old_head == new_head
+        && (old_last == new_last
+            || old_last.role == Role::User
+                && new_last.role == Role::User
+                && old_last.content.len() > new_last.content.len()
+                && old_last.content.starts_with(&new_last.content)
+                && old_last.content[new_last.content.len()..]
+                    .iter()
+                    .all(|p| matches!(p, ContentPart::Text { .. })))
+}
+
 /// The same for the run that answered `old` with `calls`.
 pub(crate) fn results_of(
     old: &Request,
@@ -739,7 +759,7 @@ pub(crate) fn results_of(
         || old.max_tokens != request.max_tokens
         || old.reasoning != request.reasoning
         || old.tools != request.tools
-        || old.messages != head
+        || !same_history(&old.messages, head)
         || assistant.role != Role::Assistant
         || tool.role != Role::Tool
         || tool.content.len() < calls.len()
