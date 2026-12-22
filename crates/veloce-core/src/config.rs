@@ -6,14 +6,16 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, LazyLock, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use veloce_policy::Policy;
 use veloce_proto::{BotSpec, Profile};
 use veloce_providers::{
     Anthropic, CLAUDE_CODE_MODELS, ClaudeCode, Gemini, MISTRAL_VIBE_MODELS, MistralVibe,
-    MockProvider, ModelApi, OpenAiCompat, OpencodeZen, Provider, ProviderError, list_priced,
+    MockProvider, ModelApi, OpenAiCompat, OpencodeZen, Provider, ProviderError, VibeError,
+    list_priced, list_vibe_models, vibe_home,
 };
 
 use crate::mcp_config::McpServer;
@@ -21,6 +23,31 @@ use crate::pricing::{self, Pricing};
 
 const ANTHROPIC_URL: &str = "https://api.anthropic.com";
 const GEMINI_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
+
+/// How long a fetched list of models is kept: opening the settings again does
+/// not ask the provider each time.
+const MODELS_TTL: Duration = Duration::from_secs(5 * 60);
+
+/// Lists fetched from providers, by provider and its source, with when they
+/// were fetched. Shared by the whole process.
+static MODELS_CACHE: LazyLock<Mutex<BTreeMap<String, (Instant, Vec<String>)>>> =
+    LazyLock::new(Mutex::default);
+
+/// The cached list and whether it is still fresh.
+fn cached_models(key: &str) -> Option<(Vec<String>, bool)> {
+    let cache = MODELS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let (at, models) = cache.get(key)?;
+    Some((models.clone(), at.elapsed() < MODELS_TTL))
+}
+
+fn cache_models(key: &str, models: &[String]) {
+    let mut cache = MODELS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    cache.insert(key.to_owned(), (Instant::now(), models.to_vec()));
+}
+
+fn constant(models: &[&str]) -> Vec<String> {
+    models.iter().map(|m| (*m).to_owned()).collect()
+}
 
 /// Every tool a bot can be given.
 pub const TOOLS: &[&str] = &[
@@ -695,20 +722,63 @@ impl Config {
             .providers
             .get(name)
             .ok_or_else(|| ConfigError::UnknownProvider(name.to_owned()))?;
+        match config.kind {
+            // No listing exists for `claude` (`claude --help`, 2.1.355,
+            // 22/12/2026): the constant is all there is.
+            ProviderKind::ClaudeCode => return Ok(constant(CLAUDE_CODE_MODELS)),
+            ProviderKind::Mock => return Ok(vec!["mock".into()]),
+            _ => {}
+        }
+        let key = format!(
+            "{name}\u{1}{:?}\u{1}{}\u{1}{}",
+            config.kind,
+            config.base_url.as_deref().unwrap_or(""),
+            config.command.as_deref().unwrap_or(""),
+        );
+        if let Some((models, true)) = cached_models(&key) {
+            return Ok(models);
+        }
+        let listed = match config.kind {
+            ProviderKind::MistralVibe => {
+                let command = config.command.as_deref().unwrap_or("vibe-acp");
+                let listed = match self.roots.first().map(|g| g.join("mistral-vibe")) {
+                    Some(root) => list_vibe_models(command, &vibe_home(), &root).await,
+                    None => Err(VibeError::Failed("no global home".into())),
+                };
+                match listed {
+                    Ok(models) if !models.is_empty() => Ok(models),
+                    // Not signed in, program missing, or nothing announced: the
+                    // documented fallback list stands, and is not cached, so
+                    // that a sign-in shows the real one right away.
+                    _ => return Ok(constant(MISTRAL_VIBE_MODELS)),
+                }
+            }
+            _ => self.fetch_models(name, config).await,
+        };
+        match listed {
+            Ok(models) => {
+                cache_models(&key, &models);
+                Ok(models)
+            }
+            // A failure does not throw away the list we have.
+            Err(error) => cached_models(&key).map(|(models, _)| models).ok_or(error),
+        }
+    }
+
+    /// Asks the provider itself for its list (HTTP APIs), keeping the prices
+    /// it publishes when it carries some.
+    async fn fetch_models(
+        &self,
+        name: &str,
+        config: &ProviderConfig,
+    ) -> Result<Vec<String>, ConfigError> {
         let api = match config.kind {
             ProviderKind::OpenAi | ProviderKind::OpencodeZen => ModelApi::OpenAi,
             ProviderKind::Anthropic => ModelApi::Anthropic,
             ProviderKind::Gemini => ModelApi::Gemini,
-            ProviderKind::ClaudeCode => {
-                return Ok(CLAUDE_CODE_MODELS.iter().map(|m| (*m).to_owned()).collect());
+            ProviderKind::ClaudeCode | ProviderKind::MistralVibe | ProviderKind::Mock => {
+                return Err(ConfigError::UnknownProvider(name.to_owned()));
             }
-            ProviderKind::MistralVibe => {
-                return Ok(MISTRAL_VIBE_MODELS
-                    .iter()
-                    .map(|m| (*m).to_owned())
-                    .collect());
-            }
-            ProviderKind::Mock => return Ok(vec!["mock".into()]),
         };
         let url = match (&config.base_url, config.kind) {
             (Some(url), _) => url.as_str(),

@@ -148,6 +148,125 @@ pub fn default_home() -> PathBuf {
     base.join("veloce").join("mistral-vibe")
 }
 
+/// Models the provider offers, from its own listing. `vibe-acp` has no
+/// listing command (`vibe-acp --help` and `vibe config`, 22/12/2026, Vibe
+/// 3.2.7): it announces them in the `configOptions` of its ACP `session/new`,
+/// a `model` select listing the catalog's aliases. Spawning one program for
+/// that creates a session and asks nothing of the model; the program is
+/// dropped as soon as the answer arrives. Without sign-in the call fails, and
+/// the caller keeps its fallback list.
+pub async fn list_models(
+    program: &str,
+    home: &Path,
+    workdir: &Path,
+) -> Result<Vec<String>, VibeError> {
+    let _home = lock_home(home).await;
+    let dir = WorkDir::create(workdir)?;
+    let mut command = Command::new(program);
+    command
+        .current_dir(&dir.0)
+        .env("VIBE_HOME", home)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    die_with_us(&mut command);
+    for name in VIBE_HIDDEN_ENV {
+        command.env_remove(name);
+    }
+    let mut child = command.spawn().map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => VibeError::Missing(program.to_owned()),
+        _ => VibeError::Io(e),
+    })?;
+    let (Some(mut out), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        return Err(VibeError::Io(std::io::ErrorKind::BrokenPipe.into()));
+    };
+    let mut lines = BufReader::new(stdout).lines();
+    let capabilities = json!({"fs": {"readTextFile": false, "writeTextFile": false},
+                              "terminal": false});
+    rpc(
+        &mut out,
+        &mut lines,
+        1,
+        "initialize",
+        json!({
+            "protocolVersion": 1,
+            "clientCapabilities": capabilities,
+            "clientInfo": {"name": "veloce", "version": env!("CARGO_PKG_VERSION")},
+        }),
+    )
+    .await?;
+    let created = rpc(
+        &mut out,
+        &mut lines,
+        2,
+        "session/new",
+        json!({"cwd": dir.0, "mcpServers": []}),
+    )
+    .await?;
+    Ok(models_of(&created))
+}
+
+/// A request on the ACP stream and its answer, other messages skipped.
+async fn rpc(
+    out: &mut tokio::process::ChildStdin,
+    lines: &mut tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
+    id: u64,
+    method: &str,
+    params: Value,
+) -> Result<Value, VibeError> {
+    let message = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+    out.write_all(format!("{message}\n").as_bytes()).await?;
+    out.flush().await?;
+    let deadline = Instant::now() + IDLE;
+    loop {
+        let line = timeout_at(deadline, lines.next_line())
+            .await
+            .map_err(|_| VibeError::Silent)??;
+        let Some(line) = line else {
+            return Err(VibeError::Failed("the program closed".into()));
+        };
+        let Ok(answer) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        if answer["id"].as_u64() != Some(id) {
+            continue;
+        }
+        return answer
+            .get("error")
+            .filter(|error| !error.is_null())
+            .map_or_else(
+                || Ok(answer["result"].clone()),
+                |error| Err(classify(error)),
+            );
+    }
+}
+
+/// The model aliases a `session/new` answer announces: the `model` select of
+/// its `configOptions`, whose groups (if any) hold choices too.
+fn models_of(answer: &Value) -> Vec<String> {
+    let choices = answer["configOptions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|option| option["id"] == "model" || option["category"] == "model")
+        .and_then(|option| option["options"].as_array());
+    let mut models = Vec::new();
+    for choice in choices.into_iter().flatten() {
+        match choice["value"].as_str() {
+            Some(value) => models.push(value.to_owned()),
+            None => models.extend(
+                choice["options"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|inner| inner["value"].as_str().map(str::to_owned)),
+            ),
+        }
+    }
+    models
+}
+
 pub struct MistralVibe {
     command: String,
     /// Private folders of the programs, one by program.
@@ -1186,6 +1305,27 @@ mod tests {
         assert!(args_of(&[]).contains("\"--tools\", \""));
         assert_eq!(tools_key(&[]).len(), 16);
         assert!(tools_key(&both).bytes().all(|b| b.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn models_come_from_the_model_select_of_the_session() {
+        let answer = json!({"sessionId": "s", "configOptions": [
+            {"id": "mode", "category": "mode", "type": "select",
+             "options": [{"value": "ask", "name": "Ask"}]},
+            {"id": "model", "category": "model", "type": "select", "options": [
+                {"value": "mistral-5-0-flash", "name": "Flash"},
+                {"value": "zai-glm-5-3", "name": "GLM"}
+            ]},
+            {"id": "thinking", "type": "select", "options": [{"value": "high", "name": "High"}]}
+        ]});
+        assert_eq!(models_of(&answer), ["mistral-5-0-flash", "zai-glm-5-3"]);
+        // Choices grouped under a header.
+        let grouped = json!({"configOptions": [{"category": "model", "options": [
+            {"group": "other", "name": "Other", "options": [{"value": "m", "name": "M"}]}
+        ]}]});
+        assert_eq!(models_of(&grouped), ["m"]);
+        assert!(models_of(&json!({"configOptions": []})).is_empty());
+        assert!(models_of(&json!({})).is_empty());
     }
 
     #[test]

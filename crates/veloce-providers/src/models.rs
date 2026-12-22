@@ -6,7 +6,9 @@ use serde_json::{Map, Value};
 
 use crate::{ProviderError, check_status, http_client};
 
-/// The `claude` program has no listing command: these are the current models.
+/// Fallback for the `claude` program: it has no listing command nor option
+/// (`claude --help`, version 2.1.355, 22/12/2026): these are the current
+/// models.
 pub const CLAUDE_CODE_MODELS: &[&str] = &[
     "claude-fable-5-2",
     "claude-opus-5-5",
@@ -14,7 +16,10 @@ pub const CLAUDE_CODE_MODELS: &[&str] = &[
     "claude-haiku-5-5",
 ];
 
-/// The models `vibe-acp` offers (22/12/2026): it has no listing command either.
+/// Fallback for `vibe-acp`, used only when it cannot announce its catalog
+/// (not signed in, program missing, or nothing answered: 22/12/2026, Vibe
+/// 3.2.7). Otherwise the models come from its ACP `session/new` (`vibe.rs`,
+/// `list_models`).
 pub const MISTRAL_VIBE_MODELS: &[&str] = &[
     "mistral-5-0-flash",
     "mistral-5-0-nano",
