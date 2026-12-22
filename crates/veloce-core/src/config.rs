@@ -387,6 +387,13 @@ pub fn built_in_providers() -> BTreeMap<String, ProviderConfig> {
         ("claude-code", ClaudeCode, None, None, None),
         ("gemini", Gemini, None, Some("GEMINI_API_KEY"), None),
         (
+            "mistral",
+            OpenAi,
+            Some("https://api.mistral.ai/v1"),
+            Some("MISTRAL_API_KEY"),
+            None,
+        ),
+        (
             "ollama",
             OpenAi,
             Some("http://localhost:11434/v1"),
@@ -986,6 +993,17 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mistral_is_built_in_with_its_api_key() {
+        let provider = &built_in_providers()["mistral"];
+        assert_eq!(provider.kind, ProviderKind::OpenAi);
+        assert_eq!(
+            provider.base_url.as_deref(),
+            Some("https://api.mistral.ai/v1")
+        );
+        assert_eq!(provider.api_key_env.as_deref(), Some("MISTRAL_API_KEY"));
+    }
 
     #[test]
     fn opencode_providers_are_built_in() {

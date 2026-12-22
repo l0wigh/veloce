@@ -139,6 +139,7 @@ export function defaultProvider(providers: ProviderInfo[]): string {
 const PROVIDER_NAMES: Record<string, string> = {
   anthropic: "Anthropic (Claude)",
   gemini: "Google Gemini",
+  mistral: "Mistral (API)",
   openai: "OpenAI",
   openrouter: "OpenRouter",
   opencode: "OpenCode Zen",

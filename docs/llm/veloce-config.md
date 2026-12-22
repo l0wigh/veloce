@@ -34,6 +34,9 @@ the key `OPENCODE_API_KEY`. `opencode` has kind `opencode-zen`: `claude-*` model
 `/messages`, `gpt-*` to `/responses`, the others to `/chat/completions`. A `[providers.opencode]`
 declared with `kind = "openai"` only reaches the latter.
 
+The built-in `mistral` provider (kind `openai`, `https://api.mistral.ai/v1`) reads
+`MISTRAL_API_KEY`: calls draw on the API allowance of the Mistral account.
+
 A key of `config.toml` that Veloce does not know is ignored, not an error: `veloce serve` logs
 it at start and `veloce doctor` shows it as a warning (`unknown field "foo" in [web]`). A wrong
 type or a bad value is still an error. Bot, room and policy files stay strict.
