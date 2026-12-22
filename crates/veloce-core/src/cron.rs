@@ -69,31 +69,12 @@ pub(crate) fn resolve_conversation(store: &Store, declared: Option<&str>) -> Opt
         .map(|c| c.id)
 }
 
-/// Writes a fresh `next_run`, the rest of the run state unchanged.
-/// `upsert_cronjob` preserves the run state of an existing row and
-/// `set_cronjob_run` takes plain i64s, so a job that never ran (NULL
-/// `last_run` and `last_ticket`) goes through a whole rewrite of the row.
-pub(crate) fn set_next_run(store: &Store, job: &CronJob, next: i64) -> Result<(), String> {
-    match (job.last_run, job.last_ticket) {
-        (Some(last_run), Some(last_ticket)) => {
-            store.set_cronjob_run(&job.id, last_run, next, last_ticket)
-        }
-        _ => {
-            let job = CronJob {
-                next_run: Some(next),
-                ..job.clone()
-            };
-            store.delete_cronjob(&job.id)?;
-            store.upsert_cronjob(&job)
-        }
-    }
-}
-
 /// Syncs the `[[cron]]` tables of one bot file into the database: each spec is
 /// upserted under `<bot>/<name>`, a job whose schedule changed or whose next run
-/// is past gets one from now (what passed while the server was down is not
-/// replayed), and the jobs of the bot absent from the specs are disabled,
-/// their history kept. Returns the jobs of the bot.
+/// is past gets one from now, and the jobs of the bot absent from the specs are
+/// disabled, their history kept. A `catch_up` job keeps a next run already past:
+/// what passed while the server was down is run once, as soon as the watcher
+/// ticks. Returns the jobs of the bot.
 pub fn sync(store: &Store, bot: &str, specs: &[CronSpec]) -> Result<Vec<CronJob>, String> {
     let now = unix_now();
     for spec in specs {
@@ -114,6 +95,8 @@ pub fn sync(store: &Store, bot: &str, specs: &[CronSpec]) -> Result<Vec<CronJob>
                 .as_ref()
                 .and_then(|job| job.conversation)
                 .or_else(|| resolve_conversation(store, spec.conversation.as_deref())),
+            // Dedicated is run state too: kept as it is, never downgraded.
+            dedicated: existing.as_ref().is_some_and(|job| job.dedicated),
             enabled: spec.enabled,
             catch_up: spec.catch_up,
             on_overlap: spec.on_overlap,
@@ -122,17 +105,22 @@ pub fn sync(store: &Store, bot: &str, specs: &[CronSpec]) -> Result<Vec<CronJob>
             last_ticket: existing.as_ref().and_then(|job| job.last_ticket),
         };
         let stale = job.next_run.is_none_or(|next| next <= now);
-        if job.enabled && (existing.is_none() || changed || stale) {
+        // A `catch_up` job keeps a next run already past: the occurrence
+        // missed while the server was down runs once, as soon as the watcher
+        // ticks. A changed schedule always gets a next run from now.
+        let caught_up = job.enabled
+            && job.catch_up
+            && !changed
+            && job.next_run.is_some_and(|next| next < now);
+        if job.enabled && !caught_up && (existing.is_none() || changed || stale) {
             job.next_run = Some(next_run(&job.schedule, Local::now())?);
         }
         let moved = existing
             .as_ref()
             .is_some_and(|old| old.next_run != job.next_run);
         store.upsert_cronjob(&job)?;
-        if moved
-            && let Some(next) = job.next_run
-        {
-            set_next_run(store, &job, next)?;
+        if moved {
+            store.set_cronjob_next_run(&job.id, job.next_run)?;
         }
     }
     // A job removed from the file is disabled, not deleted: its tickets and
@@ -198,6 +186,7 @@ mod tests {
             schedule: "*/5 * * * *".into(),
             prompt: "p".into(),
             conversation: None,
+            dedicated: false,
             enabled: true,
             catch_up: false,
             on_overlap: Overlap::Skip,
@@ -262,6 +251,37 @@ mod tests {
         let emptied = sync(&store, "atlas", &[]).unwrap();
         assert_eq!(emptied.len(), 1);
         assert!(!emptied[0].enabled);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sync_keeps_the_missed_run_of_a_catch_up_job() {
+        let dir = scratch("catch-up");
+        let store = Store::open(&dir.join("veloce.db")).unwrap();
+        // Two jobs whose next run passed while the server was down, written
+        // as a stop would leave them.
+        let past = unix_now() - 3600;
+        let mut caught = job("atlas/caught", Some(past));
+        caught.name = "caught".into();
+        caught.catch_up = true;
+        store.upsert_cronjob(&caught).unwrap();
+        let mut plain = job("atlas/plain", Some(past));
+        plain.name = "plain".into();
+        store.upsert_cronjob(&plain).unwrap();
+        let specs = [
+            CronSpec {
+                catch_up: true,
+                ..spec("caught", "*/5 * * * *")
+            },
+            spec("plain", "*/5 * * * *"),
+        ];
+        let jobs = sync(&store, "atlas", &specs).unwrap();
+        // `catch_up` keeps the past next run: the watcher runs it once at once.
+        let caught = jobs.iter().find(|job| job.name == "caught").unwrap();
+        assert_eq!(caught.next_run, Some(past));
+        // Without it, the next run is computed from now.
+        let plain = jobs.iter().find(|job| job.name == "plain").unwrap();
+        assert!(plain.next_run.is_some_and(|next| next > past));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

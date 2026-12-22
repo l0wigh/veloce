@@ -239,7 +239,7 @@ async fn ask_answers_without_escalating() {
     // Both lists are old ones: `subagent` and `web_search` came after them.
     assert_eq!(
         tools,
-        ["read", "web_search", "doc_read", "skill_load", "subagent"]
+        ["read", "web_search", "doc_read", "skill_load", "subagent", "cron"]
     );
     let ask = &script.requests("weak")[0].tools;
     let ask = ask.iter().find(|t| t.name == "ask").unwrap();

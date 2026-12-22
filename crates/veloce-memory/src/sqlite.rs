@@ -109,7 +109,8 @@ CREATE TABLE IF NOT EXISTS cronjobs(
     on_overlap TEXT NOT NULL DEFAULT 'skip',
     last_run INTEGER,
     next_run INTEGER,
-    last_ticket INTEGER);
+    last_ticket INTEGER,
+    dedicated INTEGER NOT NULL DEFAULT 0);
 ";
 
 pub struct Store {
@@ -280,6 +281,24 @@ fn upgrade(db: &Connection) -> rusqlite::Result<()> {
             _ => {}
         }
     }
+    // `cronjobs` gained `dedicated` after its first version.
+    let dedicated = || {
+        db.query_row(
+            "SELECT COUNT(*) > 0 FROM pragma_table_info('cronjobs') WHERE name = 'dedicated'",
+            [],
+            |r| r.get::<_, bool>(0),
+        )
+    };
+    if !dedicated()? {
+        match db.execute(
+            "ALTER TABLE cronjobs ADD COLUMN dedicated INTEGER NOT NULL DEFAULT 0",
+            [],
+        ) {
+            // Another process may have added it meanwhile.
+            Err(e) if !dedicated()? => return Err(e),
+            _ => {}
+        }
+    }
     Ok(())
 }
 
@@ -398,7 +417,7 @@ fn task_state_name(state: TaskState) -> &'static str {
 
 /// The columns of `cronjobs`, in the order the `cronjob` mapping reads them.
 const CRONJOB_COLUMNS: &str = "id, bot, name, schedule, prompt, conversation, enabled,
-    catch_up, on_overlap, last_run, next_run, last_ticket";
+    catch_up, on_overlap, last_run, next_run, last_ticket, dedicated";
 
 /// A row of `cronjobs`, as a `CronJob`.
 fn cronjob(row: &Row<'_>) -> rusqlite::Result<CronJob> {
@@ -420,6 +439,7 @@ fn cronjob(row: &Row<'_>) -> rusqlite::Result<CronJob> {
         last_run: row.get(9)?,
         next_run: row.get(10)?,
         last_ticket: row.get(11)?,
+        dedicated: row.get(12)?,
     })
 }
 
@@ -827,14 +847,14 @@ impl Store {
     }
 
     /// Inserts a cron job or updates its declaration. The run state of an
-    /// existing job (conversation, last_run, next_run, last_ticket) is
-    /// preserved: only what the bot file declares is overwritten.
+    /// existing job (conversation, dedicated, last_run, next_run, last_ticket)
+    /// is preserved: only what the bot file declares is overwritten.
     pub fn upsert_cronjob(&self, job: &CronJob) -> Result<()> {
         self.lock()
             .execute(
                 "INSERT INTO cronjobs(id, bot, name, schedule, prompt, conversation, enabled,
-                         catch_up, on_overlap, last_run, next_run, last_ticket)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                         catch_up, on_overlap, last_run, next_run, last_ticket, dedicated)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
                  ON CONFLICT(id) DO UPDATE SET
                      bot = excluded.bot,
                      name = excluded.name,
@@ -855,7 +875,8 @@ impl Store {
                     overlap_name(job.on_overlap),
                     job.last_run,
                     job.next_run,
-                    job.last_ticket
+                    job.last_ticket,
+                    job.dedicated
                 ],
             )
             .map(drop)
@@ -895,12 +916,29 @@ impl Store {
             .map_err(text)
     }
 
-    /// The conversation a cron job writes in, once the bot has chosen it.
-    pub fn set_cronjob_conversation(&self, id: &str, conversation: i64) -> Result<()> {
+    /// The conversation a cron job writes in, once the bot has chosen it,
+    /// and whether that conversation is dedicated to the job.
+    pub fn set_cronjob_conversation(
+        &self,
+        id: &str,
+        conversation: i64,
+        dedicated: bool,
+    ) -> Result<()> {
         self.lock()
             .execute(
-                "UPDATE cronjobs SET conversation = ?1 WHERE id = ?2",
-                params![conversation, id],
+                "UPDATE cronjobs SET conversation = ?1, dedicated = ?2 WHERE id = ?3",
+                params![conversation, dedicated, id],
+            )
+            .map(drop)
+            .map_err(text)
+    }
+
+    /// The date of the next run, alone; `None` clears it.
+    pub fn set_cronjob_next_run(&self, id: &str, next_run: Option<i64>) -> Result<()> {
+        self.lock()
+            .execute(
+                "UPDATE cronjobs SET next_run = ?1 WHERE id = ?2",
+                params![next_run, id],
             )
             .map(drop)
             .map_err(text)

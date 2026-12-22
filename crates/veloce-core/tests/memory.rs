@@ -296,6 +296,7 @@ async fn without_a_folder_the_default_one_is_used() {
             "show_html",
             "send_file",
             "job",
+            "cron",
             "ask_user"
         ]
     );

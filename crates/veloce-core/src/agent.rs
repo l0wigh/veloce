@@ -348,11 +348,9 @@ impl Agent {
         {
             tools.push(Arc::new(Job));
         }
-        // `cron` manages the jobs of the bot's own file; a bot without any
-        // declared is not offered the tool.
-        if !self.bot.cron.is_empty() {
-            tools.push(Arc::new(CronTool::new(&self.bot.name, self.ledger.clone())));
-        }
+        // `cron` manages the jobs of the bot's own file: every bot is offered
+        // it, whether its file declares any job yet or not.
+        tools.push(Arc::new(CronTool::new(&self.bot.name)));
         self.tools = tools;
         self.guard = Some((policy, context));
         self

@@ -854,24 +854,35 @@ impl Hub {
 
     /// Adds a cron job to `bot`, as the RPC `cron.add` and the `cron` tool do:
     /// the bot must exist, the schedule is validated, an id already taken is
-    /// refused, and an enabled job gets its first next run. The job lives in
-    /// the database only: the `[[cron]]` tables of the bot file, synced at
-    /// startup, stay the declaration.
+    /// refused, and an enabled job gets its first next run. The `[[cron]]`
+    /// table is written into the bot file and the job into the database, so
+    /// the change survives the sync of the next startup.
     pub fn add_cron_job(&self, bot: &str, spec: CronSpec) -> Result<CronJob, ConfigError> {
-        self.team.config()?.bot(bot)?;
+        let config = self.team.config()?;
+        config.bot(bot)?;
         cron::validate_schedule(&spec.schedule).map_err(Self::memory)?;
         let store = self.team.store()?;
         let id = format!("{bot}/{}", spec.name);
         if store.cronjob(&id).map_err(Self::memory)?.is_some() {
             return Err(Self::memory(format!("a cron job `{id}` already exists")));
         }
+        // The declaration goes into the bot file first: a job only in the
+        // database would be disabled at the next sync.
+        let mut stored = config.stored_bot(bot)?;
+        if stored.cron.iter().any(|old| old.name == spec.name) {
+            return Err(Self::memory(format!("a cron job `{id}` already exists")));
+        }
+        stored.cron.push(spec.clone());
+        config.update_bot(&stored, None)?;
+        let conversation = cron::resolve_conversation(store, spec.conversation.as_deref());
         let mut job = CronJob {
             id,
             bot: bot.to_owned(),
             name: spec.name,
             schedule: spec.schedule,
             prompt: spec.prompt,
-            conversation: cron::resolve_conversation(store, spec.conversation.as_deref()),
+            conversation,
+            dedicated: false,
             enabled: spec.enabled,
             catch_up: spec.catch_up,
             on_overlap: spec.on_overlap,
@@ -888,34 +899,53 @@ impl Hub {
     }
 
     /// Removes a cron job, as the RPC `cron.remove` does. Its tickets are
-    /// kept; a `[[cron]]` table of the bot file would declare it again at the
-    /// next sync.
+    /// kept. The `[[cron]]` table leaves the bot file too: left there, it
+    /// would declare the job again at the next sync.
     pub fn remove_cron_job(&self, id: &str) -> Result<(), ConfigError> {
         let store = self.team.store()?;
-        if store.cronjob(id).map_err(Self::memory)?.is_none() {
-            return Err(Self::memory(format!("no cron job `{id}`")));
+        let job = store
+            .cronjob(id)
+            .map_err(Self::memory)?
+            .ok_or_else(|| Self::memory(format!("no cron job `{id}`")))?;
+        let config = self.team.config()?;
+        let mut stored = config.stored_bot(&job.bot)?;
+        let declared = stored.cron.len();
+        stored.cron.retain(|spec| spec.name != job.name);
+        if stored.cron.len() != declared {
+            config.update_bot(&stored, None)?;
         }
         store.delete_cronjob(id).map_err(Self::memory)
     }
 
     /// Sets whether a cron job runs, as the RPC `cron.enable` does: enabling a
-    /// job that never ran gives it a first next run. Returns the job as it is
-    /// now.
+    /// job that never ran gives it a first next run. The `[[cron]]` table of
+    /// the bot file follows, so the sync of the next startup does not undo the
+    /// change. Returns the job as it is now.
     pub fn set_cron_job_enabled(&self, id: &str, enabled: bool) -> Result<CronJob, ConfigError> {
         let store = self.team.store()?;
-        if store.cronjob(id).map_err(Self::memory)?.is_none() {
-            return Err(Self::memory(format!("no cron job `{id}`")));
+        let job = store
+            .cronjob(id)
+            .map_err(Self::memory)?
+            .ok_or_else(|| Self::memory(format!("no cron job `{id}`")))?;
+        // The declaration follows: a table left unchanged in the bot file
+        // would overwrite the change at the next sync.
+        let config = self.team.config()?;
+        let mut stored = config.stored_bot(&job.bot)?;
+        if let Some(index) = stored.cron.iter().position(|spec| spec.name == job.name) {
+            stored.cron[index].enabled = enabled;
+            config.update_bot(&stored, None)?;
         }
         store.set_cronjob_enabled(id, enabled).map_err(Self::memory)?;
-        // Read again: a whole rewrite of the row must see the enabled state
-        // just written.
+        // Read again: the run state must see the enabled state just written.
         let mut job = store
             .cronjob(id)
             .map_err(Self::memory)?
             .ok_or_else(|| Self::memory(format!("no cron job `{id}`")))?;
         if enabled && job.next_run.is_none() {
             let next = cron::next_run(&job.schedule, Local::now()).map_err(Self::memory)?;
-            cron::set_next_run(store, &job, next).map_err(Self::memory)?;
+            store
+                .set_cronjob_next_run(id, Some(next))
+                .map_err(Self::memory)?;
             job.next_run = Some(next);
         }
         Ok(job)
@@ -924,7 +954,8 @@ impl Hub {
     /// Syncs the `[[cron]]` tables of every bot file into the database, at
     /// startup before the watcher starts: new jobs are upserted, jobs removed
     /// from a file are disabled, and a job whose next run is past gets one
-    /// from now — what passed while the server was down is not replayed.
+    /// from now — unless it catches up: what passed while the server was down
+    /// is then kept, for the watcher to run once.
     pub fn sync_cronjobs(self: &Arc<Self>) -> Result<(), ConfigError> {
         cron_tool::wire(self);
         let config = self.team.config()?;
@@ -971,7 +1002,9 @@ impl Hub {
             && info.state == TaskState::Running
         {
             let next = cron::next_run(&job.schedule, Local::now()).map_err(Self::memory)?;
-            cron::set_next_run(store, &job, next).map_err(Self::memory)?;
+            store
+                .set_cronjob_next_run(id, Some(next))
+                .map_err(Self::memory)?;
             return Err(Self::memory(format!(
                 "cron job `{id}` skipped: ticket #{ticket} is still running"
             )));
@@ -987,8 +1020,10 @@ impl Hub {
                 store
                     .rename(created.id, &format!("cron: {}", job.name))
                     .map_err(Self::memory)?;
+                // Created for this job alone: its messages are purged at
+                // each run.
                 store
-                    .set_cronjob_conversation(id, created.id)
+                    .set_cronjob_conversation(id, created.id, true)
                     .map_err(Self::memory)?;
                 created.id
             }
@@ -1061,9 +1096,13 @@ impl Hub {
         store
             .prune_tasks(conversation, cron::KIND, cron::PRUNE_TICKETS)
             .map_err(Self::memory)?;
-        store
-            .prune_messages(conversation, cron::PRUNE_MESSAGES)
-            .map_err(Self::memory)?;
+        // The messages are purged only in a conversation dedicated to the
+        // job: a shared one keeps its history.
+        if job.dedicated {
+            store
+                .prune_messages(conversation, cron::PRUNE_MESSAGES)
+                .map_err(Self::memory)?;
+        }
         Ok(created)
     }
 

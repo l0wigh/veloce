@@ -20,6 +20,7 @@ fn job(id: &str) -> CronJob {
         schedule: "0 * * * *".into(),
         prompt: "report".into(),
         conversation: None,
+        dedicated: false,
         enabled: true,
         catch_up: false,
         on_overlap: Overlap::Skip,
@@ -59,26 +60,41 @@ fn a_cron_job_is_written_read_and_updated() {
     // A job written with its run state already known keeps it.
     let mut ran = job("helper/beta");
     ran.conversation = Some(9);
+    ran.dedicated = true;
     ran.last_run = Some(50);
     ran.next_run = Some(60);
     ran.last_ticket = Some(2);
     store.upsert_cronjob(&ran).unwrap();
     let read = store.cronjob("helper/beta").unwrap().unwrap();
     assert_eq!(read.conversation, Some(9));
+    assert!(read.dedicated);
     assert_eq!(read.last_run, Some(50));
     assert_eq!(read.next_run, Some(60));
     assert_eq!(read.last_ticket, Some(2));
 
     // The run state is set apart, the declaration apart.
-    store.set_cronjob_conversation("helper/alpha", 7).unwrap();
+    store.set_cronjob_conversation("helper/alpha", 7, true).unwrap();
     store.set_cronjob_run("helper/alpha", 100, 200, 3).unwrap();
     store.set_cronjob_enabled("helper/alpha", false).unwrap();
     let read = store.cronjob("helper/alpha").unwrap().unwrap();
     assert_eq!(read.conversation, Some(7));
+    assert!(read.dedicated);
     assert_eq!(read.last_run, Some(100));
     assert_eq!(read.next_run, Some(200));
     assert_eq!(read.last_ticket, Some(3));
     assert!(!read.enabled);
+    // The next run moves alone, and clears.
+    store.set_cronjob_next_run("helper/alpha", Some(300)).unwrap();
+    assert_eq!(
+        store.cronjob("helper/alpha").unwrap().unwrap().next_run,
+        Some(300)
+    );
+    store.set_cronjob_next_run("helper/alpha", None).unwrap();
+    assert_eq!(
+        store.cronjob("helper/alpha").unwrap().unwrap().next_run,
+        None
+    );
+    store.set_cronjob_next_run("helper/alpha", Some(200)).unwrap();
 
     // An upsert updates the declaration and preserves the run state.
     let mut changed = job("helper/alpha");
@@ -99,6 +115,7 @@ fn a_cron_job_is_written_read_and_updated() {
     assert_eq!(read.on_overlap, Overlap::Allow);
     // What a run wrote stays.
     assert_eq!(read.conversation, Some(7));
+    assert!(read.dedicated);
     assert_eq!(read.last_run, Some(100));
     assert_eq!(read.next_run, Some(200));
     assert_eq!(read.last_ticket, Some(3));
@@ -122,6 +139,7 @@ fn a_cron_job_is_written_read_and_updated() {
     assert!(!raw.catch_up);
     assert_eq!(raw.on_overlap, Overlap::Skip);
     assert_eq!(raw.conversation, None);
+    assert!(!raw.dedicated);
 
     // Deleted, a job is gone; its tickets are not its business here.
     store.delete_cronjob("helper/alpha").unwrap();
@@ -202,12 +220,22 @@ fn an_older_database_gains_the_cronjobs_table() {
         .execute_batch(
             "CREATE TABLE conversations(id INTEGER PRIMARY KEY, bot TEXT NOT NULL, folder TEXT,
                  title TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL DEFAULT 0);
-             INSERT INTO conversations(bot, title) VALUES ('a', 'old');",
+             INSERT INTO conversations(bot, title) VALUES ('a', 'old');
+             CREATE TABLE cronjobs(id TEXT PRIMARY KEY, bot TEXT NOT NULL, name TEXT NOT NULL,
+                 schedule TEXT NOT NULL, prompt TEXT NOT NULL, conversation INTEGER,
+                 enabled INTEGER NOT NULL DEFAULT 1, catch_up INTEGER NOT NULL DEFAULT 0,
+                 on_overlap TEXT NOT NULL DEFAULT 'skip', last_run INTEGER, next_run INTEGER,
+                 last_ticket INTEGER);
+             INSERT INTO cronjobs(id, bot, name, schedule, prompt)
+                 VALUES ('helper/old', 'helper', 'old', '* * * * *', 'p');",
         )
         .unwrap();
     let store = Store::open(&path).unwrap();
     // What the old base held is still there.
     assert_eq!(store.conversation(1).unwrap().unwrap().bot, "a");
+    // A base from before `dedicated` gains the column, false by default.
+    let old = store.cronjob("helper/old").unwrap().unwrap();
+    assert!(!old.dedicated);
     // The table is really there.
     let count: i64 = rusqlite::Connection::open(&path)
         .unwrap()

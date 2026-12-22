@@ -7,7 +7,9 @@ use futures::stream;
 use tokio::sync::broadcast;
 use veloce_core::Team;
 use veloce_core::hub::Hub;
-use veloce_proto::{Activity, ContentPart, ConversationState, Effort, Event, Role, ToolCall};
+use veloce_proto::{
+    Activity, ContentPart, ConversationState, CronSpec, Effort, Event, Overlap, Role, ToolCall,
+};
 use veloce_providers::{Chunk, ChunkStream, Provider, Request};
 
 /// Writes `new.txt` when asked to `write`, else just answers. Keeps the
@@ -230,4 +232,64 @@ async fn a_conversation_runs_on_its_own_model() {
         while !window.events.recv().await.unwrap().ends_turn() {}
     }
     assert_eq!(*writer.models.lock().unwrap(), ["other", "m"]);
+}
+
+/// A cron spec, as the RPC `cron.add` and the `cron` tool build it.
+fn cron_spec(name: &str) -> CronSpec {
+    CronSpec {
+        name: name.into(),
+        schedule: "0 9 * * *".into(),
+        prompt: "report".into(),
+        conversation: None,
+        enabled: true,
+        catch_up: false,
+        on_overlap: Overlap::Skip,
+    }
+}
+
+#[test]
+fn cron_jobs_are_written_into_the_bot_file() {
+    let (hub, _, _) = hub("cron-file");
+    let file = hub.team().global.join("bots/a.toml");
+    let store = hub.team().store.clone().unwrap();
+
+    // Added: declared in the file and kept in the database.
+    let job = hub.add_cron_job("a", cron_spec("daily")).unwrap();
+    assert_eq!(job.id, "a/daily");
+    assert!(job.enabled);
+    assert!(job.next_run.is_some());
+    assert!(!job.dedicated);
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("[[cron]]"), "{text}");
+    assert!(text.contains("name = \"daily\""), "{text}");
+    assert_eq!(
+        store.cronjob("a/daily").unwrap().unwrap().schedule,
+        "0 9 * * *"
+    );
+    // An id already taken is refused, in the base as in the file; so is
+    // an unknown bot or a schedule that does not parse.
+    assert!(hub.add_cron_job("a", cron_spec("daily")).is_err());
+    assert!(hub.add_cron_job("nobody", cron_spec("daily")).is_err());
+    let mut bad = cron_spec("bad");
+    bad.schedule = "nope".into();
+    assert!(hub.add_cron_job("a", bad).is_err());
+
+    // Disabled: the file follows, and so does the base.
+    let disabled = hub.set_cron_job_enabled("a/daily", false).unwrap();
+    assert!(!disabled.enabled);
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("enabled = false"), "{text}");
+    assert!(!store.cronjob("a/daily").unwrap().unwrap().enabled);
+    // Re-enabled: the job runs again.
+    let enabled = hub.set_cron_job_enabled("a/daily", true).unwrap();
+    assert!(enabled.enabled);
+    assert!(enabled.next_run.is_some());
+    assert!(hub.set_cron_job_enabled("a/nope", true).is_err());
+
+    // Removed: from the file and the base.
+    hub.remove_cron_job("a/daily").unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(!text.contains("[[cron]]"), "{text}");
+    assert_eq!(store.cronjob("a/daily").unwrap(), None);
+    assert!(hub.remove_cron_job("a/daily").is_err());
 }

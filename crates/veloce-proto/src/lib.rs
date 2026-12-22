@@ -510,6 +510,10 @@ pub struct CronJob {
     #[serde(default)]
     #[cfg_attr(test, ts(optional, type = "number | null"))]
     pub conversation: Option<i64>,
+    /// Whether the conversation is dedicated to this job: its messages are
+    /// purged at each run. False while the conversation is shared.
+    #[serde(default)]
+    pub dedicated: bool,
     pub enabled: bool,
     pub catch_up: bool,
     pub on_overlap: Overlap,
