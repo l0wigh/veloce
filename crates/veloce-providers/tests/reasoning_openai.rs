@@ -240,6 +240,25 @@ async fn chat_completions_streams_reasoning() {
     }
 }
 
+/// Mistral streams `content` as a list of `thinking` and `text` parts.
+#[tokio::test]
+async fn chat_completions_reads_content_parts() {
+    let body = sse(&[
+        json!({"choices": [{"delta": {"content": [
+            {"type": "thinking", "thinking": [{"type": "text", "text": "hm"}]}
+        ]}}]}),
+        json!({"choices": [{"delta": {"content": [{"type": "text", "text": "OK"}]},
+            "finish_reason": "stop"}]}),
+    ]);
+    let (url, _bodies) = serve(vec![("200 OK", body)]).await;
+    let chunks = run(openai(&url).as_ref(), "m", None).await;
+    assert_eq!(
+        &chunks[..2],
+        [Chunk::ReasoningDelta("hm".into()), Chunk::Text("OK".into())],
+        "{chunks:?}"
+    );
+}
+
 #[tokio::test]
 async fn responses_sends_the_level_and_streams_summaries() {
     let none = sent(zen, responses_ok(), "gpt-x", None).await;

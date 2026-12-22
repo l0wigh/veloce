@@ -138,8 +138,42 @@ fn reasoning_delta(delta: &Value) -> Option<(String, bool)> {
             .filter_map(|d| d["text"].as_str().or_else(|| d["summary"].as_str()))
             .collect();
         (!joined.is_empty()).then_some(joined)
+    });
+    let other = other.or_else(|| {
+        // Mistral: `{"type": "thinking", "thinking": [{"type": "text", ...}]}`
+        // parts inside `content`.
+        let joined: String = delta["content"]
+            .as_array()?
+            .iter()
+            .filter(|p| p["type"] == "thinking")
+            .map(|p| match &p["thinking"] {
+                Value::String(s) => s.clone(),
+                inner => inner
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|t| t["text"].as_str())
+                    .collect(),
+            })
+            .collect();
+        (!joined.is_empty()).then_some(joined)
     })?;
     Some((other, false))
+}
+
+/// The answer text of a delta: a string, or (Mistral) a list of parts whose
+/// `text` ones are kept.
+fn content_delta(delta: &Value) -> Option<String> {
+    let text = match &delta["content"] {
+        Value::String(s) => s.clone(),
+        Value::Array(parts) => parts
+            .iter()
+            .filter(|p| p["type"] == "text")
+            .filter_map(|p| p["text"].as_str())
+            .collect(),
+        _ => return None,
+    };
+    (!text.is_empty()).then_some(text)
 }
 
 fn push_message(out: &mut Vec<Value>, message: &Message) {
@@ -249,8 +283,8 @@ impl Provider for OpenAiCompat {
                     }
                     yield Chunk::ReasoningDelta(text);
                 }
-                if let Some(text) = choice["delta"]["content"].as_str().filter(|t| !t.is_empty()) {
-                    yield Chunk::Text(text.to_owned());
+                if let Some(text) = content_delta(&choice["delta"]) {
+                    yield Chunk::Text(text);
                 }
                 for fragment in choice["delta"]["tool_calls"].as_array().into_iter().flatten() {
                     let call = calls.entry(fragment["index"].as_u64().unwrap_or(0)).or_default();
