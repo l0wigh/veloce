@@ -6,6 +6,7 @@ import { RpcClient } from "../rpc/client";
 import { BotStore } from "./bots.svelte";
 import { ChatStore } from "./chats.svelte";
 import { ConversationStore } from "./conversations.svelte";
+import { CronStore } from "./cronjobs.svelte";
 import { DraftStore } from "./drafts.svelte";
 import { OverviewStore } from "./overview.svelte";
 import { ProcessStore } from "./processes.svelte";
@@ -27,6 +28,7 @@ export const bots = new BotStore(client);
 export const overview = new OverviewStore(client);
 export const updates = new UpdateStore(client, reloadForNewVersion);
 export const processes = new ProcessStore(client);
+export const cronjobs = new CronStore(client);
 export const session = new SessionStore(client, undefined, () => {
   chats.clear();
   conversations.clear();
@@ -34,6 +36,7 @@ export const session = new SessionStore(client, undefined, () => {
   overview.clear();
   updates.clear();
   processes.clear();
+  cronjobs.clear();
   drafts.clear();
 });
 

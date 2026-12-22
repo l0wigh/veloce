@@ -7,6 +7,7 @@
   } from "../../lib/ui";
   import { install } from "./install.svelte";
   import { t } from "./messages";
+  import CronJobs from "./CronJobs.svelte";
   import McpServers from "./McpServers.svelte";
   import Notifications from "./Notifications.svelte";
   import Providers from "./Providers.svelte";
@@ -76,6 +77,7 @@
 
   <Providers />
   <McpServers />
+  <CronJobs />
   <Usage />
   <Spending />
 

@@ -4,12 +4,14 @@ import type { BotDetails } from "../proto/BotDetails";
 import type { BotSpec } from "../proto/BotSpec";
 import type { Completion } from "../proto/Completion";
 import type { Conversation } from "../proto/Conversation";
+import type { CronJob } from "../proto/CronJob";
 import type { Device } from "../proto/Device";
 import type { Effort } from "../proto/Effort";
 import type { Event } from "../proto/Event";
 import type { FsListing } from "../proto/FsListing";
 import type { Message } from "../proto/Message";
 import type { Note } from "../proto/Note";
+import type { Overlap } from "../proto/Overlap";
 import type { Pairing } from "../proto/Pairing";
 import type { Pulse } from "../proto/Pulse";
 import type { Question } from "../proto/Question";
@@ -205,6 +207,24 @@ export interface Methods {
   "process.stop": M<{ process: number }, null>;
   "process.restart": M<{ process: number }, null>;
   "process.clear": M<{ process: number }, null>;
+  "cron.list": M<{ bot?: string }, CronJob[]>;
+  "cron.add": M<
+    {
+      bot: string;
+      name: string;
+      schedule: string;
+      prompt: string;
+      conversation?: string;
+      enabled?: boolean;
+      catch_up?: boolean;
+      on_overlap?: Overlap;
+    },
+    CronJob
+  >;
+  "cron.remove": M<{ id: string }, null>;
+  "cron.enable": M<{ id: string; enabled: boolean }, CronJob>;
+  /** Runs the job now, without waiting for its schedule. */
+  "cron.run": M<{ id: string }, TaskInfo>;
   "mcp.list": M<None, { servers: McpServerInfo[] }>;
   "mcp.get": M<{ name: string }, McpEditable>;
   /** No `revision`: a new server, refused if the name exists. A stale one is refused. */
