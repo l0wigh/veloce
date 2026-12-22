@@ -788,3 +788,8 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 - **In progress:** lot 2a (orion) — SQLite table tasks, TaskState/TaskInfo, Pulse.tasks, RPC task.list; lot 2b next: tickets outliving the calling turn in later.rs/agent.rs.
 - **Not verified:** nothing of the branch yet; no test run on this branch so far.
 
+## 2026-12-22 — Reliability branch, lot 2a: ticket registry (storage only)
+- **Done (orion, commit 1521421):** table tasks in veloce.db (migration tested on an old database), TaskState (running/done/stopped/interrupted) and TaskInfo in veloce-proto, Pulse.tasks (left empty until 2b), TaskStore in veloce-core opened by main.rs::server() — every ticket still running at startup becomes interrupted, never replayed; numbering max(id)+1, never reused; input truncated to 2000 chars and never exposed in TaskInfo; RPC task.list with optional state filter; TS bindings regenerated.
+- **Verified (athena, re-run on the branch):** veloce-memory tests/tasks 2/2, veloce-core tests/tasks 1/1, veloce bin 186/186 (incl. the task.list RPC test); orion proved the 13 veloce-core failures + the blocked parallel.rs test are pre-existing on clean HEAD (A/B stash comparison, identical sets). clippy --all-targets -D warnings and fmt clean (orion).
+- **Not verified:** no real scenario yet (nothing writes tickets in production until lot 2b); UI untouched (lot 2c); the pre-existing core test failures are not fixed (out of scope).
+
