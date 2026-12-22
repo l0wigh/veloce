@@ -472,8 +472,9 @@ pub struct CronSpec {
     pub schedule: String,
     /// What the bot is asked at each run.
     pub prompt: String,
-    /// Id or title of the conversation to write in; absent, the bot chooses
-    /// it with the human through the `cron` tool.
+    /// Id or title of the conversation to write in; absent, a dedicated
+    /// `cron: <name>` one is created at the first run and reused after. The
+    /// bot may set one with the human through the `cron` tool.
     #[serde(default)]
     #[cfg_attr(test, ts(optional))]
     pub conversation: Option<String>,
