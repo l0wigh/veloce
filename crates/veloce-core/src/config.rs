@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 use veloce_policy::Policy;
 use veloce_proto::{BotSpec, Profile};
 use veloce_providers::{
-    Anthropic, CLAUDE_CODE_MODELS, ClaudeCode, Gemini, MockProvider, ModelApi, OpenAiCompat,
-    OpencodeZen, Provider, ProviderError, list_priced,
+    Anthropic, CLAUDE_CODE_MODELS, ClaudeCode, Gemini, MISTRAL_VIBE_MODELS, MistralVibe,
+    MockProvider, ModelApi, OpenAiCompat, OpencodeZen, Provider, ProviderError, list_priced,
 };
 
 use crate::mcp_config::McpServer;
@@ -133,6 +133,9 @@ pub enum ProviderKind {
     /// The installed `claude` program, signed in with a subscription.
     #[serde(rename = "claude-code")]
     ClaudeCode,
+    /// The installed `vibe-acp` program (Mistral Vibe), signed in with a subscription.
+    #[serde(rename = "mistral-vibe")]
+    MistralVibe,
     Mock,
 }
 
@@ -157,7 +160,8 @@ pub struct ProviderConfig {
     /// Optional cap, shared by all the bots of this provider.
     #[serde(default)]
     pub requests_per_minute: Option<u32>,
-    /// Program to run (type `claude-code`), `claude` by default.
+    /// Program to run: `claude` by default (type `claude-code`), `vibe-acp`
+    /// (type `mistral-vibe`).
     #[serde(default)]
     pub command: Option<String>,
 }
@@ -375,7 +379,7 @@ pub(crate) fn secrets_revision() -> u64 {
 
 /// Providers every bot can use without declaring anything.
 pub fn built_in_providers() -> BTreeMap<String, ProviderConfig> {
-    use ProviderKind::{Anthropic, ClaudeCode, Gemini, OpenAi, OpencodeZen};
+    use ProviderKind::{Anthropic, ClaudeCode, Gemini, MistralVibe, OpenAi, OpencodeZen};
     [
         (
             "anthropic",
@@ -385,6 +389,7 @@ pub fn built_in_providers() -> BTreeMap<String, ProviderConfig> {
             None,
         ),
         ("claude-code", ClaudeCode, None, None, None),
+        ("mistral-vibe", MistralVibe, None, None, None),
         ("gemini", Gemini, None, Some("GEMINI_API_KEY"), None),
         (
             "mistral",
@@ -697,6 +702,12 @@ impl Config {
             ProviderKind::ClaudeCode => {
                 return Ok(CLAUDE_CODE_MODELS.iter().map(|m| (*m).to_owned()).collect());
             }
+            ProviderKind::MistralVibe => {
+                return Ok(MISTRAL_VIBE_MODELS
+                    .iter()
+                    .map(|m| (*m).to_owned())
+                    .collect());
+            }
             ProviderKind::Mock => return Ok(vec!["mock".into()]),
         };
         let url = match (&config.base_url, config.kind) {
@@ -723,7 +734,10 @@ impl Config {
     pub(crate) fn pricing(&self, name: &str, global: &Path) -> Option<Pricing> {
         let config = self.providers.get(name)?;
         // A subscription: nothing is billed by the token.
-        if config.kind == ProviderKind::ClaudeCode {
+        if matches!(
+            config.kind,
+            ProviderKind::ClaudeCode | ProviderKind::MistralVibe
+        ) {
             return None;
         }
         let prefix = format!("{name}/");
@@ -985,6 +999,13 @@ impl Config {
                     .map(|global| global.join("claude-code"))
                     .ok_or_else(|| ConfigError::UnknownProvider(name.into()))?,
             )),
+            ProviderKind::MistralVibe => Arc::new(MistralVibe::new(
+                config.command.as_deref().unwrap_or("vibe-acp"),
+                self.roots
+                    .first()
+                    .map(|global| global.join("mistral-vibe"))
+                    .ok_or_else(|| ConfigError::UnknownProvider(name.into()))?,
+            )),
             ProviderKind::Mock => Arc::new(MockProvider::default()),
         })
     }
@@ -1003,6 +1024,18 @@ mod tests {
             Some("https://api.mistral.ai/v1")
         );
         assert_eq!(provider.api_key_env.as_deref(), Some("MISTRAL_API_KEY"));
+    }
+
+    #[test]
+    fn mistral_vibe_is_built_in_as_a_subscription() {
+        let providers = built_in_providers();
+        let provider = &providers["mistral-vibe"];
+        assert_eq!(provider.kind, ProviderKind::MistralVibe);
+        assert!(provider.base_url.is_none() && provider.api_key_env.is_none());
+        // The API of Mistral stays a separate provider, with its key.
+        assert_eq!(providers["mistral"].kind, ProviderKind::OpenAi);
+        let parsed: ProviderConfig = toml::from_str("kind = \"mistral-vibe\"").unwrap();
+        assert_eq!(parsed.kind, ProviderKind::MistralVibe);
     }
 
     #[test]

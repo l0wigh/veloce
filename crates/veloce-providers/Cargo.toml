@@ -19,3 +19,10 @@ libc.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt", "net", "io-util"] }
+
+# A fake `vibe-acp` for the tests: the tests of the package get it built.
+[[bin]]
+name = "fake-vibe-acp"
+path = "tests/support/fake_vibe_acp.rs"
+test = false
+doc = false

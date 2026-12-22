@@ -1,0 +1,8 @@
+[vibe]
+missing = "`{command}` est introuvable : installez Mistral Vibe (https://docs.mistral.ai/mistral-vibe/introduction/install), puis lancez `veloce login mistral-vibe`"
+not_signed_in = "Mistral Vibe n'est pas connecté, lancez `veloce login mistral-vibe` ({detail})"
+limit = "poche de l'abonnement Vibe épuisée : {detail}"
+failed = "Mistral Vibe : {detail}"
+exited = "Mistral Vibe s'est arrêté avant la fin de la réponse ({status}) : {detail}"
+silent = "Mistral Vibe n'a rien envoyé depuis {seconds} secondes"
+io = "impossible de lancer Mistral Vibe : {error}"

@@ -11,15 +11,19 @@ mod opencode;
 mod reasoning;
 mod responses;
 mod retry;
+mod vibe;
 
 pub use anthropic::Anthropic;
 pub use claude_code::{CLAUDE_HIDDEN_ENV, ClaudeCode, ClaudeError, TOOL_WAIT, this_program};
 pub use gemini::Gemini;
 pub use mock::MockProvider;
-pub use models::{CLAUDE_CODE_MODELS, ModelApi, Rates, list_models, list_priced, rates};
+pub use models::{
+    CLAUDE_CODE_MODELS, MISTRAL_VIBE_MODELS, ModelApi, Rates, list_models, list_priced, rates,
+};
 pub use openai::OpenAiCompat;
 pub use opencode::OpencodeZen;
 use responses::Responses;
+pub use vibe::{MistralVibe, VIBE_HIDDEN_ENV, VibeError, default_home as vibe_home};
 
 use futures::stream::BoxStream;
 pub use veloce_proto::ToolDef;
@@ -70,6 +74,8 @@ pub enum ProviderError {
     Truncated,
     #[error(transparent)]
     Claude(#[from] ClaudeError),
+    #[error(transparent)]
+    Vibe(#[from] VibeError),
 }
 
 pub type ChunkStream = BoxStream<'static, Result<Chunk, ProviderError>>;

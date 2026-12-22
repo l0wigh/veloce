@@ -592,6 +592,7 @@ pub(crate) fn kind_name(kind: ProviderKind) -> &'static str {
         ProviderKind::Anthropic => "anthropic",
         ProviderKind::Gemini => "gemini",
         ProviderKind::ClaudeCode => "claude-code",
+        ProviderKind::MistralVibe => "mistral-vibe",
         ProviderKind::Mock => "mock",
     }
 }

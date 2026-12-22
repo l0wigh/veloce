@@ -39,7 +39,7 @@ pub const CLAUDE_HIDDEN_ENV: [&str; 2] = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_T
 
 /// Longest silence accepted from the program.
 /// Added to the system prompt of runs with tools. Read by the model.
-const FOLDER_NOTE: &str = "\n\nIgnore any other \"working directory\" announced to you: \
+pub(crate) const FOLDER_NOTE: &str = "\n\nIgnore any other \"working directory\" announced to you: \
 it is private and unrelated to the task. The tools run in the Project folder given above.";
 
 const IDLE: Duration = Duration::from_secs(300);
@@ -238,12 +238,12 @@ impl Drop for PromptFile {
 }
 
 /// Keeps a content from closing its element or opening another one.
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     text.replace("<veloce:", "<veloce_:")
         .replace("</veloce:", "</veloce_:")
 }
 
-fn element(tag: &str, attributes: &str, content: &str) -> String {
+pub(crate) fn element(tag: &str, attributes: &str, content: &str) -> String {
     format!("<veloce:{tag}{attributes}>\n{content}\n</veloce:{tag}>")
 }
 
@@ -254,8 +254,13 @@ fn element(tag: &str, attributes: &str, content: &str) -> String {
 /// written out as text, one content block per entry: a longer history then keeps
 /// the same prefix, which the prompt cache can reuse.
 fn input(messages: &[Message]) -> Value {
+    json!({"type": "user", "message": {"role": "user", "content": content(messages)}})
+}
+
+/// The content blocks of [`input`], in the form of the Anthropic API.
+pub(crate) fn content(messages: &[Message]) -> Vec<Value> {
     let block = |text: String| json!({"type": "text", "text": text});
-    let content: Vec<Value> = match messages {
+    match messages {
         [only] if only.role == Role::User => only
             .content
             .iter()
@@ -273,8 +278,7 @@ fn input(messages: &[Message]) -> Value {
         _ => std::iter::once(block(HISTORY_PREAMBLE.to_owned()))
             .chain(messages.iter().flat_map(entries))
             .collect(),
-    };
-    json!({"type": "user", "message": {"role": "user", "content": content}})
+    }
 }
 
 fn image(media_type: &str, data: &str) -> Value {
@@ -335,7 +339,7 @@ fn entries(message: &Message) -> Vec<Value> {
 /// `kill_on_drop` does nothing if veloce is killed or aborts. A program waiting
 /// for a tool would then see it fail and ask the model once more.
 #[cfg(target_os = "linux")]
-fn die_with_us(command: &mut Command) {
+pub(crate) fn die_with_us(command: &mut Command) {
     // SAFETY: `prctl` is async-signal-safe and touches nothing of ours. The
     // signal follows the spawning thread, a runtime thread that lives as long
     // as the runtime.
@@ -348,7 +352,7 @@ fn die_with_us(command: &mut Command) {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn die_with_us(_: &mut Command) {}
+pub(crate) fn die_with_us(_: &mut Command) {}
 
 /// How a reasoning level is given to the program.
 #[derive(Debug, Default, Clone)]
@@ -536,7 +540,7 @@ fn usage(result: &Value) -> Usage {
 }
 
 /// Aborts a task when dropped.
-struct Abort(AbortHandle);
+pub(crate) struct Abort(pub(crate) AbortHandle);
 
 impl Drop for Abort {
     fn drop(&mut self) {
@@ -718,7 +722,15 @@ fn park(
 /// The results `request` brings for the calls of `parked`, if it continues it:
 /// same setup and history, followed by those calls and their results.
 fn results(parked: &Parked, request: &Request) -> Option<Vec<(ToolCall, String, bool)>> {
-    let old = &parked.request;
+    results_of(&parked.request, &parked.calls, request)
+}
+
+/// The same for the run that answered `old` with `calls`.
+pub(crate) fn results_of(
+    old: &Request,
+    calls: &[ToolCall],
+    request: &Request,
+) -> Option<Vec<(ToolCall, String, bool)>> {
     let [head @ .., assistant, tool] = request.messages.as_slice() else {
         return None;
     };
@@ -730,24 +742,23 @@ fn results(parked: &Parked, request: &Request) -> Option<Vec<(ToolCall, String, 
         || old.messages != head
         || assistant.role != Role::Assistant
         || tool.role != Role::Tool
-        || tool.content.len() < parked.calls.len()
+        || tool.content.len() < calls.len()
     {
         return None;
     }
-    let calls = assistant.content.iter().filter_map(|p| match p {
+    let made = assistant.content.iter().filter_map(|p| match p {
         ContentPart::ToolCall(call) => Some(call),
         _ => None,
     });
-    if !calls.eq(&parked.calls) {
+    if !made.eq(calls) {
         return None;
     }
-    let (given, beside) = tool.content.split_at(parked.calls.len());
+    let (given, beside) = tool.content.split_at(calls.len());
     // The program only takes results: the answers of bots that came meanwhile go
     // with the last one. Anything else needs a new run.
     let answers: Option<Vec<String>> = beside.iter().map(crate::answer_of).collect();
     let answers = answers?;
-    let mut results: Vec<(ToolCall, String, bool)> = parked
-        .calls
+    let mut results: Vec<(ToolCall, String, bool)> = calls
         .iter()
         .zip(given)
         .map(|(call, part)| match part {
@@ -1062,7 +1073,7 @@ fn refused_option(error: &ClaudeError) -> bool {
 }
 
 /// Last `max` characters of a text.
-fn tail(text: &str, max: usize) -> String {
+pub(crate) fn tail(text: &str, max: usize) -> String {
     let skip = text.chars().count().saturating_sub(max);
     text.chars().skip(skip).collect()
 }

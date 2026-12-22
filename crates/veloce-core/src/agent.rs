@@ -702,6 +702,8 @@ impl Agent {
                             e,
                             veloce_providers::ProviderError::Claude(
                                 veloce_providers::ClaudeError::Limit(_)
+                            ) | veloce_providers::ProviderError::Vibe(
+                                veloce_providers::VibeError::Limit(_)
                             )
                         ) {
                             goal::Facts::lock(&self.facts).subscription = true;

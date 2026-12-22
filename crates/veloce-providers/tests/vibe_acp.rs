@@ -1,0 +1,533 @@
+//! The `mistral-vibe` provider against a fake `vibe-acp` (`tests/support`). Nothing here ever reaches Mistral.
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::sync::Once;
+use std::time::Duration;
+
+use futures::StreamExt;
+use serde_json::{Value, json};
+use veloce_proto::{ContentPart, Effort, Message, Reasoning, Role, ToolCall, Usage};
+use veloce_providers::{Chunk, MistralVibe, Provider, ProviderError, Request, ToolDef, VibeError};
+
+static SECRETS: Once = Once::new();
+
+struct Fake(PathBuf);
+
+impl Fake {
+    fn new(name: &str, prompts: Value) -> Self {
+        // What the provider must keep out of the program.
+        SECRETS.call_once(|| {
+            // SAFETY: set once, before any test spawns a program.
+            unsafe {
+                std::env::set_var("MISTRAL_API_KEY", "secret-key");
+                std::env::set_var("VIBE_AUTH_MECHANISM", "api_key");
+            }
+        });
+        let dir = std::env::temp_dir().join(format!("veloce-vibe-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let example = env!("CARGO_BIN_EXE_fake-vibe-acp");
+        std::os::unix::fs::symlink(example, dir.join("vibe-acp")).unwrap();
+        std::fs::write(
+            dir.join("scenario.json"),
+            json!({"prompts": prompts}).to_string(),
+        )
+        .unwrap();
+        // Sign-in files that must stay as they are.
+        std::fs::create_dir_all(dir.join("home")).unwrap();
+        std::fs::write(dir.join("home/oidc_tokens.json"), "tokens").unwrap();
+        std::fs::write(dir.join("home/auth_mechanism.json"), "oidc").unwrap();
+        Self(dir)
+    }
+
+    fn provider(&self) -> MistralVibe {
+        let program = self.0.join("vibe-acp");
+        MistralVibe::new(program.to_str().unwrap(), self.0.join("work"))
+            .with_home(self.0.join("home"))
+            .with_bridge(program)
+    }
+
+    fn lines(&self, name: &str) -> Vec<String> {
+        std::fs::read_to_string(self.0.join(name))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// Everything the program received.
+    fn received(&self) -> Vec<Value> {
+        let lines = self.lines("received.jsonl");
+        lines
+            .iter()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    fn methods(&self) -> Vec<String> {
+        self.received()
+            .iter()
+            .filter_map(|m| m["method"].as_str().map(str::to_owned))
+            .collect()
+    }
+
+    /// The `prompt` blocks of the requests `session/prompt`.
+    fn prompts(&self) -> Vec<Vec<Value>> {
+        self.received()
+            .iter()
+            .filter(|m| m["method"] == "session/prompt")
+            .map(|m| m["params"]["prompt"].as_array().unwrap().clone())
+            .collect()
+    }
+
+    /// The answers the program got to its permission requests.
+    fn permissions(&self) -> Vec<Value> {
+        let lines = self.lines("permissions.jsonl");
+        lines
+            .iter()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    fn starts(&self) -> usize {
+        self.lines("starts").len()
+    }
+}
+
+impl Drop for Fake {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn read_tool() -> ToolDef {
+    ToolDef {
+        name: "read".into(),
+        description: "Reads a file".into(),
+        schema: json!({"type": "object", "properties": {"path": {"type": "string"}}}),
+    }
+}
+
+fn request(messages: Vec<Message>) -> Request {
+    Request {
+        model: "mistral-5-0-flash".into(),
+        system: "sys".into(),
+        messages,
+        max_tokens: None,
+        tools: Vec::new(),
+        session: Some("conv".into()),
+        reasoning: None,
+    }
+}
+
+fn user(text: &str) -> Message {
+    Message::text(Role::User, text)
+}
+
+fn assistant(text: &str) -> Message {
+    Message::text(Role::Assistant, text)
+}
+
+async fn run(provider: &MistralVibe, request: Request) -> Vec<Result<Chunk, ProviderError>> {
+    provider.stream(request).collect().await
+}
+
+async fn ok(provider: &MistralVibe, request: Request) -> Vec<Chunk> {
+    run(provider, request)
+        .await
+        .into_iter()
+        .collect::<Result<_, _>>()
+        .unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn text_of(chunks: &[Chunk]) -> String {
+    chunks
+        .iter()
+        .filter_map(|c| match c {
+            Chunk::Text(t) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn texts(blocks: &[Value]) -> Vec<&str> {
+    blocks.iter().filter_map(|b| b["text"].as_str()).collect()
+}
+
+#[tokio::test]
+async fn text_with_reasoning_and_usage_through_the_whole_setup() {
+    let fake = Fake::new(
+        "text",
+        json!([[{"thought": "hm"}, {"text": "Hel"}, {"text": "lo"}, {"usage": [100, 7, 40]}]]),
+    );
+    let mut asked = request(vec![user("hi")]);
+    asked.reasoning = Some(Effort::Max);
+    // Kept: dropping the provider would stop the program and remove its folder.
+    let provider = fake.provider();
+    let chunks = ok(&provider, asked).await;
+    assert_eq!(
+        chunks,
+        [
+            Chunk::ReasoningDelta("hm".into()),
+            Chunk::Reasoning(Reasoning {
+                text: "hm".into(),
+                ..Reasoning::default()
+            }),
+            Chunk::Text("Hel".into()),
+            Chunk::Text("lo".into()),
+            Chunk::Done {
+                usage: Usage {
+                    input_tokens: 100,
+                    output_tokens: 7,
+                    cache_read_tokens: 40,
+                    cache_write_tokens: 0,
+                },
+                stop_reason: Some("end_turn".into()),
+            },
+        ]
+    );
+    // The order of the setup, then the prompt.
+    assert_eq!(
+        fake.methods(),
+        [
+            "initialize",
+            "session/new",
+            "session/set_mode",
+            "session/set_config_option",
+            "session/set_config_option",
+            "session/prompt"
+        ]
+    );
+    let received = fake.received();
+    assert_eq!(received[0]["params"]["protocolVersion"], 1);
+    assert_eq!(received[0]["params"]["clientInfo"]["name"], "veloce");
+    assert_eq!(
+        received[0]["params"]["clientCapabilities"]["terminal"],
+        false
+    );
+    assert_eq!(received[1]["params"]["mcpServers"], json!([]));
+    assert_eq!(received[2]["params"]["modeId"], "ask");
+    assert_eq!(received[3]["params"]["configId"], "model");
+    assert_eq!(received[3]["params"]["value"], "mistral-5-0-flash");
+    assert_eq!(received[4]["params"]["configId"], "thinking");
+    assert_eq!(received[4]["params"]["value"], "max");
+    assert_eq!(received[5]["params"]["sessionId"], "fake-session");
+    // The system prompt comes first, then the message.
+    let prompt = &fake.prompts()[0];
+    assert_eq!(
+        texts(prompt),
+        ["<veloce_:system>\nsys\n</veloce_:system>", "hi"]
+    );
+
+    // Neither key reached the program, and its home is the given one.
+    let env = fake.lines("env");
+    assert!(
+        !env.iter().any(|l| l.starts_with("MISTRAL_API_KEY=")),
+        "{env:?}"
+    );
+    assert!(!env.iter().any(|l| l.starts_with("VIBE_AUTH_MECHANISM=")));
+    let home = fake.0.join("home");
+    assert!(env.contains(&format!("VIBE_HOME={}", home.display())));
+    // Its settings, written for it; the sign-in is left alone.
+    let config = home.join("config.toml");
+    assert_eq!(
+        std::fs::read_to_string(&config).unwrap(),
+        "enable_update_checks = false\nenable_telemetry = false\n\
+         enabled_tools = [\"veloce_*\"]\n\n[session_logging]\ngenerate_titles = false\n"
+    );
+    assert_eq!(
+        std::fs::metadata(&config).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        std::fs::read_to_string(home.join("oidc_tokens.json")).unwrap(),
+        "tokens"
+    );
+    assert_eq!(
+        std::fs::read_to_string(home.join("auth_mechanism.json")).unwrap(),
+        "oidc"
+    );
+    // A private empty folder of its own.
+    let cwd = PathBuf::from(&fake.lines("cwd")[0]);
+    assert!(cwd.starts_with(fake.0.join("work")), "{}", cwd.display());
+    assert_eq!(
+        std::fs::metadata(&cwd).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+}
+
+#[tokio::test]
+async fn a_tool_call_goes_through_the_bridge_and_its_result_back() {
+    let fake = Fake::new(
+        "tool",
+        json!([[
+            {"internal": "search_tool_functions"},
+            {"text": "Let me read."},
+            {"tool": "mcp_veloce.read", "args": {"path": "a.txt"}},
+            {"echo": "It says: "},
+        ]]),
+    );
+    let provider = fake.provider();
+    let mut asked = request(vec![user("read a.txt")]);
+    asked.tools = vec![read_tool()];
+    let chunks = ok(&provider, asked.clone()).await;
+    let call = ToolCall {
+        // The id of the call announced by Vibe.
+        id: "effect-2".into(),
+        name: "read".into(),
+        arguments: json!({"path": "a.txt"}),
+    };
+    assert_eq!(
+        chunks,
+        [
+            Chunk::Text("Let me read.".into()),
+            Chunk::ToolCall(call.clone()),
+            Chunk::Done {
+                usage: Usage::default(),
+                stop_reason: Some("tool_use".into()),
+            },
+        ]
+    );
+    // Ours is allowed, once.
+    assert_eq!(
+        fake.permissions(),
+        [json!({"option": "allow_once", "tool": "mcp_veloce.read"})]
+    );
+    // The program was given the bridge of the tools.
+    let server = &fake.received()[1]["params"]["mcpServers"][0];
+    assert_eq!(server["name"], "veloce");
+    assert_eq!(server["args"][0], "mcp-bridge");
+    assert_eq!(server["args"][1], "--socket");
+
+    // The next request brings the result, which Vibe gets: no new prompt.
+    let mut next = asked.clone();
+    next.messages = vec![
+        user("read a.txt"),
+        Message {
+            role: Role::Assistant,
+            content: vec![
+                ContentPart::Text {
+                    text: "Let me read.".into(),
+                },
+                ContentPart::ToolCall(call.clone()),
+            ],
+        },
+        Message {
+            role: Role::Tool,
+            content: vec![ContentPart::ToolResult {
+                call_id: call.id.clone(),
+                content: "hello file".into(),
+                is_error: false,
+            }],
+        },
+    ];
+    let chunks = ok(&provider, next).await;
+    assert_eq!(text_of(&chunks), "It says: hello file");
+    assert!(matches!(
+        chunks.last(),
+        Some(Chunk::Done { stop_reason: Some(s), .. }) if s == "end_turn"
+    ));
+    assert_eq!(fake.starts(), 1);
+    assert_eq!(fake.prompts().len(), 1);
+}
+
+#[tokio::test]
+async fn a_second_turn_reuses_the_session_and_sends_only_what_is_new() {
+    let fake = Fake::new("reuse", json!([[{"text": "one"}], [{"text": "two"}]]));
+    let provider = fake.provider();
+    ok(&provider, request(vec![user("q1")])).await;
+    let chunks = ok(
+        &provider,
+        request(vec![user("q1"), assistant("one"), user("q2")]),
+    )
+    .await;
+    assert_eq!(text_of(&chunks), "two");
+    // One program, one session, two prompts.
+    let methods = fake.methods();
+    assert_eq!(methods.iter().filter(|m| *m == "initialize").count(), 1);
+    assert_eq!(methods.iter().filter(|m| *m == "session/new").count(), 1);
+    assert_eq!(fake.starts(), 1);
+    let prompts = fake.prompts();
+    assert_eq!(prompts.len(), 2);
+    assert_eq!(prompts[1], [json!({"type": "text", "text": "q2"})]);
+    // Without a conversation, nothing is kept: one shot.
+    let mut alone = request(vec![user("q3")]);
+    alone.session = None;
+    let fake = Fake::new("oneshot", json!([[{"text": "a"}], [{"text": "b"}]]));
+    let provider = fake.provider();
+    ok(&provider, alone.clone()).await;
+    ok(&provider, alone).await;
+    assert_eq!(fake.starts(), 2);
+}
+
+#[tokio::test]
+async fn another_history_setup_or_a_dead_program_starts_a_new_session_with_everything() {
+    type Change = Box<dyn Fn(&mut Request)>;
+    let changed: [(&str, Change); 4] = [
+        ("history", Box::new(|r| r.messages[0] = user("q1 changed"))),
+        ("system", Box::new(|r| r.system = "other".into())),
+        ("model", Box::new(|r| r.model = "mistral-large-4-0".into())),
+        ("tools", Box::new(|r| r.tools = vec![read_tool()])),
+    ];
+    for (name, change) in changed {
+        let fake = Fake::new(name, json!([[{"text": "one"}], [{"text": "two"}]]));
+        let provider = fake.provider();
+        ok(&provider, request(vec![user("q1")])).await;
+        let mut second = request(vec![user("q1"), assistant("one"), user("q2")]);
+        change(&mut second);
+        let chunks = ok(&provider, second).await;
+        assert_eq!(text_of(&chunks), "two", "{name}");
+        assert_eq!(fake.starts(), 2, "{name}");
+        let prompts = fake.prompts();
+        let all = texts(&prompts[1]).join("\n");
+        assert!(all.starts_with("<veloce_:system>"), "{name}: {all}");
+        assert!(
+            all.contains("The conversation so far follows"),
+            "{name}: {all}"
+        );
+        assert!(
+            all.contains("<veloce:assistant>\none\n</veloce:assistant>"),
+            "{name}"
+        );
+        assert!(all.contains("<veloce:user>\nq2\n</veloce:user>"), "{name}");
+    }
+
+    // The program is gone between the two.
+    let fake = Fake::new(
+        "dead",
+        json!([[{"text": "one"}, {"exit": true}], [{"text": "two"}]]),
+    );
+    let provider = fake.provider();
+    ok(&provider, request(vec![user("q1")])).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let chunks = ok(
+        &provider,
+        request(vec![user("q1"), assistant("one"), user("q2")]),
+    )
+    .await;
+    assert_eq!(text_of(&chunks), "two");
+    assert_eq!(fake.starts(), 2);
+    let prompts = fake.prompts();
+    assert!(
+        texts(&prompts[1])
+            .join("\n")
+            .contains("<veloce:user>\nq1\n</veloce:user>")
+    );
+}
+
+#[tokio::test]
+async fn too_many_programs_or_too_long_a_wait_stop_the_oldest() {
+    let scenes: Vec<Value> = (0..7).map(|i| json!([{"text": format!("r{i}")}])).collect();
+    let fake = Fake::new("many", json!(scenes));
+    let provider = fake.provider();
+    for i in 0..5 {
+        let mut asked = request(vec![user("q")]);
+        asked.session = Some(format!("conv-{i}"));
+        ok(&provider, asked).await;
+    }
+    assert_eq!(fake.starts(), 5);
+    // The first conversation lost its program: it starts again.
+    let mut again = request(vec![user("q"), assistant("r0"), user("more")]);
+    again.session = Some("conv-0".into());
+    ok(&provider, again).await;
+    assert_eq!(fake.starts(), 6);
+    // The last one still has its own.
+    let mut last = request(vec![user("q"), assistant("r4"), user("more")]);
+    last.session = Some("conv-4".into());
+    ok(&provider, last).await;
+    assert_eq!(fake.starts(), 6);
+
+    let fake = Fake::new("idle", json!([[{"text": "one"}], [{"text": "two"}]]));
+    let provider = fake.provider().with_keep(Duration::from_millis(100));
+    ok(&provider, request(vec![user("q1")])).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    ok(
+        &provider,
+        request(vec![user("q1"), assistant("one"), user("q2")]),
+    )
+    .await;
+    assert_eq!(fake.starts(), 2);
+}
+
+#[tokio::test]
+async fn a_tool_of_vibe_itself_is_refused() {
+    let fake = Fake::new(
+        "bash",
+        json!([[{"tool": "bash", "args": {"command": "ls"}}, {"echo": "result: "}]]),
+    );
+    let mut asked = request(vec![user("list")]);
+    asked.tools = vec![read_tool()];
+    let chunks = ok(&fake.provider(), asked).await;
+    assert_eq!(
+        fake.permissions(),
+        [json!({"option": "reject_once", "tool": "bash"})]
+    );
+    // Nothing of it reaches the bot.
+    assert!(!chunks.iter().any(|c| matches!(c, Chunk::ToolCall(_))));
+    assert!(text_of(&chunks).starts_with("result: Tool execution denied"));
+    assert!(matches!(
+        chunks.last(),
+        Some(Chunk::Done { stop_reason: Some(s), .. }) if s == "end_turn"
+    ));
+}
+
+#[tokio::test]
+async fn a_refused_sign_in_and_a_used_up_allowance_are_told_apart_and_not_tried_again() {
+    let fake = Fake::new(
+        "401",
+        json!([[{"error": {"code": -32000, "message": "HTTP 401 Unauthorized"}}]]),
+    );
+    let mut chunks = run(&fake.provider(), request(vec![user("hi")])).await;
+    match chunks.pop() {
+        Some(Err(ProviderError::Vibe(VibeError::NotSignedIn(detail)))) => {
+            assert!(detail.contains("401"), "{detail}");
+        }
+        other => panic!("{other:?}"),
+    }
+    let shown = VibeError::NotSignedIn("x".into()).to_string();
+    assert!(shown.contains("veloce login mistral-vibe"), "{shown}");
+
+    for message in [
+        "402 Payment Required",
+        "usage limit reached",
+        "Quota exceeded",
+    ] {
+        let fake = Fake::new(
+            "limit",
+            json!([
+                [{"error": {"code": -32000, "message": message}}],
+                [{"text": "must not be asked"}]
+            ]),
+        );
+        let provider = fake.provider();
+        let mut chunks = run(&provider, request(vec![user("hi")])).await;
+        assert!(
+            matches!(
+                chunks.pop(),
+                Some(Err(ProviderError::Vibe(VibeError::Limit(_))))
+            ),
+            "{message}"
+        );
+        // Not tried again, and nothing was left to be reused.
+        assert_eq!(fake.prompts().len(), 1, "{message}");
+    }
+}
+
+#[tokio::test]
+async fn a_missing_program_is_told() {
+    let provider = MistralVibe::new(
+        "/nonexistent/vibe-acp",
+        std::env::temp_dir().join("veloce-vibe-none"),
+    )
+    .with_home(std::env::temp_dir().join("veloce-vibe-none-home"));
+    let mut chunks = run(&provider, request(vec![user("hi")])).await;
+    match chunks.pop() {
+        Some(Err(ProviderError::Vibe(VibeError::Missing(command)))) => {
+            assert_eq!(command, "/nonexistent/vibe-acp");
+        }
+        other => panic!("{other:?}"),
+    }
+    let _ = std::fs::remove_dir_all(std::env::temp_dir().join("veloce-vibe-none-home"));
+    let _ = std::fs::remove_dir_all(std::env::temp_dir().join("veloce-vibe-none"));
+}

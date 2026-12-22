@@ -14,6 +14,16 @@ pub const CLAUDE_CODE_MODELS: &[&str] = &[
     "claude-haiku-5-5",
 ];
 
+/// The models `vibe-acp` offers (22/12/2026): it has no listing command either.
+pub const MISTRAL_VIBE_MODELS: &[&str] = &[
+    "mistral-5-0-flash",
+    "mistral-5-0-nano",
+    "mistral-large-4-0",
+    "zai-glm-5-3",
+    "zai-glm-5-3-flash",
+    "deepseek-v4-1-flash-1017",
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelApi {
     OpenAi,
