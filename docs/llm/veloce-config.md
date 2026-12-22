@@ -136,6 +136,28 @@ each call that would ask the human: it either allows it or passes the question o
 refuses. Explicit `ask` rules, writes to git or Veloce configuration and fixed denials never
 go through it. Its verdict is the `judged` event.
 
+### Cron jobs ([[cron]])
+
+A bot file may declare cron jobs, one `[[cron]]` table per job, after the top-level keys (unknown keys are an error, as elsewhere in the file):
+
+```toml
+[[cron]]
+name = "standup"                # unique within the bot; the job id is <bot>/<name>
+schedule = "0 9 * * MON-FRI"   # cron expression of 5 fields, in the server's time zone
+prompt = "Give the day's priorities."  # what the bot is asked at each run
+# conversation = "42"           # id or title of the conversation to write in
+# enabled = true                # whether the job runs
+# catch_up = false              # replay an occurrence missed while the server was down
+# on_overlap = "skip"           # skip | allow: what if the previous run still goes
+```
+
+- `conversation`: id or title of an existing conversation; the runs write there and it keeps its whole history. Absent, or naming none that exists, a dedicated conversation titled `cron: <name>` is created at the first run and reused after, and its messages beyond the last 200 are purged at each run. A bot that creates a job through the `cron` tool (see `veloce-tools.md`) can choose the conversation with the human and pass it as `conversation`.
+- `enabled` (default true): false keeps the job and its history but runs nothing.
+- `catch_up` (default false): true runs once, at the first watcher tick after a startup, an occurrence that passed while the server was down; false computes the next run from now and replays nothing.
+- `on_overlap` (default `skip`): `skip` skips an occurrence whose previous run is still going (only the next run moves); `allow` starts a run anyway.
+
+Each run asks the bot its `prompt` as a durable ticket of kind `cron` (see `PROTOCOL.md`), and the cron tickets of the conversation beyond the last 50 are purged. The tables are synced into the database at every server start: a table removed from the file disables its job, history kept. The `cron` tool and the `cron.*` methods write the file as well, so their changes survive a restart. A schedule is validated when a job is added; in the file, an invalid one makes the sync of that bot's jobs fail at startup (logged, the server starts anyway).
+
 `rooms/<name>.toml`:
 ```toml
 bots = ["lead", "dev"]

@@ -18,7 +18,7 @@ Tools of the MCP servers a bot may use (`mcp = [...]` in its file) join these as
 `mcp__<server>__<tool>`, under the same policy: see `veloce-mcp.md`. They are not in `tools`.
 
 Always present: `skill_load` for the built-in `veloce-*` skills, and `doc_read` (lists and
-reads the shared documents). When relevant: `recall`
+reads the shared documents). Every bot is also offered `cron` (see below), whether its file declares any job or not; like these it is not named in `tools`. When relevant: `recall`
 (old messages), `send` and `pass` (rooms), `bot_create`, `bot_configure`, `bot_list`,
 `bot_retire` (`can_create_bots = true`). A bot consulted through `ask` gets the intersection of its tools
 and the caller's.
@@ -92,6 +92,18 @@ wakes it. The human sees them under "Running processes" (stop, run again, clear)
 its last 1 to 2 MB. They are stopped when the server stops or restarts (updates included), and
 when their conversation or bot is deleted from the server.
 
+
+## Cron jobs (`cron`)
+
+`cron(action, ...)` manages the cron jobs of the bot's own file — the `[[cron]]` tables of `veloce-config.md`. Every bot is offered it, whether its file declares any job yet or not, and it is not named in `tools`. It acts through the hub of a server running the scheduler (`veloce serve`); anywhere else (the CLI) it answers that the scheduler is not running.
+
+- `list`: the jobs of the bot, one per line — name, schedule, enabled or not, next run.
+- `add(name, schedule, prompt, conversation?, enabled?, catch_up?, on_overlap?)`: creates a job; the schedule is validated, an existing name is refused.
+- `remove(name)`: deletes the job; its tickets are kept.
+- `enable(name, enabled)`: sets whether it runs.
+- `run(name)`: starts the job now and answers its ticket number; refused if the job is disabled.
+
+`add`, `remove` and `enable` write the `[[cron]]` table into the bot file as well as the database, so the change survives the sync of the next startup. At each occurrence of its schedule the job asks the bot its `prompt` in its conversation, as a durable ticket of kind `cron` (see `PROTOCOL.md`). Policy: `list` and `run` are `Talk`, `add`, `remove` and `enable` are `Manage`, and the subject the rules match is the bot's own name.
 
 ## `/skill` messages
 A message that starts with `/name`, `name` being a skill the bot can load (the built-in
