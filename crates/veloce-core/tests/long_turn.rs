@@ -193,15 +193,21 @@ async fn archived_results_are_left_out_by_their_id() {
 
 #[tokio::test]
 async fn what_the_provider_counts_is_enough() {
-    let (team, script, _) = team("counted", "", false);
-    // Above 70% of the 128 000 assumed, whatever our estimate says.
-    script.plan.lock().unwrap().input = 100_000;
-    let requests = turn(team, &script, 4).await;
-    let read = results(&requests[4].messages);
-    assert_eq!(
-        read.iter().map(|r| left_out(r)).collect::<Vec<_>>(),
-        [true, true, false, false]
-    );
+    // Around 70% of the 400 000 assumed, whatever our estimate says.
+    for (test, input, left) in [
+        ("counted-below", 270_000, [false; 4]),
+        ("counted-above", 290_000, [true, true, false, false]),
+    ] {
+        let (team, script, _) = team(test, "", false);
+        script.plan.lock().unwrap().input = input;
+        let requests = turn(team, &script, 4).await;
+        let read = results(&requests[4].messages);
+        assert_eq!(
+            read.iter().map(|r| left_out(r)).collect::<Vec<_>>(),
+            left,
+            "{test}"
+        );
+    }
 }
 
 #[tokio::test]
