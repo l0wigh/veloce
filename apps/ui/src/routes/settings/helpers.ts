@@ -32,20 +32,6 @@ const LABELS: Record<Known, string> = {
   opencode: "OpenCode Zen",
 };
 
-/** As `veloce init` suggests them. */
-const DEFAULT_MODELS: Record<Known, string> = {
-  anthropic: "claude-sonnet-5-5",
-  "claude-code": "claude-sonnet-5-5",
-  openai: "gpt-6.1-sol",
-  gemini: "",
-  mistral: "mistral-small-latest",
-  "mistral-vibe": "mistral-5-0-flash",
-  openrouter: "anthropic/claude-sonnet-5.5",
-  ollama: "qwen3",
-  "opencode-go": "deepseek-v4.1-flash",
-  opencode: "deepseek-v4.1-flash",
-};
-
 export const isKnown = (name: string): name is Known => (KNOWN as readonly string[]).includes(name);
 
 export const label = (name: string) => (isKnown(name) ? LABELS[name] : name);
@@ -69,13 +55,10 @@ export function keyState(provider: ProviderInfo): KeyState {
   return provider.has_key ? "saved" : "missing";
 }
 
-/** The model to preselect among those the provider lists. */
-export function defaultModel(provider: string, models: string[]): string {
-  const suggested = isKnown(provider) ? DEFAULT_MODELS[provider] : "";
-  if (models.length === 0) return suggested;
-  if (models.includes(suggested)) return suggested;
-  // Ollama names its models with a tag: `qwen3:8b`.
-  return models.find((m) => suggested && m.startsWith(`${suggested}:`)) ?? models[0];
+/** The model to preselect among those the provider lists: the first one, or
+ * nothing when it lists none. No model name is assumed here. */
+export function defaultModel(_provider: string, models: string[]): string {
+  return models[0] ?? "";
 }
 
 /** Names of bots and providers: letters, digits, `-`, `_`. */

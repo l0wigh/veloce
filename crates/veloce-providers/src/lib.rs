@@ -26,7 +26,7 @@ use responses::Responses;
 pub use veloce_proto::Allowance;
 pub use vibe::{
     MistralVibe, VIBE_HIDDEN_ENV, VibeError, default_home as vibe_home,
-    prepare_home as vibe_prepare_home,
+    list_models as list_vibe_models, prepare_home as vibe_prepare_home,
 };
 
 use futures::stream::BoxStream;

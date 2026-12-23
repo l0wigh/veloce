@@ -31,10 +31,10 @@ describe("settings helpers", () => {
   });
 
   it("preselects a model", () => {
-    expect(defaultModel("anthropic", ["a", "claude-sonnet-5-5"])).toBe("claude-sonnet-5-5");
-    expect(defaultModel("ollama", ["llama", "qwen3:8b"])).toBe("qwen3:8b");
+    expect(defaultModel("anthropic", ["a", "claude-sonnet-5-5"])).toBe("a");
+    expect(defaultModel("ollama", ["llama", "qwen3:8b"])).toBe("llama");
     expect(defaultModel("gemini", ["g1", "g2"])).toBe("g1");
-    expect(defaultModel("openai", [])).toBe("gpt-6.1-sol");
+    expect(defaultModel("openai", [])).toBe("");
     expect(defaultModel("mine", [])).toBe("");
   });
 
@@ -95,8 +95,8 @@ describe("Mistral Vibe", () => {
     expect(keyState(list[1])).toBe("subscription");
     expect(isSubscription("claude-code")).toBe(true);
     expect(isSubscription("openai")).toBe(false);
-    expect(defaultModel("mistral-vibe", [])).toBe("mistral-5-0-flash");
-    expect(defaultModel("mistral-vibe", ["mistral-large-4-0", "mistral-5-0-flash"])).toBe("mistral-5-0-flash");
+    expect(defaultModel("mistral-vibe", [])).toBe("");
+    expect(defaultModel("mistral-vibe", ["mistral-large-4-0", "mistral-5-0-flash"])).toBe("mistral-large-4-0");
   });
 
   it("warns about the bill with pay-as-you-go, and about the pause when it is used up", () => {
