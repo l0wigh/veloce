@@ -1,6 +1,6 @@
 // The cron jobs of the bots, as `cron.list` gives them.
 // No notification carries them yet: the list is fetched when the server is
-// ready and refreshed after each action.
+// ready, refreshed after each action, and by the page while it is open.
 import type { CronJob } from "../proto/CronJob";
 import type { Overlap } from "../proto/Overlap";
 import type { TaskInfo } from "../proto/TaskInfo";
@@ -18,16 +18,19 @@ export interface CronDraft {
 
 export class CronStore {
   list = $state.raw<CronJob[]>([]);
+  /** False until a `cron.list` answered: an empty list is then really empty. */
+  loaded = $state(false);
 
   constructor(private readonly client: RpcClient) {
     client.onReady(() => {
       if (client.can("cron.list")) void this.refresh().catch(() => {});
-      else this.list = [];
+      else this.clear();
     });
   }
 
   async refresh() {
     this.list = await this.client.call("cron.list", {});
+    this.loaded = true;
   }
 
   async add(draft: CronDraft) {
@@ -54,5 +57,6 @@ export class CronStore {
 
   clear() {
     this.list = [];
+    this.loaded = false;
   }
 }

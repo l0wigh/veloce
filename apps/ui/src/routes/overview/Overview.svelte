@@ -101,7 +101,8 @@
   };
   const taskStateTone = (state: string): "neutral" | "accent" | "ok" | "danger" | "info" =>
     state === "running" ? "ok" : state === "done" ? "neutral" : state === "stopped" ? "accent" : "danger";
-  const taskKindLabel = (kind: string) => (kind === "ask" ? t("task_ask") : t("task_subagent"));
+  const taskKindLabel = (kind: string) =>
+    kind === "ask" ? t("task_ask") : kind === "cron" ? t("task_cron") : t("task_subagent");
 </script>
 
 {#snippet tool(call: PulseTool)}

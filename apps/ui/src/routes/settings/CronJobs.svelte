@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { formatTime } from "../../lib/i18n";
   import type { CronJob } from "../../lib/proto/CronJob";
   import type { Overlap } from "../../lib/proto/Overlap";
-  import { bots, cronjobs, session } from "../../lib/stores";
+  import { router } from "../../lib/router/router.svelte";
+  import { bots, cronjobs, prefs, session } from "../../lib/stores";
   import {
-    Button, Card, Checkbox, confirm, errorText, Input, Notice, Section, Select, showError, toasts,
+    Button, Card, Checkbox, confirm, errorText, Input, Notice, ScrollX, Section, Select, Spinner,
+    showError, toasts,
   } from "../../lib/ui";
   import { t } from "./messages";
 
@@ -32,16 +33,42 @@
 
   const working = (key: string, on: boolean) => (busy = { ...busy, [key]: on });
 
-  async function refresh() {
-    refreshing = true;
-    failed = "";
+  // No notification carries the jobs: a run of the watcher, or a job added by a
+  // bot, only shows at the next load.
+  const EVERY = 30_000;
+
+  /** `quiet`: the periodic load, which does not turn the button busy. */
+  async function refresh(quiet = false) {
+    if (!quiet) refreshing = true;
     try {
       await cronjobs.refresh();
+      failed = "";
     } catch (e) {
       failed = errorText(e);
     } finally {
-      refreshing = false;
+      if (!quiet) refreshing = false;
     }
+  }
+
+  // At the opening of the page, then every 30 s while it is open and shown.
+  $effect(() => {
+    if (!session.can("cron.list")) return;
+    void refresh();
+    const timer = setInterval(() => {
+      if (!document.hidden) void refresh(true);
+    }, EVERY);
+    return () => clearInterval(timer);
+  });
+
+  /** Day and time, the time alone today. */
+  function when(seconds: number | null | undefined): string {
+    if (!seconds) return "-";
+    const date = new Date(seconds * 1000);
+    const today = date.toDateString() === new Date().toDateString();
+    return new Intl.DateTimeFormat(
+      prefs.locale,
+      today ? { timeStyle: "short" } : { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" },
+    ).format(date);
   }
 
   async function add(event: SubmitEvent) {
@@ -121,63 +148,85 @@
     {#if failed}
       <Notice tone="danger" role="alert">
         {failed}
-        {#snippet action()}<Button small onclick={refresh}>{t("retry")}</Button>{/snippet}
+        {#snippet action()}<Button small onclick={() => refresh()}>{t("retry")}</Button>{/snippet}
       </Notice>
     {/if}
     <Card>
-      {#if !cronjobs.list.length}
-        <p class="muted">{t("cron_none")}</p>
-      {:else}
-        <table>
-          <thead>
-            <tr>
-              <th>{t("cron_bot")}</th>
-              <th>{t("cron_name")}</th>
-              <th>{t("cron_schedule")}</th>
-              <th>{t("cron_next")}</th>
-              <th>{t("cron_last")}</th>
-              <th>{t("cron_ticket")}</th>
-              <th>{t("cron_enabled")}</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each cronjobs.list as job (job.id)}
+      {#if cronjobs.list.length}
+        <ScrollX>
+          <table aria-label={t("cron_title")}>
+            <thead>
               <tr>
-                <td>{job.bot}</td>
-                <td title={job.prompt}>{job.name}</td>
-                <td class="mono">{job.schedule}</td>
-                <td>{job.next_run ? formatTime(job.next_run) : "-"}</td>
-                <td>{job.last_run ? formatTime(job.last_run) : "-"}</td>
-                <td>{job.last_ticket ? `#${job.last_ticket}` : "-"}</td>
-                <td>
-                  <Checkbox
-                    label=""
-                    checked={job.enabled}
-                    disabled={busy[`enable:${job.id}`]}
-                    onchange={(on) => enable(job, on)}
-                  />
-                </td>
-                <td class="actions">
-                  <Button small busy={busy[`run:${job.id}`]} onclick={() => run(job)}>
-                    {t("cron_run")}
-                  </Button>
-                  <Button
-                    small
-                    variant="danger"
-                    busy={busy[`remove:${job.id}`]}
-                    onclick={() => remove(job)}
-                  >
-                    {t("remove")}
-                  </Button>
-                </td>
+                <th scope="col">{t("cron_bot")}</th>
+                <th scope="col">{t("cron_name")}</th>
+                <th scope="col">{t("cron_schedule")}</th>
+                <th scope="col">{t("cron_next")}</th>
+                <th scope="col">{t("cron_last")}</th>
+                <th scope="col">{t("cron_ticket")}</th>
+                <th scope="col"><span class="hidden">{t("cron_actions")}</span></th>
               </tr>
-            {/each}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {#each cronjobs.list as job (job.id)}
+                <tr>
+                  <td>{job.bot}</td>
+                  <td class="job">
+                    <b>{job.name}</b>
+                    <p class="prompt">{job.prompt}</p>
+                    <small class="muted">
+                      {#if job.conversation}
+                        <a href="/c/{job.conversation}" onclick={router.follow}>
+                          {t(job.dedicated ? "cron_in_dedicated" : "cron_in_conversation", {
+                            id: job.conversation,
+                          })}
+                        </a>
+                      {:else}
+                        {t("cron_dedicated_later")}
+                      {/if}
+                      · {t(job.on_overlap === "allow" ? "cron_busy_allow" : "cron_busy_skip")}
+                      · {t(job.catch_up ? "cron_catch_up_on" : "cron_catch_up_off")}
+                    </small>
+                  </td>
+                  <td class="mono">{job.schedule}</td>
+                  <td>{when(job.next_run)}</td>
+                  <td>{when(job.last_run)}</td>
+                  <td>{job.last_ticket ? `#${job.last_ticket}` : "-"}</td>
+                  <td class="actions">
+                    <Checkbox
+                      label={t("cron_enabled")}
+                      checked={job.enabled}
+                      disabled={busy[`enable:${job.id}`]}
+                      onchange={(on) => enable(job, on)}
+                    />
+                    <Button
+                      small
+                      busy={busy[`run:${job.id}`]}
+                      disabled={!job.enabled}
+                      onclick={() => run(job)}
+                    >
+                      {t("cron_run")}
+                    </Button>
+                    <Button
+                      small
+                      variant="danger"
+                      busy={busy[`remove:${job.id}`]}
+                      onclick={() => remove(job)}
+                    >
+                      {t("remove")}
+                    </Button>
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </ScrollX>
+      {:else if cronjobs.loaded}
+        <p class="muted">{t("cron_none")}</p>
+      {:else if !failed}
+        <Spinner />
       {/if}
       <div class="row">
-        <Button small busy={refreshing} onclick={refresh}>{t("cron_refresh")}</Button>
+        <Button small busy={refreshing} onclick={() => refresh()}>{t("cron_refresh")}</Button>
       </div>
     </Card>
 
@@ -229,7 +278,27 @@
     color: var(--text-2);
     font-weight: 600;
   }
+  td {
+    vertical-align: top;
+  }
+  .job {
+    min-width: 16rem;
+    max-width: 28rem;
+  }
+  .prompt {
+    margin: var(--space-1) 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
   .actions {
+    white-space: nowrap;
+  }
+  .hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
     white-space: nowrap;
   }
 </style>

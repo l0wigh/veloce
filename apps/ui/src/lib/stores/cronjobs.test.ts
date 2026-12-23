@@ -91,4 +91,86 @@ describe("CronStore", () => {
     expect(cronjobs.list.map((j) => j.id)).toEqual(["a/n"]);
     client.stop();
   });
+
+  /** A store whose first `cron.list` gave `list`. */
+  async function loaded(capabilities: string[], list: CronJob[]) {
+    const { client, socket } = fakeClient();
+    const cronjobs = new CronStore(client);
+    client.start();
+    socket().accept(["cron.list", ...capabilities]);
+    await settle();
+    expect(cronjobs.loaded).toBe(false);
+    socket().reply("cron.list", list);
+    await settle();
+    expect(cronjobs.loaded).toBe(true);
+    return { client, socket, cronjobs };
+  }
+
+  it("sends the id and the state to cron.enable", async () => {
+    const { client, socket, cronjobs } = await loaded(["cron.enable"], [job("a/n")]);
+    const done = cronjobs.enable("a/n", false);
+    expect(socket().sent.find((r) => r.method === "cron.enable")?.params).toEqual({
+      id: "a/n",
+      enabled: false,
+    });
+    socket().reply("cron.enable", job("a/n", false));
+    await settle();
+    socket().reply("cron.list", [job("a/n", false)]);
+    await done;
+    client.stop();
+  });
+
+  it("removes a job and refreshes the list", async () => {
+    const { client, socket, cronjobs } = await loaded(["cron.remove"], [job("a/n"), job("a/m")]);
+    const done = cronjobs.remove("a/n");
+    expect(socket().sent.find((r) => r.method === "cron.remove")?.params).toEqual({ id: "a/n" });
+    socket().reply("cron.remove", null);
+    await settle();
+    socket().reply("cron.list", [job("a/m")]);
+    await done;
+    expect(cronjobs.list.map((j) => j.id)).toEqual(["a/m"]);
+    client.stop();
+  });
+
+  it("runs a job, answers its ticket and refreshes the list", async () => {
+    const { client, socket, cronjobs } = await loaded(["cron.run"], [job("a/n")]);
+    const done = cronjobs.run("a/n");
+    expect(socket().sent.find((r) => r.method === "cron.run")?.params).toEqual({ id: "a/n" });
+    const ticket = { id: 7, conversation: 3, caller: "a", target: "a", kind: "cron", state: "running", created: 1 };
+    socket().reply("cron.run", ticket);
+    await settle();
+    socket().reply("cron.list", [{ ...job("a/n"), last_ticket: 7 }]);
+    expect(await done).toEqual(ticket);
+    expect(cronjobs.list[0]?.last_ticket).toBe(7);
+    client.stop();
+  });
+
+  it("passes a refusal on and keeps the list as it was", async () => {
+    const { client, socket, cronjobs } = await loaded(["cron.run"], [job("a/n", false)]);
+    const done = cronjobs.run("a/n");
+    socket().fail("cron.run", "the job a/n is disabled");
+    await expect(done).rejects.toThrow("the job a/n is disabled");
+    // No reload after a refusal.
+    expect(socket().sent.filter((r) => r.method === "cron.list")).toHaveLength(1);
+    expect(cronjobs.list.map((j) => j.id)).toEqual(["a/n"]);
+    client.stop();
+  });
+
+  it("a failed load keeps the list it had", async () => {
+    const { client, socket, cronjobs } = await loaded([], [job("a/n")]);
+    const done = cronjobs.refresh();
+    socket().fail("cron.list", "busy");
+    await expect(done).rejects.toThrow("busy");
+    expect(cronjobs.list.map((j) => j.id)).toEqual(["a/n"]);
+    expect(cronjobs.loaded).toBe(true);
+    client.stop();
+  });
+
+  it("clear() empties the list and forgets it was loaded", async () => {
+    const { client, cronjobs } = await loaded([], [job("a/n")]);
+    cronjobs.clear();
+    expect(cronjobs.list).toEqual([]);
+    expect(cronjobs.loaded).toBe(false);
+    client.stop();
+  });
 });
