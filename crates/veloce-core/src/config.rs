@@ -30,8 +30,8 @@ const MODELS_TTL: Duration = Duration::from_secs(5 * 60);
 
 /// Lists fetched from providers, by provider and its source, with when they
 /// were fetched. Shared by the whole process.
-static MODELS_CACHE: LazyLock<Mutex<BTreeMap<String, (Instant, Vec<String>)>>> =
-    LazyLock::new(Mutex::default);
+type ModelsCache = BTreeMap<String, (Instant, Vec<String>)>;
+static MODELS_CACHE: LazyLock<Mutex<ModelsCache>> = LazyLock::new(Mutex::default);
 
 /// The cached list and whether it is still fresh.
 fn cached_models(key: &str) -> Option<(Vec<String>, bool)> {
