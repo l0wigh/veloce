@@ -14,7 +14,10 @@ mod retry;
 mod vibe;
 
 pub use anthropic::Anthropic;
-pub use claude_code::{CLAUDE_HIDDEN_ENV, ClaudeCode, ClaudeError, TOOL_WAIT, this_program};
+pub use claude_code::{
+    CLAUDE_HIDDEN_ENV, ClaudeCode, ClaudeError, TOOL_WAIT, list_models as list_claude_models,
+    this_program,
+};
 pub use gemini::Gemini;
 pub use mock::MockProvider;
 pub use models::{

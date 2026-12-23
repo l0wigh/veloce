@@ -427,6 +427,76 @@ impl Plan {
     }
 }
 
+/// Longest wait for the list of models: the program answers in a few seconds.
+const LIST_WAIT: Duration = Duration::from_secs(20);
+
+/// Models the installed program offers, the recommended one first. It has no
+/// listing command, but announces them in its answer to the `initialize`
+/// control request (2.1.357, 23/12/2026). No message is sent: no model is
+/// called. The program is killed as soon as it has answered.
+pub async fn list_models(program: &str, workdir: &Path) -> Result<Vec<String>, ClaudeError> {
+    let dir = crate::vibe::WorkDir::create(&workdir.join("models"))?;
+    let mut command = Command::new(program);
+    command
+        .args(["-p", "--verbose"])
+        .args(["--input-format", "stream-json"])
+        .args(["--output-format", "stream-json"])
+        .args(["--tools", "", "--strict-mcp-config"])
+        .args(["--setting-sources", "", "--disable-slash-commands"])
+        .args(["--no-session-persistence", "--safe-mode"])
+        .current_dir(&dir.0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    die_with_us(&mut command);
+    for name in CLAUDE_HIDDEN_ENV {
+        command.env_remove(name);
+    }
+    let mut child = command.spawn().map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => ClaudeError::Missing(program.to_owned()),
+        _ => ClaudeError::Io(e),
+    })?;
+    let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        return Err(ClaudeError::Io(std::io::ErrorKind::BrokenPipe.into()));
+    };
+    let ask = json!({"type": "control_request", "request_id": "models",
+                     "request": {"subtype": "initialize"}});
+    let answer = async {
+        stdin.write_all(format!("{ask}\n").as_bytes()).await?;
+        stdin.flush().await?;
+        let mut lines = BufReader::new(stdout).lines();
+        while let Some(line) = lines.next_line().await? {
+            if let Ok(event) = serde_json::from_str::<Value>(&line)
+                && event["type"] == "control_response"
+            {
+                return Ok(models_of(&event["response"]["response"]));
+            }
+        }
+        Err(ClaudeError::Failed("no list of models".into()))
+    };
+    timeout(LIST_WAIT, answer)
+        .await
+        .unwrap_or_else(|_| Err(ClaudeError::Failed("no list of models in time".into())))
+}
+
+/// Full names of the models of an `initialize` answer, each once: an alias
+/// (`opus`) stands for the model it resolves to.
+fn models_of(answer: &Value) -> Vec<String> {
+    let mut models: Vec<String> = Vec::new();
+    for model in answer["models"].as_array().into_iter().flatten() {
+        let name = model["resolvedModel"]
+            .as_str()
+            .or_else(|| model["value"].as_str().filter(|value| *value != "default"));
+        if let Some(name) = name
+            && !models.iter().any(|known| known == name)
+        {
+            models.push(name.to_owned());
+        }
+    }
+    models
+}
+
 /// `bridge` is the program and socket of the MCP server, if there are tools.
 fn command(
     program: &str,
@@ -1222,5 +1292,54 @@ mod answer_tests {
             content[2]["text"],
             json!("<veloce:assistant>\nwaiting\n</veloce:assistant>")
         );
+    }
+}
+
+#[cfg(test)]
+mod list_tests {
+    use super::*;
+
+    #[test]
+    fn models_are_full_names_each_once() {
+        let answer = json!({"models": [
+            {"value": "default", "resolvedModel": "claude-opus-5-6"},
+            {"value": "opus", "resolvedModel": "claude-opus-5-6"},
+            {"value": "sonnet", "resolvedModel": "claude-sonnet-5-6"},
+            {"value": "claude-opus-5-5"},
+            {"value": "default"}
+        ]});
+        assert_eq!(
+            models_of(&answer),
+            ["claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-5"]
+        );
+        assert!(models_of(&json!({})).is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_program_is_asked_for_its_models() {
+        let dir = std::env::temp_dir().join(format!("veloce-claude-list-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = dir.join("claude");
+        let script = r#"#!/bin/sh
+read line
+case "$line" in *initialize*) ;; *) exit 1;; esac
+echo 'not json'
+echo '{"type":"system"}'
+echo '{"type":"control_response","response":{"response":{"models":[{"value":"x","resolvedModel":"claude-x"}]}}}'
+read rest
+"#;
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // A file just written may be busy while another test forks (ETXTBSY).
+        let models = loop {
+            match list_models(program.to_str().unwrap(), &dir).await {
+                Err(ClaudeError::Io(e)) if e.kind() == std::io::ErrorKind::ExecutableFileBusy => {}
+                other => break other.unwrap(),
+            }
+        };
+        assert_eq!(models, ["claude-x"]);
+        let missing = list_models("/nonexistent/claude", &dir).await;
+        assert!(matches!(missing, Err(ClaudeError::Missing(_))));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

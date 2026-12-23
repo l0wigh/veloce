@@ -6,14 +6,16 @@ use serde_json::{Map, Value};
 
 use crate::{ProviderError, check_status, http_client};
 
-/// Fallback for the `claude` program: it has no listing command nor option
-/// (`claude --help`, version 2.1.355, 22/12/2026): these are the current
-/// models.
+/// Fallback for the `claude` program, used only when it cannot announce its
+/// models (missing, too old or silent). Otherwise they come from its answer to
+/// `initialize` (`claude_code.rs`, `list_models`).
 pub const CLAUDE_CODE_MODELS: &[&str] = &[
+    "claude-opus-5-6",
     "claude-fable-5-2",
+    "claude-sonnet-5-6",
+    "claude-haiku-5-5",
     "claude-opus-5-5",
     "claude-sonnet-5-5",
-    "claude-haiku-5-5",
 ];
 
 /// Fallback for `vibe-acp`, used only when it cannot announce its catalog

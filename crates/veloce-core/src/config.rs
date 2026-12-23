@@ -15,7 +15,7 @@ use veloce_proto::{BotSpec, Profile};
 use veloce_providers::{
     Anthropic, CLAUDE_CODE_MODELS, ClaudeCode, Gemini, MISTRAL_VIBE_MODELS, MistralVibe,
     MockProvider, ModelApi, OpenAiCompat, OpencodeZen, Provider, ProviderError, VibeError,
-    list_priced, list_vibe_models, vibe_home,
+    list_claude_models, list_priced, list_vibe_models, vibe_home,
 };
 
 use crate::mcp_config::McpServer;
@@ -32,6 +32,9 @@ const MODELS_TTL: Duration = Duration::from_secs(5 * 60);
 /// were fetched. Shared by the whole process.
 type ModelsCache = BTreeMap<String, (Instant, Vec<String>)>;
 static MODELS_CACHE: LazyLock<Mutex<ModelsCache>> = LazyLock::new(Mutex::default);
+
+/// Held while a program (`claude`, `vibe-acp`) is asked for its models.
+static PROGRAM_LISTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The cached list and whether it is still fresh.
 fn cached_models(key: &str) -> Option<(Vec<String>, bool)> {
@@ -771,12 +774,8 @@ impl Config {
             .providers
             .get(name)
             .ok_or_else(|| ConfigError::UnknownProvider(name.to_owned()))?;
-        match config.kind {
-            // No listing exists for `claude` (`claude --help`, 2.1.355,
-            // 22/12/2026): the constant is all there is.
-            ProviderKind::ClaudeCode => return Ok(constant(CLAUDE_CODE_MODELS)),
-            ProviderKind::Mock => return Ok(vec!["mock".into()]),
-            _ => {}
+        if config.kind == ProviderKind::Mock {
+            return Ok(vec!["mock".into()]);
         }
         let key = format!(
             "{name}\u{1}{:?}\u{1}{}\u{1}{}",
@@ -787,7 +786,30 @@ impl Config {
         if let Some((models, true)) = cached_models(&key) {
             return Ok(models);
         }
+        // A page asks for the same list from several places at once: one program
+        // is started, the others find its answer in the cache.
+        let _one = match config.kind {
+            ProviderKind::ClaudeCode | ProviderKind::MistralVibe => {
+                Some(PROGRAM_LISTING.lock().await)
+            }
+            _ => None,
+        };
+        if let Some((models, true)) = cached_models(&key) {
+            return Ok(models);
+        }
         let listed = match config.kind {
+            ProviderKind::ClaudeCode => {
+                let command = config.command.as_deref().unwrap_or("claude");
+                let listed = match self.roots.first().map(|g| g.join("claude-code")) {
+                    Some(root) => list_claude_models(command, &root).await.unwrap_or_default(),
+                    None => Vec::new(),
+                };
+                if listed.is_empty() {
+                    // Not cached: a program installed since is asked right away.
+                    return Ok(constant(CLAUDE_CODE_MODELS));
+                }
+                Ok(listed)
+            }
             ProviderKind::MistralVibe => {
                 let command = config.command.as_deref().unwrap_or("vibe-acp");
                 let home = vibe_home();

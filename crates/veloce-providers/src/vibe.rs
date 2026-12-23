@@ -439,10 +439,10 @@ pub fn prepare_home(home: &Path) -> std::io::Result<()> {
 }
 
 /// A private empty folder for one program. Removed on drop.
-struct WorkDir(PathBuf);
+pub(crate) struct WorkDir(pub(crate) PathBuf);
 
 impl WorkDir {
-    fn create(parent: &Path) -> std::io::Result<Self> {
+    pub(crate) fn create(parent: &Path) -> std::io::Result<Self> {
         use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
         static NEXT: AtomicU64 = AtomicU64::new(0);
         std::fs::DirBuilder::new()
