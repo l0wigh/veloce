@@ -24,6 +24,11 @@ prompt: string,
  */
 conversation?: string, 
 /**
+ * Each run opens a new conversation with this title, where `{date}` is
+ * the day of the run (`2026-12-31`). Not with `conversation`.
+ */
+title?: string, 
+/**
  * Whether the job runs; true by default.
  */
 enabled: boolean, 

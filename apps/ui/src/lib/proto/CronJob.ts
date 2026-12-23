@@ -30,6 +30,11 @@ prompt: string,
  */
 conversation?: number | null, 
 /**
+ * The title of the new conversation each run opens, `{date}` being the
+ * day; None when the runs share one conversation.
+ */
+title?: string, 
+/**
  * Whether the conversation is dedicated to this job: at each run, its
  * messages beyond the last 200 that a summary already covers are purged.
  * False while the conversation is shared: its messages are all kept.

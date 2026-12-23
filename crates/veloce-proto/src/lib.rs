@@ -478,6 +478,11 @@ pub struct CronSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub conversation: Option<String>,
+    /// Each run opens a new conversation with this title, where `{date}` is
+    /// the day of the run (`2026-12-31`). Not with `conversation`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub title: Option<String>,
     /// Whether the job runs; true by default.
     #[serde(default = "default_true")]
     pub enabled: bool,
@@ -512,6 +517,11 @@ pub struct CronJob {
     #[serde(default)]
     #[cfg_attr(test, ts(optional, type = "number | null"))]
     pub conversation: Option<i64>,
+    /// The title of the new conversation each run opens, `{date}` being the
+    /// day; None when the runs share one conversation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub title: Option<String>,
     /// Whether the conversation is dedicated to this job: at each run, its
     /// messages beyond the last 200 that a summary already covers are purged.
     /// False while the conversation is shared: its messages are all kept.

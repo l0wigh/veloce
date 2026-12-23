@@ -241,6 +241,7 @@ fn cron_spec(name: &str) -> CronSpec {
         schedule: "0 9 * * *".into(),
         prompt: "report".into(),
         conversation: None,
+        title: None,
         enabled: true,
         catch_up: false,
         on_overlap: Overlap::Skip,

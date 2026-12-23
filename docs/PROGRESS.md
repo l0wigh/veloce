@@ -848,3 +848,7 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 - **Fixed:** the schedule of a disabled job changed in its file kept the old next run once the job was enabled again.
 - **Phones:** only the current tab shows its name, and the tint slides under it. "Vue d'ensemble" becomes "Activité" in French.
 - **Limit:** a ticket does not name its job, so in a shared conversation the page only knows the last run.
+
+## 2026-12-23 — Cron jobs: a new dated conversation at each run
+- **Done:** `title` in a `[[cron]]` table (`"Audit ({date})"`), in the `cron` tool, in `cron.add` / `cron.update` and in the form of the page: each run opens a new conversation with this title. New nullable column `cronjobs.title`.
+- **Limit:** the page shows the run of the last conversation only; each earlier run is in its own conversation.

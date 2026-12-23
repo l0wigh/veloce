@@ -264,6 +264,48 @@ impl Provider for Chatty {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_job_with_a_title_opens_a_new_conversation_at_each_run() {
+    let _alone = ALONE.lock().await;
+    let tables = table("audit", "the audit", "title='Audit ({date})'\n");
+    let f = prepared("cron-title", "yolo", &tables);
+    let hub = start(&f);
+    f.script.text("lead", "first audit");
+    f.script.text("lead", "second audit");
+    let first = hub.run_cron("lead/audit").await.unwrap();
+    over(&hub, &first).await;
+    let second = hub.run_cron("lead/audit").await.unwrap();
+    let ended = over(&hub, &second).await;
+    assert_eq!(ended.result.as_deref(), Some("second audit"));
+    assert_ne!(second.conversation, first.conversation);
+    let day = chrono::Local::now().format("%Y-%m-%d");
+    for made in hub.conversations().unwrap() {
+        assert_eq!(made.title, format!("Audit ({day})"));
+    }
+    // Nothing of the first run in the second conversation, and it is kept.
+    assert_eq!(
+        texts(&saved(&f, first.conversation)),
+        ["the audit", "first audit"]
+    );
+    assert_eq!(
+        texts(&saved(&f, second.conversation)),
+        ["the audit", "second audit"]
+    );
+    let ran = job(&hub, "lead/audit");
+    assert_eq!(ran.conversation, Some(second.conversation));
+    assert!(ran.dedicated);
+
+    // Without its title any more, the job leaves the last one opened.
+    let mut spec = declared(&f).remove(0);
+    spec.title = None;
+    let job = hub.update_cron_job("lead/audit", spec).unwrap();
+    assert_eq!(
+        (job.conversation, job.dedicated, job.title),
+        (None, false, None)
+    );
+    assert_eq!(job.last_ticket, Some(second.id));
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_job_without_a_conversation_gets_one_of_its_own_and_keeps_it() {
     let _alone = ALONE.lock().await;
     let tables = table("daily", "the daily report", "");
@@ -881,6 +923,7 @@ async fn a_bot_adds_and_removes_its_jobs_in_the_registry_and_in_its_file() {
         schedule: "0 9 * * MON".into(),
         prompt: "the weekly report".into(),
         conversation: None,
+        title: None,
         enabled: true,
         catch_up: false,
         on_overlap: Overlap::Skip,

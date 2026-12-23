@@ -74,6 +74,25 @@ pub(crate) fn upcoming(spec: &CronSpec) -> Result<i64, String> {
     if spec.prompt.trim().is_empty() {
         return Err(format!("cron job `{}`: its prompt is empty", spec.name));
     }
+    if let Some(title) = &spec.title {
+        if title.trim().is_empty() || title.chars().any(char::is_control) {
+            return Err(format!(
+                "cron job `{}`: its title is empty or has a line break",
+                spec.name
+            ));
+        }
+        if spec
+            .conversation
+            .as_deref()
+            .is_some_and(|named| !named.trim().is_empty())
+        {
+            return Err(format!(
+                "cron job `{}`: `title` opens a new conversation at each run, \
+                 `conversation` names one: keep only one of them",
+                spec.name
+            ));
+        }
+    }
     next_run(&spec.schedule, Local::now())
 }
 
@@ -134,6 +153,14 @@ pub(crate) fn unix_now() -> i64 {
     std::time::UNIX_EPOCH
         .elapsed()
         .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// The title of the conversation a run opens: `{date}` is its day, in the
+/// timezone of the server.
+pub(crate) fn dated(title: &str, day: DateTime<Local>) -> String {
+    title
+        .trim()
+        .replace("{date}", &day.format("%Y-%m-%d").to_string())
 }
 
 /// The conversation of `bot` a table names, by id or by title; `None` if it
@@ -221,6 +248,7 @@ pub(crate) fn sync_one(store: &Store, bot: &str, spec: &CronSpec) -> Result<(), 
         conversation: declared.or(existing.as_ref().and_then(|job| job.conversation)),
         // Dedicated is run state too: kept as it is, never downgraded.
         dedicated: existing.as_ref().is_some_and(|job| job.dedicated),
+        title: spec.title.clone(),
         enabled: spec.enabled,
         catch_up: spec.catch_up,
         on_overlap: spec.on_overlap,
@@ -256,12 +284,14 @@ pub(crate) fn sync_one(store: &Store, bot: &str, spec: &CronSpec) -> Result<(), 
         .conversation
         .as_deref()
         .is_none_or(|named| named.trim().is_empty());
+    // So does one that opened a conversation at each run and no longer does.
     let released = undeclared
-        && existing
-            .as_ref()
-            .is_some_and(|old| old.conversation.is_some() && !old.dedicated);
+        && existing.as_ref().is_some_and(|old| {
+            old.conversation.is_some()
+                && (!old.dedicated || (old.title.is_some() && spec.title.is_none()))
+        });
     if released {
-        job.conversation = None;
+        (job.conversation, job.dedicated) = (None, false);
         store.delete_cronjob(&job.id)?;
     }
     store.upsert_cronjob(&job)?;
@@ -328,6 +358,7 @@ mod tests {
             prompt: "p".into(),
             conversation: None,
             dedicated: false,
+            title: None,
             enabled: true,
             catch_up: false,
             on_overlap: Overlap::Skip,
@@ -389,6 +420,22 @@ mod tests {
     }
 
     #[test]
+    fn a_title_takes_the_day_and_excludes_a_conversation() {
+        assert_eq!(dated(" Audit ({date}) ", at(5, 4, 0)), "Audit (2026-01-05)");
+        assert_eq!(dated("Audit", at(5, 4, 0)), "Audit");
+        let mut titled = spec("audit", "0 4 * * *");
+        titled.title = Some("Audit ({date})".into());
+        assert!(upcoming(&titled).is_ok());
+        titled.conversation = Some("12".into());
+        assert!(upcoming(&titled).is_err());
+        titled.conversation = None;
+        for bad in ["", "  ", "a\nb"] {
+            titled.title = Some(bad.into());
+            assert!(upcoming(&titled).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
     fn due_picks_the_enabled_and_past() {
         let jobs = vec![
             job("a", Some(100)),
@@ -417,6 +464,7 @@ mod tests {
             schedule: schedule.into(),
             prompt: format!("prompt of {name}"),
             conversation: None,
+            title: None,
             enabled: true,
             catch_up: false,
             on_overlap: Overlap::Skip,

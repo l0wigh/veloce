@@ -661,7 +661,7 @@ impl Store {
             tx.execute(
                 &format!(
                     "INSERT OR REPLACE INTO cronjobs({CRONJOB_COLUMNS})
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"
                 ),
                 params![
                     j.id,
@@ -676,7 +676,8 @@ impl Store {
                     j.last_run,
                     j.next_run,
                     j.last_ticket,
-                    j.dedicated
+                    j.dedicated,
+                    j.title
                 ],
             )
             .map_err(text)?;

@@ -22,6 +22,7 @@ fn job(id: &str) -> CronJob {
         prompt: "report".into(),
         conversation: None,
         dedicated: false,
+        title: None,
         enabled: true,
         catch_up: false,
         on_overlap: Overlap::Skip,
@@ -56,7 +57,7 @@ fn trace(call: &str) -> Trace {
 }
 
 /// The columns of `cronjobs`, as the schema declares them.
-const COLUMNS: [&str; 13] = [
+const COLUMNS: [&str; 14] = [
     "id",
     "bot",
     "name",
@@ -70,6 +71,7 @@ const COLUMNS: [&str; 13] = [
     "next_run",
     "last_ticket",
     "dedicated",
+    "title",
 ];
 
 /// The columns of `cronjobs` in the file, none without the table.
@@ -161,6 +163,7 @@ fn a_cron_job_is_written_read_and_updated() {
     changed.enabled = true;
     changed.catch_up = true;
     changed.on_overlap = Overlap::Allow;
+    changed.title = Some("Report ({date})".into());
     store.upsert_cronjob(&changed).unwrap();
     store.upsert_cronjob(&changed).unwrap();
     let listed = store.cronjobs().unwrap();
@@ -171,6 +174,7 @@ fn a_cron_job_is_written_read_and_updated() {
     assert!(read.enabled);
     assert!(read.catch_up);
     assert_eq!(read.on_overlap, Overlap::Allow);
+    assert_eq!(read.title.as_deref(), Some("Report ({date})"));
     // What a run wrote stays.
     assert_eq!(read.conversation, Some(7));
     assert!(read.dedicated);

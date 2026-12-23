@@ -15,15 +15,19 @@
   let name = $state(old?.name ?? "");
   let schedule = $state(old?.schedule ?? "");
   let prompt = $state(old?.prompt ?? "");
-  const shared = old && !old.dedicated && old.conversation ? String(old.conversation) : "";
-  let conversation = $state(shared);
+  const shared = old && !old.title && !old.dedicated && old.conversation ? String(old.conversation) : "";
+  /** The choice of a new conversation at each run: no id is negative. */
+  const EACH = "-1";
+  let conversation = $state(old?.title ? EACH : shared);
+  let title = $state(old?.title ?? "");
   let overlap = $state(old?.on_overlap ?? "skip");
   let catchUp = $state(old?.catch_up ?? false);
   let busy = $state(false);
   let failed = $state("");
 
   const complete = $derived(
-    bot !== "" && name.trim() !== "" && schedule.trim() !== "" && prompt.trim() !== "",
+    bot !== "" && name.trim() !== "" && schedule.trim() !== "" && prompt.trim() !== "" &&
+      (conversation !== EACH || title.trim() !== ""),
   );
   const places = $derived.by(() => {
     const list = conversations.list
@@ -33,7 +37,11 @@
     if (shared && !list.some((c) => c.value === shared)) {
       list.unshift({ value: shared, label: `#${shared}` });
     }
-    return [{ value: "", label: t("own_conversation") }, ...list];
+    return [
+      { value: "", label: t("own_conversation") },
+      { value: EACH, label: t("new_conversation") },
+      ...list,
+    ];
   });
 
   async function save(event: SubmitEvent) {
@@ -44,7 +52,8 @@
     const change = {
       schedule: schedule.trim(),
       prompt: prompt.trim(),
-      conversation: conversation || undefined,
+      conversation: conversation === EACH ? undefined : conversation || undefined,
+      title: conversation === EACH ? title.trim() : undefined,
       catch_up: catchUp,
       on_overlap: overlap,
     };
@@ -75,7 +84,17 @@
     {/if}
     <Input label={t("schedule")} autocomplete="off" mono hint={t("schedule_help")} bind:value={schedule} />
     <Input label={t("prompt")} multiline bind:value={prompt} />
-    <Select label={t("conversation")} options={places} bind:value={conversation} />
+    <Select
+      label={t("conversation")}
+      options={places}
+      bind:value={conversation}
+      onchange={(value) => {
+        if (value === EACH && !title) title = `${name.trim() || bot} ({date})`;
+      }}
+    />
+    {#if conversation === EACH}
+      <Input label={t("new_title")} hint={t("new_title_help")} autocomplete="off" bind:value={title} />
+    {/if}
     <Select
       label={t("overlap")}
       options={[

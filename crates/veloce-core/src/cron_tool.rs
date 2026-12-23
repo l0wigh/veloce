@@ -59,7 +59,7 @@ impl Tool for CronTool {
             name: CRON.into(),
             description: "Manage your cron jobs, the `[[cron]]` tables of your own bot file. \
                           `list` shows them; `add` creates one (name, schedule, prompt, and \
-                          optionally conversation, enabled, catch_up, on_overlap); `remove` deletes \
+                          optionally conversation or title, enabled, catch_up, on_overlap); `remove` deletes \
                           one; `enable` sets whether one runs; `run` starts one now. At each \
                           occurrence of its schedule, a job asks you its prompt in its \
                           conversation.".into(),
@@ -71,6 +71,7 @@ impl Tool for CronTool {
                     "schedule": {"type": "string", "description": "cron expression of 5 fields, in the server timezone"},
                     "prompt": {"type": "string", "description": "what you are asked at each run"},
                     "conversation": {"type": "string", "description": "id or title of the conversation to write in; absent, a dedicated one is created at the first run"},
+                    "title": {"type": "string", "description": "instead of `conversation`: each run opens a new one with this title, `{date}` being the day"},
                     "enabled": {"type": "boolean"},
                     "catch_up": {"type": "boolean"},
                     "on_overlap": {"type": "string", "enum": ["skip", "allow"]},
@@ -158,6 +159,7 @@ fn add_job(hub: &Hub, bot: &str, args: &Value) -> Result<String, String> {
         schedule: schedule.to_owned(),
         prompt: prompt.to_owned(),
         conversation: args["conversation"].as_str().map(str::to_owned),
+        title: args["title"].as_str().map(str::to_owned),
         enabled: args["enabled"].as_bool().unwrap_or(true),
         catch_up: args["catch_up"].as_bool().unwrap_or(false),
         on_overlap: match args["on_overlap"].as_str() {

@@ -110,7 +110,8 @@ CREATE TABLE IF NOT EXISTS cronjobs(
     last_run INTEGER,
     next_run INTEGER,
     last_ticket INTEGER,
-    dedicated INTEGER NOT NULL DEFAULT 0);
+    dedicated INTEGER NOT NULL DEFAULT 0,
+    title TEXT);
 ";
 
 pub struct Store {
@@ -299,6 +300,21 @@ fn upgrade(db: &Connection) -> rusqlite::Result<()> {
             _ => {}
         }
     }
+    // Then `title`.
+    let titled = || {
+        db.query_row(
+            "SELECT COUNT(*) > 0 FROM pragma_table_info('cronjobs') WHERE name = 'title'",
+            [],
+            |r| r.get::<_, bool>(0),
+        )
+    };
+    if !titled()? {
+        match db.execute("ALTER TABLE cronjobs ADD COLUMN title TEXT", []) {
+            // Another process may have added it meanwhile.
+            Err(e) if !titled()? => return Err(e),
+            _ => {}
+        }
+    }
     Ok(())
 }
 
@@ -417,7 +433,7 @@ fn task_state_name(state: TaskState) -> &'static str {
 
 /// The columns of `cronjobs`, in the order the `cronjob` mapping reads them.
 pub(crate) const CRONJOB_COLUMNS: &str = "id, bot, name, schedule, prompt, conversation, enabled,
-    catch_up, on_overlap, last_run, next_run, last_ticket, dedicated";
+    catch_up, on_overlap, last_run, next_run, last_ticket, dedicated, title";
 
 /// A row of `cronjobs`, as a `CronJob`.
 pub(crate) fn cronjob(row: &Row<'_>) -> rusqlite::Result<CronJob> {
@@ -440,6 +456,7 @@ pub(crate) fn cronjob(row: &Row<'_>) -> rusqlite::Result<CronJob> {
         next_run: row.get(10)?,
         last_ticket: row.get(11)?,
         dedicated: row.get(12)?,
+        title: row.get(13)?,
     })
 }
 
@@ -853,8 +870,9 @@ impl Store {
         self.lock()
             .execute(
                 "INSERT INTO cronjobs(id, bot, name, schedule, prompt, conversation, enabled,
-                         catch_up, on_overlap, last_run, next_run, last_ticket, dedicated)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                         catch_up, on_overlap, last_run, next_run, last_ticket, dedicated,
+                         title)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
                  ON CONFLICT(id) DO UPDATE SET
                      bot = excluded.bot,
                      name = excluded.name,
@@ -862,7 +880,8 @@ impl Store {
                      prompt = excluded.prompt,
                      enabled = excluded.enabled,
                      catch_up = excluded.catch_up,
-                     on_overlap = excluded.on_overlap",
+                     on_overlap = excluded.on_overlap,
+                     title = excluded.title",
                 params![
                     job.id,
                     job.bot,
@@ -876,7 +895,8 @@ impl Store {
                     job.last_run,
                     job.next_run,
                     job.last_ticket,
-                    job.dedicated
+                    job.dedicated,
+                    job.title
                 ],
             )
             .map(drop)

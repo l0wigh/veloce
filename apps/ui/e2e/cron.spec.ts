@@ -242,3 +242,34 @@ test("on phones: five tabs, the tint follows the current one, nothing is cut", a
   await expect(page.getByRole("dialog", { name: "Modifier daily" })).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/form-390.png` });
 });
+
+test("a job opens a new dated conversation at each run", async ({ veloce, browsers }) => {
+  await veloce.install({ atlas: bot("atlas") + job("audit", "0 4 * * *", "look around") });
+  const page = await browsers.paired(DESKTOP);
+  await page.goto("/cron");
+  const audit = card(page, "atlas/audit");
+  await audit.getByRole("button", { name: "Change" }).click();
+  const form = page.getByRole("dialog", { name: "Change audit" });
+  await form.getByLabel(/^Conversation/).selectOption({ label: "A new one at each run" });
+  await expect(form.getByLabel(/^Title of the conversations/)).toHaveValue("audit ({date})");
+  await form.getByLabel(/^Title of the conversations/).fill("Audit ({date})");
+  await form.getByRole("button", { name: "Save" }).click();
+  await toast(page, "Cron job saved.");
+  await expect(audit).toContainText("New at each run: Audit ({date})");
+  expect(file(veloce)).toContain('title = "Audit ({date})"');
+
+  for (let i = 0; i < 2; i++) {
+    await audit.getByRole("button", { name: "Run now" }).click();
+    await toast(page, "Run started.");
+    await expect.poll(async () => (await veloce.rpc<unknown[]>("conversation.list")).length).toBe(i + 1);
+    await expect(audit.locator(".head")).toContainText("active");
+  }
+  const made = await veloce.rpc<{ title: string }[]>("conversation.list");
+  for (const c of made) expect(c.title).toMatch(/^Audit \(\d{4}-\d\d-\d\d\)$/);
+  // The title is kept by a change of something else.
+  await audit.getByRole("button", { name: "Change" }).click();
+  await form.getByLabel(/^What the bot is asked/).fill("look closer");
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(audit).toContainText("look closer");
+  expect(file(veloce)).toContain('title = "Audit ({date})"');
+});

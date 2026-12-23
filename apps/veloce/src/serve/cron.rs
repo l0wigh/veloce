@@ -40,6 +40,7 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
                 schedule: p.text("schedule")?.to_owned(),
                 prompt: p.text("prompt")?.to_owned(),
                 conversation: p.optional_text("conversation")?.map(str::to_owned),
+                title: p.optional_text("title")?.map(str::to_owned),
                 enabled: p.parsed::<bool>("enabled")?.unwrap_or(true),
                 catch_up: p.parsed::<bool>("catch_up")?.unwrap_or(false),
                 on_overlap: p.parsed::<Overlap>("on_overlap")?.unwrap_or_default(),
@@ -53,6 +54,7 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
                 schedule: p.text("schedule")?.to_owned(),
                 prompt: p.text("prompt")?.to_owned(),
                 conversation: p.optional_text("conversation")?.map(str::to_owned),
+                title: p.optional_text("title")?.map(str::to_owned),
                 enabled: true,
                 catch_up: p.flag("catch_up")?,
                 on_overlap: p.parsed::<Overlap>("on_overlap")?.unwrap_or_default(),
@@ -188,13 +190,15 @@ mod tests {
         // `cron.update` changes the job, which stays disabled.
         let updated = ask(
             "cron.update",
-            json!({"id": "a/n", "schedule": "0 9 * * *", "prompt": "q", "catch_up": true}),
+            json!({"id": "a/n", "schedule": "0 9 * * *", "prompt": "q", "catch_up": true,
+                "title": "Report ({date})"}),
         )
         .await
         .unwrap();
         assert_eq!(updated["schedule"], json!("0 9 * * *"));
         assert_eq!(updated["prompt"], json!("q"));
         assert_eq!(updated["catch_up"], json!(true));
+        assert_eq!(updated["title"], json!("Report ({date})"));
         assert_eq!(updated["enabled"], json!(false));
         // `cron.remove` answers null, and the list is empty again.
         assert_eq!(

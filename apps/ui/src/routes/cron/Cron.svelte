@@ -156,17 +156,21 @@
                       <a href="/c/{job.conversation}" onclick={router.follow}>
                         {conversations.get(job.conversation)?.title || `#${job.conversation}`}
                       </a>
-                    {:else}
+                    {:else if !job.title}
                       {t("conversation_later")}
                     {/if}
                   </dd>
                 </div>
               </dl>
+              {#if job.title}<p class="note">{t("each_run", { title: job.title })}</p>{/if}
               {#if job.on_overlap === "allow"}<p class="note">{t("overlap_allow_note")}</p>{/if}
               {#if job.catch_up}<p class="note">{t("catch_up_note")}</p>{/if}
               {#if runs.length > 0}
                 <details>
-                  <summary>{job.dedicated ? t("history", { n: runs.length }) : t("history_last")}</summary>
+                  <summary>
+                    {job.title ? t("history_conversation") : job.dedicated ? t("history", { n: runs.length }) : t("history_last")}
+                  </summary>
+                  {#if job.title}<p class="note">{t("earlier_note")}</p>{/if}
                   {#if !job.dedicated}<p class="note">{t("shared_note")}</p>{/if}
                   <ul class="runs">
                     {#each runs as run (run.id)}

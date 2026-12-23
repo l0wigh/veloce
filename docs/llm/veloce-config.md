@@ -146,12 +146,14 @@ name = "standup"                # unique within the bot, no "/"; the job id is <
 schedule = "0 9 * * MON-FRI"   # exactly 5 fields, in the server's time zone
 prompt = "Give the day's priorities."  # what the bot is asked at each run; not empty
 # conversation = "42"           # id or title of a conversation of this bot
+# title = "Report ({date})"     # instead: a new conversation at each run
 # enabled = true                # whether the job runs
 # catch_up = false              # replay an occurrence missed while the server was down
 # on_overlap = "skip"           # skip | allow: what if the previous run still goes
 ```
 
 - `conversation`: id or title of an existing conversation of this bot; the runs write there and it is never purged. Absent, or naming none of this bot, the job keeps its own: a dedicated conversation titled `cron: <name>`, created at the first run and reused after. In it, the messages beyond the last 200 that a summary already covers are purged at each run: what the model still reads is never cut. A deleted conversation frees the job, which creates a dedicated one at its next run.
+- `title`: each run opens a new conversation with this title, where `{date}` is the day of the run (`2026-12-31`, in the server's time zone); none is ever deleted. Refused together with `conversation`.
 - `enabled` (default true): false keeps the job and its history but runs nothing. Enabling a job runs nothing either: it gets a next run from now.
 - `catch_up` (default false): true runs once, at the first watcher tick after a startup, an occurrence that passed while the server was down; false computes the next run from now and replays nothing.
 - `on_overlap` (default `skip`): `skip` skips an occurrence whose previous run is still going (only the next run moves); `allow` starts a run anyway.

@@ -11,6 +11,8 @@ export interface CronChange {
   schedule: string;
   prompt: string;
   conversation?: string;
+  /** A new conversation at each run, with this title. */
+  title?: string;
   catch_up: boolean;
   on_overlap: Overlap;
 }

@@ -977,6 +977,7 @@ impl Hub {
             prompt: spec.prompt,
             conversation,
             dedicated: false,
+            title: spec.title,
             enabled: spec.enabled,
             catch_up: spec.catch_up,
             on_overlap: spec.on_overlap,
@@ -1162,7 +1163,8 @@ impl Hub {
 
     /// Runs one cron job now, the way the watcher, an RPC `cron.run` and the
     /// `cron` tool all do: the conversation is resolved (a dedicated
-    /// `cron: <name>` one is created at the first run and reused after), a
+    /// `cron: <name>` one is created at the first run and reused after, or a
+    /// new one at each run for a job with a `title`), a
     /// durable ticket of kind `cron` is registered, and a turn of the bot is
     /// started in the conversation through its session — it alone can write
     /// there, the archive of an open conversation being locked by its live
@@ -1230,7 +1232,8 @@ impl Hub {
         // bot, else a dedicated one, created at the first run and reused
         // after. A conversation of another bot is never written in: the turn
         // would be that bot's, under its rights.
-        let stored = match job.conversation {
+        // With a title, each run opens a new one.
+        let stored = match job.conversation.filter(|_| job.title.is_none()) {
             Some(conversation) => store.conversation(conversation).map_err(Self::memory)?,
             None => None,
         };
@@ -1240,9 +1243,11 @@ impl Hub {
                 let created = store
                     .create_conversation(&job.bot, None)
                     .map_err(Self::memory)?;
-                store
-                    .rename(created.id, &format!("cron: {}", job.name))
-                    .map_err(Self::memory)?;
+                let title = match &job.title {
+                    Some(title) => cron::dated(title, Local::now()),
+                    None => format!("cron: {}", job.name),
+                };
+                store.rename(created.id, &title).map_err(Self::memory)?;
                 // Created for this job alone: what its runs leave there is
                 // purged at each run.
                 store

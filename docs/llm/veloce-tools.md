@@ -98,7 +98,7 @@ when their conversation or bot is deleted from the server.
 `cron(action, ...)` manages the cron jobs of the bot's own file — the `[[cron]]` tables of `veloce-config.md`. Every bot is offered it, whether its file declares any job yet or not, and it is not named in `tools`. It acts through the hub of a server running the scheduler (`veloce serve`); anywhere else (the CLI) it answers that the scheduler is not running. Under `--stdio` the tool works but nothing runs the jobs on schedule.
 
 - `list`: the jobs of the bot, one per line — name, schedule, enabled or not, next run.
-- `add(name, schedule, prompt, conversation?, enabled?, catch_up?, on_overlap?)`: creates a job; the name (not empty, no `/`), the prompt (not empty) and the schedule (exactly 5 fields, occurring again) are validated, an existing name is refused. `conversation` must be one of the bot's; without it, the job gets a dedicated one.
+- `add(name, schedule, prompt, conversation?, title?, enabled?, catch_up?, on_overlap?)`: creates a job; the name (not empty, no `/`), the prompt (not empty) and the schedule (exactly 5 fields, occurring again) are validated, an existing name is refused. `conversation` must be one of the bot's; without it, the job gets a dedicated one; with `title` instead, each run opens a new one with this title, `{date}` being the day.
 - `remove(name)`: deletes the job; its tickets are kept.
 - `enable(name, enabled)`: sets whether it runs; enabling runs nothing, the next run is computed from now.
 - `run(name)`: starts the job now and answers its ticket number; refused if the job is disabled.

@@ -216,6 +216,7 @@ export interface Methods {
       schedule: string;
       prompt: string;
       conversation?: string;
+      title?: string;
       enabled?: boolean;
       catch_up?: boolean;
       on_overlap?: Overlap;
@@ -230,6 +231,7 @@ export interface Methods {
       prompt: string;
       catch_up: boolean;
       conversation?: string;
+      title?: string;
       on_overlap: Overlap;
     },
     CronJob
