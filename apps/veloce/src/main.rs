@@ -8,6 +8,7 @@ mod login;
 mod mcp_bridge;
 mod out;
 mod providers;
+mod quotas;
 mod serve;
 mod service;
 mod setup;

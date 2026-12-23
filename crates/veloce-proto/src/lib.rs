@@ -1434,6 +1434,53 @@ pub struct Allowance {
     pub pay_as_you_go: bool,
 }
 
+/// The kind of subscription a quota belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum QuotaProviderKind {
+    ClaudeCode,
+    OpencodeGo,
+}
+
+/// One time window of a subscription allowance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum QuotaWindowKind {
+    FiveHour,
+    Weekly,
+    Monthly,
+}
+
+/// One measured allowance window. A missing window is unavailable, never zero.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct QuotaWindow {
+    pub kind: QuotaWindowKind,
+    /// Percentage already used, as reported by the provider.
+    pub used_percent: f64,
+    /// Unix time in seconds at which the window resets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, type = "number"))]
+    pub resets_at: Option<i64>,
+}
+
+/// The last quotas really reported for one provider. Without `updated_at` and
+/// windows, nothing is known yet: the interface says « unavailable ».
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct QuotaStatus {
+    /// Name in `config.toml`.
+    pub provider: String,
+    pub kind: QuotaProviderKind,
+    pub windows: Vec<QuotaWindow>,
+    /// Unix time in seconds of the last successful reading.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, type = "number"))]
+    pub updated_at: Option<i64>,
+}
+
 /// Where an installation stands, sent by the `providers.install` notification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -1631,6 +1678,10 @@ mod bindings {
             ProviderState,
             ProviderStatus,
             Allowance,
+            QuotaProviderKind,
+            QuotaWindowKind,
+            QuotaWindow,
+            QuotaStatus,
             InstallProgress,
             FsEntry,
             FsListing,

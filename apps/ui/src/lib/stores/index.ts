@@ -10,6 +10,7 @@ import { CronStore } from "./cronjobs.svelte";
 import { DraftStore } from "./drafts.svelte";
 import { OverviewStore } from "./overview.svelte";
 import { ProcessStore } from "./processes.svelte";
+import { QuotaStore } from "./quotas.svelte";
 import { SessionStore } from "./session.svelte";
 import { UpdateStore } from "./update.svelte";
 
@@ -28,6 +29,7 @@ export const bots = new BotStore(client);
 export const overview = new OverviewStore(client);
 export const updates = new UpdateStore(client, reloadForNewVersion);
 export const processes = new ProcessStore(client);
+export const quotas = new QuotaStore(client);
 export const cronjobs = new CronStore(client);
 export const session = new SessionStore(client, undefined, () => {
   chats.clear();
@@ -36,6 +38,7 @@ export const session = new SessionStore(client, undefined, () => {
   overview.clear();
   updates.clear();
   processes.clear();
+  quotas.clear();
   cronjobs.clear();
   drafts.clear();
 });

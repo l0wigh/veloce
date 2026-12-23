@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use veloce_memory::{MemoryStore, Store};
 use veloce_policy::{Access, Checkpoints};
 use veloce_proto::{BotSpec, Conversation, Profile, ToolDef};
-use veloce_providers::Provider;
+use veloce_providers::{Provider, QuotaCache};
 use veloce_tools::{Call, Context, Doomed, Limits, Processes, Tool, builtins_with};
 
 use crate::agent::{Agent, PASS, SUBAGENT, Subagent};
@@ -46,6 +46,8 @@ pub struct Team {
     /// Overrides the profile of the bots.
     pub profile: Option<Profile>,
     pub providers: ProviderFactory,
+    /// Last quotas reported by the providers this team builds.
+    pub quotas: QuotaCache,
     /// Memory and conversations; if absent, nothing is kept.
     pub store: Option<Arc<Store>>,
     /// Files attached to messages.
@@ -97,6 +99,7 @@ impl Team {
             folder,
             profile: None,
             providers: Arc::new(|config: &Config, name: &str| config.provider(name)),
+            quotas: QuotaCache::default(),
             store: None,
             attachments: Attachments::from_env(),
             processes: None,
@@ -198,7 +201,9 @@ impl Team {
 
     /// Rereads the configuration: changes take effect at the next turn.
     pub fn config(&self) -> Result<Config, ConfigError> {
-        Config::load(&self.global, self.project.as_deref())
+        let mut config = Config::load(&self.global, self.project.as_deref())?;
+        config.quotas = Some(self.quotas.clone());
+        Ok(config)
     }
 
     /// Bot ready to converse, outside a room.
@@ -1129,6 +1134,57 @@ pub(crate) mod tests {
         assert!(usual.foreground + Duration::from_secs(600) < veloce_providers::TOOL_WAIT);
         assert_eq!(limits(Some(30)).foreground.as_secs(), 30);
         assert_eq!(limits(Some(90_000)).foreground.as_secs(), 1800);
+    }
+
+    #[test]
+    fn quota_cache_is_shared_by_team_clones_but_not_by_a_direct_config() {
+        use veloce_proto::{QuotaProviderKind, QuotaWindow, QuotaWindowKind};
+
+        let home = std::env::temp_dir().join(format!("veloce-team-quotas-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("bots")).unwrap();
+        std::fs::create_dir_all(home.join("project")).unwrap();
+        std::fs::write(
+            home.join("config.toml"),
+            "[providers.cc]\nkind='claude-code'\ncommand='claude-never-run-in-this-test'\n",
+        )
+        .unwrap();
+        let team = Team::new(home.clone(), None, Some(home.clone()));
+        let clone = team.clone();
+        let project = home.join("project");
+        let nested = team.in_folder(Some(project.to_str().unwrap())).unwrap();
+        team.quotas.record(
+            "cc",
+            QuotaProviderKind::ClaudeCode,
+            vec![QuotaWindow {
+                kind: QuotaWindowKind::Weekly,
+                used_percent: 42.0,
+                resets_at: Some(4_000_000_000),
+            }],
+        );
+        let expected = team.quotas.get("cc", QuotaProviderKind::ClaudeCode);
+        assert!(expected.is_some());
+        for other in [&clone, &nested] {
+            assert_eq!(
+                other.quotas.get("cc", QuotaProviderKind::ClaudeCode),
+                expected
+            );
+            let config = other.config().unwrap();
+            assert_eq!(
+                config
+                    .quotas
+                    .as_ref()
+                    .unwrap()
+                    .get("cc", QuotaProviderKind::ClaudeCode),
+                expected
+            );
+        }
+
+        // Outside a Team there is no cache to attach to the Claude stream.
+        let direct = Config::load(&home, None).unwrap();
+        assert!(direct.quotas.is_none());
+        direct.provider("cc").unwrap();
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

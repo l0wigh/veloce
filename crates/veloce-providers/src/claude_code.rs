@@ -27,11 +27,14 @@ use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::{Instant, timeout, timeout_at};
-use veloce_proto::{ContentPart, Effort, Message, Reasoning, Role, ToolCall, Usage};
+use veloce_proto::{
+    ContentPart, Effort, Message, QuotaProviderKind, QuotaWindow, QuotaWindowKind, Reasoning, Role,
+    ToolCall, Usage,
+};
 
 use crate::anthropic::{self, Thinking};
 use crate::claude_mcp::{self, McpCall, PREFIX, SERVER, Socket};
-use crate::{Chunk, ChunkStream, Provider, Request, parse_arguments};
+use crate::{Chunk, ChunkStream, Provider, QuotaCache, Request, parse_arguments};
 
 /// Variables removed from the environment of `claude`: with them it would bill
 /// an API key instead of using the subscription it is signed in with.
@@ -89,6 +92,8 @@ pub struct ClaudeCode {
     warned: Arc<AtomicBool>,
     /// The program refused the reasoning options: too old to have them.
     no_reasoning: Arc<AtomicBool>,
+    /// Where the last subscription windows are published, and under which name.
+    quotas: Option<(QuotaCache, String)>,
 }
 
 impl ClaudeCode {
@@ -102,7 +107,14 @@ impl ClaudeCode {
             parked: Arc::default(),
             warned: Arc::default(),
             no_reasoning: Arc::default(),
+            quotas: None,
         }
+    }
+
+    /// Publishes the quota windows of the real streams under `provider`.
+    pub fn with_quotas(mut self, cache: QuotaCache, provider: &str) -> Self {
+        self.quotas = Some((cache, provider.to_owned()));
+        self
     }
 
     /// Another program than the current one for `mcp-bridge`.
@@ -609,6 +621,88 @@ fn usage(result: &Value) -> Usage {
     }
 }
 
+/// The subscription windows in a headless `rate_limit_event`. Claude reports
+/// utilization as a fraction (0–1), unlike the statusline percentage (0–100).
+/// Slightly past the limit it can exceed 1: that is a full window, capped at
+/// 100 %. Missing or malformed windows are left unavailable, never invented.
+fn quota_windows(data: &Value) -> Vec<QuotaWindow> {
+    let unified = &data["rate_limit_info"]["unifiedWindows"];
+    [
+        ("five_hour", QuotaWindowKind::FiveHour),
+        ("seven_day", QuotaWindowKind::Weekly),
+    ]
+    .into_iter()
+    .filter_map(|(name, kind)| {
+        let window = &unified[name];
+        let used = window["utilization"].as_f64()?;
+        if !used.is_finite() || !(0.0..=2.0).contains(&used) {
+            return None;
+        }
+        let reset = &window["resetsAt"];
+        let resets_at = reset.as_i64();
+        if !reset.is_null() && resets_at.is_none() {
+            return None;
+        }
+        Some(QuotaWindow {
+            kind,
+            used_percent: (used * 100.0).min(100.0),
+            resets_at,
+        })
+    })
+    .collect()
+}
+
+#[cfg(test)]
+mod quota_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn unified_windows_are_percentages_and_bad_values_stay_unavailable() {
+        let event = json!({"rate_limit_info": {"unifiedWindows": {
+            "five_hour": {"utilization": 0.0, "resetsAt": 100},
+            "seven_day": {"utilization": 0.425, "resetsAt": 200}
+        }}});
+        let windows = quota_windows(&event);
+        assert_eq!(windows.len(), 2);
+        assert_eq!(windows[0].kind, QuotaWindowKind::FiveHour);
+        assert_eq!(windows[0].used_percent, 0.0);
+        assert_eq!(windows[0].resets_at, Some(100));
+        assert_eq!(windows[1].kind, QuotaWindowKind::Weekly);
+        assert_eq!(windows[1].used_percent, 42.5);
+        assert_eq!(windows[1].resets_at, Some(200));
+
+        let over = json!({"rate_limit_info": {"unifiedWindows": {
+            "five_hour": {"utilization": 1.04, "resetsAt": 100}
+        }}});
+        assert_eq!(quota_windows(&over)[0].used_percent, 100.0);
+
+        for bad in [-0.1, 2.1, 42.0] {
+            let event = json!({"rate_limit_info": {"unifiedWindows": {
+                "five_hour": {"utilization": bad, "resetsAt": 100}
+            }}});
+            assert!(quota_windows(&event).is_empty(), "{bad}");
+        }
+        assert!(quota_windows(&json!({"rate_limit_info": {"status": "allowed"}})).is_empty());
+        for bad in [json!(1.5), json!("200"), json!(true)] {
+            assert!(
+                quota_windows(&json!({"rate_limit_info": {"unifiedWindows": {
+                    "five_hour": {"utilization": 0.2, "resetsAt": bad}
+                }}}))
+                .is_empty(),
+                "{bad}"
+            );
+        }
+        assert!(
+            quota_windows(&json!({"rate_limit_info": {"unifiedWindows": {
+                "five_hour": {"utilization": 0.2}
+            }}}))[0]
+                .resets_at
+                .is_none()
+        );
+    }
+}
+
 /// Aborts a task when dropped.
 pub(crate) struct Abort(pub(crate) AbortHandle);
 
@@ -950,6 +1044,7 @@ impl Provider for ClaudeCode {
         let (program, workdir) = (self.command.clone(), self.workdir.clone());
         let (bridge, park_for) = (self.bridge.clone(), self.park_for);
         let parked = self.parked.clone();
+        let quotas = self.quotas.clone();
         let (no_reasoning, warned) = (self.no_reasoning.clone(), self.warned.clone());
         let mut plan = request
             .reasoning
@@ -1123,6 +1218,13 @@ impl Provider for ClaudeCode {
                     }
                     "rate_limit_event" => {
                         rejected = data["rate_limit_info"]["status"] == "rejected";
+                        if let Some((cache, provider)) = &quotas {
+                            cache.record(
+                                provider,
+                                QuotaProviderKind::ClaudeCode,
+                                quota_windows(&data),
+                            );
+                        }
                     }
                     "result" => {
                         if data["is_error"] == true {

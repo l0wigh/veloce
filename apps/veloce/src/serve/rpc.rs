@@ -10,7 +10,8 @@ use tokio::task::JoinHandle;
 use veloce_proto::{Envelope, Event};
 
 use super::{
-    Notice, Server, bots, connections, conv, cron, devices, mcp, processes, push, system, updates,
+    Notice, Server, bots, connections, conv, cron, devices, mcp, processes, push, quotas, system,
+    updates,
 };
 
 /// The first words of the methods that `conv::call` answers.
@@ -278,6 +279,9 @@ impl Client {
             Notice::Processes(list) => {
                 Heard::Send(notification("processes", json!({"processes": list})))
             }
+            Notice::Quotas(quotas) => {
+                Heard::Send(notification("quotas", json!({ "quotas": quotas })))
+            }
         }
     }
 
@@ -286,6 +290,7 @@ impl Client {
         match method.split_once('.').map(|(domain, _)| domain) {
             Some(domain) if CONV_DOMAINS.contains(&domain) => conv::call(self, method, p).await,
             Some("providers") => connections::call(self, method, p).await,
+            Some("quotas") => quotas::call(self, method, p).await,
             Some("bot" | "provider") => bots::call(self, method, p).await,
             Some("device" | "pairing") => devices::call(self, method, p).await,
             Some("update") => updates::call(self, method, p).await,

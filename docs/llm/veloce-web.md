@@ -16,6 +16,13 @@ running after logout.
   expires.
 - Only the hosts `127.0.0.1`, `localhost`, `[::1]` (with the port) and that of `public_url` are
   accepted. `serve` reads `public_url` when it starts.
+- Settings (`/settings`) is a list of categories, each with its page: Appearance, AI providers,
+  MCP servers, usage, spending limits, devices and notifications, application (install, version,
+  updates).
+- Subscription limits: when a bot uses `claude-code` or the built-in `opencode-go`, a gauge shows
+  the most used window (sidebar on a computer, page header on a phone); a click lists the windows
+  (5 hours, week, and month for OpenCode Go) and their resets. It follows the end of each turn.
+  "Unavailable" means that the provider reported nothing, not 0 %.
 - Settings also holds the MCP servers (add, test, sign in, which bots may use them): see
   `veloce-mcp.md`. An OAuth sign-in comes back to `<public_url>/api/mcp/oauth/callback`.
 - A paired device can do all that the interface does: approve tool calls, create bots, store API
@@ -27,8 +34,8 @@ running after logout.
 
 
 ### Notifications
-Each device can turn on notifications in the interface (Settings, Notifications; HTTPS needed,
-except on this computer). One is sent when a permission is asked (consulted bots and subagents
+Each device can turn on notifications in the interface (Settings, devices and
+notifications; HTTPS needed, except on this computer). One is sent when a permission is asked (consulted bots and subagents
 included), when a turn ends or fails, when a plan is ready for review and when a plan report is
 ready; none if the page shows that conversation and was used in the last 2 minutes. It holds
 the bot's name and a fixed text, never the content of the conversation. Keys and subscriptions

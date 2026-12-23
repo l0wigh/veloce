@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { router } from "../router/router.svelte";
+  import QuotasHud from "../shell/QuotasHud.svelte";
   import { session } from "../stores";
   import Button from "./Button.svelte";
   import Logo from "./Logo.svelte";
@@ -80,6 +81,8 @@
       </span>
     {/if}
     {#if actions}<div class="tools">{@render actions()}</div>{/if}
+    <!-- On a phone only: a wide screen has it in the sidebar. -->
+    <QuotasHud place="mobile" />
   </header>
 </div>
 

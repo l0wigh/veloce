@@ -15,6 +15,7 @@
   import { t } from "./messages";
   import { resolve } from "./routes";
   import ProcessesButton from "./ProcessesButton.svelte";
+  import QuotasHud from "./QuotasHud.svelte";
   import UpdateButton from "./UpdateButton.svelte";
 
   const found = $derived(resolve(router.path));
@@ -141,6 +142,7 @@
         {/each}
       </div>
       <div class="tools">
+        <QuotasHud place="sidebar" />
         <ProcessesButton place="sidebar" />
         <UpdateButton place="sidebar" />
       </div>

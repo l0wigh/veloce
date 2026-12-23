@@ -20,6 +20,7 @@ mod mcp_servers;
 mod mcp_servers_tests;
 mod processes;
 mod push;
+mod quotas;
 mod rpc;
 mod system;
 mod updates;
@@ -61,6 +62,8 @@ pub enum Notice {
     McpState(serde_json::Value),
     /// A line of an installation, or its end (`providers.install`).
     Install(veloce_proto::InstallProgress),
+    /// The last global subscription quotas, after a reading.
+    Quotas(Vec<veloce_proto::QuotaStatus>),
 }
 
 /// State shared by all the connections.
@@ -81,6 +84,8 @@ pub struct Server {
     pub installs: crate::install::Installs,
     /// What was last read of the Vibe subscriptions (`providers.status`).
     pub allowances: Arc<crate::providers::Allowances>,
+    /// Coalesces OpenCode Go readings at requests and turn ends.
+    pub quotas: Arc<quotas::Refresh>,
 }
 
 impl Server {
@@ -106,6 +111,7 @@ impl Server {
             oauth: mcp::StateStore::default(),
             installs: Default::default(),
             allowances: Default::default(),
+            quotas: Default::default(),
             push,
             hub,
             token,
@@ -143,6 +149,7 @@ pub async fn listen(hub: Arc<Hub>, address: SocketAddr, token: String) -> Result
     server.updates.start();
     processes::watch(&server.hub, server.notices.clone());
     conv::watch(&server.hub, server.notices.clone());
+    quotas::watch(&server);
     cron::watch(&server.hub);
     mcp::watch(&server);
     server.push.clone().watch(server.hub.notices());
@@ -190,6 +197,7 @@ fn stop_signal() -> Result<impl Future<Output = ()>> {
 /// without a token, the parent already having all the user's rights.
 pub async fn stdio(hub: Arc<Hub>) -> Result<()> {
     let server = Server::new(hub, String::new(), None, None)?;
+    quotas::watch(&server);
     let hub = server.hub.clone();
     let stopped = stop_signal()?;
     let mut stopped = std::pin::pin!(stopped);

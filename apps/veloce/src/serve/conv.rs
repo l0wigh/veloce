@@ -447,6 +447,7 @@ mod tests {
             oauth: Default::default(),
             installs: Default::default(),
             allowances: Default::default(),
+            quotas: Default::default(),
             updates: super::super::updates::Updates::new(None, broadcast::channel(1).0),
         };
         let mut client = Client::new(Arc::new(server), mpsc::channel(1).0, None);
@@ -584,6 +585,7 @@ mod tests {
             oauth: Default::default(),
             installs: Default::default(),
             allowances: Default::default(),
+            quotas: Default::default(),
             updates: super::super::updates::Updates::new(None, broadcast::channel(1).0),
         };
         let mut client = Client::new(Arc::new(server), mpsc::channel(1).0, None);
@@ -670,6 +672,7 @@ mod tests {
             oauth: Default::default(),
             installs: Default::default(),
             allowances: Default::default(),
+            quotas: Default::default(),
             updates: super::super::updates::Updates::new(None, broadcast::channel(1).0),
         };
         let mut client = Client::new(Arc::new(server), mpsc::channel(1).0, None);
@@ -769,6 +772,7 @@ mod tests {
             oauth: Default::default(),
             installs: Default::default(),
             allowances: Default::default(),
+            quotas: Default::default(),
             updates: super::super::updates::Updates::new(None, broadcast::channel(1).0),
         };
         let mut client = Client::new(Arc::new(server), mpsc::channel(1).0, None);
@@ -898,6 +902,7 @@ mod tests {
             oauth: Default::default(),
             installs: Default::default(),
             allowances: Default::default(),
+            quotas: Default::default(),
             updates: super::super::updates::Updates::new(None, broadcast::channel(1).0),
         };
         let mut client = Client::new(Arc::new(server), mpsc::channel(1).0, None);
@@ -1014,6 +1019,7 @@ mod tests {
             oauth: Default::default(),
             installs: Default::default(),
             allowances: Default::default(),
+            quotas: Default::default(),
             updates: super::super::updates::Updates::new(None, broadcast::channel(1).0),
         };
         let mut client = Client::new(Arc::new(server), mpsc::channel(1).0, None);

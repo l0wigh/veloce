@@ -14,8 +14,8 @@ use veloce_policy::Policy;
 use veloce_proto::{BotSpec, Profile};
 use veloce_providers::{
     Anthropic, CLAUDE_CODE_MODELS, ClaudeCode, Gemini, MISTRAL_VIBE_MODELS, MistralVibe,
-    MockProvider, ModelApi, OpenAiCompat, OpencodeZen, Provider, ProviderError, VibeError,
-    list_claude_models, list_priced, list_vibe_models, vibe_home,
+    MockProvider, ModelApi, OpenAiCompat, OpencodeZen, Provider, ProviderError, QuotaCache,
+    VibeError, list_claude_models, list_priced, list_vibe_models, vibe_home,
 };
 
 use crate::mcp_config::McpServer;
@@ -270,6 +270,9 @@ struct GlobalFile {
 
 #[derive(Debug, Default)]
 pub struct Config {
+    /// Last subscription quotas reported by the providers built from this config.
+    /// Absent outside a `Team`; never serialized or read from a file.
+    pub(crate) quotas: Option<QuotaCache>,
     /// What `config.toml` holds that Veloce does not know (an unknown field is
     /// ignored), as sentences for the person: shown by `serve` and `doctor`.
     pub warnings: Vec<String>,
@@ -1141,13 +1144,19 @@ impl Config {
                 )?
                 .with_rate_limit(limit),
             ),
-            ProviderKind::ClaudeCode => Arc::new(ClaudeCode::new(
-                config.command.as_deref().unwrap_or("claude"),
-                self.roots
-                    .first()
-                    .map(|global| global.join("claude-code"))
-                    .ok_or_else(|| ConfigError::UnknownProvider(name.into()))?,
-            )),
+            ProviderKind::ClaudeCode => {
+                let provider = ClaudeCode::new(
+                    config.command.as_deref().unwrap_or("claude"),
+                    self.roots
+                        .first()
+                        .map(|global| global.join("claude-code"))
+                        .ok_or_else(|| ConfigError::UnknownProvider(name.into()))?,
+                );
+                match &self.quotas {
+                    Some(cache) => Arc::new(provider.with_quotas(cache.clone(), name)),
+                    None => Arc::new(provider),
+                }
+            }
             ProviderKind::MistralVibe => Arc::new(MistralVibe::new(
                 config.command.as_deref().unwrap_or("vibe-acp"),
                 self.roots

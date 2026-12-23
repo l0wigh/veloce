@@ -19,6 +19,7 @@ import type { Reply } from "../proto/Reply";
 import type { InstallProgress } from "../proto/InstallProgress";
 import type { ProviderInfo } from "../proto/ProviderInfo";
 import type { ProviderStatus } from "../proto/ProviderStatus";
+import type { QuotaStatus } from "../proto/QuotaStatus";
 import type { ProcessInfo } from "../proto/ProcessInfo";
 import type { ServerInfo } from "../proto/ServerInfo";
 import type { SkillInfo } from "../proto/SkillInfo";
@@ -201,6 +202,8 @@ export interface Methods {
   "push.seen": M<{ ask: number }, null>;
   /** Where each provider stands. Never an account nor a key. */
   "providers.status": M<None, ProviderStatus[]>;
+  /** Last global subscription quotas; a refresh continues in the background. */
+  "quotas.get": M<None, QuotaStatus[]>;
   /** Installs `claude`: the answer comes at once, the progress by `providers.install` notifications. */
   "providers.install": M<{ provider: string }, { started: boolean }>;
   "process.list": M<None, ProcessInfo[]>;
@@ -275,4 +278,5 @@ export type Notification =
   | { method: "presence_asked"; params: { conversation: number; ask: number } }
   | { method: "device_revoked"; params: { id: number } }
   | { method: "mcp.state"; params: McpState }
+  | { method: "quotas"; params: { quotas: QuotaStatus[] } }
   | { method: "providers.install"; params: InstallProgress };

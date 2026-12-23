@@ -8,6 +8,7 @@ mod mock;
 mod models;
 mod openai;
 mod opencode;
+mod quotas;
 mod reasoning;
 mod responses;
 mod retry;
@@ -25,6 +26,7 @@ pub use models::{
 };
 pub use openai::OpenAiCompat;
 pub use opencode::OpencodeZen;
+pub use quotas::QuotaCache;
 use responses::Responses;
 pub use veloce_proto::Allowance;
 pub use vibe::{
