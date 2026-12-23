@@ -521,7 +521,7 @@ fn tickets_cron_jobs_documents_and_sent_files_come_back() {
          INSERT INTO tasks VALUES (7, {id}, 'a', 'b', 'ask', 'q', 'done', 'r', 0, 1, 2),
                                   (8, {id}, 'a', 'a', 'cron', 'p', 'running', NULL, NULL, 3, NULL);
          INSERT INTO cronjobs VALUES
-             ('a/j', 'a', 'j', '0 9 * * *', 'p', {id}, 0, 1, 'allow', 3, 4, 8, 1);"
+             ('a/j', 'a', 'j', '0 9 * * *', 'p', {id}, 0, 1, 'allow', 3, 4, 8, 1, 'R ({{date}})');"
     ))
     .unwrap();
 
