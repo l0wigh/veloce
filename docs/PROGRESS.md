@@ -835,3 +835,10 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 - **Fixed, found by the two e2e tests called "pre-existing" until now (they came from the durable tickets, not from an old defect):** a permission asked by a ticket after its turn was shown to nobody and refused after 10 minutes; a finished ticket stayed shown at work until the next message; nothing told that an answer had come. Now the pulse carries the request, the ticket leaves `calls` at once, and the conversation turns unread (no push). A stopped ticket no longer leaves its request behind.
 - **Real scenario:** `apps/ui/e2e/durable.spec.ts` on a real server: a ticket outlives its turn, another turn stops one, a restart interrupts one and replays nothing, a room stops at its ceiling, a backup restored elsewhere has the same tickets.
 - **Limits:** what a bot does after the turn that called it is not in its exchange, only its answer. `plan.spec.ts` no longer writes its screenshots in the project folder.
+
+## 2026-12-23 — Default context window: 400,000 tokens
+- **Done:** a bot without `context_window` is assumed to have 400,000 tokens, between turns (was 64,000) and during a turn (was 128,000); compaction and lightening start at 70 %, 280,000. Fixed whatever the model, by the human's choice: a bot on a smaller model must set its own.
+
+## 2026-12-23 — 0.13.0: version
+- Version 0.13.0: durable tickets, cron jobs, spending ceiling per room, complete backup and restore, models listed by the providers, context window of 400,000 tokens by default. `docs/RELIABILITY-IN-PROGRESS.md` removed: the branch is complete.
+- **Not done:** not merged, pushed or released yet; full pass to run on this commit.
