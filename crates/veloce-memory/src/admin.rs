@@ -5,10 +5,12 @@ use std::fs::File;
 
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
-use veloce_proto::Message;
+use veloce_proto::{CronJob, Message};
 
 use crate::Result;
-use crate::sqlite::{Lock, Store, chat_key, searchable, text};
+use crate::sqlite::{
+    CRONJOB_COLUMNS, Lock, Store, chat_key, cronjob, overlap_name, searchable, text,
+};
 use crate::usage::{self, UsageRow};
 
 /// Content of the database, as exported. The numbers are kept: summaries and
@@ -49,6 +51,35 @@ pub struct Dump {
     /// exports.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<DumpFile>,
+    /// (conversation, read at, last turn ended at). Not in packs; absent from
+    /// older exports, like all that follows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reads: Vec<(i64, Option<i64>, Option<i64>)>,
+    /// Background tickets, whatever their state: one that ran is `interrupted`
+    /// when the server starts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tasks: Vec<DumpTask>,
+    /// Cron jobs with what the bot files do not say: enabled, conversation,
+    /// last and next run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cronjobs: Vec<CronJob>,
+}
+
+/// A row of `tasks`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DumpTask {
+    pub id: i64,
+    pub conversation: i64,
+    pub caller: String,
+    pub target: String,
+    pub kind: Option<String>,
+    pub input: Option<String>,
+    pub state: Option<String>,
+    pub result: Option<String>,
+    pub is_error: Option<bool>,
+    pub created: Option<i64>,
+    pub ended: Option<i64>,
 }
 
 /// A file shown to the human, kept so that its id stays valid after an import.
@@ -58,7 +89,7 @@ pub struct DumpFile {
     /// SHA-256 of the content, as in the cache.
     pub id: String,
     pub name: String,
-    /// `image` or `artifact`.
+    /// `image` or `artifact` (shown by a bot), or `upload` (sent by the human).
     pub kind: String,
     /// Content in base64.
     pub data: String,
@@ -428,6 +459,38 @@ impl Store {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )?,
             files: Vec::new(),
+            reads: all(
+                &tx,
+                "SELECT id, read_at, turn_ended_at FROM conversations
+                 WHERE read_at IS NOT NULL OR turn_ended_at IS NOT NULL ORDER BY id",
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?,
+            tasks: all(
+                &tx,
+                "SELECT id, conversation, caller, target, kind, input, state, result,
+                        is_error, created, ended
+                 FROM tasks ORDER BY id",
+                |r| {
+                    Ok(DumpTask {
+                        id: r.get(0)?,
+                        conversation: r.get(1)?,
+                        caller: r.get(2)?,
+                        target: r.get(3)?,
+                        kind: r.get(4)?,
+                        input: r.get(5)?,
+                        state: r.get(6)?,
+                        result: r.get(7)?,
+                        is_error: r.get(8)?,
+                        created: r.get(9)?,
+                        ended: r.get(10)?,
+                    })
+                },
+            )?,
+            cronjobs: all(
+                &tx,
+                &format!("SELECT {CRONJOB_COLUMNS} FROM cronjobs ORDER BY id"),
+                cronjob,
+            )?,
         })
     }
 
@@ -562,6 +625,61 @@ impl Store {
         }
         for (id, mode, state) in &dump.plans {
             put_plan(&tx, *id, *mode, state)?;
+        }
+        for (id, read, ended) in &dump.reads {
+            tx.execute(
+                "UPDATE conversations SET read_at = ?1, turn_ended_at = ?2 WHERE id = ?3",
+                params![read, ended, id],
+            )
+            .map_err(text)?;
+        }
+        // Without a conversation, a ticket here belongs to nothing.
+        tx.execute("DELETE FROM tasks", []).map_err(text)?;
+        for t in &dump.tasks {
+            tx.execute(
+                "INSERT INTO tasks(id, conversation, caller, target, kind, input, state,
+                                   result, is_error, created, ended)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                params![
+                    t.id,
+                    t.conversation,
+                    t.caller,
+                    t.target,
+                    t.kind,
+                    t.input,
+                    t.state,
+                    t.result,
+                    t.is_error,
+                    t.created,
+                    t.ended
+                ],
+            )
+            .map_err(text)?;
+        }
+        // The same job may be here already, synced from its bot file.
+        for j in &dump.cronjobs {
+            tx.execute(
+                &format!(
+                    "INSERT OR REPLACE INTO cronjobs({CRONJOB_COLUMNS})
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"
+                ),
+                params![
+                    j.id,
+                    j.bot,
+                    j.name,
+                    j.schedule,
+                    j.prompt,
+                    j.conversation,
+                    j.enabled,
+                    j.catch_up,
+                    overlap_name(j.on_overlap),
+                    j.last_run,
+                    j.next_run,
+                    j.last_ticket,
+                    j.dedicated
+                ],
+            )
+            .map_err(text)?;
         }
         for m in &dump.messages {
             let message: Message = serde_json::from_str(&m.2).map_err(|e| e.to_string())?;

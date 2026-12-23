@@ -94,6 +94,36 @@ fn walk(root: &Path, dir: &Path, depth: usize, found: &mut Vec<String>) {
     }
 }
 
+/// Documents of the human, without the reference that comes with the binary.
+pub(crate) fn own(global: &Path) -> Vec<String> {
+    let Ok(root) = folder(global).canonicalize() else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    walk(&root, &root, 0, &mut found);
+    found.retain(|name| is_own(&format!("docs/{name}")));
+    found.sort();
+    found
+}
+
+/// Whether `docs/<name>` may come from a backup: a plain relative path of the
+/// documents folder, neither a secret nor the reference.
+pub(crate) fn is_own(path: &str) -> bool {
+    let Some(name) = path.strip_prefix("docs/") else {
+        return false;
+    };
+    let plain = |part: &str| {
+        !part.is_empty()
+            && part != "."
+            && part != ".."
+            && !part.contains(|c: char| c == '\\' || c.is_control())
+    };
+    name.split('/').all(plain)
+        && name.split('/').count() <= MAX_DEPTH + 1
+        && !is_secret(Path::new(name))
+        && !REFERENCE.iter().any(|(known, _)| *known == name)
+}
+
 /// Without `name`, the list of documents; otherwise its lines from `offset`.
 pub fn read(
     global: &Path,

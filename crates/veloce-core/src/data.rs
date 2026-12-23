@@ -23,6 +23,9 @@ type Result<T> = std::result::Result<T, String>;
 
 const FORMAT: &str = "veloce-export";
 const MAX_EXPORT: u64 = 500_000_000;
+/// Most that the files sent by the human take in a backup, before base64, for
+/// the whole to stay under [`MAX_EXPORT`].
+const MAX_UPLOADS: u64 = 200_000_000;
 /// Marks the paths of the global folder, which differs from one machine to another.
 const GLOBAL: &str = "~global/";
 
@@ -77,6 +80,10 @@ fn owned_by(mut data: Dump, bots: &BTreeSet<String>, level: Level) -> Dump {
     data.skill_versions.clear();
     // A pack carries no file of the cache.
     data.files.clear();
+    // Nor anything that would run by itself, nor what the human has read.
+    data.reads.clear();
+    data.tasks.clear();
+    data.cronjobs.clear();
     // Consumption is not shared.
     data.usage.clear();
     data
@@ -118,6 +125,7 @@ fn allowed(path: &str, kind: Kind) -> bool {
         ["bots", file] => named(file, ".toml"),
         ["personas", file] => named(file, ".md"),
         ["skills", name, "SKILL.md"] => valid_name(name),
+        ["docs", ..] => backup && crate::docs::is_own(path),
         _ => false,
     }
 }
@@ -177,8 +185,12 @@ impl Export {
         for name in names(&global.join("skills")) {
             export.add(global, format!("skills/{name}/SKILL.md"));
         }
+        for name in crate::docs::own(global) {
+            export.add(global, format!("docs/{name}"));
+        }
         let mut data = store.dump()?;
         data.files = shown_files(&data, attachments);
+        data.files.extend(sent_files(&data, attachments));
         let prefix = format!("{}/", global.display());
         for version in &mut data.skill_versions {
             if let Some(rest) = version.1.strip_prefix(&prefix) {
@@ -224,6 +236,10 @@ impl Export {
     /// Writes into a new file, readable by its owner only.
     pub fn write(&self, path: &Path) -> Result<()> {
         let json = serde_json::to_vec(self).map_err(show)?;
+        // `read` would refuse it: better known now than on the day it is needed.
+        if json.len() as u64 > MAX_EXPORT {
+            return Err(path_error(path, &veloce_i18n::t!("core.data.too_big")));
+        }
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -532,6 +548,48 @@ fn shown_files(data: &Dump, attachments: &Attachments) -> Vec<DumpFile> {
         .collect()
 }
 
+/// The files that the human sent in the conversations and that the cache still
+/// has, the latest first as long as there is room.
+fn sent_files(data: &Dump, attachments: &Attachments) -> Vec<DumpFile> {
+    let known: BTreeSet<&str> = data.files.iter().map(|f| f.id.as_str()).collect();
+    let mut seen = BTreeSet::new();
+    let mut room = MAX_UPLOADS;
+    let mut files = Vec::new();
+    for (_, _, body, _, _) in data.messages.iter().rev() {
+        let Ok(message) = serde_json::from_str::<Message>(body) else {
+            continue;
+        };
+        for part in message.content {
+            let id = match part {
+                ContentPart::Image { id, .. } => id,
+                ContentPart::File(file) => file.id,
+                _ => continue,
+            };
+            if known.contains(id.as_str()) || !seen.insert(id.clone()) {
+                continue;
+            }
+            let Some((attachment, path)) = attachments.get(&id) else {
+                continue;
+            };
+            let size = std::fs::metadata(&path).map_or(u64::MAX, |m| m.len());
+            if size > room {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(path) else {
+                continue;
+            };
+            room -= size;
+            files.push(DumpFile {
+                id: attachment.id,
+                name: attachment.name,
+                kind: "upload".into(),
+                data: base64::engine::general_purpose::STANDARD.encode(bytes),
+            });
+        }
+    }
+    files
+}
+
 /// Puts a file back in the cache under its id. The id is the digest of the
 /// content: a file that does not match is refused, and the kind is checked
 /// again (an image reads as one, an artifact is UTF-8) as `show_image` and
@@ -562,6 +620,8 @@ fn restore_file(attachments: &Attachments, file: &DumpFile) -> Result<()> {
             }
             false
         }
+        // Any file can be sent; its type is read again from its content.
+        "upload" if bytes.len() as u64 <= crate::attachments::MAX_SIZE => false,
         _ => return Err("unknown kind of file".into()),
     };
     let mut upload = attachments.upload(bytes.len() as u64).map_err(show)?;

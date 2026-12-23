@@ -483,3 +483,113 @@ fn a_file_that_is_not_what_its_id_says_is_not_put_back_and_packs_carry_none() {
         .unwrap();
     assert!(new_cache.get(&real).is_none());
 }
+
+/// What a real restore lost on 23/12/2026: unread marks, background tickets,
+/// cron jobs, the human's documents and the files they sent.
+#[test]
+fn tickets_cron_jobs_documents_and_sent_files_come_back() {
+    let home = temp("whole-source");
+    let store = install(&home);
+    let cache = files(&home);
+    let id = store.create_conversation("a", None).unwrap().id;
+    let png = b"\x89PNG\r\n\x1a\nsent";
+    let send = |name: &str, content: &[u8]| {
+        let mut upload = cache.upload(1024).unwrap();
+        upload.write(content).unwrap();
+        upload.finish(name).unwrap()
+    };
+    let (image, pdf) = (send("photo.png", png), send("a.pdf", b"%PDF-1.4 x"));
+    let message = Message {
+        role: Role::User,
+        content: vec![
+            ContentPart::Image {
+                media_type: image.media_type.clone(),
+                id: image.id.clone(),
+                name: image.name.clone(),
+                data: None,
+            },
+            ContentPart::File(pdf.clone()),
+        ],
+    };
+    store.append(&format!("chat#{id}"), &message).unwrap();
+    put(&home, "docs/notes/mine.md", "my document");
+    put(&home, "docs/veloce.md", "the reference");
+    put(&home, "docs/.env", "SECRET=1");
+    let db = rusqlite::Connection::open(home.join("veloce.db")).unwrap();
+    db.execute_batch(&format!(
+        "UPDATE conversations SET read_at = 5, turn_ended_at = 9;
+         INSERT INTO tasks VALUES (7, {id}, 'a', 'b', 'ask', 'q', 'done', 'r', 0, 1, 2),
+                                  (8, {id}, 'a', 'a', 'cron', 'p', 'running', NULL, NULL, 3, NULL);
+         INSERT INTO cronjobs VALUES
+             ('a/j', 'a', 'j', '0 9 * * *', 'p', {id}, 0, 1, 'allow', 3, 4, 8, 1);"
+    ))
+    .unwrap();
+
+    let file = temp("whole-file").join("backup.json");
+    Export::backup(&home, &store, &cache)
+        .unwrap()
+        .write(&file)
+        .unwrap();
+    let export = Export::read(&file).unwrap();
+    let docs: Vec<_> = export
+        .files
+        .keys()
+        .filter(|f| f.starts_with("docs/"))
+        .collect();
+    assert_eq!(docs, ["docs/notes/mine.md"]);
+
+    let target = temp("whole-target");
+    let fresh = Store::open(&target.join("veloce.db")).unwrap();
+    let new_cache = files(&target);
+    Import::prepare(&target, &fresh, export, None)
+        .unwrap()
+        .apply(&target, &fresh, &new_cache)
+        .unwrap();
+    let (before, after) = (store.dump().unwrap(), fresh.dump().unwrap());
+    assert_eq!(after.reads, [(id, Some(5), Some(9))]);
+    assert_eq!(after.tasks.len(), 2);
+    assert_eq!(after.tasks, before.tasks);
+    assert_eq!(after.cronjobs.len(), 1);
+    assert_eq!(after.cronjobs, before.cronjobs);
+    assert_eq!(
+        std::fs::read_to_string(target.join("docs/notes/mine.md")).unwrap(),
+        "my document"
+    );
+    for (sent, content) in [(&image, &png[..]), (&pdf, b"%PDF-1.4 x")] {
+        let (kept, path) = new_cache.get(&sent.id).expect("the sent file is back");
+        assert_eq!(
+            (&kept.name, &kept.media_type),
+            (&sent.name, &sent.media_type)
+        );
+        assert_eq!(std::fs::read(path).unwrap(), content);
+    }
+
+    // Shared, a pack carries nothing of this.
+    let pack = Export::pack(&home, &store, &["a".into()], &[], Level::Full).unwrap();
+    let data = pack.data.unwrap();
+    assert!(data.reads.is_empty() && data.files.is_empty());
+    assert!(data.tasks.is_empty() && data.cronjobs.is_empty());
+}
+
+#[test]
+fn a_backup_writes_no_document_outside_its_folder() {
+    let home = temp("docs-hostile");
+    let store = install(&home);
+    let export = Export::backup(&home, &store, &files(&home)).unwrap();
+    let file = home.join("bad.json");
+    for path in [
+        "docs/../serve.token",
+        "docs//x",
+        "docs/./x",
+        "docs/",
+        "docs/.env",
+        "docs/veloce.md",
+        "docs/a\\b",
+        "docs/1/2/3/4/5/6",
+    ] {
+        let mut json = serde_json::to_value(&export).unwrap();
+        json["files"][path] = "x".into();
+        std::fs::write(&file, json.to_string()).unwrap();
+        assert!(Export::read(&file).is_err(), "{path}");
+    }
+}

@@ -416,11 +416,11 @@ fn task_state_name(state: TaskState) -> &'static str {
 }
 
 /// The columns of `cronjobs`, in the order the `cronjob` mapping reads them.
-const CRONJOB_COLUMNS: &str = "id, bot, name, schedule, prompt, conversation, enabled,
+pub(crate) const CRONJOB_COLUMNS: &str = "id, bot, name, schedule, prompt, conversation, enabled,
     catch_up, on_overlap, last_run, next_run, last_ticket, dedicated";
 
 /// A row of `cronjobs`, as a `CronJob`.
-fn cronjob(row: &Row<'_>) -> rusqlite::Result<CronJob> {
+pub(crate) fn cronjob(row: &Row<'_>) -> rusqlite::Result<CronJob> {
     // An overlap this version does not know is `skip`.
     let overlap = row.get::<_, String>(8)?;
     Ok(CronJob {
@@ -444,7 +444,7 @@ fn cronjob(row: &Row<'_>) -> rusqlite::Result<CronJob> {
 }
 
 /// The overlap of a cron job, as written in the registry.
-fn overlap_name(overlap: Overlap) -> &'static str {
+pub(crate) fn overlap_name(overlap: Overlap) -> &'static str {
     match overlap {
         Overlap::Skip => "skip",
         Overlap::Allow => "allow",
