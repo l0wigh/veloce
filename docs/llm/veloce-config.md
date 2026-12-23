@@ -142,21 +142,23 @@ A bot file may declare cron jobs, one `[[cron]]` table per job, after the top-le
 
 ```toml
 [[cron]]
-name = "standup"                # unique within the bot; the job id is <bot>/<name>
-schedule = "0 9 * * MON-FRI"   # cron expression of 5 fields, in the server's time zone
-prompt = "Give the day's priorities."  # what the bot is asked at each run
-# conversation = "42"           # id or title of the conversation to write in
+name = "standup"                # unique within the bot, no "/"; the job id is <bot>/<name>
+schedule = "0 9 * * MON-FRI"   # exactly 5 fields, in the server's time zone
+prompt = "Give the day's priorities."  # what the bot is asked at each run; not empty
+# conversation = "42"           # id or title of a conversation of this bot
 # enabled = true                # whether the job runs
 # catch_up = false              # replay an occurrence missed while the server was down
 # on_overlap = "skip"           # skip | allow: what if the previous run still goes
 ```
 
-- `conversation`: id or title of an existing conversation; the runs write there and it keeps its whole history. Absent, or naming none that exists, a dedicated conversation titled `cron: <name>` is created at the first run and reused after, and its messages beyond the last 200 are purged at each run. A bot that creates a job through the `cron` tool (see `veloce-tools.md`) can choose the conversation with the human and pass it as `conversation`.
-- `enabled` (default true): false keeps the job and its history but runs nothing.
+- `conversation`: id or title of an existing conversation of this bot; the runs write there and it is never purged. Absent, or naming none of this bot, the job keeps its own: a dedicated conversation titled `cron: <name>`, created at the first run and reused after. In it, the messages beyond the last 200 that a summary already covers are purged at each run: what the model still reads is never cut. A deleted conversation frees the job, which creates a dedicated one at its next run.
+- `enabled` (default true): false keeps the job and its history but runs nothing. Enabling a job runs nothing either: it gets a next run from now.
 - `catch_up` (default false): true runs once, at the first watcher tick after a startup, an occurrence that passed while the server was down; false computes the next run from now and replays nothing.
 - `on_overlap` (default `skip`): `skip` skips an occurrence whose previous run is still going (only the next run moves); `allow` starts a run anyway.
 
-Each run asks the bot its `prompt` as a durable ticket of kind `cron` (see `PROTOCOL.md`), and the cron tickets of the conversation beyond the last 50 are purged. The tables are synced into the database at every server start: a table removed from the file disables its job, history kept. The `cron` tool and the `cron.*` methods write the file as well, so their changes survive a restart. A schedule is validated when a job is added; in the file, an invalid one makes the sync of that bot's jobs fail at startup (logged, the server starts anyway).
+Each run asks the bot its `prompt` as a durable ticket of kind `cron` (see `PROTOCOL.md`), and the cron tickets of the conversation beyond the last 50 are purged. The tables are synced into the database at every server start: a table removed from the file disables its job, history kept. The `cron` tool and the `cron.*` methods write the file as well, so their changes survive a restart; `bot.update` keeps the tables of the file whatever it is sent. A schedule has exactly 5 fields: no seconds, no year, no `@hourly`; it must occur again (`0 0 31 2 *` never does). A name is not empty, without `/` or control character. In the file, a table with an invalid name, schedule or prompt is left out alone at startup (logged) and the job it declared is disabled; the other jobs of the file are still synced. An unknown key, a missing `name`, `schedule` or `prompt`, or another `on_overlap` value is an error of the whole bot file, as elsewhere. Deleting a bot deletes its jobs.
+
+Upgrade note: a version older than this one refuses a bot file with `[[cron]]` tables, and the whole configuration with it. Before going back, remove the tables (or restore `bots/` from a backup).
 
 `rooms/<name>.toml`:
 ```toml

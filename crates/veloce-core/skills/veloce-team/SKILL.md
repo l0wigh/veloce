@@ -32,7 +32,8 @@ Only if you were given `cron`. It manages the cron jobs of your own bot file, th
 tables: `list` shows them, `add` creates one (name, schedule, prompt, and optionally
 conversation, enabled, catch_up, on_overlap), `remove` deletes one, `enable` sets whether one
 runs, `run` starts one now. At each occurrence of its schedule, a job asks you its prompt in its
-conversation — a dedicated one unless you set another. The schedule is in the server timezone.
+conversation: one of yours if you name it, else a dedicated one. The schedule has exactly 5
+fields, in the server timezone; enabling a job does not run it.
 
 ## Rooms
 In a room, several bots and the human read the same messages.
