@@ -852,3 +852,13 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 ## 2026-12-23 — Cron jobs: a new dated conversation at each run
 - **Done:** `title` in a `[[cron]]` table (`"Audit ({date})"`), in the `cron` tool, in `cron.add` / `cron.update` and in the form of the page: each run opens a new conversation with this title. New nullable column `cronjobs.title`.
 - **Limit:** the page shows the run of the last conversation only; each earlier run is in its own conversation.
+
+## 2026-12-23 — Subscription limits, and Settings by category
+- **Done:** a pixel gauge of the limits of Claude Code (5 hours, week) and OpenCode Go (5 hours, week, month), in the sidebar on a computer and in the page header on a phone, with the resets on a click. New RPC `quotas.get` and notification `quotas`, sent at the end of each turn. Shown only if a bot uses one of these providers; without a reading it says "unavailable", never 0 %.
+- **Sources:** Claude Code from the `rate_limit_event` of its own stream (no probe, no credentials read); OpenCode Go from its documented usage address, only for the built-in declaration.
+- **Done:** `/settings` is a list of seven categories, each with its page; the MCP links open the right one.
+- **Not verified:** no reading with a real Claude or OpenCode Go account yet. The windows of `rate_limit_event` are not a documented format.
+- **Limits:** the quota of Mistral Vibe stays in AI providers, outside the gauge. The built-in OpenCode Go address for messages (`/zen/go/v1`) differs from the one now documented (`/inference/go`): left unchanged.
+
+## 2026-12-23 — 0.13.1: version
+- Version 0.13.1: the two changes above.
