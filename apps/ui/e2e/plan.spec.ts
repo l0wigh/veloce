@@ -260,9 +260,7 @@ for (const [device, options] of [
   ["desktop", { ...DESKTOP, viewport: { width: 1280, height: 800 } }],
   ["phone", { ...PHONE, viewport: { width: 390, height: 780 } }],
 ] as const) {
-  test(`plan mode shown by the focus and the placeholder (${device})`, async ({ veloce, browsers }) => {
-    const dir = "/home/debian/veloce-work/veloce-orion-plan/specs/0.7.1-plan-key/shots";
-    mkdirSync(dir, { recursive: true });
+  test(`plan mode shown by the focus and the placeholder (${device})`, async ({ veloce, browsers }, info) => {
     await veloce.install({ atlas: bot("atlas", "yolo", `["read"]`) });
     mkdirSync(join(veloce.home, "veloce-work"), { recursive: true });
     const page = await browsers.paired(options);
@@ -271,7 +269,7 @@ for (const [device, options] of [
     await say(page, "atlas", "And tell me what you would change.");
     await idle(page);
     const field = page.getByRole("textbox", { name: "Message atlas" });
-    const shot = (name: string) => page.screenshot({ path: `${dir}/${device}-${name}.png`, fullPage: false });
+    const shot = (name: string) => page.screenshot({ path: info.outputPath(`${device}-${name}.png`), fullPage: false });
 
     // The focus is in the field: the filet is green, then violet in plan mode.
     await field.focus();

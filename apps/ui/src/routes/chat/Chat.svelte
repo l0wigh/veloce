@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { isOne } from "../../lib/i18n";
-  import { chats, conversations, session, ui } from "../../lib/stores";
+  import { chats, conversations, overview, pendingRequests, session, ui } from "../../lib/stores";
   import { awaited, lastReply } from "../../lib/stores/transcript";
   import {
     Avatar,
@@ -38,6 +38,12 @@
   const id = $derived(Number(params.id));
 
   $effect(() => void chats.open(id));
+  // Again once read and at the end of a turn, which closes what it left open.
+  $effect(() => {
+    void [chats.views[id]?.loading, chats.views[id]?.running];
+    const tasks = overview.get(id)?.tasks;
+    if (tasks) untrack(() => chats.follow(id, tasks));
+  });
 
   const view = $derived(chats.views[id]);
 
@@ -61,7 +67,7 @@
   const conversation = $derived(view?.conversation);
   const bot = $derived(conversation?.bot ?? "");
   const running = $derived(view?.running ?? false);
-  const pending = $derived(chats.pending.filter((p) => p.conversation === id).length);
+  const pending = $derived(pendingRequests().filter((p) => p.conversation === id).length);
   const waiting = $derived(pending > 0);
   const heading = $derived(
     conversations.get(id)?.title || conversation?.title || t("untitled"),

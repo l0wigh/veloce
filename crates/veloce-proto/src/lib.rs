@@ -1148,6 +1148,15 @@ pub struct PulsePermission {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional, type = "number"))]
     pub expires_at: Option<u64>,
+    /// The bot at work in the background that asks, with what it wants to do:
+    /// only for a durable ticket whose turn is over. No event says it then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub bot: Option<String>,
+    /// Arguments of the call, with `bot`; absent if they are too long.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub arguments: Option<serde_json::Value>,
 }
 
 /// What an open conversation is doing, in short: `overview.subscribe` and

@@ -4,7 +4,7 @@
   // for a moment, and Allow waits until the whole request has been on screen.
   import { untrack } from "svelte";
   import { isOne } from "../../lib/i18n";
-  import { chats, conversations, session, ui } from "../../lib/stores";
+  import { chats, conversations, pendingRequests, session, ui } from "../../lib/stores";
   import { copyOf, type Turn } from "../../lib/stores/transcript";
   import {
     Avatar, BotFrame, Button, Chip, Modal, showError, toasts, Notice,
@@ -28,11 +28,12 @@
   /** The requests the user put away: they alone do not open the window. */
   const hidden = new Set<string>();
 
-  const pending = $derived(chats.pending);
+  const pending = $derived(pendingRequests());
   const current = $derived(pending.find((p) => keyOf(p) === currentKey));
   const turns = $derived(
     current
-      ? (chats.views[current.conversation]?.items.filter((i) => i.kind === "turn") as Turn[])
+      ? // A bot in the background may ask from a conversation that is not open here.
+        ((chats.views[current.conversation]?.items ?? []).filter((i) => i.kind === "turn") as Turn[])
       : [],
   );
   const checker = $derived(current ? judgeOf(turns, current.callId) : undefined);

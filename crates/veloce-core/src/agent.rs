@@ -1849,7 +1849,7 @@ impl Agent {
 
     /// The durable tickets of the conversation, if this bot runs one on a
     /// server that keeps the registry.
-    fn durable(&self) -> Option<(Arc<TaskStore>, i64)> {
+    pub(crate) fn durable(&self) -> Option<(Arc<TaskStore>, i64)> {
         let tasks = self.tasks.clone()?;
         let conversation = self.origin.conversation?;
         Some((tasks, conversation))

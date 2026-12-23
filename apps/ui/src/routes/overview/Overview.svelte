@@ -29,8 +29,10 @@
 
   const title = (id: number) => conversations.get(id)?.title || t("untitled");
   const since = (ms?: number) => (ms === undefined ? "" : t("for", { time: elapsed(now - ms) }));
+  // A bot in the background may ask while the conversation itself is at rest.
+  const blocked = (p: Pulse) => p.state === "permission" || !!p.permission;
   const avatarState = (p: Pulse) =>
-    p.state === "permission" ? "permission" : p.state === "running" ? "stream" : "idle";
+    blocked(p) ? "permission" : p.state === "running" ? "stream" : "idle";
   const toolStatus = (tool: PulseTool) =>
     t(tool.status === "running" ? "tool_running" : tool.status === "ok" ? "tool_ok" : "tool_error");
   const goalPhase = (p: NonNullable<Pulse["goal"]>) =>
@@ -171,9 +173,9 @@
                   </a>
                 </div>
                 <div class="chips">
-                  {#if p.state === "permission" || p.state === "running"}
-                    <Chip tone={p.state === "permission" ? "accent" : "ok"}>
-                      {p.state === "permission" ? t("needs_ok") : t("running")}
+                  {#if blocked(p) || p.state === "running"}
+                    <Chip tone={blocked(p) ? "accent" : "ok"}>
+                      {blocked(p) ? t("needs_ok") : t("running")}
                     </Chip>
                   {/if}
                   {#if p.turn_started_at !== undefined}

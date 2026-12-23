@@ -1,5 +1,6 @@
 // Turns the history and the events of one conversation into what the chat shows.
 // Plain functions that mutate, so that they work on a `$state` object.
+import type { TaskInfo } from "../proto/TaskInfo";
 import type { Appearance } from "../proto/Appearance";
 import type { ContentPart } from "../proto/ContentPart";
 import type { Event } from "../proto/Event";
@@ -312,7 +313,11 @@ function finishAsked(child: Turn, tool: ToolBlock) {
  */
 function fabricate(t: Transcript, turn: Turn) {
   for (const block of turn.blocks) {
-    if (block.kind !== "tool" || block.delegated) continue;
+    if (block.kind !== "tool") continue;
+    if (block.delegated) {
+      conclude(block);
+      continue;
+    }
     if (block.name !== "ask" && block.name !== "subagent") continue;
     const answer = block.background ? block.background.answer : block.result;
     // A call that was refused never reached the bot.
@@ -683,6 +688,55 @@ export function apply(t: Transcript, event: Event) {
   t.running =
     waiting ||
     (!["message_end", "cancelled", "passed"].includes(event.type) && turn.status !== "error");
+}
+
+/**
+ * What a bot said last once the turn that called it was over was told by no
+ * event: its exchange ends with its answer all the same.
+ */
+function conclude(block: ToolBlock) {
+  const answer = block.background?.answer;
+  const turn = block.delegated;
+  if (!answer?.content || answer.isError || !turn) return;
+  const said = turn.blocks.some((b) => b.kind === "text" && b.text.trim() === answer.content.trim());
+  if (!said) turn.blocks.push({ kind: "text", text: answer.content });
+}
+
+/**
+ * What the registry says of the background calls whose turn is over: no event
+ * tells it before the next turn.
+ */
+export function follow(t: Transcript, tasks: TaskInfo[]) {
+  const known = new Map(tasks.filter((k) => k.kind !== "cron").map((k) => [k.id, k]));
+  if (!known.size) return;
+  const now = running(t);
+  for (const item of t.items) {
+    if (item.kind !== "turn" || item.status === "running") continue;
+    // A part of the turn under way: its events tell it.
+    if (item.split && item.id === now?.id) continue;
+    for (const block of item.blocks) {
+      if (block.kind !== "tool" || !block.background || block.background.answer) continue;
+      const task = known.get(block.background.ticket);
+      if (!task) continue;
+      if (task.state === "running") {
+        block.background.over = false;
+        if (block.delegated) {
+          block.delegated.status = "running";
+          block.delegated.endedAt = undefined;
+        }
+        continue;
+      }
+      if (task.state === "done") {
+        block.background.answer = { content: task.result ?? "", isError: !!task.is_error };
+        conclude(block);
+      }
+      block.background.over = true;
+      if (block.delegated?.status === "running") {
+        end(block.delegated, task.state === "done" && !task.is_error ? "done" : "cancelled");
+        block.delegated.endedAt = task.ended ?? block.delegated.endedAt;
+      }
+    }
+  }
 }
 
 export interface PendingPermission extends Permission {

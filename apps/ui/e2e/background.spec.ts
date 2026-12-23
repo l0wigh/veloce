@@ -116,20 +116,19 @@ test("two bots in the background, a message meanwhile, then their answers", asyn
   await expect(calls.filter({ hasText: "In background" })).toHaveCount(2);
   await expect(calls.first()).toContainText("#1");
   await expect(calls.last()).toContainText("#2");
-  await expect(page.getByText("Answer expected from left, right")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Stop" })).toBeVisible();
+  // The turn does not wait for them: they are durable tickets.
+  await expect(page.getByRole("button", { name: "Stop" })).toHaveCount(0);
 
   await say(page, "lead", "also this");
   await expect(page.getByText("Reply 2.")).toBeVisible();
   await expect(calls.filter({ hasText: "In background" })).toHaveCount(2);
 
-  // Reopened during the turn: nothing twice.
+  // Reopened while they work: nothing twice.
   await page.reload();
   await expect(calls).toHaveCount(2);
   await expect(toolLines).toHaveCount(0);
   await expect(calls.filter({ hasText: "In background" })).toHaveCount(2);
   await expect(calls.first()).toContainText("#1");
-  await expect(page.getByText("Answer expected from left, right")).toBeVisible();
   await expect(page.locator(".user")).toHaveText(["go", "also this"]);
   await expect(page.getByText("Reply 1.")).toHaveCount(1);
   await expect(page.getByText("Reply 2.")).toHaveCount(1);
@@ -145,10 +144,8 @@ test("two bots in the background, a message meanwhile, then their answers", asyn
 
   await model.release("right");
   await expect(calls.filter({ hasText: "In background" })).toHaveCount(1);
-  await expect(page.getByText("Answer expected from left")).toBeVisible();
   await model.release("left");
   await expect(calls.filter({ hasText: "In background" })).toHaveCount(0);
-  await expect(page.getByText(/Answer expected/)).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Stop" })).toHaveCount(0);
 
   await calls.first().click();
@@ -158,6 +155,7 @@ test("two bots in the background, a message meanwhile, then their answers", asyn
   await calls.first().click();
   await capture(page, info, "answered");
 
+  // Not given to a turn yet: the registry says it.
   await page.reload();
   await expect(calls).toHaveCount(2);
   await expect(calls.filter({ hasText: "In background" })).toHaveCount(0);

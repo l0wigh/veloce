@@ -166,7 +166,9 @@ test("a bot and the two it consults, a permission answered from the page", async
   await expect(page).toHaveURL(/\/c\/\d+$/);
   await page.locator("nav ul a").first().click();
   await expect(unread).toHaveCount(0);
-  await expect(page.getByText("Nothing is running")).toBeVisible();
+  // Both tickets are over, and stay listed with their answers.
+  await expect(card).toHaveCount(0);
+  await expect(page.locator('li.task[data-state="done"]')).toHaveCount(2);
   // At rest, folded at the bottom.
   const rest = page.locator("details.rest");
   await expect(rest).toContainText("At rest (1)");

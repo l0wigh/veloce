@@ -2,6 +2,7 @@
 import type { Pulse } from "../proto/Pulse";
 import type { TaskInfo } from "../proto/TaskInfo";
 import type { RpcClient } from "../rpc/client";
+import type { Pending } from "./chats.svelte";
 
 /** Sorted, oldest turn first: the cards keep their place while others come and go. */
 const byStart = (a: Pulse, b: Pulse) =>
@@ -24,6 +25,27 @@ export class OverviewStore {
     this.all
       .flatMap((p) => (p.tasks ?? []).map((t) => ({ ...t, conversation: p.conversation })))
       .sort((a, b) => a.created - b.created || a.id - b.id),
+  );
+
+  /** Permissions asked by bots in the background once their turn is over: no event tells them. */
+  asked = $derived(
+    this.all.flatMap((p): Pending[] =>
+      p.permission?.bot
+        ? [
+            {
+              conversation: p.conversation,
+              callId: p.permission.call_id,
+              bot: p.permission.bot,
+              name: p.permission.summary.split(" ")[0],
+              args: p.permission.arguments ?? null,
+              summary: p.permission.summary,
+              reason: p.permission.reason,
+              expiresAt: p.permission.expires_at,
+              waiting: true,
+            },
+          ]
+        : [],
+    ),
   );
 
   constructor(private readonly client: RpcClient) {

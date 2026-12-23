@@ -42,6 +42,20 @@ function setup(capabilities = ["activity.subscribe", "overview.subscribe", "conv
 }
 
 describe("OverviewStore", () => {
+  it("lists what a bot in the background asks once its turn is over", async () => {
+    const { overview, socket } = setup();
+    const permission = { call_id: "c", summary: "write a.txt", reason: "r", expires_at: 9 };
+    socket().reply("overview.subscribe", [
+      pulse(1, { permission: { ...permission, bot: "writer", arguments: { path: "a.txt" } } }),
+      // Of the turn under way: the events of the conversation tell it.
+      pulse(2, { state: "permission", permission }),
+    ]);
+    await settle();
+    expect(overview.asked).toMatchObject([
+      { conversation: 1, callId: "c", bot: "writer", name: "write", args: { path: "a.txt" } },
+    ]);
+  });
+
   it("takes the snapshot, then the pulses", async () => {
     const { overview, socket } = setup();
     expect(overview.loaded).toBe(false);

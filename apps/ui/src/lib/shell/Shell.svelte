@@ -5,7 +5,7 @@
   import { defaultLook } from "../avatar/look";
   import { isOne } from "../i18n";
   import { router } from "../router/router.svelte";
-  import { bots, chats, client, conversations, prefs, session, ui } from "../stores";
+  import { bots, chats, client, conversations, pendingRequests, prefs, session, ui } from "../stores";
   import Button from "../ui/Button.svelte";
   import EmptyState from "../ui/EmptyState.svelte";
   import Icon from "../ui/Icon.svelte";
@@ -26,7 +26,7 @@
   ] as const;
   // The tab bar only floats on the root screens.
   const root = $derived(tabs.some((tab) => tab.href === router.path));
-  const pending = $derived(chats.pending.length);
+  const pending = $derived(pendingRequests().length);
   // The conversation's own island already has its amber "OK" key.
   const requests = $derived(pending > 0 && found?.route.component !== Chat);
   let pillHeight = $state(0);

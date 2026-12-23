@@ -1,5 +1,6 @@
 // The open conversations: history, live events, and what can be done in them.
 import { untrack } from "svelte";
+import type { TaskInfo } from "../proto/TaskInfo";
 import type { Conversation } from "../proto/Conversation";
 import type { Effort } from "../proto/Effort";
 import type { Event } from "../proto/Event";
@@ -11,6 +12,7 @@ import {
   apply,
   empty,
   fromHistory,
+  follow,
   pendingPermissions,
   type PendingPermission,
   type Transcript,
@@ -67,6 +69,12 @@ export class ChatStore {
       }
       return this.views[id];
     });
+  }
+
+  /** Brings the background calls of a conversation up to date with its tickets. */
+  follow(id: number, tasks: TaskInfo[]) {
+    const view = this.views[id];
+    if (view && !view.loading) follow(view, tasks);
   }
 
   forget(id: number) {

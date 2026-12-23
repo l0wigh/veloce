@@ -9,9 +9,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use futures::future::{AbortHandle, Abortable, BoxFuture};
+use serde_json::Value;
 use tokio::sync::{broadcast, mpsc};
 use veloce_memory::Store;
-use veloce_proto::{ContentPart, Event, TaskInfo, TaskState};
+use veloce_proto::{ContentPart, Event, PulsePermission, TaskInfo, TaskState};
 
 use crate::agent::Desk;
 
@@ -21,6 +22,14 @@ pub(crate) const ANSWER_TIMEOUT: Duration = Duration::from_secs(600);
 /// A running ticket, and what cuts its work short.
 struct Running {
     abort: AbortHandle,
+}
+
+/// Something changed among the tickets of a conversation.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Change {
+    pub conversation: i64,
+    /// An answer came while no turn ran: it is news for the human.
+    pub answered: bool,
 }
 
 /// The turn of a conversation that receives what its durable tickets say.
@@ -34,6 +43,16 @@ pub(crate) struct Active {
     pub answers: mpsc::UnboundedSender<ContentPart>,
 }
 
+/// Longest arguments shown with a request, once written as JSON.
+const MAX_ARGUMENTS: usize = 100_000;
+
+/// A permission that a durable ticket waits for.
+struct Request {
+    ticket: i64,
+    shown: PulsePermission,
+    answer: mpsc::UnboundedSender<(String, bool)>,
+}
+
 /// What the durable tickets of one conversation hand over to its turns.
 #[derive(Default)]
 pub(crate) struct ConversationTasks {
@@ -41,6 +60,8 @@ pub(crate) struct ConversationTasks {
     active: Mutex<Option<Active>>,
     /// Answers arrived while no turn ran, by ticket number.
     pending: Mutex<BTreeMap<i64, ContentPart>>,
+    /// Permissions asked and not answered yet, the oldest first.
+    requests: Mutex<Vec<Request>>,
 }
 
 impl ConversationTasks {
@@ -55,12 +76,28 @@ impl ConversationTasks {
         }
     }
 
-    /// Gives an answer to the turn under way, or keeps it for the next.
-    fn deliver(&self, id: i64, mut answer: ContentPart) {
+    /// The permission to show first, among those that wait.
+    pub fn request(&self) -> Option<PulsePermission> {
+        lock(&self.requests).first().map(|r| r.shown.clone())
+    }
+
+    /// Answers the request about `call_id`; `false` if it does not wait.
+    pub fn answer(&self, call_id: &str, allow: bool) -> bool {
+        let mut requests = lock(&self.requests);
+        let Some(at) = requests.iter().position(|r| r.shown.call_id == call_id) else {
+            return false;
+        };
+        let _ = requests.remove(at).answer.send((call_id.to_owned(), allow));
+        true
+    }
+
+    /// Gives an answer to the turn under way, or keeps it for the next:
+    /// `true` if it is kept.
+    fn deliver(&self, id: i64, mut answer: ContentPart) -> bool {
         let mut active = lock(&self.active);
         if let Some(turn) = active.as_ref() {
             match turn.answers.send(answer) {
-                Ok(()) => return,
+                Ok(()) => return false,
                 // The turn is gone: the next one will read it.
                 Err(sent) => {
                     answer = sent.0;
@@ -69,6 +106,7 @@ impl ConversationTasks {
             }
         }
         lock(&self.pending).insert(id, answer);
+        true
     }
 
     /// The answers arrived while no turn ran, in ticket order.
@@ -90,11 +128,8 @@ pub struct TaskStore {
     running: Mutex<HashMap<i64, Running>>,
     /// What each conversation hands over to its turns.
     conversations: Mutex<HashMap<i64, Arc<ConversationTasks>>>,
-    /// The permission requests of background tickets, by call: who
-    /// answers them, if a turn can still show them.
-    permissions: Mutex<HashMap<String, mpsc::UnboundedSender<(String, bool)>>>,
     /// The conversations whose tickets changed.
-    changes: broadcast::Sender<i64>,
+    changes: broadcast::Sender<Change>,
 }
 
 impl TaskStore {
@@ -108,7 +143,6 @@ impl TaskStore {
             next,
             running: Mutex::new(HashMap::new()),
             conversations: Mutex::new(HashMap::new()),
-            permissions: Mutex::new(HashMap::new()),
             changes: broadcast::channel(256).0,
         })
     }
@@ -149,7 +183,7 @@ impl TaskStore {
         let info = self
             .store
             .insert_task(id, conversation, caller, target, kind, input)?;
-        let _ = self.changes.send(conversation);
+        self.changed(conversation, false);
         Ok(info)
     }
 
@@ -182,7 +216,7 @@ impl TaskStore {
             Some("stopped on request".into()),
             Some(true),
         )?;
-        let _ = self.changes.send(info.conversation);
+        self.changed(info.conversation, false);
         self.get(id)?.ok_or_else(|| format!("no ticket #{id}"))
     }
 
@@ -251,39 +285,35 @@ impl TaskStore {
     }
 
     /// The conversations whose tickets changed.
-    pub(crate) fn subscribe(&self) -> broadcast::Receiver<i64> {
+    pub(crate) fn subscribe(&self) -> broadcast::Receiver<Change> {
         self.changes.subscribe()
     }
 
-    /// Watches a permission request of a background ticket: shown while the
-    /// calling turn runs, refused once the delay is over otherwise.
-    fn watch_permission(
-        self: &Arc<Self>,
-        call_id: String,
-        sender: mpsc::UnboundedSender<(String, bool)>,
-    ) {
-        lock(&self.permissions).insert(call_id.clone(), sender);
+    fn changed(&self, conversation: i64, answered: bool) {
+        // Nobody listening is not an error.
+        let _ = self.changes.send(Change {
+            conversation,
+            answered,
+        });
+    }
+
+    /// Keeps a permission request of a ticket until it is answered: shown by
+    /// the pulse of the conversation, refused once the delay is over.
+    fn watch_permission(self: &Arc<Self>, conversation: i64, mut request: Request) {
+        let expires = std::time::UNIX_EPOCH.elapsed().unwrap_or_default() + ANSWER_TIMEOUT;
+        request.shown.expires_at = Some(expires.as_secs());
+        let call_id = request.shown.call_id.clone();
+        let tasks = self.conversation(conversation);
+        lock(&tasks.requests).push(request);
+        self.changed(conversation, false);
         let store = self.clone();
         tokio::spawn(async move {
             tokio::time::sleep(ANSWER_TIMEOUT).await;
             // Refused at the expiry, if nobody answered meanwhile.
-            if let Some(sender) = lock(&store.permissions).remove(&call_id) {
-                let _ = sender.send((call_id, false));
+            if tasks.answer(&call_id, false) {
+                store.changed(conversation, false);
             }
         });
-    }
-
-    /// Routes the answer of a permission request of a background ticket.
-    /// `false` if no such request waits.
-    pub(crate) fn answer_permission(&self, call_id: &str, allow: bool) -> bool {
-        let sender = lock(&self.permissions).remove(call_id);
-        match sender {
-            Some(sender) => {
-                let _ = sender.send((call_id.to_owned(), allow));
-                true
-            }
-            None => false,
-        }
     }
 
     /// Runs `build` as a durable ticket, on the runtime: its events reach
@@ -321,12 +351,18 @@ impl TaskStore {
         // read twice.
         let deliver = info.kind != crate::cron::KIND;
         tokio::spawn(async move {
+            let mut said = Said {
+                ticket: id,
+                calling_turn,
+                permissions,
+                arguments: HashMap::new(),
+            };
             let mut work = Box::pin(Abortable::new(work, registration));
             let outcome = loop {
                 tokio::select! {
                     outcome = &mut work => break outcome,
                     event = received.recv() => match event {
-                        Some(event) => route(&store, conversation, calling_turn, event, &permissions),
+                        Some(event) => said.route(&store, conversation, event),
                         // The consultation holds the sender until it ends.
                         None => break (&mut work).await,
                     },
@@ -335,8 +371,10 @@ impl TaskStore {
             // What the consultation said last, before its answer.
             drop(work);
             while let Some(event) = received.recv().await {
-                route(&store, conversation, calling_turn, event, &permissions);
+                said.route(&store, conversation, event);
             }
+            // Over, stopped or not: what it asked is no longer to answer.
+            lock(&store.conversation(conversation).requests).retain(|r| r.ticket != id);
             let (content, is_error, over) = match outcome {
                 Ok(Ok(text)) => (text, false, true),
                 Ok(Err(error)) => (error, true, true),
@@ -346,6 +384,7 @@ impl TaskStore {
             if over {
                 let _ = store.set_state(id, TaskState::Done, Some(content.clone()), Some(is_error));
             }
+            let mut kept = false;
             if deliver {
                 let answer = ContentPart::Answer {
                     call_id,
@@ -355,44 +394,85 @@ impl TaskStore {
                     is_error,
                     command: None,
                 };
-                store.conversation(conversation).deliver(id, answer);
+                kept = store.conversation(conversation).deliver(id, answer);
             }
-            let _ = store.changes.send(conversation);
+            // Who stopped it knows already.
+            store.changed(conversation, kept && over);
         });
         Ok(ticket)
     }
 }
 
-/// Sends what a durable ticket says to the interfaces, but only while its
-/// calling turn runs: after it, a background ticket shows nothing and
-/// wakes nobody.
-fn route(
-    store: &Arc<TaskStore>,
-    conversation: i64,
+/// What a durable ticket says while it works.
+struct Said {
+    ticket: i64,
     calling_turn: Option<u64>,
-    event: Event,
-    permissions: &mpsc::UnboundedSender<(String, bool)>,
-) {
-    if let Some(call_id) = asked(&event) {
-        store.watch_permission(call_id.to_owned(), permissions.clone());
-    }
-    let Some(turn) = calling_turn else {
-        return;
-    };
-    let tasks = store.conversation(conversation);
-    let active = lock(&tasks.active);
-    if let Some(active) = active.as_ref().filter(|active| active.id == turn) {
-        let _ = active.events.send(event);
+    permissions: mpsc::UnboundedSender<(String, bool)>,
+    /// Arguments of the calls without a result yet, to show with a request.
+    arguments: HashMap<String, Value>,
+}
+
+impl Said {
+    /// Sends it to the interfaces, but only while its calling turn runs: after
+    /// it, only a permission request shows, through the pulse, and nothing
+    /// wakes anybody.
+    fn route(&mut self, store: &Arc<TaskStore>, conversation: i64, event: Event) {
+        let (bot, inner) = innermost(&event);
+        match inner {
+            Event::ToolCallRequested { call, .. } => {
+                self.arguments
+                    .insert(call.id.clone(), call.arguments.clone());
+            }
+            Event::ToolResult { call_id, .. } => {
+                self.arguments.remove(call_id);
+            }
+            Event::PermissionAsked {
+                call_id,
+                summary,
+                reason,
+                ..
+            } => {
+                let arguments = self.arguments.get(call_id);
+                let shown = PulsePermission {
+                    call_id: call_id.clone(),
+                    summary: summary.clone(),
+                    reason: reason.clone(),
+                    expires_at: None,
+                    bot: bot.map(str::to_owned),
+                    arguments: arguments
+                        .filter(|a| a.to_string().len() <= MAX_ARGUMENTS)
+                        .cloned(),
+                };
+                let request = Request {
+                    ticket: self.ticket,
+                    shown,
+                    answer: self.permissions.clone(),
+                };
+                store.watch_permission(conversation, request);
+            }
+            _ => {}
+        }
+        let Some(turn) = self.calling_turn else {
+            return;
+        };
+        let tasks = store.conversation(conversation);
+        let active = lock(&tasks.active);
+        if let Some(active) = active.as_ref().filter(|active| active.id == turn) {
+            let _ = active.events.send(event);
+        }
     }
 }
 
-/// The call a permission request is about, however deep it is wrapped.
-fn asked(event: &Event) -> Option<&str> {
-    match event {
-        Event::PermissionAsked { call_id, .. } => Some(call_id),
-        Event::Delegated { event, .. } => asked(event),
-        _ => None,
+/// The event itself, however deep it is wrapped, and the bot that says it.
+fn innermost(mut event: &Event) -> (Option<&str>, &Event) {
+    let mut from = None;
+    while let Event::Delegated {
+        bot, event: inner, ..
+    } = event
+    {
+        (from, event) = (Some(bot.as_str()), inner);
     }
+    (from, event)
 }
 
 /// Milliseconds since the epoch.

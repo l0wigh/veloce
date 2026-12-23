@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Event } from "../proto/Event";
 import type { Message } from "../proto/Message";
+import type { TaskInfo } from "../proto/TaskInfo";
 import { status } from "../../routes/chat/tools";
 import {
   answered,
   apply,
   awaited,
   empty,
+  follow,
   fromHistory,
   type Item,
   lastReply,
@@ -397,6 +399,33 @@ describe("background asks", () => {
     apply(t, answer(1, "b", 2, "broke", true));
     expect(status(tool(t, 1, 1), true)).toBe("failed");
     expect(t.items.map((i) => i.kind)).toEqual(["user", "turn"]);
+  });
+
+  it("follows a ticket once its turn is over", () => {
+    const task = (state: TaskInfo["state"], more: Partial<TaskInfo> = {}): TaskInfo[] => [
+      { id: 1, conversation: 1, caller: "lead", target: "x", kind: "ask", state, created: 1, ...more },
+    ];
+    const over = () => play([...start, end(1)]);
+    const t = over();
+    expect(status(tool(t, 1), false)).toBe("stopped");
+    follow(t, task("running"));
+    expect(status(tool(t, 1), false)).toBe("background");
+    // `y` has no ticket here: it stays as the end of the turn left it.
+    expect(status(tool(t, 1, 1), false)).toBe("stopped");
+    follow(t, task("done", { result: "found", is_error: false, ended: 5 }));
+    expect(status(tool(t, 1), false)).toBe("done");
+    expect(tool(t, 1).background!.answer).toEqual({ content: "found", isError: false });
+
+    for (const state of ["stopped", "interrupted"] as const) {
+      const cut = over();
+      follow(cut, task("running"));
+      follow(cut, task(state));
+      expect(status(tool(cut, 1), false)).toBe("stopped");
+    }
+    // While the turn runs, its events tell it.
+    const live = play(start);
+    follow(live, task("done", { result: "found" }));
+    expect(tool(live, 1).background!.answer).toBeUndefined();
   });
 
   it("expects a subagent by its own name", () => {

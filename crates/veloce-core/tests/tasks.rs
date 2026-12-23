@@ -526,3 +526,81 @@ async fn a_durable_ticket_and_a_background_command_never_share_a_number() {
     // The command was never registered: only the durable ticket is.
     assert_eq!(tasks.list(conversation.id).unwrap().len(), 1);
 }
+
+/// What an open conversation shows, on a server.
+fn pulse(hub: &Hub, id: i64) -> veloce_proto::Pulse {
+    let mut all = hub.pulses();
+    all.retain(|p| p.conversation == id);
+    all.pop().expect("the conversation is open")
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_background_permission_is_shown_and_answered_once_the_turn_is_over() {
+    let (f, tasks, conversation) = durable("durable-asked", "strict");
+    let id = conversation.id;
+    let hub = Hub::new(f.team.clone());
+    let mut notices = hub.notices();
+    let (held, gate) = held();
+    f.script.calls("lead", vec![later("x", "a question")]);
+    f.script.text("lead", "on it");
+    f.script
+        .on("x", gate, Reply::Calls(vec![write("out.txt", "written")]));
+    f.script.text("x", "all done");
+    hub.send(id, "go".into(), None).await.unwrap();
+    wait_for(|| hub.conversation(id).unwrap().unread).await;
+    hub.read(id).unwrap();
+    while notices.try_recv().is_ok() {}
+    assert_eq!(pulse(&hub, id).calls.len(), 1);
+
+    // The turn is over: the request shows in the pulse, with what is asked and
+    // by whom, and nothing wakes the human.
+    held.add_permits(1);
+    wait_for(|| pulse(&hub, id).permission.is_some()).await;
+    let asked = pulse(&hub, id).permission.unwrap();
+    assert_eq!(asked.bot.as_deref(), Some("x"));
+    assert_eq!(asked.arguments.unwrap()["content"], "written");
+    assert!(asked.expires_at.is_some());
+    assert!(notices.try_recv().is_err());
+
+    // Only the conversation it belongs to answers it.
+    let other = hub.create("lead", None).unwrap().id;
+    let answered = hub.answer(other, asked.call_id.clone(), true).await;
+    assert!(!answered.unwrap());
+    assert!(hub.answer(id, asked.call_id.clone(), true).await.unwrap());
+    assert!(pulse(&hub, id).permission.is_none());
+    assert!(!hub.answer(id, asked.call_id, true).await.unwrap());
+
+    // Over: no longer shown at work, and the conversation has something to read.
+    wait_for(|| tasks.list(id).unwrap()[0].state == TaskState::Done).await;
+    wait_for(|| hub.conversation(id).unwrap().unread).await;
+    assert_eq!(
+        std::fs::read_to_string(f.folder.join("out.txt")).unwrap(),
+        "written"
+    );
+    assert!(pulse(&hub, id).calls.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stopped_ticket_no_longer_asks_and_says_nothing_new() {
+    let (f, tasks, conversation) = durable("durable-asked-stop", "strict");
+    let id = conversation.id;
+    let hub = Hub::new(f.team.clone());
+    let (held, gate) = held();
+    f.script.calls("lead", vec![later("x", "a question")]);
+    f.script.text("lead", "on it");
+    f.script
+        .on("x", gate, Reply::Calls(vec![write("out.txt", "written")]));
+    hub.send(id, "go".into(), None).await.unwrap();
+    wait_for(|| hub.conversation(id).unwrap().unread).await;
+    hub.read(id).unwrap();
+    held.add_permits(1);
+    wait_for(|| pulse(&hub, id).permission.is_some()).await;
+    let call = pulse(&hub, id).permission.unwrap().call_id;
+
+    let ticket = tasks.list(id).unwrap()[0].id;
+    hub.stop_task(id, ticket).unwrap();
+    wait_for(|| pulse(&hub, id).permission.is_none()).await;
+    assert!(!hub.answer(id, call, true).await.unwrap());
+    assert!(!hub.conversation(id).unwrap().unread);
+    assert!(!f.folder.join("out.txt").exists());
+}

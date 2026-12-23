@@ -4,7 +4,7 @@ import { watchPush } from "../push";
 import { router } from "../router/router.svelte";
 import { RpcClient } from "../rpc/client";
 import { BotStore } from "./bots.svelte";
-import { ChatStore } from "./chats.svelte";
+import { ChatStore, type Pending } from "./chats.svelte";
 import { ConversationStore } from "./conversations.svelte";
 import { CronStore } from "./cronjobs.svelte";
 import { DraftStore } from "./drafts.svelte";
@@ -39,6 +39,13 @@ export const session = new SessionStore(client, undefined, () => {
   cronjobs.clear();
   drafts.clear();
 });
+
+/** Every request waiting for the user: told by the events, or by the tickets in the background. */
+export function pendingRequests(): Pending[] {
+  const told = chats.pending;
+  const known = new Set(told.map((p) => `${p.conversation}/${p.callId}`));
+  return [...told, ...overview.asked.filter((p) => !known.has(`${p.conversation}/${p.callId}`))];
+}
 
 export { prefs } from "./prefs.svelte";
 export { ui } from "./ui.svelte";

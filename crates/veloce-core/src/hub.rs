@@ -150,6 +150,9 @@ impl Status {
 
     fn pulse(&self, conversation: i64, bot: &str) -> Pulse {
         let awaiting_answer = self.awaiting_answer();
+        let tasks = (self.tasks.as_ref())
+            .and_then(|t| t.list(conversation).ok())
+            .unwrap_or_default();
         Pulse {
             conversation,
             bot: bot.to_owned(),
@@ -157,12 +160,18 @@ impl Status {
             awaiting_answer,
             turn_started_at: self.started,
             last_tool: self.pulse.last_tool.clone(),
-            calls: self.pulse.calls.clone(),
-            tasks: self
-                .tasks
-                .as_ref()
-                .and_then(|t| t.list(conversation).ok())
-                .unwrap_or_default(),
+            // The end of a ticket is an event only at the next turn: until
+            // then, the registry says which ones still work.
+            calls: (self.pulse.calls.iter())
+                .filter(|call| {
+                    let ticket = call.ticket.filter(|_| call.background).map(i64::from);
+                    !tasks
+                        .iter()
+                        .any(|t| Some(t.id) == ticket && t.state != TaskState::Running)
+                })
+                .cloned()
+                .collect(),
+            tasks,
             judged: self.pulse.judged.clone(),
             permission: self
                 .pending
@@ -178,9 +187,13 @@ impl Status {
                         summary: summary.clone(),
                         reason: reason.clone(),
                         expires_at: *expires_at,
+                        bot: None,
+                        arguments: None,
                     }),
                     _ => None,
-                }),
+                })
+                // Asked by a ticket whose turn is over: no event told it.
+                .or_else(|| self.tasks.as_ref()?.conversation(conversation).request()),
             questions: if awaiting_answer {
                 self.pulse.questions
             } else {
@@ -700,6 +713,9 @@ impl Live {
 
     /// Only forwards the answer to the current request.
     async fn answer(&self, call_id: String, allow: bool) -> bool {
+        // A durable ticket waits by itself, with or without a turn.
+        let tasks = lock(&self.status).tasks.clone();
+        let background = tasks.is_some_and(|t| t.conversation(self.id).answer(&call_id, allow));
         let matched = self.update(|s| {
             let matched = s.pending.take_if(|(id, _)| *id == call_id).is_some();
             if matched {
@@ -707,11 +723,11 @@ impl Live {
             }
             matched
         });
-        if matched {
+        if matched && !background {
             let answer = Command::Permission { call_id, allow };
             let _ = self.commands.send(answer).await;
         }
-        matched
+        matched || background
     }
 }
 
@@ -2068,10 +2084,13 @@ impl Hub {
             tokio::spawn(async move {
                 loop {
                     match changes.recv().await {
-                        Ok(changed) if changed == id => {
+                        Ok(change) if change.conversation == id => {
                             let Some(live) = weak.upgrade() else {
                                 return;
                             };
+                            if change.answered {
+                                live.unread();
+                            }
                             live.update(|_| ());
                             live.arm();
                         }
