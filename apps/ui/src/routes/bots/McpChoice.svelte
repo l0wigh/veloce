@@ -73,7 +73,7 @@
     </ul>
   {/if}
   {#if session.can("mcp.list")}
-    <a class="manage" href="/settings" onclick={router.follow}>{t("mcp_manage")}</a>
+    <a class="manage" href="/settings/mcp" onclick={router.follow}>{t("mcp_manage")}</a>
   {/if}
 </fieldset>
 

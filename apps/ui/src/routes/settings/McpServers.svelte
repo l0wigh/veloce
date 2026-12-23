@@ -3,7 +3,7 @@
   import type { McpAuthorize, McpEditable, McpServerInfo, McpState, McpTestResult } from "../../lib/rpc/mcp";
   import { client, session } from "../../lib/stores";
   import {
-    Button, Card, Checkbox, Chip, confirm, errorText, Input, Modal, Notice, PixelIcon, Section, showError,
+    Button, Card, Checkbox, Chip, confirm, errorText, Input, Modal, Notice, Page, PixelIcon, showError,
     Spinner, toasts,
   } from "../../lib/ui";
   import McpForm from "./McpForm.svelte";
@@ -212,7 +212,7 @@
   }
 </script>
 
-<Section title={t("title")}>
+<Page title={t("title")} back="/settings">
   <p class="muted">{t("help")}</p>
   {#if !session.can("mcp.list")}
     {#if session.info}<p>{t("unsupported")}</p>{/if}
@@ -308,7 +308,7 @@
       <div><Button onclick={() => edit(null)}>{t("add")}</Button></div>
     {/if}
   {/if}
-</Section>
+</Page>
 
 {#if form}
   <McpForm server={form.server} {taken} onclose={() => (form = null)} onsaved={saved} />

@@ -191,7 +191,7 @@ test("companions are calm: one animation per state, none when motion is reduced"
   await page.emulateMedia({ reducedMotion: "no-preference" });
   expect((await anim("stream")).length).toBeGreaterThan(0);
   // The "No animation" option of the settings.
-  await page.goto("/settings");
+  await page.goto("/settings/appearance");
   await page.getByRole("checkbox", { name: /animation/i }).check();
   await page.goto("/bots/atlas");
   await expect(page.getByTestId("appearance")).toBeVisible();
@@ -202,10 +202,10 @@ test("Mochi is gone: no choice of faces, pixel companions where it was", async (
   await veloce.install({ atlas: bot("atlas") });
   const page = await browsers.paired(DESKTOP);
   await newConversation(page, "atlas");
-  await page.goto("/settings");
+  await page.goto("/settings/appearance");
   await expect(page.getByText("Bot faces")).toHaveCount(0);
   await expect(page.locator("svg.mochi")).toHaveCount(0);
-  for (const path of ["/", "/new", "/bots", "/settings", "/rights"]) {
+  for (const path of ["/", "/new", "/bots", "/settings/appearance", "/rights"]) {
     await page.goto(path);
     await expect(page.locator("main")).toBeVisible();
     await expect(page.locator(".companion svg")).not.toHaveCount(0);

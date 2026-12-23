@@ -290,7 +290,7 @@ test("the logo is the mock-up's own V, on every screen that shows it", async ({ 
   expect(all.every((l) => l.same)).toBe(true);
   near(all[0].w, 22);
 
-  await page.goto("/settings");
+  await page.goto("/settings/appearance");
   await expect(page.locator(".tile.dark")).toBeVisible();
   all = await logos(page);
   expect(all.length).toBeGreaterThanOrEqual(4); // sidebar, two tiles, the icon
@@ -364,7 +364,11 @@ test("pairing, first run and the permission window do not overflow", async ({ ve
 });
 
 // ---------------------------------------------------------------- every page, every size
-const PAGES = ["/", "/new", "/bots", "/bots/new", "/bots/atlas", "/rights", "/cron", "/settings", "/settings/devices", "/c/1"];
+const PAGES = [
+  "/", "/new", "/bots", "/bots/new", "/bots/atlas", "/rights", "/cron", "/settings",
+  "/settings/appearance", "/settings/providers", "/settings/mcp", "/settings/usage",
+  "/settings/limits", "/settings/devices", "/settings/application", "/c/1",
+];
 
 for (const [device, options] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
   test(`${device}: every page — no sideways overflow, touch targets, 16px fields, dark and light`, async ({

@@ -6,11 +6,17 @@ import Chat from "../../routes/chat/Chat.svelte";
 import Conversations from "../../routes/conversations/Conversations.svelte";
 import NewConversation from "../../routes/conversations/NewConversation.svelte";
 import Cron from "../../routes/cron/Cron.svelte";
-import Devices from "../../routes/pair/Devices.svelte";
 import Overview from "../../routes/overview/Overview.svelte";
 import Rights from "../../routes/rights/Rights.svelte";
+import Devices from "../../routes/pair/Devices.svelte";
 import FirstRun from "../../routes/settings/FirstRun.svelte";
+import Appearance from "../../routes/settings/Appearance.svelte";
+import Application from "../../routes/settings/Application.svelte";
+import McpServers from "../../routes/settings/McpServers.svelte";
+import Providers from "../../routes/settings/Providers.svelte";
 import Settings from "../../routes/settings/Settings.svelte";
+import Spending from "../../routes/settings/Spending.svelte";
+import Usage from "../../routes/settings/Usage.svelte";
 import { match, type Params } from "../router/match";
 
 export interface Route {
@@ -34,7 +40,13 @@ export const routes: Route[] = [
   { pattern: "/rights", component: Rights, tab: "bots" },
   { pattern: "/cron", component: Cron, tab: "cron" },
   { pattern: "/settings", component: Settings, tab: "settings" },
+  { pattern: "/settings/appearance", component: Appearance, tab: "settings" },
+  { pattern: "/settings/providers", component: Providers, tab: "settings" },
+  { pattern: "/settings/mcp", component: McpServers, tab: "settings" },
+  { pattern: "/settings/usage", component: Usage, tab: "settings" },
+  { pattern: "/settings/limits", component: Spending, tab: "settings" },
   { pattern: "/settings/devices", component: Devices, tab: "settings" },
+  { pattern: "/settings/application", component: Application, tab: "settings" },
   { pattern: "/setup", component: FirstRun, tab: "settings", full: true },
 ];
 

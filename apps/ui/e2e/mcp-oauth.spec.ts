@@ -36,7 +36,7 @@ test("sign in by the window of the provider, sign out", async ({ veloce, browser
   await veloce.install({ atlas: bot("atlas") });
   await veloce.rpc("mcp.save", { name: "remote", config: { url: `${remote.url}/mcp`, auth: "oauth" } });
   const page = await browsers.paired(DESKTOP);
-  await page.goto("/settings");
+  await page.goto("/settings/mcp");
   const card = page.locator('[data-server="remote"]');
   await expect(card).toContainText("Not signed in");
   // Nothing to paste: the browser can reach this server.
@@ -83,7 +83,7 @@ test("without a public address, the address of the return is pasted", async ({ v
     back = answer.headers()["location"] ?? "";
     await route.fulfill({ status: 200, contentType: "text/html", body: "<p>unreachable</p>" });
   });
-  await page.goto("/settings");
+  await page.goto("/settings/mcp");
   const card = page.locator('[data-server="remote"]');
   await card.getByRole("button", { name: "Sign in", exact: true }).click();
   const field = card.getByLabel(/^Address of the page/);

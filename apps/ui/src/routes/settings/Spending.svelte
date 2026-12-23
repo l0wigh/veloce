@@ -2,7 +2,7 @@
   import { prefs, client, session } from "../../lib/stores";
   import type { Spending } from "../../lib/rpc/methods";
   import {
-    Button, Card, errorText, Input, Notice, Section, showError, Spinner, toasts,
+    Button, Card, errorText, Input, Notice, Page, showError, Spinner, toasts,
   } from "../../lib/ui";
   import { money, parseAmount, parseRoomCaps, parseSteps } from "./helpers";
   import { t } from "./messages";
@@ -71,8 +71,8 @@
   }
 </script>
 
-{#if session.can("spending.get")}
-  <Section title={t("limits")}>
+<Page title={t("limits")} back="/settings">
+  {#if session.can("spending.get")}
     {#if failed}
       <Notice tone="danger" role="alert">
         {failed}
@@ -169,8 +169,10 @@
         </form>
       </Card>
     {/if}
-  </Section>
-{/if}
+  {:else if session.info}
+    <p class="muted">{t("unsupported")}</p>
+  {/if}
+</Page>
 
 <style>
   .room {

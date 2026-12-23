@@ -76,6 +76,13 @@ export const t = messages(
 
     // Settings.
     appearance: "Appearance",
+    appearance_help: "Language, theme, animations and previews.",
+    application: "Application",
+    application_help: "Install Veloce, its version and updates.",
+    mcp: "MCP servers",
+    mcp_help: "Add tools and choose which bots may use them.",
+    usage_help: "Calls, tokens and estimated cost by period.",
+    limits_help: "Spending caps and tool steps per turn.",
     pwa_icon: "App icon",
     language: "Language",
     theme: "Theme",
@@ -275,6 +282,13 @@ export const t = messages(
       "Ce bot peut lire et modifier des fichiers et lancer des commandes sur l'ordinateur où tourne Veloce. Il vous demande avant tout geste risqué.",
 
     appearance: "Apparence",
+    appearance_help: "Langue, thème, animations et aperçus.",
+    application: "Application",
+    application_help: "Installation de Veloce, version et mises à jour.",
+    mcp: "Serveurs MCP",
+    mcp_help: "Ajoutez des outils et choisissez les bots qui peuvent les utiliser.",
+    usage_help: "Appels, tokens et coût estimé par période.",
+    limits_help: "Plafonds de dépense et étapes d’outils par tour.",
     pwa_icon: "Icône de l’app",
     language: "Langue",
     theme: "Thème",

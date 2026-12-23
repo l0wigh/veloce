@@ -18,7 +18,7 @@ throwaway home (`e2e/`); once, `bunx playwright install chromium-headless-shell`
 | `src/routes/chat/` | `Chat` (`/c/:id`) |
 | `src/routes/permissions/` | `PermissionsModal`, mounted once by the shell |
 | `src/routes/bots/` | `Bots` (`/bots`), `BotEditor` (`/bots/new`, `/bots/:name`) |
-| `src/routes/settings/` | `Settings` (`/settings`), `FirstRun` (`/setup`) |
+| `src/routes/settings/` | `Settings` (`/settings` and its categories), `FirstRun` (`/setup`) |
 
 A screen track replaces the files of its folder and adds what it needs there.
 The paths are in `src/lib/shell/routes.ts`; keep the names above. `src/lib/` is

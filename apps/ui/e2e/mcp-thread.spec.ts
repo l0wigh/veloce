@@ -110,7 +110,7 @@ test("a server that cannot start, and one to sign in to, are said in the thread"
   const login = page.locator('[data-mcp-notice="login"]');
   await expect(login).toContainText("MCP server remote: sign in to use it.");
   await login.getByRole("link", { name: "Open Settings" }).click();
-  await expect(page).toHaveURL(/\/settings$/);
+  await expect(page).toHaveURL(/\/settings\/mcp$/);
   await expect(page.locator('[data-server="remote"]')).toContainText("Not signed in");
 });
 

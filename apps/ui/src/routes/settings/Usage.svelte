@@ -1,7 +1,7 @@
 <script lang="ts">
   import { prefs, client, session } from "../../lib/stores";
   import {
-    Button, Card, errorText, Notice, Section, Select, Spinner,
+    Button, Card, errorText, Notice, Page, Select, Spinner,
   } from "../../lib/ui";
   import type { UsageSummary, UsageTotals } from "../../lib/rpc/methods";
   import { count, money, usageGroupLabel, type UsageGroupBy } from "./helpers";
@@ -67,8 +67,8 @@
   </dl>
 {/snippet}
 
-{#if session.can("usage.summary")}
-  <Section title={t("usage")}>
+<Page title={t("usage")} back="/settings">
+  {#if session.can("usage.summary")}
     <Select label={t("period")} options={periods} bind:value={period} />
     <Select label={t("group_by")} options={groups} bind:value={by} />
     {#if failed}
@@ -93,8 +93,10 @@
       {/if}
       <p class="muted">{t("estimate")} {t("tokens_note")}</p>
     {/if}
-  </Section>
-{/if}
+  {:else if session.info}
+    <p class="muted">{t("unsupported")}</p>
+  {/if}
+</Page>
 
 <style>
   dl {

@@ -24,6 +24,7 @@ export const t = messages(
 
     // Devices
     devices_title: "Devices",
+    devices_section: "Paired devices",
     devices_help:
       "These browsers can use your Veloce. Remove any you do not recognize or no longer use.",
     loading: "Loading your devices…",
@@ -86,6 +87,7 @@ export const t = messages(
     install_android: "Ouvrez le menu du navigateur, puis touchez « Ajouter à l’écran d’accueil ».",
 
     devices_title: "Appareils",
+    devices_section: "Appareils connectés",
     devices_help:
       "Ces navigateurs peuvent utiliser votre Veloce. Retirez ceux que vous ne reconnaissez pas ou n’utilisez plus.",
     loading: "Chargement de vos appareils…",

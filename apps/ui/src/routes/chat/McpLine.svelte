@@ -20,7 +20,7 @@
     {:else}
       {t("mcp_unavailable", { server, reason: visible(notice.reason) })}
     {/if}
-    <a href="/settings" onclick={router.follow}>{t("mcp_open_settings")}</a>
+    <a href="/settings/mcp" onclick={router.follow}>{t("mcp_open_settings")}</a>
   </span>
 </p>
 

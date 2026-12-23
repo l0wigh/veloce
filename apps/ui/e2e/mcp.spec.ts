@@ -17,7 +17,7 @@ const read = (path: string) => {
 test("add, test, enable and remove a server", async ({ veloce, browsers }) => {
   await veloce.install({ atlas: bot("atlas") });
   const page = await browsers.paired(PHONE);
-  await page.goto("/settings");
+  await page.goto("/settings/mcp");
   await expect(page.getByText("No server yet.")).toBeVisible();
 
   await page.getByRole("button", { name: "Add a server" }).click();
@@ -86,7 +86,7 @@ test("add, test, enable and remove a server", async ({ veloce, browsers }) => {
 test("another window and a stale form", async ({ veloce, browsers }) => {
   await veloce.install({ atlas: bot("atlas") });
   const page = await browsers.paired(PHONE);
-  await page.goto("/settings");
+  await page.goto("/settings/mcp");
   await expect(page.getByText("No server yet.")).toBeVisible();
 
   // Added from elsewhere: it appears without a reload.
@@ -130,7 +130,7 @@ test("a sign-in that cannot begin says why", async ({ veloce, browsers }) => {
     config: { url: "http://127.0.0.1:9/mcp", auth: "oauth" },
   });
   const page = await browsers.paired(PHONE);
-  await page.goto("/settings");
+  await page.goto("/settings/mcp");
   const card = page.locator('[data-server="remote"]');
   await expect(card).toContainText("Not signed in");
   await card.getByRole("button", { name: "Sign in" }).click();
@@ -153,7 +153,7 @@ for (const [label, options] of [
     });
     await veloce.rpc("mcp.save", { name: "web", config: { url: `https://example.com/${long}/mcp`, auth: "oauth" } });
     const page = await browsers.paired(options);
-    await page.goto("/settings");
+    await page.goto("/settings/mcp");
     const card = page.locator('[data-server="wide-server"]');
     await card.scrollIntoViewIfNeeded();
     const width = (selector: string) =>

@@ -8,9 +8,11 @@
   import Input from "../../lib/ui/Input.svelte";
   import Notice from "../../lib/ui/Notice.svelte";
   import Page from "../../lib/ui/Page.svelte";
+  import Section from "../../lib/ui/Section.svelte";
   import Spinner from "../../lib/ui/Spinner.svelte";
   import { confirm } from "../../lib/ui/confirm.svelte";
   import { errorText, showError } from "../../lib/ui/toast.svelte";
+  import Notifications from "../settings/Notifications.svelte";
   import AddDevice from "./AddDevice.svelte";
   import { DeviceList } from "./devices.svelte";
   import InstallHint from "./InstallHint.svelte";
@@ -73,9 +75,10 @@
 </script>
 
 <Page title={t("devices_title")} back="/settings">
-  <p class="muted">{t("devices_help")}</p>
+  <Section title={t("devices_section")}>
+    <p class="muted">{t("devices_help")}</p>
 
-  {#each devices.added as device (device.id)}
+    {#each devices.added as device (device.id)}
     <Notice tone="ok" role="status">
       {t("new_device", { name: device.name })}
       {#snippet action()}
@@ -144,7 +147,10 @@
     </Button>
   {/if}
 
-  <InstallHint />
+    <InstallHint />
+  </Section>
+
+  <Notifications />
 </Page>
 
 <style>

@@ -3,7 +3,7 @@
   import type { ProviderStatus } from "../../lib/proto/ProviderStatus";
   import { client, session } from "../../lib/stores";
   import {
-    Button, Card, Chip, confirm, errorText, Input, Modal, Notice, Section, Select, showError, Spinner, toasts,
+    Button, Card, Chip, confirm, errorText, Input, Modal, Notice, Page, Select, showError, Spinner, toasts,
   } from "../../lib/ui";
   import {
     allowanceNotice, keepLines, keyState, keyVariable, label, sortProviders, stateTone, toName,
@@ -211,7 +211,7 @@
   </form>
 {/snippet}
 
-<Section title={t("providers")}>
+<Page title={t("providers")} back="/settings">
   <p class="muted">{t("providers_help")}</p>
   {#if !session.can("provider.list")}
     {#if session.info}<p>{t("unsupported")}</p>{/if}
@@ -299,7 +299,7 @@
       <div><Button onclick={() => open(null)}>{t("add_provider")}</Button></div>
     {/if}
   {/if}
-</Section>
+</Page>
 
 {#if editing || adding}
   <Modal title={editing ? t("key_of", { name: label(editing.name) }) : t("add_provider")} onclose={close}>

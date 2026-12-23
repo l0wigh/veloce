@@ -70,6 +70,10 @@
       </div>
     </Card>
   </Section>
+{:else if session.info}
+  <Section title={t("push")}>
+    <p class="muted">{t("unsupported")}</p>
+  </Section>
 {/if}
 
 <style>

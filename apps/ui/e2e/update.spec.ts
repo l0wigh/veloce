@@ -139,7 +139,7 @@ test("the page looks quietly for a release, and Settings looks on demand", async
   await expect.poll(() => server.checks).toEqual([{ quiet: true }]);
   await expect(page.getByRole("button", { name: "Update", exact: true })).toHaveCount(0);
 
-  await page.goto("/settings");
+  await page.goto("/settings/application");
   const look = page.getByRole("button", { name: "Check for updates" });
   await look.click();
   await expect(page.getByRole("status").filter({ hasText: "Up to date (1.0.0)." })).toBeVisible();

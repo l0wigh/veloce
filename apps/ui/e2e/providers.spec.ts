@@ -43,7 +43,7 @@ test("a missing claude is installed from Settings with the fake installer", asyn
   fake(veloce, INSTALLER);
   await veloce.install({ atlas: bot("atlas") });
   const page = await browsers.paired(PHONE);
-  await page.goto("/settings");
+  await page.goto("/settings/providers");
   const card = page.locator(".card", { hasText: "Claude Code" });
   await expect(card.getByText("Program missing")).toBeVisible();
   await expect(card.getByText("is not installed on the computer")).toBeVisible();
@@ -70,7 +70,7 @@ test("a signed-in claude shows as connected", async ({ veloce, browsers }) => {
   await veloce.install({ atlas: bot("atlas") });
   putClaude(veloce, true);
   const page = await browsers.paired(PHONE);
-  await page.goto("/settings");
+  await page.goto("/settings/providers");
   const card = page.locator(".card", { hasText: "Claude Code" });
   await expect(card.getByText("Connected")).toBeVisible();
   await expect(card.getByText("Version 9.9.9 (Claude Code)")).toBeVisible();
@@ -125,7 +125,7 @@ test("Vibe shows its allowance once read, and its warnings", async ({ veloce, br
   putVibe(veloce, "Vibe plan: 12% used, resets on 22 Jan 2027.");
   await veloce.install({ atlas: bot("atlas") });
   const page = await browsers.paired(PHONE);
-  await page.goto("/settings");
+  await page.goto("/settings/providers");
   const card = page.locator(".card", { hasText: "Mistral (Vibe)" });
   await expect(card.getByText("Connected")).toBeVisible();
   await expect(card.getByText("Version vibe-acp 9.9.9")).toBeVisible();
@@ -143,7 +143,7 @@ test("Vibe used up warns that its bots are paused", async ({ veloce, browsers })
   putVibe(veloce, "Vibe plan: 100% used, resets on 3 Feb 2027. Vibe Code is paused until it resets.");
   await veloce.install({ atlas: bot("atlas") });
   const page = await browsers.paired(PHONE);
-  await page.goto("/settings");
+  await page.goto("/settings/providers");
   const card = page.locator(".card", { hasText: "Mistral (Vibe)" });
   await expect(card.getByRole("alert")).toContainText("Allowance used up", { timeout: 20_000 });
   await expect(card.getByText("Vibe allowance: 100% used, resets on 3 Feb 2027")).toBeVisible();
@@ -156,7 +156,7 @@ test("Vibe not signed in shows its command, and without its program an Install b
   putVibe(veloce, "unused", false);
   await veloce.install({ atlas: bot("atlas") });
   const page = await browsers.paired(PHONE);
-  await page.goto("/settings");
+  await page.goto("/settings/providers");
   const card = page.locator(".card", { hasText: "Mistral (Vibe)" });
   await expect(card.getByText("Not connected")).toBeVisible();
   await expect(card.getByText("veloce login mistral-vibe")).toBeVisible();
