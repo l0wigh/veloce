@@ -112,7 +112,7 @@ policy = "auto"                 # strict | auto | smart (default) | yolo
                                 # /tmp is a work area like the project (read; write from auto); `smart`'s judge sees the human's request (2000 chars), also for bots called by `ask`
 can_create_bots = false
 # max_tokens = 8000
-# context_window = 200000       # compaction starts at 70 %
+# context_window = 200000       # 400000 by default, whatever the model: set it for a smaller one; compaction starts at 70 %
 # light_model = "..."           # same provider, used for summaries and reflection
 # reflect_every = 10            # 0 disables; needs `skills` or `memory`
 # judge_model = "..."           # same provider; judges calls under `smart`

@@ -10,16 +10,13 @@ use veloce_proto::{ContentPart, Message, Role, ToolDef, Usage};
 use veloce_providers::{Chunk, Provider, Request};
 
 pub(crate) const RECALL: &str = "recall";
-/// Window assumed when the bot does not set it, in tokens.
-const DEFAULT_WINDOW: u64 = 64_000;
+/// Window assumed when the bot does not set it, in tokens, whatever its model:
+/// a bot on a smaller one must set `context_window`.
+const DEFAULT_WINDOW: u64 = 400_000;
 /// Turns kept verbatim after a compaction.
 const KEEP_TURNS: usize = 4;
 /// A longer tool result is pruned once old.
 const BIG_RESULT: usize = 2_000;
-/// Window assumed during a turn when the bot does not set it, in tokens. Higher
-/// than `DEFAULT_WINDOW`: lightening too early would make the bot read its
-/// files again for nothing.
-const TURN_WINDOW: u64 = 128_000;
 /// A longer text is cut in the request for a summary, in characters.
 const SUMMARY_TEXT: usize = 4_000;
 
@@ -386,7 +383,7 @@ impl Lightening {
         let mut size = self.counted.map_or(local, |(counted, then)| {
             local.max(counted + local.saturating_sub(then))
         });
-        let window = window.unwrap_or(TURN_WINDOW);
+        let window = window.unwrap_or(DEFAULT_WINDOW);
         if grow && size > window.saturating_mul(7) / 10 {
             let steps = messages.iter().enumerate().rev();
             let kept = steps
