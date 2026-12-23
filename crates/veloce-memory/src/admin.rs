@@ -158,6 +158,24 @@ fn detach_usage(db: &Connection, id: i64) -> rusqlite::Result<()> {
     .map(drop)
 }
 
+/// The number of a conversation may be given again: a cron job that wrote in
+/// it has none anymore, and its tickets go.
+fn detach_runs(db: &Connection, id: i64) -> rusqlite::Result<()> {
+    db.execute(
+        "UPDATE cronjobs SET conversation = NULL, dedicated = 0 WHERE conversation = ?1",
+        [id],
+    )?;
+    // So may the number of a ticket, once the server starts again: no job
+    // keeps the one of a ticket that goes.
+    db.execute(
+        "UPDATE cronjobs SET last_ticket = NULL
+         WHERE last_ticket IN (SELECT id FROM tasks WHERE conversation = ?1)",
+        [id],
+    )?;
+    db.execute("DELETE FROM tasks WHERE conversation = ?1", [id])
+        .map(drop)
+}
+
 /// Without this, the deleted text would remain readable in the file.
 fn erase(db: &Connection) -> Result<()> {
     db.execute_batch(
@@ -204,7 +222,9 @@ impl Store {
             .collect()
     }
 
-    /// Erases a conversation and the memory of the bots it called upon.
+    /// Erases a conversation and the memory of the bots it called upon. Its
+    /// tickets go with it and the cron jobs that wrote in it are detached:
+    /// its number may be given again.
     pub fn delete_conversation(&self, id: i64) -> Result<()> {
         if self.conversation(id)?.is_none() {
             return Err(veloce_i18n::t!("memory.conversation_not_found", id = id));
@@ -225,6 +245,7 @@ impl Store {
         tx.execute("DELETE FROM conversations WHERE id = ?1", [id])
             .map_err(text)?;
         detach_usage(&tx, id).map_err(text)?;
+        detach_runs(&tx, id).map_err(text)?;
         tx.commit().map_err(text)?;
         erase(&db)
     }
@@ -279,7 +300,9 @@ impl Store {
     }
 
     /// Erases the conversations and memories of a bot, including what it
-    /// remembered when others called upon it.
+    /// remembered when others called upon it. The tickets of its conversations
+    /// go with them and the cron jobs that wrote there are detached; the jobs
+    /// of the bot itself are left to the caller.
     pub fn delete_bot_data(&self, bot: &str) -> Result<()> {
         let own: Vec<i64> = self
             .conversations()?
@@ -315,6 +338,7 @@ impl Store {
             tx.execute("DELETE FROM conversations WHERE id = ?1", [id])
                 .map_err(text)?;
             detach_usage(&tx, id).map_err(text)?;
+            detach_runs(&tx, id).map_err(text)?;
         }
         let scope = format!("bot:{bot}");
         tx.execute(
@@ -329,6 +353,7 @@ impl Store {
     }
 
     /// Empties the database. The caller holds the locks of `claim_all`.
+    /// The cron jobs are configuration: they stay, without what they ran.
     pub fn wipe(&self) -> Result<()> {
         let db = self.lock();
         db.execute_batch(
@@ -337,6 +362,9 @@ impl Store {
              DELETE FROM summaries; DELETE FROM traces; DELETE FROM notes; DELETE FROM memories; DELETE FROM memories_fts;
              DELETE FROM skill_versions; DELETE FROM usage;
              DELETE FROM devices; DELETE FROM pairings; DELETE FROM pairing_guard;
+             DELETE FROM tasks;
+             UPDATE cronjobs
+             SET conversation = NULL, dedicated = 0, last_run = NULL, last_ticket = NULL;
              COMMIT;",
         )
         .map_err(text)?;

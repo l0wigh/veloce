@@ -973,11 +973,13 @@ impl Store {
     }
 
     /// Keeps the `keep` most recent tickets of `kind` in the conversation and
-    /// deletes the older ones. Returns the number of tickets deleted.
+    /// deletes the older ones, except a ticket that still runs: it is never
+    /// deleted. Returns the number of tickets deleted.
     pub fn prune_tasks(&self, conversation: i64, kind: &str, keep: usize) -> Result<usize> {
         self.lock()
             .execute(
-                "DELETE FROM tasks WHERE conversation = ?1 AND kind = ?2 AND id NOT IN (
+                "DELETE FROM tasks WHERE conversation = ?1 AND kind = ?2
+                 AND state <> 'running' AND id NOT IN (
                      SELECT id FROM tasks WHERE conversation = ?1 AND kind = ?2
                      ORDER BY id DESC LIMIT ?3)",
                 params![conversation, kind, keep as i64],
@@ -986,27 +988,69 @@ impl Store {
     }
 
     /// Keeps the `keep` last messages of the conversation and deletes the
-    /// older ones, with their indexed text. Returns the number of messages
-    /// deleted.
+    /// older ones, with their indexed text and their notes. Only messages a
+    /// summary already covers go: what the model still reads (the messages
+    /// after the summary) is never cut, so no tool result loses its call.
+    /// The bots called upon keep their messages under `chat#<id>/…`: each of
+    /// these keys is pruned the same way, against its own summary and its own
+    /// last messages. The traces older than the newest message a key loses go
+    /// with it: their turn is no longer shown. Returns the number of messages
+    /// deleted, all keys together.
     pub fn prune_messages(&self, conversation: i64, keep: usize) -> Result<usize> {
-        let conv = chat_key(conversation);
+        let root = chat_key(conversation);
+        let keep = keep as i64;
         let mut db = self.lock();
         let tx = db.transaction().map_err(text)?;
-        // The indexed text goes first, as when a conversation is dropped.
-        tx.execute(
-            "DELETE FROM messages_fts WHERE rowid IN (
-                 SELECT id FROM messages WHERE conv = ?1 AND id NOT IN (
-                     SELECT id FROM messages WHERE conv = ?1 ORDER BY id DESC LIMIT ?2))",
-            params![conv, keep as i64],
-        )
-        .map_err(text)?;
-        let deleted = tx
-            .execute(
-                "DELETE FROM messages WHERE conv = ?1 AND id NOT IN (
-                     SELECT id FROM messages WHERE conv = ?1 ORDER BY id DESC LIMIT ?2)",
-                params![conv, keep as i64],
+        // Only a key that has a summary can lose messages. The `/` keeps
+        // `chat#4` apart from `chat#42`.
+        let keys: Vec<String> = {
+            let mut query = tx
+                .prepare(
+                    "SELECT conv FROM summaries
+                     WHERE conv = ?1 OR instr(conv, ?1 || '/') = 1",
+                )
+                .map_err(text)?;
+            query
+                .query_map([&root], |r| r.get(0))
+                .map_err(text)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(text)?
+        };
+        // The messages of a key that go: covered by its summary, and older
+        // than its `keep` last ones.
+        const DOOMED: &str = "SELECT id FROM messages WHERE conv = ?1
+             AND id <= COALESCE((SELECT upto FROM summaries WHERE conv = ?1), 0)
+             AND id NOT IN (SELECT id FROM messages WHERE conv = ?1 ORDER BY id DESC LIMIT ?2)";
+        let mut deleted = 0;
+        for key in keys {
+            // The indexed text goes first, as when a conversation is dropped.
+            tx.execute(
+                &format!("DELETE FROM messages_fts WHERE rowid IN ({DOOMED})"),
+                params![key, keep],
             )
             .map_err(text)?;
+            tx.execute(
+                &format!("DELETE FROM notes WHERE conv = ?1 AND anchor IN ({DOOMED})"),
+                params![key, keep],
+            )
+            .map_err(text)?;
+            // A trace is written during its turn, the messages when it ends:
+            // older than a message that goes, it is of a turn out of sight.
+            tx.execute(
+                &format!(
+                    "DELETE FROM traces WHERE conv = ?1 AND created <
+                     (SELECT MAX(created) FROM messages WHERE id IN ({DOOMED}))"
+                ),
+                params![key, keep],
+            )
+            .map_err(text)?;
+            deleted += tx
+                .execute(
+                    &format!("DELETE FROM messages WHERE id IN ({DOOMED})"),
+                    params![key, keep],
+                )
+                .map_err(text)?;
+        }
         tx.commit().map_err(text)?;
         Ok(deleted)
     }
