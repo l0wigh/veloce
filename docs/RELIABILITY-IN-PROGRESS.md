@@ -18,7 +18,7 @@ agreement.
 | Lot 2c — overview UI (state, result, Stop/Restart buttons) | committed (`dd22da0`), verified by athena (vitest 353/353, svelte-check 0/0) |
 | Block 3 — process state `unknown` after a restart (keep processes) | committed (`186063f`), verified by athena; setsid descendant limit documented in PROGRESS.md |
 | Block 4 — per-room cost grouping and optional room cap | committed (986c89b), verified by orion (targeted tests) |
-| Block 5 — export/import proof incl. the `tasks` table | not started |
+| Block 5 — export/import proof incl. the `tasks` table | done (23/12): real backup restored in an empty home and compared table by table; gaps fixed, see PROGRESS.md |
 
 ## API surface (for cronjobs and other conversations)
 
@@ -58,9 +58,9 @@ Semantics (lot 2b, committed):
   between turns, it is injected at the start of the next turn (one line per ticket, ticket order).
 - `stopped` = ended on request (job stop / `task.stop` / UI); the abort really cuts the delegated
   turn. `interrupted` = the server stopped while it ran; explicit restart only.
-- Permission request of a background ticket while no turn of the conversation is active: asked
-  with the normal 600 s expiry, then refused automatically. Never a push, never a wake-up.
-  (Being written into `docs/PROTOCOL.md` by the lot 2b work.)
+- Permission request of a background ticket while no turn of the conversation is active: shown by
+  the pulse (`permission` with `bot` and `arguments`), answered by `permission.answer`, refused
+  after 600 s without an answer. Never a push, never a wake-up.
 - Costs are recorded in `usage` with `caller` = the bot that entrusted the ticket and
   `conversation` = the owner; existing turn/day caps apply to the delegated turn.
 
@@ -69,16 +69,10 @@ Semantics (lot 2b, committed):
 - Lot 2b is committed (`1184935`); the ticket-number collision found in review (turn-local numbers,
   per-turn from 1, vs durable numbers, global from 1) is fixed there with an A/B-proven
   non-collision test.
-- No end-to-end scenario has been run yet (the plan requires one before the branch is done:
-  a `wait: false` ask survives the calling turn, another turn sees and stops it, a restart does
-  not replay it, etc.).
-- The 13 `veloce-core` test failures + blocked `parallel.rs` are pre-existing on clean HEAD
-  (proven by A/B on `1521421`), not caused by this branch.
+- The end-to-end scenario is `apps/ui/e2e/durable.spec.ts`.
+- The "13 pre-existing `veloce-core` failures" once written here were wrong: they came from the
+  default `/tmp`. With `TMPDIR=/var/tmp/veloce-athena` everything passes.
 
 ## Parallel work, NOT on this branch
 
-- Models fetched on demand per provider (no hardcoded lists): worktree
-  `/home/debian/veloce-work/wt-modeles-dynamiques`, branch `modeles-dynamiques` from `master`.
-  API providers already fetch `/models` via `provider.models`; the remaining hardcoded lists
-  are `vibe-acp` and the `claude` program (kept as documented fallback if they offer no
-  listing), plus the UI default-model suggestions.
+- Models listed by the providers: merged (`5c20c20`, `f68c27e`).
