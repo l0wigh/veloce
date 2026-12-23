@@ -203,6 +203,12 @@ fn create(team: &Team, spec: BotSpec, persona_text: Option<&str>) -> Result<BotD
     );
     let mut spec = check(&config, spec)?;
     ensure!(spec.parent.is_none(), t!("setup.web.parent"));
+    // Written here, a job would wait for the next start to be known: they are
+    // added through `cron.add`, which checks and records them at once.
+    ensure!(
+        spec.cron.is_empty(),
+        "a bot is created without cron jobs: add them with `cron.add`"
+    );
     // A persona of another bot can be shared; otherwise the bot has its own.
     let shared = match (&spec.persona, persona_text) {
         (Some(persona), None) if *persona != name => {
@@ -264,6 +270,9 @@ fn update(team: &Team, spec: BotSpec, persona_text: Option<&str>) -> Result<BotD
     if text.is_none() && spec.persona.is_some() {
         config.persona(&spec)?;
     }
+    // The cron jobs of a bot change through `cron.*` alone: sent back by an
+    // editor opened before a job was added, the list would erase it.
+    spec.cron = config.stored_bot(&name)?.cron;
     config.update_bot(&spec, text)?;
     details(&team.config()?, team, &name)
 }
@@ -485,6 +494,45 @@ mod tests {
             std::fs::read_to_string(home.join("personas/a.md")).unwrap(),
             "Kind."
         );
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_cron_jobs_of_a_bot_change_through_cron_alone() {
+        let (mut client, home) = client("cron");
+        let c = &mut client;
+        let job = json!({"name": "daily", "schedule": "0 9 * * *", "prompt": "Hi."});
+        let mut spec = bot("a");
+        spec["cron"] = json!([job]);
+        let refused = ask(c, "bot.create", json!({"spec": spec})).await;
+        assert!(refused.unwrap_err().contains("cron.add"));
+        assert!(!home.join("bots/a.toml").exists());
+
+        spec["cron"] = json!([]);
+        ask(c, "bot.create", json!({"spec": spec})).await.unwrap();
+        // A job added to the file after the editor was opened.
+        let file = home.join("bots/a.toml");
+        let mut text = std::fs::read_to_string(&file).unwrap();
+        text.push_str("\n[[cron]]\nname = \"daily\"\nschedule = \"0 9 * * *\"\nprompt = \"Hi.\"\n");
+        std::fs::write(&file, text).unwrap();
+
+        // Sent back without it, or with another one: the file keeps its own.
+        for sent in [
+            json!([]),
+            json!([{"name": "other", "schedule": "* * * * *", "prompt": "X"}]),
+        ] {
+            spec["cron"] = sent;
+            spec["role"] = json!("Dev");
+            let updated = ask(c, "bot.update", json!({"spec": spec})).await.unwrap();
+            assert_eq!(updated["spec"]["cron"][0]["name"], "daily", "{updated}");
+            assert_eq!(updated["spec"]["cron"].as_array().unwrap().len(), 1);
+            assert_eq!(updated["spec"]["role"], "Dev");
+            let text = std::fs::read_to_string(&file).unwrap();
+            assert!(
+                text.contains("name = \"daily\"") && !text.contains("other"),
+                "{text}"
+            );
+        }
         std::fs::remove_dir_all(home).unwrap();
     }
 

@@ -251,6 +251,22 @@ pub struct Hub {
     folders: Mutex<bool>,
     /// Being deleted: not to be opened again meanwhile.
     deleting: Mutex<HashSet<i64>>,
+    /// The cron jobs whose run is being started: from the look at the last
+    /// ticket to the write of the new one, a second start of the same job
+    /// (a tick and a `cron.run` at once) would not see the first.
+    launching: Mutex<HashSet<String>>,
+}
+
+/// Holds a cron job in [`Hub::launching`] until its run is started.
+struct Launching<'a> {
+    hub: &'a Hub,
+    id: String,
+}
+
+impl Drop for Launching<'_> {
+    fn drop(&mut self) {
+        lock(&self.hub.launching).remove(&self.id);
+    }
 }
 
 /// New turns are refused while this lives: see [`Hub::close`].
@@ -731,6 +747,7 @@ impl Hub {
             notices: broadcast::channel(64).0,
             folders: Mutex::default(),
             deleting: Mutex::default(),
+            launching: Mutex::default(),
         }
     }
 
@@ -767,7 +784,45 @@ impl Hub {
                 "ticket #{id} belongs to another conversation"
             )));
         }
-        tasks.stop(id).map_err(Self::memory)
+        let cut = info.kind == cron::KIND && self.cron_turn_is_ours(&info);
+        let stopped = tasks.stop(id).map_err(Self::memory)?;
+        if cut {
+            self.cut_turn(conversation);
+        }
+        Ok(stopped)
+    }
+
+    /// Whether the turn under way in the conversation of a `cron` ticket is
+    /// the one of its run, so that stopping the ticket may cut it: the
+    /// conversation is dedicated to a job of the bot, where nobody else
+    /// asks anything, and no older run of it still goes, whose turn comes
+    /// first. In a shared conversation the turn may be the human's: it is
+    /// left alone, and only the ticket stops.
+    fn cron_turn_is_ours(&self, info: &TaskInfo) -> bool {
+        let Ok(jobs) = self.cronjobs() else {
+            return false;
+        };
+        let dedicated = jobs.iter().any(|job| {
+            job.dedicated && job.bot == info.target && job.conversation == Some(info.conversation)
+        });
+        let Ok(tasks) = self.tasks() else {
+            return false;
+        };
+        let first = tasks.list(info.conversation).is_ok_and(|listed| {
+            !listed.iter().any(|other| {
+                other.id < info.id && other.kind == cron::KIND && other.state == TaskState::Running
+            })
+        });
+        dedicated && info.state == TaskState::Running && first
+    }
+
+    /// Cuts the turn under way in an open conversation, as the Stop of an
+    /// interface does; a closed conversation runs no turn.
+    fn cut_turn(&self, conversation: i64) {
+        let live = lock(&self.open).get(&conversation).cloned();
+        if let Some(live) = live {
+            let _ = live.commands.try_send(Command::Cancel);
+        }
     }
 
     /// Replays a durable ticket as a new one, with the input kept in the
@@ -787,6 +842,12 @@ impl Hub {
             .input(id)
             .map_err(Self::memory)?
             .ok_or_else(|| Self::memory(format!("no ticket #{id}")))?;
+        // A cron run is no consultation: it is replayed as a run of its job.
+        if info.kind == cron::KIND {
+            let jobs = self.cronjobs()?;
+            let job = cron::job_of_ticket(&jobs, &info, &input).map_err(Self::memory)?;
+            return self.run_cron(&job.id).await;
+        }
         let stored = self
             .team
             .store()?
@@ -853,30 +914,47 @@ impl Hub {
     }
 
     /// Adds a cron job to `bot`, as the RPC `cron.add` and the `cron` tool do:
-    /// the bot must exist, the schedule is validated, an id already taken is
-    /// refused, and an enabled job gets its first next run. The `[[cron]]`
-    /// table is written into the bot file and the job into the database, so
-    /// the change survives the sync of the next startup.
-    pub fn add_cron_job(&self, bot: &str, spec: CronSpec) -> Result<CronJob, ConfigError> {
+    /// the bot must exist, the name, the prompt and the schedule are
+    /// validated, a job already declared is refused, a conversation that is
+    /// named must be one of the bot, and an enabled job gets its first next
+    /// run. The `[[cron]]` table is written into the bot file and the job
+    /// into the database, so the change survives the sync of the next
+    /// startup.
+    pub fn add_cron_job(&self, bot: &str, mut spec: CronSpec) -> Result<CronJob, ConfigError> {
         let config = self.team.config()?;
         config.bot(bot)?;
-        cron::validate_schedule(&spec.schedule).map_err(Self::memory)?;
+        // Everything that can be refused comes before the bot file is
+        // written: a table left there for a job that was refused would be
+        // out of reach of `remove`.
+        let upcoming = cron::upcoming(&spec).map_err(Self::memory)?;
         let store = self.team.store()?;
         let id = format!("{bot}/{}", spec.name);
-        if store.cronjob(&id).map_err(Self::memory)?.is_some() {
-            return Err(Self::memory(format!("a cron job `{id}` already exists")));
-        }
-        // The declaration goes into the bot file first: a job only in the
-        // database would be disabled at the next sync.
         let mut stored = config.stored_bot(bot)?;
         if stored.cron.iter().any(|old| old.name == spec.name) {
             return Err(Self::memory(format!("a cron job `{id}` already exists")));
         }
+        // An empty text names no conversation, as leaving it out does.
+        spec.conversation = spec
+            .conversation
+            .map(|named| named.trim().to_owned())
+            .filter(|named| !named.is_empty());
+        let conversation = cron::resolve_conversation(store, bot, spec.conversation.as_deref());
+        if let (Some(named), None) = (&spec.conversation, conversation) {
+            return Err(Self::memory(format!(
+                "no conversation `{named}` of {bot}: name one of its own, or none"
+            )));
+        }
+        // A job of this name taken out of the file by hand is still listed,
+        // disabled: it is taken up again, with its history.
+        let known = store.cronjob(&id).map_err(Self::memory)?.is_some();
+        // The declaration goes into the bot file first: a job only in the
+        // database would be disabled at the next sync. Should a write in the
+        // database fail after it, `remove` still takes the table out.
         stored.cron.push(spec.clone());
         config.update_bot(&stored, None)?;
-        let conversation = cron::resolve_conversation(store, spec.conversation.as_deref());
-        let mut job = CronJob {
-            id,
+        let next_run = spec.enabled.then_some(upcoming);
+        let job = CronJob {
+            id: id.clone(),
             bot: bot.to_owned(),
             name: spec.name,
             schedule: spec.schedule,
@@ -887,68 +965,104 @@ impl Hub {
             catch_up: spec.catch_up,
             on_overlap: spec.on_overlap,
             last_run: None,
-            next_run: None,
+            next_run,
             last_ticket: None,
         };
-        if job.enabled {
-            job.next_run = Some(cron::next_run(&job.schedule, Local::now()).map_err(Self::memory)?);
-        }
         store.upsert_cronjob(&job).map_err(Self::memory)?;
-        Ok(job)
+        if !known {
+            return Ok(job);
+        }
+        // The upsert keeps the run state of a job it knows.
+        store
+            .set_cronjob_next_run(&id, next_run)
+            .map_err(Self::memory)?;
+        if let Some(conversation) = conversation {
+            store
+                .set_cronjob_conversation(&id, conversation, false)
+                .map_err(Self::memory)?;
+        }
+        store
+            .cronjob(&id)
+            .map_err(Self::memory)?
+            .ok_or_else(|| Self::memory(format!("no cron job `{id}`")))
     }
 
     /// Removes a cron job, as the RPC `cron.remove` does. Its tickets are
     /// kept. The `[[cron]]` table leaves the bot file too: left there, it
-    /// would declare the job again at the next sync.
+    /// would declare the job again at the next sync. A job whose bot is
+    /// gone, or a table the database does not know yet, is removed as well.
     pub fn remove_cron_job(&self, id: &str) -> Result<(), ConfigError> {
         let store = self.team.store()?;
-        let job = store
-            .cronjob(id)
-            .map_err(Self::memory)?
-            .ok_or_else(|| Self::memory(format!("no cron job `{id}`")))?;
+        let known = store.cronjob(id).map_err(Self::memory)?.is_some();
         let config = self.team.config()?;
-        let mut stored = config.stored_bot(&job.bot)?;
-        let declared = stored.cron.len();
-        stored.cron.retain(|spec| spec.name != job.name);
-        if stored.cron.len() != declared {
-            config.update_bot(&stored, None)?;
+        let mut declared = false;
+        // The id is `<bot>/<name>`: only the file of a bot that exists is
+        // read, whatever the text of the id.
+        if let Some((bot, name)) = id.split_once('/')
+            && config.bots.contains_key(bot)
+            && let Ok(mut stored) = config.stored_bot(bot)
+        {
+            let before = stored.cron.len();
+            stored.cron.retain(|spec| spec.name != name);
+            declared = stored.cron.len() != before;
+            if declared {
+                config.update_bot(&stored, None)?;
+            }
+        }
+        if !known && !declared {
+            return Err(Self::memory(format!("no cron job `{id}`")));
         }
         store.delete_cronjob(id).map_err(Self::memory)
     }
 
-    /// Sets whether a cron job runs, as the RPC `cron.enable` does: enabling a
-    /// job that never ran gives it a first next run. The `[[cron]]` table of
-    /// the bot file follows, so the sync of the next startup does not undo the
-    /// change. Returns the job as it is now.
+    /// Sets whether a cron job runs, as the RPC `cron.enable` does. A job
+    /// enabled again, or one that never ran, gets a next run from now: what
+    /// passed while it was disabled is not run at once. The `[[cron]]` table
+    /// of the bot file follows, so the sync of the next startup does not undo
+    /// the change; a job whose table is gone from the file cannot be enabled.
+    /// Returns the job as it is now.
     pub fn set_cron_job_enabled(&self, id: &str, enabled: bool) -> Result<CronJob, ConfigError> {
         let store = self.team.store()?;
-        let job = store
-            .cronjob(id)
-            .map_err(Self::memory)?
-            .ok_or_else(|| Self::memory(format!("no cron job `{id}`")))?;
-        // The declaration follows: a table left unchanged in the bot file
-        // would overwrite the change at the next sync.
-        let config = self.team.config()?;
-        let mut stored = config.stored_bot(&job.bot)?;
-        if let Some(index) = stored.cron.iter().position(|spec| spec.name == job.name) {
-            stored.cron[index].enabled = enabled;
-            config.update_bot(&stored, None)?;
-        }
-        store
-            .set_cronjob_enabled(id, enabled)
-            .map_err(Self::memory)?;
-        // Read again: the run state must see the enabled state just written.
         let mut job = store
             .cronjob(id)
             .map_err(Self::memory)?
             .ok_or_else(|| Self::memory(format!("no cron job `{id}`")))?;
-        if enabled && job.next_run.is_none() {
-            let next = cron::next_run(&job.schedule, Local::now()).map_err(Self::memory)?;
-            store
-                .set_cronjob_next_run(id, Some(next))
-                .map_err(Self::memory)?;
-            job.next_run = Some(next);
+        // Computed first: a schedule that no longer occurs is refused before
+        // anything is written.
+        let past = job.next_run.is_none_or(|next| next <= cron::unix_now());
+        let next_run = if enabled && past && (!job.enabled || job.next_run.is_none()) {
+            Some(cron::next_run(&job.schedule, Local::now()).map_err(Self::memory)?)
+        } else {
+            job.next_run
+        };
+        // The declaration follows: a table left unchanged in the bot file
+        // would overwrite the change at the next sync.
+        let config = self.team.config()?;
+        let declared = config.stored_bot(&job.bot).ok().and_then(|mut stored| {
+            let index = stored.cron.iter().position(|spec| spec.name == job.name)?;
+            stored.cron[index].enabled = enabled;
+            Some(stored)
+        });
+        match declared {
+            Some(stored) => config.update_bot(&stored, None)?,
+            // Enabled in the database alone, the job would run until the
+            // next startup, then be disabled again by the sync without a
+            // word.
+            None if enabled => {
+                return Err(Self::memory(format!(
+                    "cron job `{id}` is no longer in the file of its bot: add it again"
+                )));
+            }
+            None => {}
         }
+        store
+            .set_cronjob_enabled(id, enabled)
+            .map_err(Self::memory)?;
+        store
+            .set_cronjob_next_run(id, next_run)
+            .map_err(Self::memory)?;
+        job.enabled = enabled;
+        job.next_run = next_run;
         Ok(job)
     }
 
@@ -958,12 +1072,22 @@ impl Hub {
     /// from now — unless it catches up: what passed while the server was down
     /// is then kept, for the watcher to run once.
     pub fn sync_cronjobs(self: &Arc<Self>) -> Result<(), ConfigError> {
+        // From here on, this hub is the one the `cron` tool talks to.
         cron_tool::wire(self);
         let config = self.team.config()?;
         let store = self.team.store()?;
         for (name, bot) in &config.bots {
             if let Err(e) = cron::sync(store, name, &bot.cron) {
                 eprintln!("cron jobs of {name} not synced: {e}");
+            }
+        }
+        // The jobs of a bot retired meanwhile no longer run; they stay
+        // listed, with their tickets.
+        for job in store.cronjobs().map_err(Self::memory)? {
+            if job.enabled && !config.bots.contains_key(&job.bot) {
+                store
+                    .set_cronjob_enabled(&job.id, false)
+                    .map_err(Self::memory)?;
             }
         }
         Ok(())
@@ -978,22 +1102,48 @@ impl Hub {
     /// session.
     ///
     /// The ticket follows the turn through `spawn_durable`: the monitor below
-    /// answers with the message stored right after the prompt, once no turn is
-    /// outstanding any more, and the ticket is written `done` with that
-    /// answer, truncated. Limits, documented: `task.stop` cuts the monitor,
-    /// not the turn already running in the session; and the answer is delivered
-    /// to the next turn of the conversation, as any durable ticket's is.
+    /// answers with the last text the bot wrote after the prompt, once no
+    /// turn is outstanding any more, and the ticket is written `done` with
+    /// that answer, truncated. Unlike other durable tickets, that answer is
+    /// not given again to the next turn: it is already in the conversation.
+    /// `task.stop` on the ticket also cuts the turn, in a conversation
+    /// dedicated to the job; in a shared one the turn may be the human's,
+    /// and only the ticket stops (see [`Hub::stop_task`]).
     pub async fn run_cron(&self, id: &str) -> Result<TaskInfo, ConfigError> {
         let store = self.team.store()?;
-        let job = store
-            .cronjob(id)
-            .map_err(Self::memory)?
-            .ok_or_else(|| Self::memory(format!("no cron job `{id}`")))?;
+        let read = || {
+            store
+                .cronjob(id)
+                .map_err(Self::memory)?
+                .ok_or_else(|| Self::memory(format!("no cron job `{id}`")))
+        };
+        let mut job = read()?;
+        // Two starts of a job that skips overlaps, at once: the second one
+        // is skipped, as if the first had already written its ticket. Read
+        // again once held, the job has the last ticket of a start just over.
+        let _launching = if job.on_overlap == Overlap::Skip {
+            if !lock(&self.launching).insert(id.to_owned()) {
+                return Err(Self::memory(format!(
+                    "cron job `{id}` skipped: a run of it is starting"
+                )));
+            }
+            let held = Launching {
+                hub: self,
+                id: id.to_owned(),
+            };
+            job = read()?;
+            Some(held)
+        } else {
+            None
+        };
         if !job.enabled {
             return Err(Self::memory(format!("cron job `{id}` is disabled")));
         }
         // The bot may have been retired since the job was synced.
         self.team.config()?.bot(&job.bot)?;
+        // Known before anything starts: a job whose schedule no longer
+        // occurs does not run, rather than run and stay due for ever.
+        let next = cron::next_run(&job.schedule, Local::now()).map_err(Self::memory)?;
         let tasks = self.tasks()?.clone();
         // Overlap: while the previous run still goes, this one is skipped and
         // only the next run is moved.
@@ -1002,7 +1152,6 @@ impl Hub {
             && let Ok(Some(info)) = tasks.get(ticket)
             && info.state == TaskState::Running
         {
-            let next = cron::next_run(&job.schedule, Local::now()).map_err(Self::memory)?;
             store
                 .set_cronjob_next_run(id, Some(next))
                 .map_err(Self::memory)?;
@@ -1010,10 +1159,16 @@ impl Hub {
                 "cron job `{id}` skipped: ticket #{ticket} is still running"
             )));
         }
-        // The conversation: the stored one while it exists, else a dedicated
-        // one, created at the first run and reused after.
-        let conversation = match job.conversation {
-            Some(id) if store.conversation(id).map_err(Self::memory)?.is_some() => id,
+        // The conversation: the stored one while it exists and is one of the
+        // bot, else a dedicated one, created at the first run and reused
+        // after. A conversation of another bot is never written in: the turn
+        // would be that bot's, under its rights.
+        let stored = match job.conversation {
+            Some(conversation) => store.conversation(conversation).map_err(Self::memory)?,
+            None => None,
+        };
+        let (conversation, dedicated) = match stored {
+            Some(stored) if stored.bot == job.bot => (stored.id, job.dedicated),
             _ => {
                 let created = store
                     .create_conversation(&job.bot, None)
@@ -1021,12 +1176,12 @@ impl Hub {
                 store
                     .rename(created.id, &format!("cron: {}", job.name))
                     .map_err(Self::memory)?;
-                // Created for this job alone: its messages are purged at
-                // each run.
+                // Created for this job alone: what its runs leave there is
+                // purged at each run.
                 store
                     .set_cronjob_conversation(id, created.id, true)
                     .map_err(Self::memory)?;
-                created.id
+                (created.id, true)
             }
         };
         // Subscribed before the send: no event of the turn is missed. The
@@ -1043,81 +1198,142 @@ impl Hub {
         let created = tasks
             .insert(conversation, &job.bot, &job.bot, cron::KIND, &job.prompt)
             .map_err(Self::memory)?;
-        if let Err(e) = self
-            .send_with(conversation, job.prompt.clone(), None, Vec::new())
-            .await
-        {
+        // The runs of the job that still go wrote the same prompt before
+        // ours: the monitor tells its own from theirs by their number.
+        let input = tasks.input(created.id).ok().flatten();
+        let ahead = tasks
+            .list(conversation)
+            .unwrap_or_default()
+            .iter()
+            .filter(|other| {
+                other.id != created.id
+                    && other.kind == cron::KIND
+                    && other.state == TaskState::Running
+                    && tasks.input(other.id).is_ok_and(|theirs| theirs == input)
+            })
+            .count();
+        // The run is written on the job before the turn is sent: from here
+        // on the job is no longer due and its ticket guards the overlap,
+        // whatever becomes of the turn.
+        let sent = match store.set_cronjob_run(id, cron::unix_now(), next, created.id) {
+            Ok(()) => {
+                self.send_with(conversation, job.prompt.clone(), None, Vec::new())
+                    .await
+            }
+            Err(e) => Err(Self::memory(e)),
+        };
+        if let Err(e) = sent {
             let _ = tasks.set_state(created.id, TaskState::Done, Some(e.to_string()), Some(true));
             return Err(e);
         }
-        let watched = live.clone();
+        // Held weakly, as everywhere in the hub: the monitor does not keep
+        // open a conversation that is closed or deleted meanwhile.
+        let watched = Arc::downgrade(&live);
         let history = store.clone();
-        let prompt = job.prompt.clone();
-        let build = move |_: mpsc::Sender<Event>,
-                          _: Desk|
-              -> BoxFuture<'static, Result<String, String>> {
-            async move {
-                // A session runs one turn at a time and every sent message
-                // counts until its turn ends: when none is outstanding any
-                // more, ours has been answered.
-                loop {
-                    match received.recv().await {
-                        Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {
-                            if lock(&watched.status).turns == 0 {
-                                break;
+        let prompt = job.prompt.trim().to_owned();
+        let build =
+            move |_: mpsc::Sender<Event>, _: Desk| -> BoxFuture<'static, Result<String, String>> {
+                async move {
+                    // A session runs one turn at a time and every sent message
+                    // counts until its turn ends: when none is outstanding any
+                    // more, ours has been answered.
+                    loop {
+                        match received.recv().await {
+                            Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {
+                                let Some(live) = watched.upgrade() else {
+                                    return Err("the conversation was closed".into());
+                                };
+                                if lock(&live.status).turns == 0 {
+                                    break;
+                                }
+                            }
+                            Err(broadcast::error::RecvError::Closed) => {
+                                return Err("the conversation was closed".into());
                             }
                         }
-                        Err(broadcast::error::RecvError::Closed) => {
-                            return Err("the conversation was closed".into());
-                        }
+                    }
+                    // The answer: the last text the bot wrote after our prompt,
+                    // before the next message of the human. Its tool calls come
+                    // as assistant messages too, often without text. Sent while
+                    // a turn was running, the prompt was read by that turn,
+                    // beside the results of its tools.
+                    let (_, saved) = history.load(&chat_key(conversation))?;
+                    let recent: Vec<&Message> = saved
+                        .iter()
+                        .filter(|(id, _)| *id > mark)
+                        .map(|(_, message)| message)
+                        .collect();
+                    // Ours among the prompts stored since the mark: a turn is
+                    // stored when it ends, so the runs that still went when this
+                    // one started come first, in their order.
+                    let prompts: Vec<usize> = recent
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, message)| match message.role {
+                            Role::User => text_of(message).trim() == prompt,
+                            Role::Tool => text_of(message).contains(&prompt),
+                            _ => false,
+                        })
+                        .map(|(i, _)| i)
+                        .collect();
+                    let asked = prompts.get(ahead).or(prompts.last());
+                    let answer = asked.and_then(|asked| {
+                        recent[asked + 1..]
+                            .iter()
+                            .copied()
+                            .take_while(|message| message.role != Role::User)
+                            .filter(|message| message.role == Role::Assistant)
+                            .map(text_of)
+                            .filter(|text| !text.trim().is_empty())
+                            .last()
+                    });
+                    match answer {
+                        Some(text) => Ok(veloce_tools::truncate(text)),
+                        None => Err("the turn ended without an answer".into()),
                     }
                 }
-                // The answer: the message stored right after our prompt.
-                let (_, saved) = history.load(&chat_key(conversation))?;
-                let asked = saved.iter().position(|(id, message)| {
-                    *id > mark && message.role == Role::User && text_of(message).contains(&prompt)
-                });
-                let answer = asked
-                    .and_then(|i| saved.get(i + 1))
-                    .filter(|(_, message)| message.role == Role::Assistant);
-                match answer {
-                    Some((_, message)) => Ok(veloce_tools::truncate(text_of(message))),
-                    None => Err("the turn ended without an answer".into()),
-                }
-            }
-            .boxed()
-        };
+                .boxed()
+            };
         tasks
             .spawn_durable(&created, None, format!("cron-{}", created.id), build)
             .map_err(Self::memory)?;
-        let next = cron::next_run(&job.schedule, Local::now()).map_err(Self::memory)?;
-        store
-            .set_cronjob_run(id, cron::unix_now(), next, created.id)
-            .map_err(Self::memory)?;
-        store
-            .prune_tasks(conversation, cron::KIND, cron::PRUNE_TICKETS)
-            .map_err(Self::memory)?;
-        // The messages are purged only in a conversation dedicated to the
-        // job: a shared one keeps its history.
-        if job.dedicated {
-            store
-                .prune_messages(conversation, cron::PRUNE_MESSAGES)
-                .map_err(Self::memory)?;
+        // What the runs leave is bounded: the tickets of the job, and in a
+        // conversation dedicated to it the messages and the tickets of what
+        // the bot started there. A shared conversation keeps its history. A
+        // purge that fails is logged: the run is started all the same.
+        let mut purged = vec![store.prune_tasks(conversation, cron::KIND, cron::PRUNE_TICKETS)];
+        if dedicated {
+            purged.push(store.prune_tasks(conversation, "ask", cron::PRUNE_TICKETS));
+            purged.push(store.prune_tasks(conversation, "subagent", cron::PRUNE_TICKETS));
+            purged.push(store.prune_messages(conversation, cron::PRUNE_MESSAGES));
+        }
+        for e in purged.into_iter().filter_map(Result::err) {
+            eprintln!("cron job {id}: purge failed: {e}");
         }
         Ok(created)
     }
 
     /// Runs every due cron job and returns how many started. Called by the
-    /// server watcher on each tick; a job that fails is logged and left for
-    /// the next tick.
-    pub async fn run_due_crons(self: &Arc<Self>) -> Result<usize, ConfigError> {
-        cron_tool::wire(self);
-        let jobs = self.team.store()?.cronjobs().map_err(Self::memory)?;
+    /// server watcher on each tick; a job that fails is logged and waits for
+    /// its next occurrence.
+    pub async fn run_due_crons(&self) -> Result<usize, ConfigError> {
+        let store = self.team.store()?;
+        let jobs = store.cronjobs().map_err(Self::memory)?;
         let mut ran = 0;
         for job in cron::due(&jobs, cron::unix_now()) {
             match self.run_cron(&job.id).await {
                 Ok(_) => ran += 1,
-                Err(e) => eprintln!("cron job {} not run: {e}", job.id),
+                Err(e) => {
+                    eprintln!("cron job {} not run: {e}", job.id);
+                    // Not tried again at every tick: a job that cannot run
+                    // (its bot retired, its conversation refused) waits for
+                    // its next occurrence, and one whose schedule no longer
+                    // occurs is never due again.
+                    let next = cron::next_run(&job.schedule, Local::now()).ok();
+                    if let Err(e) = store.set_cronjob_next_run(&job.id, next) {
+                        eprintln!("cron job {}: next run not moved: {e}", job.id);
+                    }
+                }
             }
         }
         Ok(ran)

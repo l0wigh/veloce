@@ -475,13 +475,14 @@ pub struct CronSpec {
     /// Id or title of the conversation to write in; absent, a dedicated
     /// `cron: <name>` one is created at the first run and reused after. The
     /// bot may set one with the human through the `cron` tool.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub conversation: Option<String>,
     /// Whether the job runs; true by default.
     #[serde(default = "default_true")]
     pub enabled: bool,
-    /// Whether to replay the runs missed while the server was down; false by default.
+    /// Whether an occurrence missed while the server was down runs once when
+    /// it is back (once, however many were missed); false by default.
     #[serde(default)]
     pub catch_up: bool,
     /// What to do when the previous run is still in progress; `skip` by default.
@@ -511,8 +512,9 @@ pub struct CronJob {
     #[serde(default)]
     #[cfg_attr(test, ts(optional, type = "number | null"))]
     pub conversation: Option<i64>,
-    /// Whether the conversation is dedicated to this job: its messages are
-    /// purged at each run. False while the conversation is shared.
+    /// Whether the conversation is dedicated to this job: at each run, its
+    /// messages beyond the last 200 that a summary already covers are purged.
+    /// False while the conversation is shared: its messages are all kept.
     #[serde(default)]
     pub dedicated: bool,
     pub enabled: bool,
@@ -1516,6 +1518,25 @@ mod appearance_tests {
         let extra = r##"{"name":"a","provider":"p","model":"m","appearance":
             {"body":"#000000","accent":"#111111","eyes":"#ffffff","grid":[],"x":1}}"##;
         assert!(serde_json::from_str::<BotSpec>(extra).is_err());
+    }
+
+    #[test]
+    fn a_cron_spec_without_conversation_leaves_the_key_out() {
+        // As its TypeScript type says: `conversation?: string`, never null.
+        let spec: CronSpec =
+            serde_json::from_str(r#"{"name":"a","schedule":"* * * * *","prompt":"p"}"#).unwrap();
+        assert_eq!(spec.conversation, None);
+        assert!(spec.enabled && !spec.catch_up && spec.on_overlap == Overlap::Skip);
+        let json = serde_json::to_value(&spec).unwrap();
+        assert!(json.get("conversation").is_none(), "{json}");
+        let named = CronSpec {
+            conversation: Some("news".into()),
+            ..spec
+        };
+        assert_eq!(
+            serde_json::to_value(&named).unwrap()["conversation"],
+            "news"
+        );
     }
 }
 

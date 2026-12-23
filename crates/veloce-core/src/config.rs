@@ -555,6 +555,54 @@ pub(crate) fn parse_bot(path: &Path, text: &str) -> Result<BotSpec, ConfigError>
     Ok(bot)
 }
 
+/// Reads a bot file for `Config::load`: a `[[cron]]` table that does not read
+/// (unknown key, missing field, bad value) is left out alone, with a warning,
+/// instead of failing the load of every bot. Any other fault of the file is
+/// still an error. `stored_bot` stays strict: a change is refused while the
+/// file is wrong, so that rewriting it never drops a table.
+fn load_bot(path: &Path, text: &str) -> Result<(BotSpec, Vec<String>), ConfigError> {
+    let error = match parse_bot(path, text) {
+        Ok(bot) => return Ok((bot, Vec::new())),
+        Err(error) => error,
+    };
+    let Ok(mut table) = toml::from_str::<toml::Table>(text) else {
+        return Err(error);
+    };
+    let Some(cron) = table.remove("cron") else {
+        return Err(error);
+    };
+    // Without its jobs the file must read as it is: else the fault is elsewhere.
+    let Ok(rest) = toml::to_string(&table) else {
+        return Err(error);
+    };
+    let Ok(mut bot) = parse_bot(path, &rest) else {
+        return Err(error);
+    };
+    let file = path.display();
+    let mut warnings = Vec::new();
+    match cron {
+        toml::Value::Array(tables) => {
+            for (index, table) in tables.into_iter().enumerate() {
+                let name = table
+                    .get("name")
+                    .and_then(toml::Value::as_str)
+                    .map_or_else(|| format!("#{}", index + 1), |name| format!("`{name}`"));
+                match table.try_into::<veloce_proto::CronSpec>() {
+                    Ok(spec) => bot.cron.push(spec),
+                    Err(e) => warnings.push(format!(
+                        "{file}: cron job {name} ignored: {}",
+                        e.to_string().trim()
+                    )),
+                }
+            }
+        }
+        _ => warnings.push(format!(
+            "{file}: `cron` ignored: it must be a list of [[cron]] tables"
+        )),
+    }
+    Ok((bot, warnings))
+}
+
 /// The only way to write a bot file.
 pub fn bot_text(bot: &BotSpec) -> Result<String, ConfigError> {
     let mut bot = bot.clone();
@@ -643,7 +691,8 @@ impl Config {
                     continue;
                 }
                 let Some(text) = read(&path)? else { continue };
-                let mut bot = parse_bot(&path, &text)?;
+                let (mut bot, warnings) = load_bot(&path, &text)?;
+                config.warnings.extend(warnings);
                 // A cloned repository cannot lift the safeguards.
                 if root != global && bot.policy > Profile::Auto {
                     bot.policy = Profile::Auto;
@@ -1198,6 +1247,59 @@ mod tests {
             again.bot("a").unwrap().tools,
             ["read", "subagent", "web_search"]
         );
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_bad_cron_table_is_left_out_alone_and_the_other_bots_load() {
+        let home = std::env::temp_dir().join(format!("veloce-badcron-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("bots")).unwrap();
+        let write = |name: &str, text: &str| {
+            std::fs::write(home.join("bots").join(format!("{name}.toml")), text).unwrap();
+        };
+        write("other", "name='other'\nprovider='p'\nmodel='m'\n");
+        // A typo, a missing prompt, an unknown overlap, then a good job; and a
+        // table after them, as the UI writes it.
+        let a = "name='a'\nprovider='p'\nmodel='m'\ntools=['read']\n\
+            [[cron]]\nname='typo'\nshedule='* * * * *'\nprompt='x'\n\
+            [[cron]]\nname='noprompt'\nschedule='* * * * *'\n\
+            [[cron]]\nname='queue'\nschedule='* * * * *'\nprompt='x'\non_overlap='queue'\n\
+            [[cron]]\nname='good'\nschedule='0 9 * * 1'\nprompt='hello'\n\
+            [appearance]\nbody='#000000'\naccent='#111111'\neyes='#222222'\ngrid=[]\n";
+        write("a", a);
+
+        let config = Config::load(&home, None).unwrap();
+        assert!(config.bot("other").is_ok());
+        let bot = config.bot("a").unwrap();
+        let names: Vec<&str> = bot.cron.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["good"]);
+        assert_eq!(bot.cron[0].prompt, "hello");
+        assert_eq!(bot.tools, ["read", "subagent", "web_search"]);
+        assert!(bot.appearance.is_some());
+        let all = config.warnings.join("\n");
+        assert_eq!(config.warnings.len(), 3, "{all}");
+        for name in ["`typo`", "`noprompt`", "`queue`"] {
+            assert!(all.contains(name) && all.contains("a.toml"), "{all}");
+        }
+        assert!(all.contains("shedule"), "{all}");
+        // A change starts from the file as written: refused while it is wrong,
+        // so that rewriting it drops no table.
+        assert!(config.stored_bot("a").is_err());
+
+        // `cron` that is not a list of tables: ignored, the bot still loads.
+        write("a", "name='a'\nprovider='p'\nmodel='m'\ncron='daily'\n");
+        let config = Config::load(&home, None).unwrap();
+        assert!(config.bot("a").unwrap().cron.is_empty());
+        assert_eq!(config.warnings.len(), 1, "{:?}", config.warnings);
+
+        // A fault outside the jobs is still an error of the load.
+        write(
+            "a",
+            "name='a'\nprovider='p'\nmodel='m'\ncolour='red'\n[[cron]]\nname='x'\n",
+        );
+        let error = Config::load(&home, None).unwrap_err().to_string();
+        assert!(error.contains("colour"), "{error}");
         std::fs::remove_dir_all(home).unwrap();
     }
 }

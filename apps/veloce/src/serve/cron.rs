@@ -4,12 +4,10 @@
 use std::sync::Arc;
 
 use serde_json::Value;
-use tokio::sync::broadcast;
 use veloce_core::cron::TICK;
 use veloce_core::hub::Hub;
 use veloce_proto::{CronSpec, Overlap};
 
-use super::Notice;
 use super::rpc::{Client, Outcome, Params, reply, unknown};
 
 /// Implemented methods of this module, announced by `server.hello`.
@@ -59,11 +57,12 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
 
 /// Runs the due cron jobs every [`TICK`], until the hub is dropped. The loop
 /// holds the hub weakly, so the watcher ends with the server; a job that
-/// fails is logged and left for the next tick, and no error kills the loop.
+/// fails is logged and waits for its next occurrence, and no error kills the
+/// loop.
 ///
-/// The notices sender is not used yet: no `Notice` carries the cron jobs, so
-/// an interface learns of a run by asking `cron.list` again.
-pub fn watch(hub: &Arc<Hub>, _notices: broadcast::Sender<Notice>) {
+/// No `Notice` carries the cron jobs: an interface learns of a run by asking
+/// `cron.list` again.
+pub fn watch(hub: &Arc<Hub>) {
     let hub = Arc::downgrade(hub);
     tokio::spawn(async move {
         loop {
@@ -71,8 +70,14 @@ pub fn watch(hub: &Arc<Hub>, _notices: broadcast::Sender<Notice>) {
             let Some(hub) = hub.upgrade() else {
                 return;
             };
-            if let Err(e) = hub.run_due_crons().await {
-                eprintln!("due cron jobs not run: {e}");
+            // A tick of its own: where panics unwind (debug builds, tests),
+            // one that panics is logged and the next tick comes all the
+            // same. A release build aborts on a panic, whatever is done here.
+            let tick = tokio::spawn(async move { hub.run_due_crons().await });
+            match tick.await {
+                Ok(Ok(_)) => {}
+                Ok(Err(e)) => eprintln!("due cron jobs not run: {e}"),
+                Err(e) => eprintln!("due cron jobs not run: the tick failed: {e}"),
             }
         }
     });
@@ -83,7 +88,7 @@ mod tests {
     use std::path::Path;
 
     use serde_json::json;
-    use tokio::sync::mpsc;
+    use tokio::sync::{broadcast, mpsc};
     use veloce_core::Team;
 
     use super::super::Server;

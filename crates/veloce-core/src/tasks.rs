@@ -316,6 +316,10 @@ impl TaskStore {
         let id = info.id;
         let conversation = info.conversation;
         let target = info.target.clone();
+        // A cron run answers in its conversation itself: its answer is
+        // already there, and given again to the next turn it would only be
+        // read twice.
+        let deliver = info.kind != crate::cron::KIND;
         tokio::spawn(async move {
             let mut work = Box::pin(Abortable::new(work, registration));
             let outcome = loop {
@@ -342,15 +346,17 @@ impl TaskStore {
             if over {
                 let _ = store.set_state(id, TaskState::Done, Some(content.clone()), Some(is_error));
             }
-            let answer = ContentPart::Answer {
-                call_id,
-                ticket,
-                bot: target,
-                content: veloce_tools::truncate(content),
-                is_error,
-                command: None,
-            };
-            store.conversation(conversation).deliver(id, answer);
+            if deliver {
+                let answer = ContentPart::Answer {
+                    call_id,
+                    ticket,
+                    bot: target,
+                    content: veloce_tools::truncate(content),
+                    is_error,
+                    command: None,
+                };
+                store.conversation(conversation).deliver(id, answer);
+            }
             let _ = store.changes.send(conversation);
         });
         Ok(ticket)

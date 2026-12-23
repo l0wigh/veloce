@@ -666,6 +666,11 @@ pub fn delete_bot(
         own.into_iter().for_each(|id| attachments.forget(id));
     }
     config.remove_bot(name).map_err(show)?;
+    // Its cron jobs were tables of its file: they go with it, and a bot
+    // created later under the same name does not find them again.
+    for job in store.cronjobs()?.into_iter().filter(|job| job.bot == name) {
+        store.delete_cronjob(&job.id)?;
+    }
     let roots: Vec<PathBuf> = std::iter::once(global)
         .chain(project)
         .map(Path::to_owned)

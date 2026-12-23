@@ -28,7 +28,8 @@ conversation?: string,
  */
 enabled: boolean, 
 /**
- * Whether to replay the runs missed while the server was down; false by default.
+ * Whether an occurrence missed while the server was down runs once when
+ * it is back (once, however many were missed); false by default.
  */
 catch_up: boolean, 
 /**

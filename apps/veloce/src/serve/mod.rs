@@ -143,7 +143,7 @@ pub async fn listen(hub: Arc<Hub>, address: SocketAddr, token: String) -> Result
     server.updates.start();
     processes::watch(&server.hub, server.notices.clone());
     conv::watch(&server.hub, server.notices.clone());
-    cron::watch(&server.hub, server.notices.clone());
+    cron::watch(&server.hub);
     mcp::watch(&server);
     server.push.clone().watch(server.hub.notices());
     let hub = server.hub.clone();
