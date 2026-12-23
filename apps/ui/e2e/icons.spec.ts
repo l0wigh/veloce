@@ -47,7 +47,7 @@ const SIDEBAR = "nav ul li svg";
 async function phoneRects(browsers: { paired: (o: typeof PHONE) => Promise<Page> }) {
   const phone = await browsers.paired(PHONE);
   await phone.goto("/");
-  await expect(phone.locator(SIDEBAR)).toHaveCount(4);
+  await expect(phone.locator(SIDEBAR)).toHaveCount(5);
   return rects(phone, SIDEBAR);
 }
 
@@ -65,7 +65,7 @@ for (const name of THEMES) {
         await page.getByRole("button", { name: "Fold the sidebar" }).click();
         await expect(page.getByRole("button", { name: "Show the sidebar" })).toBeVisible();
       }
-      await expect(page.locator(SIDEBAR)).toHaveCount(4);
+      await expect(page.locator(SIDEBAR)).toHaveCount(5);
       expect(await page.locator("nav li path").count()).toBe(0);
       expect(await rects(page, SIDEBAR)).toEqual(dock);
       const all = await tabs(page);

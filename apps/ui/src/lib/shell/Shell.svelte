@@ -22,6 +22,7 @@
     { id: "overview", href: "/overview", pixel: "overview" },
     { id: "chats", href: "/", pixel: "discussions" },
     { id: "bots", href: "/bots", pixel: "bots" },
+    { id: "cron", href: "/cron", pixel: "clock" },
     { id: "settings", href: "/settings", pixel: "settings" },
   ] as const;
   // The tab bar only floats on the root screens.
@@ -30,6 +31,24 @@
   // The conversation's own island already has its amber "OK" key.
   const requests = $derived(pending > 0 && found?.route.component !== Chat);
   let pillHeight = $state(0);
+
+  // On a phone, the tint of the bar slides under the current tab.
+  const glide = (list: HTMLUListElement) => {
+    const tab = found?.route.tab;
+    const place = () => {
+      const link = tab && list.querySelector<HTMLElement>('a[aria-current="true"]');
+      // Hidden, the bar keeps the last place.
+      if (!link || !link.offsetWidth) return;
+      list.style.setProperty("--glide-x", `${link.offsetLeft}px`);
+      list.style.setProperty("--glide-w", `${link.offsetWidth}px`);
+    };
+    place();
+    if (typeof ResizeObserver !== "function") return;
+    const seen = new ResizeObserver(place);
+    seen.observe(list);
+    for (const link of list.querySelectorAll("a")) seen.observe(link);
+    return () => seen.disconnect();
+  };
 
   // A server without any bot yet: the first-run assistant, once.
   let welcomed = false;
@@ -73,7 +92,7 @@
           <PixelIcon name="plus" /><span class="new-label">{t("new_chat")}</span>
         </Button>
       </div>
-      <ul>
+      <ul {@attach glide}>
         {#each tabs as tab (tab.id)}
           <li>
             <a
@@ -529,8 +548,9 @@
       pointer-events: none;
     }
     ul {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
+      position: relative;
+      display: flex;
+      flex-direction: row;
       gap: var(--dock-pad);
       padding: var(--dock-pad);
       border: 1px solid var(--border);
@@ -539,21 +559,48 @@
       box-shadow: var(--float-shadow);
       pointer-events: auto;
     }
+    /* Only the current tab shows its name: it takes the room it needs, the
+       others share the rest. */
+    li {
+      flex: 1 1 0;
+      min-width: 0;
+    }
+    li:has(a[aria-current="true"]) {
+      flex: 0 0 auto;
+    }
+    ul::before {
+      content: "";
+      position: absolute;
+      top: var(--dock-pad);
+      bottom: var(--dock-pad);
+      left: 0;
+      width: var(--glide-w, 0);
+      transform: translateX(var(--glide-x, 0));
+      border: 1px solid var(--accent-border);
+      border-radius: var(--radius-tab);
+      background: var(--accent-soft);
+      box-shadow: var(--tab-bevel);
+      transition:
+        transform var(--dur-panel) ease-out,
+        width var(--dur-panel) ease-out;
+    }
     nav li a,
     .collapsed nav li a {
       position: relative;
-      flex-direction: column;
       justify-content: center;
-      gap: 4px;
+      gap: var(--space-2);
       width: auto;
+      height: auto;
       min-height: var(--dock-tab);
-      padding: 6px 4px 7px;
+      margin: 0;
+      padding: 0;
       border: 1px solid transparent;
       border-radius: var(--radius-tab);
       color: var(--text-2);
-      font-size: 11px;
+      font-size: 13px;
       font-weight: 500;
       line-height: 1.15;
+      white-space: nowrap;
       transform: translateY(0);
       transition:
         background-color var(--dur-fast) ease,
@@ -569,26 +616,21 @@
     nav li a:active {
       transform: translateY(var(--press-depth));
     }
-    .collapsed nav li .label {
-      display: inline;
+    nav li a .label {
+      display: none;
     }
-    nav li a[aria-current="true"] {
-      border-color: var(--accent-border);
-      background: var(--accent-soft);
-      box-shadow: var(--tab-bevel);
+    nav li a[aria-current="true"],
+    .collapsed nav li a[aria-current="true"] {
+      padding: 0 14px;
+      border-color: transparent;
+      background: none;
+      box-shadow: none;
       color: var(--accent-text);
       font-weight: 600;
     }
-    nav li a[aria-current="true"]::after {
-      content: "";
-      position: absolute;
-      bottom: 3px;
-      left: 50%;
-      width: 14px;
-      height: 2px;
-      border-radius: 2px;
-      background: var(--accent);
-      transform: translateX(-50%);
+    nav li a[aria-current="true"] .label,
+    .collapsed nav li a[aria-current="true"] .label {
+      display: inline;
     }
     .dot {
       display: block;

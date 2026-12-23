@@ -248,6 +248,68 @@ fn cron_spec(name: &str) -> CronSpec {
 }
 
 #[test]
+fn a_cron_job_is_changed_in_place() {
+    let (hub, _, _) = hub("cron-update");
+    let file = hub.team().global.join("bots/a.toml");
+    let store = hub.team().store.clone().unwrap();
+    let shared = store.create_conversation("a", None).unwrap().id;
+    let foreign = store.create_conversation("b", None).unwrap().id;
+    hub.add_cron_job("a", cron_spec("daily")).unwrap();
+    hub.add_cron_job("a", cron_spec("other")).unwrap();
+    // Both are due, and the watcher has not ticked yet. The first already
+    // ran, in a conversation of its own.
+    let own = store.create_conversation("a", None).unwrap().id;
+    store
+        .set_cronjob_conversation("a/daily", own, true)
+        .unwrap();
+    store.set_cronjob_run("a/daily", 5, 60, 7).unwrap();
+    store.set_cronjob_next_run("a/other", Some(60)).unwrap();
+
+    // The prompt alone: the due run, the history and the conversation stay.
+    let mut spec = cron_spec("ignored");
+    spec.prompt = "another prompt".into();
+    let job = hub.update_cron_job("a/daily", spec.clone()).unwrap();
+    assert_eq!(job.name, "daily");
+    assert_eq!(job.prompt, "another prompt");
+    assert_eq!((job.next_run, job.last_run), (Some(60), Some(5)));
+    assert_eq!((job.last_ticket, job.conversation), (Some(7), Some(own)));
+    assert!(job.dedicated);
+    let other = store.cronjob("a/other").unwrap().unwrap();
+    assert_eq!((other.next_run, other.enabled), (Some(60), true));
+
+    // Refused: nothing is written.
+    let before = std::fs::read_to_string(&file).unwrap();
+    let mut bad = spec.clone();
+    bad.schedule = "nope".into();
+    assert!(hub.update_cron_job("a/daily", bad).is_err());
+    let mut elsewhere = spec.clone();
+    elsewhere.conversation = Some(foreign.to_string());
+    assert!(hub.update_cron_job("a/daily", elsewhere).is_err());
+    assert!(hub.update_cron_job("a/nope", spec.clone()).is_err());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+
+    // A disabled job stays so; enabled again, it follows its new schedule.
+    hub.set_cron_job_enabled("a/daily", true).unwrap();
+    hub.set_cron_job_enabled("a/daily", false).unwrap();
+    store
+        .set_cronjob_next_run("a/daily", Some(i64::MAX / 2))
+        .unwrap();
+    spec.schedule = "* * * * *".into();
+    spec.conversation = Some(shared.to_string());
+    let job = hub.update_cron_job("a/daily", spec.clone()).unwrap();
+    assert!(!job.enabled);
+    assert_eq!((job.conversation, job.dedicated), (Some(shared), false));
+    let job = hub.set_cron_job_enabled("a/daily", true).unwrap();
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() as i64;
+    assert!(job.next_run.unwrap() <= now + 60, "{job:?}");
+
+    // No conversation named any more: its own, made at the next run.
+    spec.conversation = None;
+    let job = hub.update_cron_job("a/daily", spec).unwrap();
+    assert_eq!((job.conversation, job.last_ticket), (None, Some(7)));
+}
+
+#[test]
 fn cron_jobs_are_written_into_the_bot_file() {
     let (hub, _, _) = hub("cron-file");
     let file = hub.team().global.join("bots/a.toml");

@@ -173,4 +173,21 @@ describe("CronStore", () => {
     expect(cronjobs.loaded).toBe(false);
     client.stop();
   });
+
+  it("knows the runs of a job, and only the last in a shared conversation", async () => {
+    const own = { ...job("a/own"), conversation: 1, dedicated: true, last_ticket: 3 };
+    const shared = { ...job("a/shared"), conversation: 2, last_ticket: 5 };
+    const { client, cronjobs } = await loaded([], [own, shared]);
+    const task = (id: number, conversation: number, kind = "cron") => ({
+      id, conversation, kind, caller: "a", target: "a", state: "done", created: id,
+    });
+    const tickets = [task(1, 1), task(2, 1, "ask"), task(3, 1), task(4, 2), task(5, 2)];
+    client.call = (async (method: string, params: { conversation?: number }) =>
+      method === "cron.list"
+        ? [own, shared]
+        : tickets.filter((k) => k.conversation === params.conversation)) as typeof client.call;
+    await cronjobs.load();
+    expect(cronjobs.runs(own).map((r) => r.id)).toEqual([3, 1]);
+    expect(cronjobs.runs(shared).map((r) => r.id)).toEqual([5]);
+  });
 });

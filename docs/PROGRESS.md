@@ -842,3 +842,9 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 ## 2026-12-23 — 0.13.0: version
 - Version 0.13.0: durable tickets, cron jobs, spending ceiling per room, complete backup and restore, models listed by the providers, context window of 400,000 tokens by default. `docs/RELIABILITY-IN-PROGRESS.md` removed: the branch is complete.
 - **Not done:** not merged, pushed or released yet; full pass to run on this commit.
+
+## 2026-12-23 — Cron page, and a tab bar for five tabs
+- **Done:** a "Cron" tab (`apps/ui/src/routes/cron/`) replaces the group at the bottom of the Settings: state, schedule, next and last run, conversation, past runs of every job; add, run, stop, pause, change, remove. A run started elsewhere shows at once (the pulses carry its ticket). New RPC `cron.update`: the name, `enabled` and the history stay.
+- **Fixed:** the schedule of a disabled job changed in its file kept the old next run once the job was enabled again.
+- **Phones:** only the current tab shows its name, and the tint slides under it. "Vue d'ensemble" becomes "Activité" in French.
+- **Limit:** a ticket does not name its job, so in a shared conversation the page only knows the last run.

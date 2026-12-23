@@ -5,6 +5,7 @@ import Bots from "../../routes/bots/Bots.svelte";
 import Chat from "../../routes/chat/Chat.svelte";
 import Conversations from "../../routes/conversations/Conversations.svelte";
 import NewConversation from "../../routes/conversations/NewConversation.svelte";
+import Cron from "../../routes/cron/Cron.svelte";
 import Devices from "../../routes/pair/Devices.svelte";
 import Overview from "../../routes/overview/Overview.svelte";
 import Rights from "../../routes/rights/Rights.svelte";
@@ -16,7 +17,7 @@ export interface Route {
   pattern: string;
   /** Receives `params`, the `:name` parts of the pattern, if it declares it. */
   component: Component<any>;
-  tab: "overview" | "chats" | "bots" | "settings";
+  tab: "overview" | "chats" | "bots" | "cron" | "settings";
   /** On a phone, takes the whole screen: no tab bar. */
   full?: boolean;
 }
@@ -31,6 +32,7 @@ export const routes: Route[] = [
   { pattern: "/bots/new", component: BotEditor, tab: "bots", full: true },
   { pattern: "/bots/:name", component: BotEditor, tab: "bots", full: true },
   { pattern: "/rights", component: Rights, tab: "bots" },
+  { pattern: "/cron", component: Cron, tab: "cron" },
   { pattern: "/settings", component: Settings, tab: "settings" },
   { pattern: "/settings/devices", component: Devices, tab: "settings" },
   { pattern: "/setup", component: FirstRun, tab: "settings", full: true },

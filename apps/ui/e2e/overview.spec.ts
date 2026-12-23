@@ -208,13 +208,13 @@ test("a question waits under « Waiting for you » and opens its conversation", 
   await expect(row).toContainText("asker");
   await expect(row).toContainText("1 question");
   await shoot(page, "question");
-  // The same in French: the longest label of the dock is « Vue d'ensemble ».
+  // The same in French.
   await page.evaluate(() => localStorage.setItem("veloce.locale", "fr"));
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Vue d'ensemble", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Activité", level: 1 })).toBeVisible();
   await expect(row).toContainText("1 question");
   const labels = page.locator("nav ul a .label");
-  await expect(labels.first()).toHaveText("Vue d'ensemble");
+  await expect(labels.first()).toHaveText("Activité");
   expect(
     await labels.evaluateAll((all) => all.filter((l) => l.scrollWidth > l.clientWidth).length),
   ).toBe(0);

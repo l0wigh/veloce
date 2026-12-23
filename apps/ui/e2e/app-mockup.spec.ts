@@ -187,7 +187,7 @@ test("phone: the floating dock, its tabs, the amber dot, room under the content,
     near(dock.h, 59, 1.1);
     near(780 - (dock.y + dock.h), 12);
     expect(dock.css.borderTopLeftRadius).toBe("16px");
-    expect(dock.css.display).toBe("grid");
+    expect(dock.css.display).toBe("flex");
     near(px(dock.css.paddingTop), 5);
     near(px(dock.css.gap), 5);
     expect(dock.css.borderTopWidth).toBe("1px");
@@ -200,29 +200,42 @@ test("phone: the floating dock, its tabs, the amber dot, room under the content,
     expect(wrap.css.backgroundImage).toMatch(/linear-gradient/);
 
     const tabs = page.locator("nav li a");
-    await expect(tabs).toHaveCount(4);
+    await expect(tabs).toHaveCount(5);
+    // Only the current tab shows its name; the four others share the rest.
+    await expect(page.locator("nav li .label:visible")).toHaveText(["Chats"]);
     const active = (await box(page, 'nav li a[aria-current="true"]'))!;
-    // (358 − 2 border − 2×5 padding − 3×5 gaps) / 4 tabs.
-    near(active.w, 82.75, 1.1);
-    near(active.h, 47, 1.1);
-    near(px(active.css.paddingTop), 6);
-    near(px(active.css.paddingBottom), 7);
-    expect(active.css.borderTopLeftRadius).toBe("11px");
-    expect(active.css.fontSize).toBe("11px");
+    const widths = await tabs.evaluateAll((all) => all.map((a) => a.getBoundingClientRect().width));
+    const others = widths.filter((_, i) => i !== 1);
+    // (358 − 2 border − 2×5 padding − 4×5 gaps − the current tab) / 4.
+    for (const w of others) near(w, (326 - active.w) / 4, 1.1);
+    expect(Math.min(...others)).toBeGreaterThanOrEqual(40);
+    expect(active.w).toBeGreaterThan(others[0]);
+    near(active.h, 46, 1.1);
+    expect(active.css.fontSize).toBe("13px");
     expect(active.css.fontWeight).toBe("600");
-    expect(active.css.backgroundColor).toBe(name === "nocturne" ? "rgba(16, 185, 129, 0.14)" : "rgba(5, 150, 105, 0.1)");
-    expect(active.css.borderTopColor).toBe(name === "nocturne" ? "rgba(16, 185, 129, 0.28)" : "rgba(5, 150, 105, 0.28)");
-    expect(active.css.boxShadow).toBe(name === "nocturne" ? "rgba(0, 0, 0, 0.28) 0px -2px 0px 0px inset" : "rgba(5, 150, 105, 0.18) 0px -2px 0px 0px inset");
-    const bar = await page.locator('nav li a[aria-current="true"]').evaluate((el) => {
-      const s = getComputedStyle(el, "::after");
-      return { w: s.width, h: s.height, bottom: s.bottom, bg: s.backgroundColor, r: s.borderTopLeftRadius };
+    // The tint is drawn by the bar, under the current tab.
+    const tint = await page.locator("nav ul").evaluate((el) => {
+      const s = getComputedStyle(el, "::before");
+      return {
+        x: el.getBoundingClientRect().x + 1 + new DOMMatrix(s.transform).m41,
+        w: parseFloat(s.width),
+        bg: s.backgroundColor,
+        border: s.borderTopColor,
+        r: s.borderTopLeftRadius,
+        shadow: s.boxShadow,
+      };
     });
-    expect(bar).toEqual({ w: "14px", h: "2px", bottom: "3px", bg: name === "nocturne" ? "rgb(16, 185, 129)" : "rgb(5, 150, 105)", r: "2px" });
+    near(tint.x, active.x, 1.1);
+    near(tint.w, active.w, 1.1);
+    expect(tint.r).toBe("11px");
+    expect(tint.bg).toBe(name === "nocturne" ? "rgba(16, 185, 129, 0.14)" : "rgba(5, 150, 105, 0.1)");
+    expect(tint.border).toBe(name === "nocturne" ? "rgba(16, 185, 129, 0.28)" : "rgba(5, 150, 105, 0.28)");
+    expect(tint.shadow).toBe(name === "nocturne" ? "rgba(0, 0, 0, 0.28) 0px -2px 0px 0px inset" : "rgba(5, 150, 105, 0.18) 0px -2px 0px 0px inset");
     // Pixel icons, 16×16, crisp.
     const icons = await page.locator("nav li .pix svg").evaluateAll((all) =>
       all.map((s) => ({ w: s.getBoundingClientRect().width, h: s.getBoundingClientRect().height, r: getComputedStyle(s).shapeRendering })),
     );
-    expect(icons).toEqual([1, 2, 3, 4].map(() => ({ w: 16, h: 16, r: "crispedges" })));
+    expect(icons).toEqual([1, 2, 3, 4, 5].map(() => ({ w: 16, h: 16, r: "crispedges" })));
     const inactive = (await box(page, 'nav li a:not([aria-current="true"])'))!;
     expect(inactive.css.borderTopColor).toBe("rgba(0, 0, 0, 0)");
     expect(inactive.css.fontWeight).toBe("500");
@@ -351,7 +364,7 @@ test("pairing, first run and the permission window do not overflow", async ({ ve
 });
 
 // ---------------------------------------------------------------- every page, every size
-const PAGES = ["/", "/new", "/bots", "/bots/new", "/bots/atlas", "/rights", "/settings", "/settings/devices", "/c/1"];
+const PAGES = ["/", "/new", "/bots", "/bots/new", "/bots/atlas", "/rights", "/cron", "/settings", "/settings/devices", "/c/1"];
 
 for (const [device, options] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
   test(`${device}: every page — no sideways overflow, touch targets, 16px fields, dark and light`, async ({

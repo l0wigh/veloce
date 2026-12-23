@@ -6,20 +6,30 @@ import type { Overlap } from "../proto/Overlap";
 import type { TaskInfo } from "../proto/TaskInfo";
 import type { RpcClient } from "../rpc/client";
 
-/** What `cron.add` asks, without the optional flags. */
-export interface CronDraft {
+/** What `cron.update` asks, `id` aside: all that can change. */
+export interface CronChange {
+  schedule: string;
+  prompt: string;
+  conversation?: string;
+  catch_up: boolean;
+  on_overlap: Overlap;
+}
+
+/** What `cron.add` asks. */
+export interface CronDraft extends Partial<CronChange> {
   bot: string;
   name: string;
   schedule: string;
   prompt: string;
-  conversation?: string;
-  on_overlap?: Overlap;
 }
 
 export class CronStore {
   list = $state.raw<CronJob[]>([]);
   /** False until a `cron.list` answered: an empty list is then really empty. */
   loaded = $state(false);
+
+  /** The cron tickets of each conversation a job writes in, the newest first. */
+  tickets = $state.raw(new Map<number, TaskInfo[]>());
 
   constructor(private readonly client: RpcClient) {
     client.onReady(() => {
@@ -31,6 +41,37 @@ export class CronStore {
   async refresh() {
     this.list = await this.client.call("cron.list", {});
     this.loaded = true;
+  }
+
+  /** The jobs, then the tickets of their conversations: the data of the page. */
+  async load() {
+    await this.refresh();
+    const ids = [...new Set(this.list.flatMap((job) => job.conversation ?? []))];
+    const lists = await Promise.all(
+      ids.map(async (conversation): Promise<[number, TaskInfo[]]> => {
+        const all = await this.client.call("task.list", { conversation });
+        return [conversation, all.filter((task) => task.kind === "cron").sort((a, b) => b.id - a.id)];
+      }),
+    );
+    this.tickets = new Map(lists);
+  }
+
+  /**
+   * The runs known to be of this job, the newest first. A ticket does not name
+   * its job: in a conversation it shares, only its last run is sure.
+   */
+  runs(job: CronJob): TaskInfo[] {
+    const all = this.tickets.get(job.conversation ?? 0) ?? [];
+    return job.dedicated ? all : all.filter((task) => task.id === job.last_ticket);
+  }
+
+  async update(id: string, change: CronChange) {
+    await this.client.call("cron.update", { id, ...change });
+    await this.refresh();
+  }
+
+  async stop(task: TaskInfo) {
+    await this.client.call("task.stop", { conversation: task.conversation, id: task.id });
   }
 
   async add(draft: CronDraft) {
@@ -57,6 +98,7 @@ export class CronStore {
 
   clear() {
     this.list = [];
+    this.tickets = new Map();
     this.loaded = false;
   }
 }

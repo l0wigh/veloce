@@ -1003,6 +1003,57 @@ impl Hub {
             .ok_or_else(|| Self::memory(format!("no cron job `{id}`")))
     }
 
+    /// Changes the declaration of a cron job, as the RPC `cron.update` does:
+    /// everything but its name, its bot and whether it runs. Its history is
+    /// kept, a changed schedule gets a next run from now, and nothing runs at
+    /// once. Without a conversation, a job that shared one gets its own at its
+    /// next run. A job whose table is gone from the file is refused.
+    pub fn update_cron_job(&self, id: &str, mut spec: CronSpec) -> Result<CronJob, ConfigError> {
+        let store = self.team.store()?;
+        let job = store
+            .cronjob(id)
+            .map_err(Self::memory)?
+            .ok_or_else(|| Self::memory(format!("no cron job `{id}`")))?;
+        spec.name = job.name;
+        let config = self.team.config()?;
+        let mut stored = config.stored_bot(&job.bot)?;
+        let Some(table) = stored.cron.iter_mut().find(|old| old.name == spec.name) else {
+            return Err(Self::memory(format!(
+                "cron job `{id}` is no longer in the file of its bot: add it again"
+            )));
+        };
+        spec.enabled = job.enabled;
+        // Everything that can be refused comes before the bot file is written.
+        cron::upcoming(&spec).map_err(Self::memory)?;
+        spec.conversation = spec
+            .conversation
+            .map(|named| named.trim().to_owned())
+            .filter(|named| !named.is_empty());
+        if let Some(named) = &spec.conversation
+            && cron::resolve_conversation(store, &job.bot, Some(named)).is_none()
+        {
+            return Err(Self::memory(format!(
+                "no conversation `{named}` of {}: name one of its own, or none",
+                job.bot
+            )));
+        }
+        *table = spec.clone();
+        config.update_bot(&stored, None)?;
+        // This table alone: the sync of the whole file would move the next
+        // run of another job that is due and waits for the watcher.
+        cron::sync_one(store, &job.bot, &spec).map_err(Self::memory)?;
+        if spec.schedule == job.schedule {
+            // The same for this one.
+            store
+                .set_cronjob_next_run(id, job.next_run)
+                .map_err(Self::memory)?;
+        }
+        store
+            .cronjob(id)
+            .map_err(Self::memory)?
+            .ok_or_else(|| Self::memory(format!("no cron job `{id}`")))
+    }
+
     /// Removes a cron job, as the RPC `cron.remove` does. Its tickets are
     /// kept. The `[[cron]]` table leaves the bot file too: left there, it
     /// would declare the job again at the next sync. A job whose bot is

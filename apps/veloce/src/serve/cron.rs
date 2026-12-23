@@ -1,5 +1,5 @@
 //! The cron jobs of the bots: a watcher runs the due ones, and the `cron.*`
-//! methods let an interface list, add, remove, enable and run them.
+//! methods let an interface list, add, change, remove, enable and run them.
 
 use std::sync::Arc;
 
@@ -14,6 +14,7 @@ use super::rpc::{Client, Outcome, Params, reply, unknown};
 pub const METHODS: &[&str] = &[
     "cron.list",
     "cron.add",
+    "cron.update",
     "cron.remove",
     "cron.enable",
     "cron.run",
@@ -44,6 +45,19 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
                 on_overlap: p.parsed::<Overlap>("on_overlap")?.unwrap_or_default(),
             };
             reply(hub.add_cron_job(p.text("bot")?, spec)?)
+        }
+        "cron.update" => {
+            // The hub keeps the name of the job and whether it runs.
+            let spec = CronSpec {
+                name: String::new(),
+                schedule: p.text("schedule")?.to_owned(),
+                prompt: p.text("prompt")?.to_owned(),
+                conversation: p.optional_text("conversation")?.map(str::to_owned),
+                enabled: true,
+                catch_up: p.flag("catch_up")?,
+                on_overlap: p.parsed::<Overlap>("on_overlap")?.unwrap_or_default(),
+            };
+            reply(hub.update_cron_job(p.text("id")?, spec)?)
         }
         "cron.remove" => {
             hub.remove_cron_job(p.text("id")?)?;
@@ -171,6 +185,17 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(disabled["enabled"], json!(false));
+        // `cron.update` changes the job, which stays disabled.
+        let updated = ask(
+            "cron.update",
+            json!({"id": "a/n", "schedule": "0 9 * * *", "prompt": "q", "catch_up": true}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(updated["schedule"], json!("0 9 * * *"));
+        assert_eq!(updated["prompt"], json!("q"));
+        assert_eq!(updated["catch_up"], json!(true));
+        assert_eq!(updated["enabled"], json!(false));
         // `cron.remove` answers null, and the list is empty again.
         assert_eq!(
             ask("cron.remove", json!({"id": "a/n"})).await.unwrap(),

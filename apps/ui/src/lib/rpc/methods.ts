@@ -173,6 +173,7 @@ export interface Methods {
   "turn.cancel": M<{ conversation: number }, null>;
   "turn.undo": M<{ conversation: number }, Undone>;
   /** Stop a durable ticket of the conversation. */
+  "task.list": M<{ conversation: number }, TaskInfo[]>;
   "task.stop": M<{ conversation: number; id: number }, TaskInfo>;
   /** Replay the recorded input of a durable ticket, server-side. */
   "task.restart": M<{ conversation: number; id: number }, TaskInfo>;
@@ -218,6 +219,18 @@ export interface Methods {
       enabled?: boolean;
       catch_up?: boolean;
       on_overlap?: Overlap;
+    },
+    CronJob
+  >;
+  /** Replaces the declaration; the name, `enabled` and the history are kept. */
+  "cron.update": M<
+    {
+      id: string;
+      schedule: string;
+      prompt: string;
+      catch_up: boolean;
+      conversation?: string;
+      on_overlap: Overlap;
     },
     CronJob
   >;

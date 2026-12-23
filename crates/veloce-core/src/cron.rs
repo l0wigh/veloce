@@ -166,94 +166,8 @@ pub(crate) fn resolve_conversation(
 /// what passed while the server was down is run once, as soon as the watcher
 /// ticks. Returns the jobs of the bot.
 pub fn sync(store: &Store, bot: &str, specs: &[CronSpec]) -> Result<Vec<CronJob>, String> {
-    let now = unix_now();
     for spec in specs {
-        let id = format!("{bot}/{}", spec.name);
-        // A table that cannot run is reported and left out: the other jobs
-        // of the file are still synced. The job it declared until now is
-        // disabled, rather than run on with what the file no longer says.
-        let next = match upcoming(spec) {
-            Ok(next) => next,
-            Err(e) => {
-                eprintln!("cron job {id} left out: {e}");
-                store.set_cronjob_enabled(&id, false)?;
-                continue;
-            }
-        };
-        let existing = store.cronjob(&id)?;
-        let changed = existing
-            .as_ref()
-            .is_some_and(|job| job.schedule != spec.schedule);
-        // The conversation the table names wins once it exists: a table
-        // edited to name another one is followed.
-        let declared = resolve_conversation(store, bot, spec.conversation.as_deref());
-        if let (Some(named), None) = (&spec.conversation, declared)
-            && !named.trim().is_empty()
-        {
-            eprintln!("cron job {id}: no conversation `{named}` of {bot}, it keeps its own");
-        }
-        let mut job = CronJob {
-            id: id.clone(),
-            bot: bot.to_owned(),
-            name: spec.name.clone(),
-            schedule: spec.schedule.clone(),
-            prompt: spec.prompt.clone(),
-            // The run state of an existing job is kept; a new job starts on
-            // the conversation its table names, if any.
-            conversation: declared.or(existing.as_ref().and_then(|job| job.conversation)),
-            // Dedicated is run state too: kept as it is, never downgraded.
-            dedicated: existing.as_ref().is_some_and(|job| job.dedicated),
-            enabled: spec.enabled,
-            catch_up: spec.catch_up,
-            on_overlap: spec.on_overlap,
-            last_run: existing.as_ref().and_then(|job| job.last_run),
-            next_run: existing.as_ref().and_then(|job| job.next_run),
-            last_ticket: existing.as_ref().and_then(|job| job.last_ticket),
-        };
-        let stale = job.next_run.is_none_or(|next| next <= now);
-        // A `catch_up` job keeps a next run already past: the occurrence
-        // missed while the server was down runs once, as soon as the watcher
-        // ticks. A changed schedule always gets a next run from now, and so
-        // does a job enabled again: what passed while it was disabled was
-        // not missed.
-        let caught_up = job.enabled
-            && job.catch_up
-            && !changed
-            && existing.as_ref().is_some_and(|old| old.enabled)
-            && job.next_run.is_some_and(|next| next < now);
-        if job.enabled && !caught_up && (existing.is_none() || changed || stale) {
-            job.next_run = Some(next);
-        }
-        let moved = existing
-            .as_ref()
-            .is_some_and(|old| old.next_run != job.next_run);
-        // The table no longer names a conversation: the job leaves the one
-        // it shared, and gets one of its own at its next run. The upsert
-        // keeps the conversation of a job it knows, so the row is written
-        // afresh, with its whole run state.
-        let undeclared = spec
-            .conversation
-            .as_deref()
-            .is_none_or(|named| named.trim().is_empty());
-        let released = undeclared
-            && existing
-                .as_ref()
-                .is_some_and(|old| old.conversation.is_some() && !old.dedicated);
-        if released {
-            job.conversation = None;
-            store.delete_cronjob(&job.id)?;
-        }
-        store.upsert_cronjob(&job)?;
-        if moved {
-            store.set_cronjob_next_run(&job.id, job.next_run)?;
-        }
-        if let (Some(old), Some(declared)) = (&existing, declared)
-            && (old.conversation != Some(declared) || old.dedicated)
-        {
-            // Named by the table, the conversation is shared: its history
-            // is not purged, were it the one created for the job.
-            store.set_cronjob_conversation(&job.id, declared, false)?;
-        }
+        sync_one(store, bot, spec)?;
     }
     // A job removed from the file is disabled, not deleted: its tickets and
     // its run state stay.
@@ -267,6 +181,101 @@ pub fn sync(store: &Store, bot: &str, specs: &[CronSpec]) -> Result<Vec<CronJob>
         .into_iter()
         .filter(|job| job.bot == bot)
         .collect())
+}
+
+/// Syncs one `[[cron]]` table, as [`sync`] does for each of a file.
+pub(crate) fn sync_one(store: &Store, bot: &str, spec: &CronSpec) -> Result<(), String> {
+    let now = unix_now();
+    let id = format!("{bot}/{}", spec.name);
+    // A table that cannot run is reported and left out: the other jobs
+    // of the file are still synced. The job it declared until now is
+    // disabled, rather than run on with what the file no longer says.
+    let next = match upcoming(spec) {
+        Ok(next) => next,
+        Err(e) => {
+            eprintln!("cron job {id} left out: {e}");
+            store.set_cronjob_enabled(&id, false)?;
+            return Ok(());
+        }
+    };
+    let existing = store.cronjob(&id)?;
+    let changed = existing
+        .as_ref()
+        .is_some_and(|job| job.schedule != spec.schedule);
+    // The conversation the table names wins once it exists: a table
+    // edited to name another one is followed.
+    let declared = resolve_conversation(store, bot, spec.conversation.as_deref());
+    if let (Some(named), None) = (&spec.conversation, declared)
+        && !named.trim().is_empty()
+    {
+        eprintln!("cron job {id}: no conversation `{named}` of {bot}, it keeps its own");
+    }
+    let mut job = CronJob {
+        id: id.clone(),
+        bot: bot.to_owned(),
+        name: spec.name.clone(),
+        schedule: spec.schedule.clone(),
+        prompt: spec.prompt.clone(),
+        // The run state of an existing job is kept; a new job starts on
+        // the conversation its table names, if any.
+        conversation: declared.or(existing.as_ref().and_then(|job| job.conversation)),
+        // Dedicated is run state too: kept as it is, never downgraded.
+        dedicated: existing.as_ref().is_some_and(|job| job.dedicated),
+        enabled: spec.enabled,
+        catch_up: spec.catch_up,
+        on_overlap: spec.on_overlap,
+        last_run: existing.as_ref().and_then(|job| job.last_run),
+        next_run: existing.as_ref().and_then(|job| job.next_run),
+        last_ticket: existing.as_ref().and_then(|job| job.last_ticket),
+    };
+    let stale = job.next_run.is_none_or(|next| next <= now);
+    // A `catch_up` job keeps a next run already past: the occurrence
+    // missed while the server was down runs once, as soon as the watcher
+    // ticks. A changed schedule always gets a next run from now, and so
+    // does a job enabled again: what passed while it was disabled was
+    // not missed.
+    let caught_up = job.enabled
+        && job.catch_up
+        && !changed
+        && existing.as_ref().is_some_and(|old| old.enabled)
+        && job.next_run.is_some_and(|next| next < now);
+    if job.enabled && !caught_up && (existing.is_none() || changed || stale) {
+        job.next_run = Some(next);
+    } else if changed && !job.enabled {
+        // Computed from the new schedule once the job is enabled again.
+        job.next_run = None;
+    }
+    let moved = existing
+        .as_ref()
+        .is_some_and(|old| old.next_run != job.next_run);
+    // The table no longer names a conversation: the job leaves the one
+    // it shared, and gets one of its own at its next run. The upsert
+    // keeps the conversation of a job it knows, so the row is written
+    // afresh, with its whole run state.
+    let undeclared = spec
+        .conversation
+        .as_deref()
+        .is_none_or(|named| named.trim().is_empty());
+    let released = undeclared
+        && existing
+            .as_ref()
+            .is_some_and(|old| old.conversation.is_some() && !old.dedicated);
+    if released {
+        job.conversation = None;
+        store.delete_cronjob(&job.id)?;
+    }
+    store.upsert_cronjob(&job)?;
+    if moved {
+        store.set_cronjob_next_run(&job.id, job.next_run)?;
+    }
+    if let (Some(old), Some(declared)) = (&existing, declared)
+        && (old.conversation != Some(declared) || old.dedicated)
+    {
+        // Named by the table, the conversation is shared: its history
+        // is not purged, were it the one created for the job.
+        store.set_cronjob_conversation(&job.id, declared, false)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

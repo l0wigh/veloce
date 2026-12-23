@@ -61,7 +61,7 @@ export const t = messages(
     loading: "Loading…",
   },
   {
-    title: "Vue d'ensemble",
+    title: "Activité",
     subtitle: "Ce que font vos bots",
     untitled: "Nouvelle discussion",
     waiting: "T'attend",
@@ -116,7 +116,7 @@ export const t = messages(
     task_cron: "cron",
     nothing_title: "Rien ne tourne",
     nothing_message: "Quand un bot travaille ou a besoin de vous, il apparaît ici.",
-    old_server: "Ce serveur ne propose pas encore la vue d'ensemble.",
+    old_server: "Ce serveur ne propose pas encore la page Activité.",
     loading: "Chargement…",
   },
 );
