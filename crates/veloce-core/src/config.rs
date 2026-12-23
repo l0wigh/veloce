@@ -790,8 +790,16 @@ impl Config {
         let listed = match config.kind {
             ProviderKind::MistralVibe => {
                 let command = config.command.as_deref().unwrap_or("vibe-acp");
+                let home = vibe_home();
+                // Without sign-in `vibe-acp` cannot announce anything: no program
+                // is started for nothing (each view asks for the lists).
+                let signed_in = std::fs::metadata(home.join("oidc_tokens.json"))
+                    .is_ok_and(|m| m.is_file() && m.len() > 0);
+                if !signed_in {
+                    return Ok(constant(MISTRAL_VIBE_MODELS));
+                }
                 let listed = match self.roots.first().map(|g| g.join("mistral-vibe")) {
-                    Some(root) => list_vibe_models(command, &vibe_home(), &root).await,
+                    Some(root) => list_vibe_models(command, &home, &root).await,
                     None => Err(VibeError::Failed("no global home".into())),
                 };
                 match listed {
