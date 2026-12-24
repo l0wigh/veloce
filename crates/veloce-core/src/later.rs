@@ -7,7 +7,8 @@
 //!
 //! Except under a server that keeps the registry of tickets (`tasks.rs`):
 //! there an `ask` or a `subagent` not waited for is a durable ticket, spawned,
-//! which outlives the turn. Commands stay with their turn.
+//! which outlives the turn. Commands stay with their turn, and so does what a
+//! bot called on asks: its answers are for it, not for the conversation.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::convert::Infallible;

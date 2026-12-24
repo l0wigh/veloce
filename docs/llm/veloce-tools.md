@@ -36,9 +36,8 @@ turn ends first, the bot asked goes on working and the answer is given at the st
 turn; nothing starts that turn, except a running goal. The human's Stop ends the turn, not these
 tickets: `job(ticket, stop: true)` does, or the human stopping the ticket. A restart of the server
 interrupts it: no answer comes, `job(ticket)` says so, and it is not run again by itself. A
-permission it asks for is refused after 10 minutes. A bot that was itself called by `ask` must not
-use it for `ask` or `subagent`: the answer would go to the bot of the conversation. Elsewhere
-(`chat`, `room`) the turn ends only once every answer has come, and stopping it (or `pass`, an
+permission it asks for is refused after 10 minutes. Elsewhere
+(`chat`, `room`), and for a bot that was itself called by `ask`, the turn ends only once every answer has come, and stopping it (or `pass`, an
 error, the step limit) stops the bots still at work. Within a turn, asks of the same bot follow
 each other, in the order they were made; a ticket of an earlier turn that still runs does not hold
 a new ask to that bot, which then remembers nothing.

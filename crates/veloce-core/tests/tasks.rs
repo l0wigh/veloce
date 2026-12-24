@@ -614,32 +614,52 @@ fn answered(requests: &[veloce_providers::Request]) -> bool {
         .any(|p| matches!(p, ContentPart::Answer { content, .. } if content == "found"))
 }
 
-#[tokio::test(start_paused = true)]
-#[ignore = "known bug: the answer to an ask with wait false made by a consulted bot goes to the bot of the conversation"]
-async fn the_answer_to_a_consulted_bot_comes_back_to_it() {
-    let (f, tasks, conversation) = durable("durable-nested", "yolo");
-    f.script.calls("lead", vec![ask("x", "a question")]);
+/// `lead` calls `x`, which asks `y` without waiting: `x` gets the answer
+/// before its own turn ends, and the conversation never hears of it.
+async fn nested(test: &str, call: (&'static str, Value), wanted: &[&str]) {
+    let (f, tasks, conversation) = durable(test, "yolo");
+    let (release, gate) = held();
+    f.script.calls("lead", vec![call]);
     f.script.text("lead", "done");
     f.script.calls("x", vec![later("y", "a sub-question")]);
     f.script.text("x", "asked");
-    f.script.text("y", "found");
+    f.script.text("x", "y said found");
+    f.script.on("y", gate, Reply::Text("found"));
     let mut handle = Session::resume(f.team.clone(), &conversation)
         .unwrap()
         .spawn();
     send(&mut handle, message("go")).await;
-    finish(&mut handle).await;
+    // `x` has nothing left to do but wait for `y`.
+    wait_for(|| f.script.requests("x").len() == 2).await;
+    if wanted.is_empty() {
+        release.add_permits(1);
+        finish(&mut handle).await;
+    } else {
+        // The turn of `lead` is over before `y` answers.
+        finish(&mut handle).await;
+        release.add_permits(1);
+        wait_for(|| tasks.list(conversation.id).unwrap()[0].state == TaskState::Done).await;
+    }
     settled(&mut handle).await;
     f.script.text("lead", "next done");
     send(&mut handle, message("next")).await;
     finish(&mut handle).await;
 
-    let listed = tasks.list(conversation.id).unwrap();
+    assert!(answered(&f.script.requests("x")), "x has no answer of y");
     let lead = f.script.requests("lead");
-    let x = f.script.requests("x");
-    assert!(
-        answered(&x) && !answered(&lead),
-        "tickets: {listed:#?}\nx has it: {}\nlead has it: {}\nlead: {lead:#?}",
-        answered(&x),
-        answered(&lead)
-    );
+    assert!(!answered(&lead), "the answer of y went to lead");
+    assert!(format!("{lead:?}").contains("y said found"));
+    let listed = tasks.list(conversation.id).unwrap();
+    let targets: Vec<_> = listed.iter().map(|t| t.target.as_str()).collect();
+    assert_eq!(targets, wanted);
+}
+
+#[tokio::test]
+async fn the_answer_to_a_consulted_bot_comes_back_to_it() {
+    nested("durable-nested", ask("x", "a question"), &[]).await;
+}
+
+#[tokio::test]
+async fn the_answer_to_a_bot_of_a_durable_ticket_comes_back_to_it() {
+    nested("durable-nested-later", later("x", "a question"), &["x"]).await;
 }
