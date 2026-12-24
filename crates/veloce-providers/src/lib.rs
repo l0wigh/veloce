@@ -4,6 +4,7 @@ mod anthropic;
 mod claude_code;
 mod claude_mcp;
 mod gemini;
+mod imitation;
 mod mock;
 mod models;
 mod openai;
@@ -63,6 +64,9 @@ pub enum Chunk {
     /// Problem that does not interrupt the answer.
     Warning(String),
     ToolCall(ToolCall),
+    /// The model wrote a call as text, which ran nothing. That text, and all it
+    /// wrote after it, was left out.
+    Imitated,
     /// Always the last item of a successful stream.
     Done {
         usage: Usage,

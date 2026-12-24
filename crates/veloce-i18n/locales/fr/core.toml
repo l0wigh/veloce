@@ -4,6 +4,7 @@ agent.shell_background = "{command} (en arrière-plan, arrêtée au bout de {sec
 agent.shell_keep = "{command} (continuera de tourner après le tour)"
 agent.compaction_failed = "compaction impossible : {error}"
 agent.max_steps = "Arrêt après {steps} étapes d'outils. Le travail fait est gardé : écrivez « continue » pour reprendre. Cette limite se change dans Réglages > Plafonds de dépense."
+agent.imitated_call = "Le bot a écrit un appel d'outil sous forme de texte : il a été retiré, et rien n'a été exécuté."
 agent.usage_not_recorded = "consommation non enregistrée : {error}"
 agent.reflection_failed = "réflexion impossible : {error}"
 agent.reflection_call_failed = "réflexion, {tool} : {error}"

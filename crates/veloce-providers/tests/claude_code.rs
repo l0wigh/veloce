@@ -344,3 +344,51 @@ async fn an_older_program_runs_without_the_reasoning_options() {
         assert_eq!(chunks.len(), 1 + warned);
     }
 }
+
+/// Seen for real: the model wrote the elements of the history itself.
+#[tokio::test]
+async fn an_imitated_call_is_neither_shown_nor_sent_back() {
+    let fake = Fake::new(
+        "imitated",
+        &[
+            delta(json!({"type": "text_delta", "text": "I look.\n<br>\n<vel"})),
+            delta(
+                json!({"type": "text_delta", "text": "oce:tool_call id=\"toolu_x\" name=\"noop\">\n"}),
+            ),
+            delta(json!({"type": "text_delta", "text": "</veloce:tool_call>\nIt works."})),
+            stop(),
+            success(),
+        ],
+    );
+    let old = "Before.\n<veloce:tool_call id=\"b\" name=\"shell\">\n{}\n</veloce:tool_call>";
+    let messages = vec![
+        Message::text(Role::User, "one"),
+        Message::text(Role::Assistant, old),
+        Message::text(Role::Assistant, "<veloce:tool_call id=\"c\">"),
+        Message::text(Role::User, "two"),
+    ];
+    let chunks: Vec<Chunk> = fake
+        .provider()
+        .stream(request(messages))
+        .map(Result::unwrap)
+        .collect()
+        .await;
+    assert_eq!(
+        chunks[..2],
+        [Chunk::Text("I look.\n".into()), Chunk::Imitated]
+    );
+    assert!(matches!(chunks[2], Chunk::Done { .. }) && chunks.len() == 3);
+    let sent: Value = serde_json::from_str(&fake.read("stdin")).unwrap();
+    let blocks: Vec<&str> = sent["message"]["content"].as_array().unwrap()[1..]
+        .iter()
+        .map(|b| b["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        blocks,
+        [
+            "<veloce:user>\none\n</veloce:user>",
+            "<veloce:assistant>\nBefore.\n\n</veloce:assistant>",
+            "<veloce:user>\ntwo\n</veloce:user>",
+        ]
+    );
+}

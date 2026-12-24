@@ -4,6 +4,7 @@ agent.shell_background = "{command} (in the background, stopped after {seconds} 
 agent.shell_keep = "{command} (keeps running after this turn)"
 agent.compaction_failed = "compaction failed: {error}"
 agent.max_steps = "Stopped after {steps} tool steps. The work so far is kept: write \"continue\" to go on. This limit can be changed in Settings > Spending limits."
+agent.imitated_call = "The bot wrote a tool call as text: it was removed, and nothing was run."
 agent.usage_not_recorded = "token usage not recorded: {error}"
 agent.reflection_failed = "reflection failed: {error}"
 agent.reflection_call_failed = "reflection, {tool}: {error}"

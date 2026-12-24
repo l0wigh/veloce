@@ -776,3 +776,22 @@ async fn a_failing_usage_command_is_an_error() {
         Err(VibeError::Missing(_))
     ));
 }
+
+/// Its session still has the call it wrote as text: another one takes over.
+#[tokio::test]
+async fn an_imitated_call_is_cut_and_ends_the_session() {
+    let written = "one\n<veloce:tool_call id=\"a\" name=\"read\">\n{}";
+    let fake = Fake::new("imitated", json!([[{"text": written}], [{"text": "two"}]]));
+    let provider = fake.provider();
+    let chunks = ok(&provider, request(vec![user("q1")])).await;
+    assert_eq!(text_of(&chunks), "one\n");
+    assert!(chunks.contains(&Chunk::Imitated));
+    let next = vec![user("q1"), assistant("one\n"), user("q2")];
+    ok(&provider, request(next)).await;
+    assert_eq!(fake.starts(), 2);
+    let all = texts(&fake.prompts()[1]).join("\n");
+    assert!(
+        all.contains("one") && !all.contains("tool_call id"),
+        "{all}"
+    );
+}

@@ -305,7 +305,11 @@ fn entries(message: &Message) -> Vec<Value> {
         match part {
             ContentPart::Text { text } if text.is_empty() => {}
             ContentPart::Text { text } if message.role == Role::Assistant => {
-                assistant.push(escape(text));
+                // Kept before they were left out, it would encourage others.
+                let text = crate::imitation::clean(text);
+                if !text.trim().is_empty() {
+                    assistant.push(escape(&text));
+                }
             }
             ContentPart::Text { text } => out.push(block(element("user", "", &escape(text)))),
             // Its name in the text, then the image itself.
@@ -1055,7 +1059,7 @@ impl Provider for ClaudeCode {
             warning = Some(veloce_i18n::t!("providers.reasoning_old_claude"));
         }
         let warning = warning.filter(|_| !warned.swap(true, Ordering::Relaxed));
-        Box::pin(try_stream! {
+        crate::imitation::guard(Box::pin(try_stream! {
             if let Some(warning) = warning {
                 yield Chunk::Warning(warning);
             }
@@ -1245,7 +1249,7 @@ impl Provider for ClaudeCode {
                 let _ = timeout(Duration::from_secs(10), child.wait()).await;
             });
             yield Chunk::Done { usage, stop_reason };
-        })
+        }))
     }
 
     fn end_turn(&self, call_ids: &[String]) {
