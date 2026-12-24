@@ -111,7 +111,9 @@ CREATE TABLE IF NOT EXISTS cronjobs(
     next_run INTEGER,
     last_ticket INTEGER,
     dedicated INTEGER NOT NULL DEFAULT 0,
-    title TEXT);
+    title TEXT,
+    missed_run INTEGER,
+    missed_why TEXT);
 ";
 
 pub struct Store {
@@ -315,6 +317,26 @@ fn upgrade(db: &Connection) -> rusqlite::Result<()> {
             _ => {}
         }
     }
+    // Then the occurrence that did not start.
+    for (column, kind) in [("missed_run", "INTEGER"), ("missed_why", "TEXT")] {
+        let there = || {
+            db.query_row(
+                "SELECT COUNT(*) > 0 FROM pragma_table_info('cronjobs') WHERE name = ?1",
+                [column],
+                |r| r.get::<_, bool>(0),
+            )
+        };
+        if !there()? {
+            match db.execute(
+                &format!("ALTER TABLE cronjobs ADD COLUMN {column} {kind}"),
+                [],
+            ) {
+                // Another process may have added it meanwhile.
+                Err(e) if !there()? => return Err(e),
+                _ => {}
+            }
+        }
+    }
     Ok(())
 }
 
@@ -433,7 +455,8 @@ fn task_state_name(state: TaskState) -> &'static str {
 
 /// The columns of `cronjobs`, in the order the `cronjob` mapping reads them.
 pub(crate) const CRONJOB_COLUMNS: &str = "id, bot, name, schedule, prompt, conversation, enabled,
-    catch_up, on_overlap, last_run, next_run, last_ticket, dedicated, title";
+    catch_up, on_overlap, last_run, next_run, last_ticket, dedicated, title,
+    missed_run, missed_why";
 
 /// A row of `cronjobs`, as a `CronJob`.
 pub(crate) fn cronjob(row: &Row<'_>) -> rusqlite::Result<CronJob> {
@@ -457,6 +480,8 @@ pub(crate) fn cronjob(row: &Row<'_>) -> rusqlite::Result<CronJob> {
         last_ticket: row.get(11)?,
         dedicated: row.get(12)?,
         title: row.get(13)?,
+        missed_run: row.get(14)?,
+        missed_why: row.get(15)?,
     })
 }
 
@@ -864,8 +889,8 @@ impl Store {
     }
 
     /// Inserts a cron job or updates its declaration. The run state of an
-    /// existing job (conversation, dedicated, last_run, next_run, last_ticket)
-    /// is preserved: only what the bot file declares is overwritten.
+    /// existing job (conversation, dedicated, last_run, next_run, last_ticket,
+    /// the missed run) is preserved: only what the bot file declares is overwritten.
     pub fn upsert_cronjob(&self, job: &CronJob) -> Result<()> {
         self.lock()
             .execute(
@@ -966,6 +991,18 @@ impl Store {
             .map_err(text)
     }
 
+    /// The occurrence `at` did not start; without `why`, the server was not
+    /// running. Forgotten once a run starts.
+    pub fn set_cronjob_missed(&self, id: &str, at: i64, why: Option<&str>) -> Result<()> {
+        self.lock()
+            .execute(
+                "UPDATE cronjobs SET missed_run = ?1, missed_why = ?2 WHERE id = ?3",
+                params![at, why, id],
+            )
+            .map(drop)
+            .map_err(text)
+    }
+
     /// The state of the last run and the date of the next one.
     pub fn set_cronjob_run(
         &self,
@@ -976,7 +1013,8 @@ impl Store {
     ) -> Result<()> {
         self.lock()
             .execute(
-                "UPDATE cronjobs SET last_run = ?1, next_run = ?2, last_ticket = ?3
+                "UPDATE cronjobs SET last_run = ?1, next_run = ?2, last_ticket = ?3,
+                     missed_run = NULL, missed_why = NULL
                  WHERE id = ?4",
                 params![last_run, next_run, last_ticket, id],
             )

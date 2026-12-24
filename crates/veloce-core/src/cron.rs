@@ -194,7 +194,19 @@ pub(crate) fn resolve_conversation(
 /// ticks. Returns the jobs of the bot.
 pub fn sync(store: &Store, bot: &str, specs: &[CronSpec]) -> Result<Vec<CronJob>, String> {
     for spec in specs {
+        let id = format!("{bot}/{}", spec.name);
+        let before = store.cronjob(&id)?;
         sync_one(store, bot, spec)?;
+        // An occurrence passed while no server ran, and is not caught up.
+        if let (Some(old), Some(new)) = (before, store.cronjob(&id)?)
+            && old.enabled
+            && new.enabled
+            && old.schedule == new.schedule
+            && old.next_run != new.next_run
+            && let Some(at) = old.next_run.filter(|at| *at <= unix_now())
+        {
+            store.set_cronjob_missed(&id, at, None)?;
+        }
     }
     // A job removed from the file is disabled, not deleted: its tickets and
     // its run state stay.
@@ -255,6 +267,8 @@ pub(crate) fn sync_one(store: &Store, bot: &str, spec: &CronSpec) -> Result<(), 
         last_run: existing.as_ref().and_then(|job| job.last_run),
         next_run: existing.as_ref().and_then(|job| job.next_run),
         last_ticket: existing.as_ref().and_then(|job| job.last_ticket),
+        missed_run: existing.as_ref().and_then(|job| job.missed_run),
+        missed_why: existing.as_ref().and_then(|job| job.missed_why.clone()),
     };
     let stale = job.next_run.is_none_or(|next| next <= now);
     // A `catch_up` job keeps a next run already past: the occurrence
@@ -365,6 +379,8 @@ mod tests {
             last_run: None,
             next_run,
             last_ticket: None,
+            missed_run: None,
+            missed_why: None,
         }
     }
 

@@ -596,6 +596,51 @@ async fn the_jobs_of_a_bot_whose_file_does_not_read_wait_for_its_repair() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_occurrence_that_does_not_start_is_told_until_a_run_starts() {
+    let _alone = ALONE.lock().await;
+    let tables = [
+        table("daily", "the daily report", ""),
+        table("caught", "the caught report", "catch_up=true\n"),
+    ]
+    .concat();
+    let f = prepared("cron-missed", "yolo", &tables);
+    drop(start(&f));
+    // The time of both passes while no server runs: one is missed, the other
+    // is still to be caught up.
+    let past = now() - 3600;
+    for id in ["lead/daily", "lead/caught"] {
+        f.store.set_cronjob_next_run(id, Some(past)).unwrap();
+    }
+    let hub = start(&f);
+    let daily = job(&hub, "lead/daily");
+    assert_eq!((daily.missed_run, daily.missed_why), (Some(past), None));
+    assert_eq!(job(&hub, "lead/caught").missed_run, None);
+    // Another start with nothing passed keeps what is told.
+    drop(hub);
+    let hub = start(&f);
+    assert_eq!(job(&hub, "lead/daily").missed_run, Some(past));
+
+    // Its file does not read when its time comes: the reason is kept.
+    let file = f.team.global.join("bots/lead.toml");
+    let good = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, "name='lead'\nprovider=").unwrap();
+    let due = now() - 5;
+    f.store
+        .set_cronjob_next_run("lead/daily", Some(due))
+        .unwrap();
+    assert_eq!(hub.run_due_crons().await.unwrap(), 0);
+    let daily = job(&hub, "lead/daily");
+    assert_eq!(daily.missed_run, Some(due));
+    assert!(daily.missed_why.unwrap().contains("lead.toml"));
+
+    // Repaired, it runs: nothing is missed any more.
+    std::fs::write(&file, good).unwrap();
+    let ticket = hub.run_cron("lead/daily").await.unwrap();
+    over(&hub, &ticket).await;
+    assert_eq!(job(&hub, "lead/daily").missed_run, None);
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_jobs_of_a_retired_bot_are_disabled_at_the_next_start() {
     let _alone = ALONE.lock().await;
     let f = prepared("cron-retired", "yolo", "");

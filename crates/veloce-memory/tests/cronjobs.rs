@@ -29,6 +29,8 @@ fn job(id: &str) -> CronJob {
         last_run: None,
         next_run: None,
         last_ticket: None,
+        missed_run: None,
+        missed_why: None,
     }
 }
 
@@ -57,7 +59,7 @@ fn trace(call: &str) -> Trace {
 }
 
 /// The columns of `cronjobs`, as the schema declares them.
-const COLUMNS: [&str; 14] = [
+const COLUMNS: [&str; 16] = [
     "id",
     "bot",
     "name",
@@ -72,6 +74,8 @@ const COLUMNS: [&str; 14] = [
     "last_ticket",
     "dedicated",
     "title",
+    "missed_run",
+    "missed_why",
 ];
 
 /// The columns of `cronjobs` in the file, none without the table.
@@ -477,6 +481,7 @@ fn a_wipe_keeps_the_cron_jobs_and_forgets_their_runs() {
     let store = Store::open(&scratch("wipe").join("veloce.db")).unwrap();
     let conversation = store.create_conversation("helper", None).unwrap().id;
     ran(&store, "helper/daily", conversation, 1);
+    store.set_cronjob_missed("helper/daily", 150, None).unwrap();
     store
         .insert_task(2, conversation, "helper", "other", "ask", "question")
         .unwrap();
@@ -490,6 +495,7 @@ fn a_wipe_keeps_the_cron_jobs_and_forgets_their_runs() {
     // What it ran is forgotten with the rest.
     assert_eq!((kept.conversation, kept.dedicated), (None, false));
     assert_eq!((kept.last_run, kept.last_ticket), (None, None));
+    assert_eq!(kept.missed_run, None);
     // No ticket is left, of any kind.
     assert_eq!(store.max_task_id().unwrap(), 0);
     assert!(store.tasks(conversation).unwrap().is_empty());
@@ -552,4 +558,24 @@ fn a_cronjobs_table_from_before_dedicated_gains_the_column() {
         .set_cronjob_conversation("helper/old", 1, true)
         .unwrap();
     assert!(store.cronjob("helper/old").unwrap().unwrap().dedicated);
+}
+
+#[test]
+fn a_missed_run_is_kept_until_a_run_starts() {
+    let store = Store::open(&scratch("missed").join("veloce.db")).unwrap();
+    store.upsert_cronjob(&job("helper/daily")).unwrap();
+    let missed = || {
+        let job = store.cronjob("helper/daily").unwrap().unwrap();
+        (job.missed_run, job.missed_why)
+    };
+    store
+        .set_cronjob_missed("helper/daily", 50, Some("no bot"))
+        .unwrap();
+    // The bot file synced again does not lose it.
+    store.upsert_cronjob(&job("helper/daily")).unwrap();
+    assert_eq!(missed(), (Some(50), Some("no bot".into())));
+    store.set_cronjob_missed("helper/daily", 60, None).unwrap();
+    assert_eq!(missed(), (Some(60), None));
+    store.set_cronjob_run("helper/daily", 100, 200, 1).unwrap();
+    assert_eq!(missed(), (None, None));
 }

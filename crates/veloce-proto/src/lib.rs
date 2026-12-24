@@ -542,6 +542,15 @@ pub struct CronJob {
     #[serde(default)]
     #[cfg_attr(test, ts(optional, type = "number | null"))]
     pub last_ticket: Option<i64>,
+    /// Unix time, in seconds, of the last occurrence that did not start;
+    /// None once a later run has started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional, type = "number"))]
+    pub missed_run: Option<i64>,
+    /// Why it did not start; None when the server was not running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub missed_why: Option<String>,
 }
 
 /// Side of the companion grid.

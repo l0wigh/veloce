@@ -866,3 +866,7 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 ## 2026-12-24 — Audit: bot files and the gauge
 - **Fixed:** a bot file is replaced at once: read while it was being saved, it failed the load of every bot. A window of the gauge that has reset leaves a page left open.
 - **Changed:** a bot file that does not read leaves out this bot alone (it stopped them all). New RPC `bot.broken`, shown on the Bots page; also in the log of the server and in `veloce doctor`. Such a bot is not taken for a deleted one: its name stays taken, its cron jobs stay enabled, and a global bot does not stand in for a broken one of the project.
+
+## 2026-12-24 — Cron page: a job that failed says so
+- **Done:** an occurrence that did not start (server not running, damaged bot file, previous run still going) is kept on the job, new nullable columns `missed_run` and `missed_why`, and shown on its card until a run starts. A last run that failed or was interrupted is shown there too, no longer only in the folded past runs.
+- **Limit:** no push notification. A `[[cron]]` table left out because it is invalid is only in the log of the server.

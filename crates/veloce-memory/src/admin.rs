@@ -395,7 +395,8 @@ impl Store {
              DELETE FROM devices; DELETE FROM pairings; DELETE FROM pairing_guard;
              DELETE FROM tasks;
              UPDATE cronjobs
-             SET conversation = NULL, dedicated = 0, last_run = NULL, last_ticket = NULL;
+             SET conversation = NULL, dedicated = 0, last_run = NULL, last_ticket = NULL,
+                 missed_run = NULL, missed_why = NULL;
              COMMIT;",
         )
         .map_err(text)?;
@@ -661,7 +662,7 @@ impl Store {
             tx.execute(
                 &format!(
                     "INSERT OR REPLACE INTO cronjobs({CRONJOB_COLUMNS})
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"
                 ),
                 params![
                     j.id,
@@ -677,7 +678,9 @@ impl Store {
                     j.next_run,
                     j.last_ticket,
                     j.dedicated,
-                    j.title
+                    j.title,
+                    j.missed_run,
+                    j.missed_why
                 ],
             )
             .map_err(text)?;

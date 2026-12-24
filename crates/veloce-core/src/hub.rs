@@ -984,6 +984,8 @@ impl Hub {
             last_run: None,
             next_run,
             last_ticket: None,
+            missed_run: None,
+            missed_why: None,
         };
         store.upsert_cronjob(&job).map_err(Self::memory)?;
         if !known {
@@ -1232,8 +1234,10 @@ impl Hub {
             store
                 .set_cronjob_next_run(id, Some(next))
                 .map_err(Self::memory)?;
-            return Err(Self::memory(format!(
-                "cron job `{id}` skipped: ticket #{ticket} is still running"
+            return Err(Self::memory(veloce_i18n::t!(
+                "core.hub.cron_still_running",
+                id = id,
+                ticket = ticket
             )));
         }
         // The conversation: the stored one while it exists and is one of the
@@ -1405,6 +1409,11 @@ impl Hub {
                 Ok(_) => ran += 1,
                 Err(e) => {
                     eprintln!("cron job {} not run: {e}", job.id);
+                    // Told on the page of the jobs until a run starts.
+                    let at = job.next_run.unwrap_or_else(cron::unix_now);
+                    if let Err(e) = store.set_cronjob_missed(&job.id, at, Some(&e.to_string())) {
+                        eprintln!("cron job {}: failure not recorded: {e}", job.id);
+                    }
                     // Not tried again at every tick: a job that cannot run
                     // (its bot retired, its conversation refused) waits for
                     // its next occurrence, and one whose schedule no longer

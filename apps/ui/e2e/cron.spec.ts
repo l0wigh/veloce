@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { Page } from "@playwright/test";
 import { bot, DESKTOP, expect, PHONE, test, type Veloce } from "./veloce";
 
@@ -272,4 +273,52 @@ test("a job opens a new dated conversation at each run", async ({ veloce, browse
   await form.getByRole("button", { name: "Save" }).click();
   await expect(audit).toContainText("look closer");
   expect(file(veloce)).toContain('title = "Audit ({date})"');
+});
+
+test("a job that did not start says why on its card, until it runs", async ({ veloce, browsers }) => {
+  await veloce.install({ atlas: bot("atlas") + job("daily", "0 9 * * *", "say hello") + job("other", "0 9 * * *", "hi") });
+  // Its time passes while the server is stopped.
+  await veloce.stop();
+  const db = new DatabaseSync(join(veloce.data, "veloce.db"));
+  db.prepare("UPDATE cronjobs SET next_run = ? WHERE id = 'atlas/daily'").run(Math.floor(Date.now() / 1000) - 7200);
+  db.close();
+  await veloce.start();
+
+  mkdirSync(SHOTS, { recursive: true });
+  const page = await browsers.paired({ ...PHONE, viewport: { width: 360, height: 740 } });
+  await page.goto("/cron");
+  const daily = card(page, "atlas/daily");
+  await expect(daily.getByRole("alert")).toContainText("Did not start");
+  await expect(daily.getByRole("alert")).toContainText("Veloce was not running at that time.");
+  await expect(card(page, "atlas/other")).toBeVisible();
+  await expect(card(page, "atlas/other").getByRole("alert")).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  await page.screenshot({ path: `${SHOTS}/missed-360.png` });
+
+  await daily.getByRole("button", { name: "Run now" }).click();
+  await toast(page, "Run started.");
+  await expect(daily.getByRole("alert")).toHaveCount(0);
+});
+
+test("a last run that failed is told on the card", async ({ veloce, browsers }) => {
+  const model = createServer((_, response) => {
+    response.writeHead(400, { "Content-Type": "application/json" });
+    response.end(JSON.stringify({ error: { message: "refused" } }));
+  });
+  await new Promise<void>((done) => model.listen(0, "127.0.0.1", done));
+  try {
+    const url = `http://127.0.0.1:${(model.address() as AddressInfo).port}/v1`;
+    await veloce.install(
+      { atlas: `name = "atlas"\nprovider = "s"\nmodel = "m"\ntools = []\n` + job("daily", "0 9 * * *", "work") },
+      `[providers.s]\nkind = "openai"\nbase_url = "${url}"\n`,
+    );
+    const page = await browsers.paired(DESKTOP);
+    await page.goto("/cron");
+    const daily = card(page, "atlas/daily");
+    await daily.getByRole("button", { name: "Run now" }).click();
+    await expect(daily.getByRole("alert")).toContainText("The last run failed", { timeout: 15_000 });
+  } finally {
+    model.closeAllConnections();
+    model.close();
+  }
 });

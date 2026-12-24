@@ -124,6 +124,7 @@
         {#each cronjobs.list as job (job.id)}
           {@const runs = cronjobs.runs(job)}
           {@const running = live(runs).length > 0}
+          {@const last = runs.find((run) => run.id === job.last_ticket)}
           <li>
             <Card class="job" data-job={job.id}>
               <div class="head">
@@ -138,6 +139,17 @@
                   {t(running ? "running" : job.enabled ? "active" : "paused")}
                 </Chip>
               </div>
+              {#if job.missed_run}
+                <Notice tone="danger" role="alert">
+                  <strong>{t("missed", { when: when(job.missed_run * 1000) })}</strong>
+                  <span class="why">{job.missed_why ?? t("missed_server")}</span>
+                </Notice>
+              {:else if last && ["failed", "interrupted"].includes(outcome(last))}
+                <Notice tone="danger" role="alert">
+                  <strong>{t(outcome(last) === "failed" ? "last_failed" : "last_interrupted", { when: when(last.created) })}</strong>
+                  {#if last.result}<span class="why">{taskResult(last, 300)}</span>{/if}
+                </Notice>
+              {/if}
               <p class="prompt">{job.prompt}</p>
               <dl>
                 <div><dt>{t("schedule")}</dt><dd class="mono">{job.schedule}</dd></div>
@@ -273,6 +285,13 @@
     margin: 0;
     font-size: var(--text-md);
     font-weight: 650;
+  }
+  .why {
+    display: block;
+    margin-top: var(--space-1);
+    font-size: var(--text-xs);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
   .prompt {
     display: -webkit-box;

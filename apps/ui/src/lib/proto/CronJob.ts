@@ -51,4 +51,13 @@ next_run?: number | null,
 /**
  * Id of the ticket of the last run.
  */
-last_ticket?: number | null, };
+last_ticket?: number | null, 
+/**
+ * Unix time, in seconds, of the last occurrence that did not start;
+ * None once a later run has started.
+ */
+missed_run?: number, 
+/**
+ * Why it did not start; None when the server was not running.
+ */
+missed_why?: string, };
