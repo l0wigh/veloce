@@ -124,15 +124,17 @@
   --code-min-height: 100px;
 
   /* The floating top island (PageHeader). Shared contract with the shell and the chat:
-     --island-clear is the padding-top of the content that scrolls under it, and grows
-     by --island-extra (set by the shell when a floating banner shows under the island). */
+     --island-clear is the padding-top of the content that scrolls under it. The shell
+     sets it again on its <main>: --island-rest, plus --island-extra when a toast or a
+     pill floats under the island (a variable is computed where it is declared). */
   --island-top: 11px;
   --island-height: 48px;
   --island-height-compact: 41px;
   --island-side: 16px;
   --island-gutter: 24px;
   --island-radius: 16px;
-  --island-clear: calc(72px + var(--island-extra, 0px));
+  --island-rest: 72px;
+  --island-clear: var(--island-rest);
   /* Above the scrolling content (chat: 1 and 2), under the mobile dock (5).
      Modals are <dialog> in the top layer: always above. */
   --z-island: 2;
@@ -149,7 +151,7 @@
     --island-top: calc(env(safe-area-inset-top, 0px) + 10px);
     --island-height: 52px;
     --island-height-compact: 44px;
-    --island-clear: calc(env(safe-area-inset-top, 0px) + 74px + var(--island-extra, 0px));
+    --island-rest: calc(env(safe-area-inset-top, 0px) + 74px);
   }
 }
 

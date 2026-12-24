@@ -4,6 +4,8 @@ export const t = messages(
   {
     title: "Your permission is needed",
     wants: "{bot} wants to:",
+    look: "Look at the request",
+    put_away: "Put away without answering",
     in_conversation: "Conversation: {title}",
     untitled: "New conversation",
     time_left: "{time} left",
@@ -46,6 +48,8 @@ export const t = messages(
   {
     title: "Votre autorisation est nécessaire",
     wants: "{bot} veut :",
+    look: "Regarder la demande",
+    put_away: "Ranger sans répondre",
     in_conversation: "Discussion : {title}",
     untitled: "Nouvelle discussion",
     time_left: "Encore {time}",

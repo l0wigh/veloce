@@ -452,8 +452,7 @@ for (const [device, options] of [["phone", PHONE], ["desktop", { viewport: { wid
     expect(await one(calls)).toBe(true);
 
     // Both unfolded: neither covers the other, and the thread keeps the rest.
-    await expect(page.getByRole("dialog", { name: "Your permission is needed" })).toBeVisible();
-    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "Look at the request" })).toBeVisible();
     await goal.getByRole("button", { name: /Goal.*Turn/ }).click();
     await calls.locator("button.main").first().click();
     const dialog = calls.getByRole("dialog", { name: "Calls to other bots" });
@@ -494,8 +493,6 @@ for (const [device, options] of [["desktop", DESKTOP], ["phone", PHONE]] as cons
       await newConversation(page, "lead");
       await say(page, "lead", "go");
       const permission = page.getByRole("dialog", { name: "Your permission is needed" });
-      await expect(permission).toBeVisible();
-      await page.keyboard.press("Escape");
       await expect(page.getByText("1 approval · 2 running")).toBeVisible();
 
       for (const name of THEMES) {
@@ -718,8 +715,7 @@ test("phone 390×600: every popup stays off the edges, scrolls inside, and never
     await page.setViewportSize({ width: 390, height: 600 });
     await newConversation(page, "lead");
     await say(page, "lead", "go");
-    await expect(page.getByRole("dialog", { name: "Your permission is needed" })).toBeVisible();
-    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "Look at the request" })).toBeVisible();
     await expect(page.getByText("1 approval · 2 running")).toBeVisible();
 
     const check = async (label: string, why: string) => {

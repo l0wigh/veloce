@@ -80,10 +80,8 @@ for (const [name, size] of [
 
     await newConversation(page, "coder");
     await say(page, "coder", write("a.txt", "a"));
-    await expect(page.getByRole("dialog")).toBeVisible();
-    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "Look at the request" })).toBeVisible();
     const chat = new URL(page.url()).pathname;
-    // Within the application: a load would bring the permission window back.
     if (name === "phone") await page.getByRole("link", { name: "Back" }).click();
     await button.click();
     await expect(dialog).toContainText("Bots are working:");
@@ -107,11 +105,8 @@ for (const [name, size] of [
     // Half a message, then the server comes back as another version.
     await page.goto(chat);
     const box = page.getByRole("textbox", { name: "Message coder" });
-    // The request still waits: its window covers the message box.
-    const asked = page.getByRole("dialog", { name: "Your permission is needed" });
-    await expect(asked).toBeVisible();
-    await asked.getByRole("button", { name: "Close" }).click();
-    await expect(asked).toBeHidden();
+    // The request still waits: its toast leaves the message box free.
+    await expect(page.getByRole("button", { name: "Look at the request" })).toBeVisible();
     await box.fill("half a sentence");
     await expect(box).toHaveValue("half a sentence");
     let loads = 0;

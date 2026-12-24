@@ -1,6 +1,8 @@
 <script lang="ts">
   import Chat from "../../routes/chat/Chat.svelte";
   import PermissionsModal from "../../routes/permissions/PermissionsModal.svelte";
+  import PermissionToast from "../../routes/permissions/PermissionToast.svelte";
+  import { keyOf, pick } from "../../routes/permissions/queue";
   import Avatar from "../avatar/Avatar.svelte";
   import { defaultLook } from "../avatar/look";
   import { isOne } from "../i18n";
@@ -28,10 +30,16 @@
   ] as const;
   // The tab bar only floats on the root screens.
   const root = $derived(tabs.some((tab) => tab.href === router.path));
-  const pending = $derived(pendingRequests().length);
-  // The conversation's own island already has its amber "OK" key.
-  const requests = $derived(pending > 0 && found?.route.component !== Chat);
+  const waiting = $derived(pendingRequests());
+  const pending = $derived(waiting.length);
+  /** The request of the toast; none once they were all put away. */
+  const asked = $derived(pick(waiting.filter((p) => !ui.permissionsAway.includes(keyOf(p)))));
+  // Put away, they leave a pill; the conversation's own island has its amber "OK" key.
+  const requests = $derived(pending > 0 && !asked && found?.route.component !== Chat);
   let pillHeight = $state(0);
+  $effect(() => {
+    ui.islandExtra = (asked || requests) && pillHeight ? pillHeight + 8 : 0;
+  });
 
   // On a phone, the tint of the bar slides under the current tab.
   const glide = (list: HTMLUListElement) => {
@@ -149,11 +157,23 @@
     </div>
   </nav>
 
-  <!-- The content scrolls under the island: with the pill, it starts lower. -->
-  <main style:--island-extra={requests && pillHeight ? `${pillHeight + 8}px` : null}>
-    {#if requests}
+  <!-- The content scrolls under the island: with the toast or the pill, it starts lower. -->
+  <main style:--island-extra={ui.islandExtra ? `${ui.islandExtra}px` : null}>
+    {#if asked}
+      {@const request = asked}
       <div class="requests">
-        <button type="button" bind:offsetHeight={pillHeight} onclick={() => (ui.permissionsOpen = true)}>
+        <div class="toast" bind:offsetHeight={pillHeight}>
+          <PermissionToast
+            {request}
+            more={pending - 1}
+            onlook={() => ui.review(keyOf(request))}
+            onclose={() => (ui.permissionsAway = waiting.map(keyOf))}
+          />
+        </div>
+      </div>
+    {:else if requests}
+      <div class="requests">
+        <button type="button" bind:offsetHeight={pillHeight} onclick={() => ui.review()}>
           <Icon name="bell" />
           {t(isOne(pending) ? "requests_one" : "requests_other", { n: pending })}
         </button>
@@ -223,6 +243,7 @@
     padding: var(--space-2) var(--space-2) var(--space-2);
   }
   main {
+    --island-clear: calc(var(--island-rest) + var(--island-extra, 0px));
     position: relative;
     display: flex;
     flex: 1;
@@ -469,7 +490,8 @@
     border-radius: 9px;
     font-size: var(--text-xs);
   }
-  /* Amber pill floating just under the island, in the column of the pages. */
+  /* The toast (on the right) or the amber pill (in the column of the pages),
+     floating just under the island. */
   .requests {
     position: absolute;
     z-index: var(--z-island);
@@ -480,7 +502,11 @@
     padding-block: 0;
     pointer-events: none;
   }
-  .requests button {
+  .toast {
+    max-width: 420px;
+    margin-left: auto;
+  }
+  .requests > button {
     display: flex;
     align-items: center;
     justify-content: center;
@@ -518,6 +544,9 @@
     }
     .requests {
       padding: 0 var(--island-side);
+    }
+    .toast {
+      max-width: none;
     }
     /* Room for the floating bar at the end of the scroll. */
     .dock main {

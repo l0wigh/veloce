@@ -20,14 +20,12 @@
 
   const ARM_DELAY = 600;
 
-  let currentKey = $state<string>();
   let armed = $state(false);
   let seen = $state(false);
   let sending = $state(false);
   let now = $state(Date.now());
-  /** The requests the user put away: they alone do not open the window. */
-  const hidden = new Set<string>();
 
+  const currentKey = $derived(ui.permissionKey);
   const pending = $derived(pendingRequests());
   const current = $derived(pending.find((p) => keyOf(p) === currentKey));
   const turns = $derived(
@@ -55,26 +53,24 @@
   const external = $derived(current ? externalName(current.name) : null);
   const details = $derived(current ? missing(current.name, current.args) : "complete");
 
-  // A waiting request opens the window, even one that left and came back: a
-  // conversation read again replays it.
+  // The window never opens by itself. A lost connection empties the list for a
+  // moment: only the request that was being read brings the window back.
+  let interrupted: string | undefined;
   $effect(() => {
     const keys = pending.map(keyOf);
+    if (!ui.permissionsOpen) {
+      if (interrupted && keys.includes(interrupted)) untrack(() => ui.review(interrupted));
+      return;
+    }
     untrack(() => {
       const next = pick(pending, currentKey);
-      currentKey = next && keyOf(next);
-      if (keys.some((key) => !hidden.has(key))) ui.permissionsOpen = true;
-      if (keys.length === 0) ui.permissionsOpen = false;
+      interrupted = next ? undefined : currentKey;
+      if (next) ui.permissionKey = keyOf(next);
+      else ui.permissionsOpen = false;
     });
   });
 
-  // Asked back by the user: what it shows is no longer put away.
-  $effect(() => {
-    if (!ui.permissionsOpen) return;
-    untrack(() => pending.forEach((p) => hidden.delete(keyOf(p))));
-  });
-
   function hide() {
-    for (const p of pending) hidden.add(keyOf(p));
     ui.permissionsOpen = false;
   }
 

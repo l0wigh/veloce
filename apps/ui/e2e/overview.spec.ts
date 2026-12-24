@@ -77,14 +77,6 @@ async function service() {
 const spec = (name: string, tools: string) =>
   `name = "${name}"\nprovider = "s"\nmodel = "${name}"\ntools = ${tools}\npolicy = "strict"\n`;
 
-/** The request opens its window over any page; the page has the same keys under it. */
-async function putAside(page: Page) {
-  const window = page.getByRole("dialog", { name: "Your permission is needed" });
-  await expect(window).toBeVisible();
-  await window.getByRole("button", { name: "Close" }).click();
-  await expect(window).toBeHidden();
-}
-
 /** The page in both sizes and both themes; no horizontal overflow anywhere. */
 async function shoot(page: Page, name: string) {
   const sizes = [
@@ -145,13 +137,10 @@ test("a bot and the two it consults, a permission answered from the page", async
 
   // `left` writes a file: the request is on the page.
   await model.release("left");
-  await putAside(page);
   const waiting = page.locator('li.ask[data-kind="permission"]');
   await expect(waiting).toContainText("left.txt");
   await expect(card).toContainText("Needs your OK");
   await shoot(page, "permission");
-  // The reloads of the shots opened the window again.
-  await putAside(page);
   await waiting.getByRole("button", { name: "Allow" }).click();
   await expect(waiting).toHaveCount(0);
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -182,9 +171,8 @@ test("a refused permission is refused from the page too", async ({ veloce, brows
   const page = await browsers.paired(PHONE);
   await newConversation(page, "careful");
   await say(page, "careful", `!call write ${JSON.stringify({ path: "no.txt", content: "no" })}`);
-  await expect(page.getByRole("dialog", { name: "Your permission is needed" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Look at the request" })).toBeVisible();
   await page.goto("/overview");
-  await putAside(page);
   const waiting = page.locator('li.ask[data-kind="permission"]');
   await expect(waiting).toContainText("no.txt");
   await waiting.getByRole("button", { name: "Deny" }).click();

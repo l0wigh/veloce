@@ -3,7 +3,9 @@
   import { bots, ui } from "../../lib/stores";
   import { copyOf, type ToolBlock } from "../../lib/stores/transcript";
   import { Avatar, Button, CopyButton, PixelIcon, ScrollX } from "../../lib/ui";
+  import { router } from "../../lib/router/router.svelte";
   import { parts } from "../permissions/input";
+  import { keyOf } from "../permissions/queue";
   import ToolInput from "../permissions/ToolInput.svelte";
   import { visible } from "../permissions/visible";
   import Cartouche from "./Cartouche.svelte";
@@ -25,6 +27,9 @@
   let open = $state(false);
   const described = $derived(describe(block.name, block.args));
   const progress = $derived(status(block, running));
+  /** The request of this call, in the conversation on screen (`/c/<id>`). */
+  const review = () =>
+    ui.review(keyOf({ conversation: Number(router.path.split("/")[2]), callId: block.callId }));
   /** The judge's verdict as a pixel mark: sure, unsure, unsure and then refused. */
   function checkMark(allowed: boolean, progress: string) {
     if (allowed) return { name: "check", label: "checked_ok" } as const;
@@ -126,7 +131,7 @@
 {/if}
 {#if progress === "waiting"}
   <div>
-    <Button small variant="primary" onclick={() => (ui.permissionsOpen = true)}>
+    <Button small variant="primary" onclick={review}>
       {t("review")}
     </Button>
   </div>

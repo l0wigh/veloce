@@ -870,3 +870,9 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 ## 2026-12-24 — Cron page: a job that failed says so
 - **Done:** an occurrence that did not start (server not running, damaged bot file, previous run still going) is kept on the job, new nullable columns `missed_run` and `missed_why`, and shown on its card until a run starts. A last run that failed or was interrupted is shown there too, no longer only in the folded past runs.
 - **Limit:** no push notification. A `[[cron]]` table left out because it is invalid is only in the log of the server.
+
+## 2026-12-24 — A permission request is a toast, no longer a window
+- **Changed:** a waiting request never opens the window by itself. A toast stays under the island (bot, action, time left, "+n"): the eye opens the window, the cross puts the toast away without answering, until a new request or a reload. Allow and Deny are only in the window, with the same protections. Closed without an answer, it is a toast again. After a lost connection, only the request that was being read brings its window back.
+- **Changed:** the amber pill of the other pages shows only once the toast was put away. The keys of a conversation open the request of this conversation.
+- **Fixed:** `--island-extra` never had any effect (`--island-clear` was computed on `:root`), so the pill covered the top of the pages. The content now starts below the toast or the pill, and a thread read midway does not move.
+- **Limit:** put away while in another conversation, a request is only seen in the sidebar (computer) or on the list (phone). Without an answer it is still refused after 10 minutes.
