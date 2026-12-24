@@ -65,6 +65,8 @@ describe("plan cards", () => {
     expect(reported.get("r2")).toMatchObject({ kind: "report", closable: true });
     // The human answered: back to approved, nothing to close.
     expect(cards(items, state(1, "approved")).get("r2")).toMatchObject({ closable: false });
+    // A goal carried it out: the card of the goal closes both.
+    expect(cards(items, state(1, "reported"), true).get("r2")).toMatchObject({ closable: false });
   });
 
   it("is done when the state is gone after a report, and plain when no report came", () => {

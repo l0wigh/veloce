@@ -55,9 +55,10 @@ export function reportOf(block: ToolBlock): string | null {
 /**
  * The cards of the thread, by call id. The version of a card is counted among
  * the proposals of the same file; the last one is the state's own, so that a
- * compaction that dropped older calls cannot change it.
+ * compaction that dropped older calls cannot change it. `byGoal`: the card of
+ * the goal closes the plan, not its report.
  */
-export function cards(items: Item[], state: PlanState | undefined): Map<string, Card> {
+export function cards(items: Item[], state: PlanState | undefined, byGoal = false): Map<string, Card> {
   type Plan = { callId: string; title: string; text: string; path: string; at: number };
   const plans: Plan[] = [];
   const reports: { callId: string; text: string; at: number }[] = [];
@@ -97,7 +98,7 @@ export function cards(items: Item[], state: PlanState | undefined): Map<string, 
       kind: "report",
       callId: r.callId,
       text: r.text,
-      closable: r === last && state?.phase === "reported",
+      closable: r === last && state?.phase === "reported" && !byGoal,
     });
   }
   return out;

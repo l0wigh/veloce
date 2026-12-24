@@ -8,8 +8,8 @@
   import { t } from "./messages";
 
   /**
-   * The bar above the prompt while the goal works, waits for an answer or is
-   * paused: one line like the calls bar, folded; opened, the whole goal and
+   * The bar above the prompt while the goal works, waits (for an answer, for
+   * work in the background) or is paused: one line like the calls bar, folded; opened, the whole goal and
    * its keys. `awaiting`: the last turn asked questions, so the loop waits.
    */
   let {
@@ -20,7 +20,7 @@
   }: { id: number; bot: string; goal: GoalState | undefined; awaiting: boolean } = $props();
 
   const mode = $derived(standing(goal, awaiting));
-  const paused = $derived(mode === "subscription" || mode === "restart");
+  const paused = $derived(mode === "waiting" || mode === "subscription" || mode === "restart");
   let open = $state(false);
 
   // Working time, live: the server adds a turn only when it ends, so while the
@@ -54,6 +54,7 @@
   let busy = $state<"stop" | "resume" | null>(null);
 
   async function act(what: "stop" | "resume") {
+    if (busy) return;
     busy = what;
     try {
       if (what === "stop") await conversations.stopGoal(id);
@@ -65,20 +66,14 @@
     }
   }
 
-  const stateText = $derived(
-    mode === "run"
-      ? t("goal_state_run")
-      : mode === "ask"
-        ? t("goal_state_ask")
-        : `${t("goal_state_paused")} · ${t(mode === "subscription" ? "goal_why_subscription" : "goal_why_restart")}`,
-  );
-  const chipText = $derived(
-    mode === "run"
-      ? t("goal_state_run")
-      : mode === "ask"
-        ? t("goal_state_ask")
-        : t(mode === "subscription" ? "goal_chip_subscription" : "goal_chip_restart"),
-  );
+  const stateText = $derived.by(() => {
+    if (mode === "run" || mode === "ask" || mode === "work") return t(`goal_state_${mode}`);
+    return mode ? `${t("goal_state_paused")} · ${t(`goal_why_${mode}`)}` : "";
+  });
+  const chipText = $derived.by(() => {
+    if (mode === "run" || mode === "ask" || mode === "work") return t(`goal_state_${mode}`);
+    return mode ? t(`goal_chip_${mode}`) : "";
+  });
   /** Spent and time, as far as limits were set. */
   const limits = $derived.by(() => {
     if (!goal) return [];
@@ -93,14 +88,10 @@
   });
   const lights = $derived(goal ? level(goal) : undefined);
   const note = $derived(
-    mode === "ask"
-      ? t("goal_note_ask", { bot })
-      : mode === "subscription"
-        ? t("goal_note_subscription")
-        : mode === "restart"
-          ? t("goal_note_restart", { n: (goal?.turn ?? 0) + 1 })
-          : "",
+    mode && mode !== "run" ? t(`goal_note_${mode}`, { bot, n: (goal?.turn ?? 0) + 1 }) : "",
   );
+  /** What the bot waits for, in the words of the reviewer: plain text. */
+  const review = $derived(mode === "waiting" ? (goal?.note?.trim() ?? "") : "");
 </script>
 
 {#if goal && mode}
@@ -121,16 +112,17 @@
               <span class="lbl"><b>{money(goal.spent_microusd)}</b> / {capText(goal.cap_microusd / 1_000_000)}</span>
             </div>
           {/if}
+          {#if review}<p class="note review" data-goal-note>{visible(review)}</p>{/if}
           {#if note}<p class="note">{note}</p>{/if}
           {#if goal.cost_partial}<p class="note cost">{t("goal_note_partial")}</p>{/if}
         </div>
         <div class="acts">
           {#if paused}
-            <Button small variant="primary" busy={busy === "resume"} onclick={() => act("resume")}>
+            <Button small variant="primary" busy={busy === "resume"} disabled={busy !== null} onclick={() => act("resume")}>
               <PixelIcon name="play" />{t("goal_resume")}
             </Button>
           {/if}
-          <Button small busy={busy === "stop"} aria-label={t("goal_stop_label")} onclick={() => act("stop")}>
+          <Button small busy={busy === "stop"} disabled={busy !== null} aria-label={t("goal_stop_label")} onclick={() => act("stop")}>
             <PixelIcon name="stop" />{t("goal_stop")}
           </Button>
         </div>
@@ -276,6 +268,12 @@
   .note {
     color: var(--text-2);
     line-height: 1.45;
+  }
+  .note.review {
+    max-height: 30dvh;
+    overflow-y: auto;
+    color: var(--text-1);
+    overflow-wrap: anywhere;
   }
   .note.cost {
     color: var(--text-3);
