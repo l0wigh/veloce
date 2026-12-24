@@ -45,7 +45,7 @@
     reasoning?: Effort;
     /** Plan mode is on for this conversation. */
     plan?: boolean;
-    /** A goal is under way (running, paused or reported): another cannot start. */
+    /** A goal is under way (running or paused): another cannot start. */
     goal?: boolean;
     /** The conversation's own; without it, the bot's. */
     model?: ModelChoice;

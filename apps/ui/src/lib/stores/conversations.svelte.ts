@@ -102,7 +102,7 @@ export class ConversationStore {
     this.replace(await this.client.call("goal.stop", { conversation: id }));
   }
 
-  /** After a pause (subscription limit, restart): never automatic. */
+  /** After a pause, a stop or a report: by the human's hand, never automatic. */
   async resumeGoal(id: number) {
     this.replace(await this.client.call("goal.resume", { conversation: id }));
   }

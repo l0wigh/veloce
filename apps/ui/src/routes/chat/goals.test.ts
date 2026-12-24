@@ -9,6 +9,7 @@ import {
   cardAfter,
   CONFETTI,
   confettiPieces,
+  confirmsPlan,
   hasCard,
   defaults,
   elapsedText,
@@ -20,6 +21,7 @@ import {
   nudgeParts,
   read,
   request,
+  resumable,
   standing,
   subscription,
   typed,
@@ -46,16 +48,37 @@ const goal = (over: Partial<GoalState> = {}): GoalState => ({
 });
 
 describe("starting a goal from a plan", () => {
-  it("is free when no goal runs, waits, or is paused", () => {
+  it("is free when no goal runs or is paused; a reported one gives way", () => {
     expect(goalFree(undefined)).toBe(true);
-    for (const phase of ["stopped", "done"] as const) expect(goalFree(goal({ phase }))).toBe(true);
-    for (const phase of ["running", "paused", "reported"] as const) expect(goalFree(goal({ phase }))).toBe(false);
+    for (const phase of ["reported", "stopped", "done"] as const) expect(goalFree(goal({ phase }))).toBe(true);
+    for (const phase of ["running", "paused"] as const) expect(goalFree(goal({ phase }))).toBe(false);
+    expect(goalFree(goal({ waiting: true }))).toBe(false);
+  });
+  it("is confirmed on the goal's card, not twice", () => {
+    expect(confirmsPlan(goal({ phase: "reported", from_plan: true }))).toBe(true);
+    // The plan is reported just before the goal: its key must not show in between.
+    expect(confirmsPlan(goal({ from_plan: true }))).toBe(true);
+    expect(confirmsPlan(goal({ phase: "stopped", from_plan: true }))).toBe(false);
+    expect(confirmsPlan(goal({ phase: "reported" }))).toBe(false);
+    expect(confirmsPlan(undefined)).toBe(false);
   });
   it("names the plan in the objective, in both languages", () => {
     expect(t("goal_plan_objective", { title: "Export CSV" })).toBe("Run the approved plan: Export CSV");
     prefs.locale = "fr";
     expect(t("goal_plan_objective", { title: "Export CSV" })).toBe("Exécuter le plan approuvé : Export CSV");
     expect(t("plan_approve_goal")).toBe("Approuver en objectif");
+  });
+});
+
+describe("resuming a stopped goal", () => {
+  it("is offered for every reason but the cap", () => {
+    for (const reason of ["turns", "time", "errors", "no_progress", "stop"] as const) {
+      expect(resumable(goal({ phase: "stopped", reason })), reason).toBe(true);
+    }
+    expect(resumable(goal({ phase: "stopped", reason: "cap" }))).toBe(false);
+    for (const phase of ["running", "paused", "reported", "done"] as const) {
+      expect(resumable(goal({ phase })), phase).toBe(false);
+    }
   });
 });
 
@@ -177,6 +200,10 @@ describe("the line of a nudge", () => {
     expect(parts.extra).toEqual(["$0.38 / $5", "12 min / 2 h"]);
     expect(nudgeParts(nudge({ elapsed_minutes: 12, max_minutes: 120 })).extra).toEqual(["12 min / 2 h"]);
   });
+  it("carries what is missing as it was written, and nothing when it is blank", () => {
+    expect(nudgeParts(nudge({ reason: " <b>Tests</b> are missing. " })).reason).toBe("<b>Tests</b> are missing.");
+    expect(nudgeParts(nudge({ reason: "  " })).reason).toBeUndefined();
+  });
 });
 
 describe("the bar", () => {
@@ -200,6 +227,14 @@ describe("the bar", () => {
   it("tells why it is paused", () => {
     expect(standing(goal({ phase: "paused", reason: "subscription" }), false)).toBe("subscription");
     expect(standing(goal({ phase: "paused", reason: "restart" }), false)).toBe("restart");
+    expect(standing(goal({ phase: "paused", reason: "waiting" }), false)).toBe("waiting");
+  });
+  it("waits for work in the background, without counting the time", () => {
+    expect(standing(goal({ waiting: true }), false)).toBe("work");
+    // A question to the human comes first.
+    expect(standing(goal({ waiting: true }), true)).toBe("ask");
+    // Left over from a state that is no longer running.
+    expect(standing(goal({ phase: "stopped", waiting: true }), false)).toBeNull();
   });
   it("lights the gauge only with a cap, one light as soon as something is spent", () => {
     expect(level(goal())).toBeUndefined();
@@ -261,6 +296,25 @@ describe("cardAfter: the card goes after the last turn of the goal", () => {
     expect(cardAfter(asked, goal({ turn: 2, phase: "done" }))).toBe(3);
     expect(cardAfter(asked, goal({ turn: 1, phase: "stopped" }))).toBe(1);
   });
+  it("does not count the turns between a report and Continue", () => {
+    const again = [
+      user("u0", "Move the tests"),
+      turn("t1"),
+      user("q", "why this way?"),
+      turn("chat"),
+      user("q2", "and that?"),
+      turn("chat2"),
+      nudge("n2", 2),
+      turn("t2"),
+      user("a", "an answer"),
+      turn("t3"),
+      user("z", "thanks"),
+      turn("chat3"),
+    ];
+    expect(cardAfter(again, goal({ turn: 1, phase: "reported" }))).toBe(1);
+    expect(cardAfter(again, goal({ turn: 2, phase: "reported" }))).toBe(7);
+    expect(cardAfter(again, goal({ turn: 3, phase: "reported" }))).toBe(9);
+  });
   it("takes the nudge of this goal, not of an older one with the same number", () => {
     const two = [user("a", "old"), nudge("n", 2), turn("t"), user("b", "new"), nudge("m", 2), turn("s"), user("c", "x")];
     expect(cardAfter(two, goal({ turn: 2, objective: "new" }))).toBe(5);
@@ -274,10 +328,10 @@ describe("cardAfter: the card goes after the last turn of the goal", () => {
     const after = [user("a", "fix"), reported, user("b", "install"), turn("t")];
     expect(cardAfter(after, goal({ turn: 2, phase: "done", objective: "summarized" }))).toBe(1);
   });
-  it("has a card for reported, stopped and done, but not the report of a plan", () => {
+  it("has a card for reported, stopped and done, from a plan too", () => {
     expect(hasCard(goal({ phase: "running" }))).toBe(false);
     expect(hasCard(goal({ phase: "stopped" }))).toBe(true);
-    expect(hasCard(goal({ phase: "reported", from_plan: true }))).toBe(false);
+    expect(hasCard(goal({ phase: "reported", from_plan: true }))).toBe(true);
     expect(hasCard(goal({ phase: "done", from_plan: true }))).toBe(true);
   });
 });

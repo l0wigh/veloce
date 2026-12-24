@@ -2,7 +2,10 @@
 // the tools it is told to (the mock provider). The objective is what it is
 // told to do on the first turn; the nudges that follow are not directives, so
 // its next turns only talk: two of them stop the goal ("no progress").
+// The reviewer needs answers of its own: `service()` stands for the models then.
 import { mkdirSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { newConversation, say } from "./helpers";
@@ -327,10 +330,229 @@ test("Stop ends the goal and the turn under way; the card says who stopped it", 
   await expect(stopped).toContainText("1 / 20");
   await expect(bar(page)).toHaveCount(0);
   await idle(page);
-  // A stopped goal is over: no key to resume, and a new one can start.
-  await expect(stopped.getByRole("button")).toHaveCount(0);
+  // A new one can start.
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await expect(page.getByRole("button", { name: "Goal", exact: true })).toBeEnabled();
+  await page.keyboard.press("Escape");
+
+  // Or this one goes on, at the next turn: the mock bot only talks, so it stops by itself.
+  await stopped.getByRole("button", { name: "Resume", exact: true }).click();
+  await expect(page.locator("[data-nudge]").first()).toHaveText(/Turn 2\/20/);
+  await expect(card(page, "stopped")).toContainText("No progress");
+  await expect(card(page, "stopped").getByRole("button", { name: "Resume", exact: true })).toBeEnabled();
+});
+
+type Verdict = { verdict: "done" | "continue" | "wait"; reason: string };
+type Step = string | [tool: string, args: object];
+
+/**
+ * The models of a bot and of its reviewer, told what to answer: `steps` for
+ * each call of a turn of the bot, `verdicts` for each review. Past the last
+ * one, the bot says "Nothing more." and the reviewer agrees.
+ */
+async function service(steps: Step[], verdicts: Verdict[]) {
+  const server = createServer((request, response) => {
+    if (request.url === "/v1/models") {
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(JSON.stringify({ data: [{ id: "lead" }, { id: "checker" }] }));
+      return;
+    }
+    let body = "";
+    request.on("data", (d) => (body += d));
+    request.on("end", () => {
+      const { model, tools } = JSON.parse(body) as { model: string; tools?: unknown[] };
+      // A call without tools is not a turn: a summary, a title.
+      const step: Step =
+        model === "checker"
+          ? JSON.stringify(verdicts.shift() ?? { verdict: "done", reason: "All is done." })
+          : tools?.length
+            ? (steps.shift() ?? "Nothing more.")
+            : "ok";
+      const text = typeof step === "string";
+      const delta = text
+        ? { content: step }
+        : {
+            tool_calls: [
+              {
+                index: 0,
+                id: `call-${steps.length}`,
+                type: "function",
+                function: { name: step[0], arguments: JSON.stringify(step[1]) },
+              },
+            ],
+          };
+      response.writeHead(200, { "Content-Type": "text/event-stream" });
+      response.write(`data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`);
+      const end = { choices: [{ delta: {}, finish_reason: text ? "stop" : "tool_calls" }] };
+      response.end(`data: ${JSON.stringify(end)}\n\ndata: [DONE]\n\n`);
+    });
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  return {
+    config: `[providers.s]\nkind = "openai"\nbase_url = "http://127.0.0.1:${(server.address() as AddressInfo).port}/v1"\n`,
+    close: () => {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+}
+
+const REVIEWED = `name = "atlas"\nprovider = "s"\nmodel = "lead"\njudge_model = "checker"\ntools = ["read", "write"]\npolicy = "yolo"\n`;
+/** Markup and a word without end: shown as they are, inside the page. */
+const MISSING = `<img src=x onerror=alert(1)> <b>Tests</b> are missing in ${"a-very-long-name/".repeat(20)}`;
+
+test("the reviewer ends the goal; a message leaves it reported, Continue starts it again", async ({ veloce, browsers }) => {
+  const models = await service(
+    ["Both files are moved.", "You are welcome.", "I looked again."],
+    [
+      { verdict: "done", reason: "Both files are in place." },
+      { verdict: "done", reason: "Checked a second time." },
+    ],
+  );
+  try {
+    await veloce.install({ atlas: REVIEWED }, models.config);
+    const page = await browsers.paired(DESKTOP);
+    await newConversation(page, "atlas");
+    await launch(page, "Move the files");
+    const reported = card(page, "reported");
+    await expect(reported).toContainText("The goal seems reached");
+    await expect(reported.locator("[data-goal-note]")).toContainText("Both files are in place.");
+    await expect(page.locator("[data-nudge]")).toHaveCount(0);
+    await idle(page);
+
+    // A message is an ordinary turn: the goal stays to confirm.
+    await prompt(page).fill("thanks");
+    await send(page).click();
+    await expect(page.getByText("You are welcome.")).toBeVisible();
+    await idle(page);
+    await expect(reported).toBeVisible();
+    await expect(page.locator("[data-nudge]")).toHaveCount(0);
+    // Another goal could take its place.
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Goal", exact: true })).toBeEnabled();
+    await page.keyboard.press("Escape");
+
+    // From the keyboard.
+    await reported.getByRole("button", { name: "Continue", exact: true }).press("Enter");
+    await expect(page.locator("[data-nudge]")).toHaveText([/Turn 2\/20/]);
+    await expect(reported.locator("[data-goal-note]")).toContainText("Checked a second time.");
+    await expect(reported).toContainText("2 / 20");
+    // The card moved below the turn it reports on.
+    const [cardBox, lineBox] = [await reported.boundingBox(), await page.locator("[data-nudge]").boundingBox()];
+    expect(cardBox!.y).toBeGreaterThan(lineBox!.y);
+    await reported.getByRole("button", { name: "Goal reached" }).click();
+    await expect(card(page, "done")).toBeVisible();
+  } finally {
+    models.close();
+  }
+});
+
+for (const [device, options] of [
+  ["desktop", DESKTOP],
+  ["phone", PHONE],
+] as const) {
+  test(`what is missing shows as plain text, then the bot waits for the human (${device})`, async ({ veloce, browsers }) => {
+    const models = await service(
+      ["Half of it.", "May I delete the old ones?", "Deleted."],
+      [
+        { verdict: "continue", reason: MISSING },
+        { verdict: "wait", reason: `Your agreement is needed: ${MISSING}` },
+        { verdict: "done", reason: MISSING },
+      ],
+    );
+    try {
+      await veloce.install({ atlas: REVIEWED }, models.config);
+      const page = await browsers.paired(options);
+      const fits = async () => {
+        expect(await page.locator(".scroll").evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(options.viewport!.width);
+      };
+      await newConversation(page, "atlas");
+      // The key, as Enter is a new line on a phone.
+      await prompt(page).fill("/goal Move the files");
+      await send(page).click();
+      await windowOf(page).getByRole("button", { name: "Start", exact: true }).click();
+
+      const reason = page.locator("[data-nudge-reason]");
+      await expect(reason).toContainText("<img src=x onerror=alert(1)> <b>Tests</b> are missing");
+      await expect(reason.locator("img, b")).toHaveCount(0);
+      const goal = bar(page);
+      await expect(goal).toContainText("Paused · the bot is waiting");
+      await expect(goal.getByRole("img", { name: "Running" })).toHaveCount(0);
+      await fits();
+      await goal.getByRole("button", { name: /Goal.*Turn 2/ }).click();
+      await expect(goal.locator("[data-goal-note]")).toContainText("Your agreement is needed");
+      await expect(goal.locator("[data-goal-note] img")).toHaveCount(0);
+      const width = await goal.evaluate((e) => ({ scroll: e.scrollWidth, client: e.clientWidth }));
+      expect(width.scroll).toBeLessThanOrEqual(width.client);
+
+      // The reason is in the history, and the list says why it is paused.
+      await page.goto("/");
+      const row = page.getByRole("listitem").filter({ hasText: "atlas" });
+      await expect(row).toContainText("Goal paused: the bot is waiting.");
+      await row.getByRole("link").first().click();
+      await expect(reason).toBeVisible();
+
+      await goal.getByRole("button", { name: /Goal.*Turn 2/ }).click();
+      await goal.getByRole("button", { name: "Resume", exact: true }).click();
+      const reported = card(page, "reported");
+      await expect(reported.locator("[data-goal-note]")).toContainText("are missing");
+      await expect(reported.locator("[data-goal-note] img")).toHaveCount(0);
+      await idle(page);
+      await fits();
+      for (const name of ["Continue", "Goal reached"]) {
+        const key = (await reported.getByRole("button", { name, exact: true }).boundingBox())!;
+        expect(key.x + key.width).toBeLessThanOrEqual(options.viewport!.width);
+        if (device === "phone") expect(key.height).toBeGreaterThanOrEqual(44);
+      }
+    } finally {
+      models.close();
+    }
+  });
+}
+
+test("a goal from a plan is confirmed once, on its card, with or without a report of the plan", async ({ veloce, browsers }) => {
+  const models = await service(
+    [
+      ["present_plan", { title: "Export CSV", plan: "## Goal\nExport the table." }],
+      "The export is there.",
+      ["plan_done", { report: "- Export added" }],
+    ],
+    [
+      { verdict: "done", reason: "The export works." },
+      { verdict: "done", reason: "The report is precise." },
+    ],
+  );
+  try {
+    await veloce.install({ atlas: REVIEWED }, models.config);
+    mkdirSync(join(veloce.home, "veloce-work"), { recursive: true });
+    const page = await browsers.paired(DESKTOP);
+    await newConversation(page, "atlas");
+    await say(page, "atlas", "/plan export the table");
+    await page.getByRole("button", { name: "Approve as goal", exact: true }).click();
+    await windowOf(page).getByRole("button", { name: "Start", exact: true }).click();
+
+    // The reviewer concluded: no report of the plan, but the goal can be confirmed or go on.
+    const reported = card(page, "reported");
+    const finish = page.getByRole("button", { name: "Plan done", exact: true });
+    await expect(reported).toContainText("The export works.");
+    await expect(page.locator('[data-plan="report"]')).toHaveCount(0);
+    await expect(reported.getByRole("button", { name: "Goal reached" })).toBeEnabled();
+    await reported.getByRole("button", { name: "Continue", exact: true }).click();
+
+    // Reported with the plan: the text is in the plan's card, the keys in the goal's.
+    const report = page.locator('[data-plan="report"]');
+    await expect(report).toContainText("Export added");
+    await expect(reported).toBeVisible();
+    await expect(reported).not.toContainText("Export added");
+    await expect(finish).toHaveCount(0);
+    await reported.getByRole("button", { name: "Goal reached" }).click();
+    await expect(card(page, "done")).toBeVisible();
+    await expect(page.locator('[data-plan="plan"]').getByText("Done", { exact: true })).toBeVisible();
+    await expect(finish).toHaveCount(0);
+  } finally {
+    models.close();
+  }
 });
 
 test("a restart pauses the goal: grey, with Resume, and the list says so", async ({ veloce, browsers }) => {
