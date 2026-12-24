@@ -8,11 +8,12 @@ use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use veloce_core::config::ProviderKind;
+use tokio::sync::watch;
+use veloce_core::config::{ProviderConfig, ProviderKind};
 use veloce_core::{Config, ConfigError};
 use veloce_proto::{Allowance, ProviderState, ProviderStatus};
 use veloce_providers::{CLAUDE_HIDDEN_ENV, MistralVibe, VIBE_HIDDEN_ENV};
@@ -150,8 +151,9 @@ const ALLOWANCE_EVERY: Duration = Duration::from_secs(10 * 60);
 
 /// What was last read of the allowance of each `mistral-vibe` provider, and
 /// the reading under way. A reading starts a `vibe-acp` (about 5 s): it is
-/// made on a task of its own, and `providers.status` only returns what is
-/// there: nothing the first time, the value at the next call after it ends.
+/// made on a task of its own, shared by `providers.status`, which only returns
+/// what is there (nothing the first time, the value at the next call after it
+/// ends), and by the quotas, which wait for it off the request.
 pub struct Allowances {
     /// The `VIBE_HOME` of the providers.
     pub home: PathBuf,
@@ -163,7 +165,10 @@ pub struct Allowances {
 struct Slot {
     value: Option<Allowance>,
     read_at: Option<Instant>,
-    running: bool,
+    /// Closed when the reading under way ends.
+    running: Option<watch::Receiver<()>>,
+    /// The last successful reading, until the quotas take it.
+    fresh: Option<Allowance>,
 }
 
 impl Default for Allowances {
@@ -181,29 +186,71 @@ impl Allowances {
         }
     }
 
-    /// The last reading of `name`; starts another in the background if the
-    /// last one is older than the delay and none is running.
-    fn current(self: &Arc<Self>, name: &str, vibe: MistralVibe) -> Option<Allowance> {
-        let mut slots = self.slots.lock().unwrap_or_else(|e| e.into_inner());
+    /// The `vibe-acp` that reads the allowance of `provider`.
+    fn reader(&self, provider: &ProviderConfig, global: &Path) -> MistralVibe {
+        let command = provider.command.as_deref().unwrap_or("vibe-acp");
+        MistralVibe::new(command, global.join("mistral-vibe")).with_home(self.home.clone())
+    }
+
+    fn slots(&self) -> MutexGuard<'_, HashMap<String, Slot>> {
+        self.slots.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The last reading of `name`, and the one under way. Starts one in the
+    /// background if the last is older than the delay and none is running.
+    fn read(
+        self: &Arc<Self>,
+        name: &str,
+        vibe: MistralVibe,
+    ) -> (Option<Allowance>, Option<watch::Receiver<()>>) {
+        let mut slots = self.slots();
         let slot = slots.entry(name.to_owned()).or_default();
         let old = slot.read_at.is_none_or(|at| at.elapsed() >= self.every);
-        if old && !slot.running {
-            slot.running = true;
+        if old && slot.running.is_none() {
+            let (done, running) = watch::channel(());
+            slot.running = Some(running);
             let (cache, name) = (self.clone(), name.to_owned());
             tokio::spawn(async move {
                 let reading = vibe.allowance().await;
-                let mut slots = cache.slots.lock().unwrap_or_else(|e| e.into_inner());
+                let mut slots = cache.slots();
                 let slot = slots.entry(name).or_default();
-                slot.running = false;
+                slot.running = None;
                 // A failure is tried again after the delay, like a success; the
                 // old value stays meanwhile.
                 slot.read_at = Some(Instant::now());
+                // Only this attempt may give quotas a new reading: an older
+                // value not taken yet must not be dated as new after a failure.
+                slot.fresh = None;
                 if let Ok(value) = reading {
+                    slot.fresh = value.clone();
                     slot.value = value;
                 }
+                drop(slots);
+                drop(done);
             });
         }
-        slot.value.clone()
+        (slot.value.clone(), slot.running.clone())
+    }
+
+    /// Waits for the reading that is due or under way, then gives the last
+    /// successful one if the quotas have not taken it yet: each reading is
+    /// given once, so an old value is never dated as new. Only for a connected
+    /// `provider`: without a sign-in, nothing is started.
+    pub(crate) async fn take(
+        self: &Arc<Self>,
+        name: &str,
+        provider: &ProviderConfig,
+        global: &Path,
+    ) -> Option<Allowance> {
+        if !signed_in(&self.home) {
+            return None;
+        }
+        let (_, running) = self.read(name, self.reader(provider, global));
+        if let Some(mut running) = running {
+            // Nothing is ever sent: this ends when the reading does.
+            let _ = running.changed().await;
+        }
+        self.slots().get_mut(name)?.fresh.take()
     }
 }
 
@@ -308,10 +355,10 @@ pub async fn statuses_with(
             && status.state == ProviderState::Connected
             && let Some(cache) = allowances
         {
-            let command = provider.command.as_deref().unwrap_or("vibe-acp");
-            let vibe = MistralVibe::new(command, global.join("mistral-vibe"))
+            let vibe = cache
+                .reader(provider, global)
                 .with_home(vibe_home.to_owned());
-            status.allowance = cache.current(name, vibe);
+            status.allowance = cache.read(name, vibe).0;
         }
         all.push(status);
     }

@@ -16,7 +16,7 @@ use crate::quotas;
 /// Implemented methods of this module, announced by `server.hello`.
 pub const METHODS: &[&str] = &["quotas.get"];
 
-/// One Go collection at a time; a request arriving meanwhile makes one follow.
+/// One Go collection at a time (Vibe readings are shared by `Allowances`); a request arriving meanwhile makes one follow.
 #[derive(Default)]
 pub struct Refresh {
     state: Mutex<State>,
@@ -75,7 +75,7 @@ fn in_use(config: &Config, conversations: Vec<Conversation>) -> BTreeSet<String>
     bots.chain(chosen).collect()
 }
 
-/// The Claude Code and OpenCode Go providers in use. A provider without a
+/// The Claude Code, OpenCode Go and Mistral Vibe providers in use. A provider without a
 /// successful reading is present with no windows: the UI says « unavailable ».
 fn snapshot(server: &Server) -> Vec<QuotaStatus> {
     let Ok(config) = server.hub.team().config() else {
@@ -89,6 +89,7 @@ fn snapshot(server: &Server) -> Vec<QuotaStatus> {
         .filter_map(|(name, provider)| {
             let kind = match provider.kind {
                 ProviderKind::ClaudeCode => QuotaProviderKind::ClaudeCode,
+                ProviderKind::MistralVibe => QuotaProviderKind::MistralVibe,
                 // OpenCode Go is eligible only as the exact built-in
                 // declaration. Its custom base URL is never used for a key.
                 ProviderKind::OpenAi if quotas::eligible(name, provider) => {
@@ -138,12 +139,32 @@ async fn collect(server: Arc<Server>) {
     tell(&server);
 }
 
+/// Reads the Vibe subscriptions in use, and tells all connections after each
+/// new reading. Apart from [`collect`]: a slow `vibe-acp` does not hold Go.
+async fn collect_vibe(server: Arc<Server>) {
+    let team = server.hub.team();
+    let Ok(config) = team.config() else {
+        return;
+    };
+    let used = in_use(&config, server.hub.conversations().unwrap_or_default());
+    for (name, provider) in &config.providers {
+        if !used.contains(name) {
+            continue;
+        }
+        let (allowances, global) = (&server.allowances, &team.global);
+        if quotas::collect_vibe(allowances, name, provider, global, &team.quotas).await {
+            tell(&server);
+        }
+    }
+}
+
 /// Sends the last readings to all connections; reads nothing.
 pub fn tell(server: &Server) {
     let _ = server.notices.send(Notice::Quotas(snapshot(server)));
 }
 
 async fn refresh(server: Arc<Server>) {
+    tokio::spawn(collect_vibe(server.clone()));
     let gate = server.quotas.clone();
     let collect = || -> futures::future::BoxFuture<'static, ()> {
         let server = server.clone();
@@ -239,6 +260,56 @@ mod tests {
         assert!(!turn_ended(&mut previous, 2, ConversationState::Idle));
         assert!(!turn_ended(&mut previous, 1, ConversationState::Permission));
         assert!(turn_ended(&mut previous, 1, ConversationState::Idle));
+    }
+
+    #[tokio::test]
+    async fn a_vibe_bot_is_shown_unavailable_then_with_its_reading() {
+        use crate::providers::tests::{fake_vibe, sign_vibe_in, vibe_runs};
+        use veloce_core::Team;
+        use veloce_core::hub::Hub;
+        use veloce_proto::QuotaWindowKind;
+
+        let dir =
+            std::env::temp_dir().join(format!("veloce-quotas-vibe-hud-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("bots")).unwrap();
+        let vibe = fake_vibe(&dir, "Vibe plan: 7% used, resets on 22 Jan 2099.");
+        let config = format!(
+            "[providers.mistral-vibe]\nkind='mistral-vibe'\ncommand='{}'\n",
+            vibe.display()
+        );
+        std::fs::write(dir.join("config.toml"), config).unwrap();
+        std::fs::write(
+            dir.join("bots/a.toml"),
+            "name='a'\nprovider='mistral-vibe'\nmodel='m'\n",
+        )
+        .unwrap();
+        let mut team = Team::new(dir.clone(), None, None);
+        team.open_store().unwrap();
+        let mut server = Server::new(Arc::new(Hub::new(team)), "t".into(), None, None).unwrap();
+        // Never the real home of Vibe.
+        Arc::get_mut(&mut server).unwrap().allowances = Arc::new(
+            crate::providers::Allowances::new(sign_vibe_in(&dir), Duration::from_secs(600)),
+        );
+
+        let before = snapshot(&server);
+        assert_eq!(before.len(), 1, "{before:?}");
+        assert_eq!(before[0].kind, QuotaProviderKind::MistralVibe);
+        assert!(before[0].windows.is_empty() && before[0].updated_at.is_none());
+
+        let mut notices = server.notices.subscribe();
+        collect_vibe(server.clone()).await;
+        let Ok(Notice::Quotas(sent)) = notices.try_recv() else {
+            panic!("no quotas notice");
+        };
+        assert_eq!(sent, snapshot(&server));
+        assert_eq!(sent[0].windows[0].kind, QuotaWindowKind::Monthly);
+        assert_eq!(sent[0].windows[0].used_percent, 7.0);
+
+        // Within the delay: nothing is read again.
+        collect_vibe(server.clone()).await;
+        assert_eq!(vibe_runs(&dir), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[tokio::test]

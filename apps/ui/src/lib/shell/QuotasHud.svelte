@@ -13,8 +13,16 @@
   let { place }: { place: "sidebar" | "mobile" } = $props();
   let open = $state(false);
 
-  const providerName = (q: QuotaStatus) =>
-    q.kind === "claude_code" ? t("quota_claude") : t("quota_opencode_go");
+  const providerName = (q: QuotaStatus) => {
+    switch (q.kind) {
+      case "claude_code":
+        return t("quota_claude");
+      case "opencode_go":
+        return t("quota_opencode_go");
+      case "mistral_vibe":
+        return t("quota_mistral_vibe");
+    }
+  };
   const windowName = (kind: QuotaWindowKind) => {
     switch (kind) {
       case "five_hour":

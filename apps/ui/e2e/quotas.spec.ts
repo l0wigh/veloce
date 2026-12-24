@@ -1,9 +1,20 @@
 // The subscription limits: a fake `claude` tells its windows in its stream, as
 // the real one does, and the gauge follows at the end of each turn.
-import { chmodSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { newConversation, say } from "./helpers";
+import { newConversation, putVibe, say } from "./helpers";
 import { bot, DESKTOP, expect, MOCK, PHONE, test, type Veloce } from "./veloce";
+
+type QuotaReading = {
+  provider: string;
+  kind: string;
+  windows: { kind: string; used_percent: number; resets_at?: number }[];
+};
+
+const VIBE_BOT = 'name = "vibe"\nprovider = "mistral-vibe"\nmodel = "mistral-5-0-nano"\ntools = []\n';
+
+const runCount = (path: string) =>
+  existsSync(path) ? readFileSync(path, "utf8").trim().split("\n").filter(Boolean).length : 0;
 
 const event = (five: number, week: number) => {
   const resetsAt = Math.floor(Date.now() / 1000) + 3600;
@@ -165,4 +176,74 @@ cat "${out}"
   await newConversation(page, "plain");
   await expect(page.getByRole("textbox", { name: "Message plain" })).toBeVisible();
   await expect(gauge).toHaveCount(0);
+});
+
+for (const [name, size] of [
+  ["desktop", DESKTOP],
+  ["phone", PHONE],
+] as const) {
+  test(`${name}: Mistral Vibe shows its monthly subscription allowance`, async ({
+    veloce,
+    browsers,
+  }) => {
+    const runs = putVibe(veloce, "Vibe plan: 12% used, resets on 3 Feb 2099.");
+    await veloce.install({ vibe: VIBE_BOT });
+
+    // The first answer is the last snapshot; the reading continues outside the RPC.
+    const initial = await veloce.rpc<QuotaReading[]>("quotas.get");
+    expect(initial).toHaveLength(1);
+    expect(initial[0]).toMatchObject({
+      provider: "mistral-vibe",
+      kind: "mistral_vibe",
+    });
+
+    const page = await browsers.paired(size);
+    await newConversation(page, "vibe");
+    const gauge = page.getByRole("button", { name: /^Subscription limits/ });
+    await expect(gauge).toHaveAccessibleName(/Mistral Vibe, 12 % used/, { timeout: 20_000 });
+    await expect(gauge).toHaveAttribute("data-tone", "ok");
+
+    await expect
+      .poll(async () => {
+        const list = await veloce.rpc<QuotaReading[]>("quotas.get");
+        return list.find((q) => q.provider === "mistral-vibe")?.windows;
+      })
+      .toEqual([
+        { kind: "monthly", used_percent: 12, resets_at: Date.UTC(2099, 1, 3) / 1000 },
+      ]);
+
+    await gauge.click();
+    const dialog = page.getByRole("dialog", { name: "Subscription limits" });
+    await expect(dialog).toContainText("Mistral Vibe");
+    await expect(dialog.getByRole("img", { name: "Month : 12 %" })).toBeVisible();
+    await expect(dialog).toContainText("resets");
+    await page.keyboard.press("Escape");
+
+    // The status page and the quota HUD share one throttled reader.
+    for (let i = 0; i < 3; i++) await veloce.rpc("quotas.get");
+    expect(runCount(runs)).toBe(1);
+  });
+}
+
+test("an unreadable Mistral Vibe allowance stays unavailable, never zero", async ({
+  veloce,
+  browsers,
+}) => {
+  const runs = putVibe(veloce, "Unable to read the Vibe plan usage.");
+  await veloce.install({ vibe: VIBE_BOT });
+  const initial = await veloce.rpc<QuotaReading[]>("quotas.get");
+  expect(initial[0].windows).toEqual([]);
+  await expect.poll(() => runCount(runs)).toBe(1);
+
+  const page = await browsers.paired(DESKTOP);
+  await newConversation(page, "vibe");
+  const gauge = page.getByRole("button", { name: /^Subscription limits/ });
+  await expect(gauge).toHaveAccessibleName(/Mistral Vibe, unavailable/, { timeout: 20_000 });
+  await expect(gauge).toHaveAttribute("data-tone", "unavailable");
+
+  for (let i = 0; i < 3; i++) {
+    const list = await veloce.rpc<QuotaReading[]>("quotas.get");
+    expect(list.find((q) => q.provider === "mistral-vibe")?.windows).toEqual([]);
+  }
+  expect(runCount(runs)).toBe(1);
 });

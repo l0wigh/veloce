@@ -288,3 +288,36 @@ async fn an_old_reading_is_made_again_and_a_signed_out_vibe_is_never_read() {
     }
     assert_eq!(vibe_runs(&out), 0);
 }
+
+#[tokio::test]
+async fn a_failure_does_not_offer_an_old_reading_as_new() {
+    let dir = temp("vibe-stale");
+    let home = sign_vibe_in(&dir);
+    let vibe = fake_vibe(&dir, "Vibe plan: 12% used, resets on 22 Jan 2099.");
+    let config = config_with_vibe(&dir, "claude-nowhere", vibe.to_str().unwrap());
+    let cache = Arc::new(Allowances::new(home, Duration::ZERO));
+    let provider = config.providers.get("mistral-vibe").unwrap();
+
+    // A successful reading that the quotas have not taken yet.
+    let (before, running) = cache.read("mistral-vibe", cache.reader(provider, &dir));
+    assert_eq!(before, None);
+    if let Some(mut running) = running {
+        let _ = running.changed().await;
+    }
+    assert_eq!(
+        cache
+            .slots()
+            .get("mistral-vibe")
+            .unwrap()
+            .value
+            .as_ref()
+            .unwrap()
+            .used_percent,
+        12
+    );
+
+    // The next attempt fails: the old reading is not a new one for quotas.
+    std::fs::remove_file(&vibe).unwrap();
+    assert_eq!(cache.take("mistral-vibe", provider, &dir).await, None);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

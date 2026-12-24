@@ -1,17 +1,24 @@
-//! OpenCode Go subscription quotas.
+//! Subscription quotas that veloce reads itself: OpenCode Go and Mistral Vibe.
+//! Vibe is the subscription of `mistral-vibe` only (see [`collect_vibe`]), never
+//! the `mistral` API.
 //!
+//! OpenCode Go:
 //! The official API and its response are documented at
 //! <https://opencode.ai/docs/console/go/#usage>. Only the built-in Go provider
 //! is collected, always through the fixed official HTTPS endpoint: a custom
 //! base URL never receives the user's key. OpenCode Zen is not a quota source.
 
+use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Deserialize;
 use veloce_core::config::{ProviderConfig, ProviderKind, built_in_providers, secret};
-use veloce_proto::{QuotaProviderKind, QuotaWindow, QuotaWindowKind};
+use veloce_proto::{Allowance, QuotaProviderKind, QuotaWindow, QuotaWindowKind};
 
 use veloce_providers::QuotaCache;
+
+use crate::providers::Allowances;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 /// The only usage endpoint confirmed by the current official documentation.
@@ -131,6 +138,41 @@ pub async fn collect(
     }
 }
 
+/// Records the allowance of a `mistral-vibe` provider as its monthly window,
+/// through the one reader of [`Allowances`]. Without a new successful reading,
+/// the cache is left as it is.
+pub async fn collect_vibe(
+    allowances: &Arc<Allowances>,
+    name: &str,
+    provider: &ProviderConfig,
+    global: &Path,
+    cache: &QuotaCache,
+) -> bool {
+    if provider.kind != ProviderKind::MistralVibe {
+        return false;
+    }
+    let Some(allowance) = allowances.take(name, provider, global).await else {
+        return false;
+    };
+    let window = vibe_window(&allowance);
+    cache.record(name, QuotaProviderKind::MistralVibe, vec![window]);
+    true
+}
+
+fn vibe_window(allowance: &Allowance) -> QuotaWindow {
+    QuotaWindow {
+        kind: QuotaWindowKind::Monthly,
+        used_percent: allowance.used_percent.into(),
+        resets_at: allowance.resets.as_deref().and_then(midnight_utc),
+    }
+}
+
+/// `22 Jan 2027`, as Vibe writes it, to the start of that day in Unix seconds.
+fn midnight_utc(text: &str) -> Option<i64> {
+    let day = chrono::NaiveDate::parse_from_str(text, "%d %b %Y").ok()?;
+    Some(day.and_hms_opt(0, 0, 0)?.and_utc().timestamp())
+}
+
 /// ISO 8601 to Unix seconds, without keeping the provider's text.
 fn unix_time(text: &str) -> Option<i64> {
     let date = chrono::DateTime::parse_from_rfc3339(text).ok()?;
@@ -171,6 +213,68 @@ mod tests {
     fn iso_reset_times_become_unix_seconds() {
         assert_eq!(unix_time("2026-11-21T15:00:00.000Z"), Some(1_795_273_200));
         assert_eq!(unix_time("not a date"), None);
+    }
+
+    #[test]
+    fn a_vibe_allowance_is_one_monthly_window() {
+        let allowance = |used_percent, resets: Option<&str>| Allowance {
+            used_percent,
+            resets: resets.map(str::to_owned),
+            pay_as_you_go: false,
+        };
+        let window = vibe_window(&allowance(112, Some("22 Jan 2027")));
+        assert_eq!(window.kind, QuotaWindowKind::Monthly);
+        assert_eq!(window.used_percent, 112.0);
+        assert_eq!(window.resets_at, Some(1_800_576_000));
+        assert_eq!(midnight_utc("2 Feb 2027"), Some(1_801_526_400));
+        for unreadable in [None, Some("soon"), Some("31 Feb 2027"), Some("22 Jan")] {
+            assert_eq!(vibe_window(&allowance(3, unreadable)).resets_at, None);
+        }
+    }
+
+    fn vibe_provider(command: &Path) -> ProviderConfig {
+        let mut provider = built_in_providers().remove("mistral-vibe").unwrap();
+        provider.command = Some(command.display().to_string());
+        provider
+    }
+
+    #[tokio::test]
+    async fn vibe_readings_are_shared_and_a_failure_keeps_the_last_one() {
+        use crate::providers::tests::{fake_vibe, sign_vibe_in, vibe_runs};
+
+        let dir = std::env::temp_dir().join(format!("veloce-quotas-vibe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let usage = "Vibe plan: 12% used, resets on 22 Jan 2099.";
+        let provider = vibe_provider(&fake_vibe(&dir, usage));
+        let cache = QuotaCache::default();
+        let kind = QuotaProviderKind::MistralVibe;
+        // Due again at once: only a reading under way is shared.
+        let allowances = Arc::new(Allowances::new(dir.join("vibe-home"), Duration::ZERO));
+        let collect = || collect_vibe(&allowances, "v", &provider, &dir, &cache);
+
+        // Not signed in: nothing is started, nothing is invented.
+        assert!(!collect().await);
+        assert_eq!(vibe_runs(&dir), 0);
+        assert_eq!(cache.get("v", kind), None);
+
+        sign_vibe_in(&dir);
+        let (a, b) = tokio::join!(collect(), collect());
+        assert!(a ^ b, "one reading, recorded once");
+        assert_eq!(vibe_runs(&dir), 1);
+        let good = cache.get("v", kind).unwrap();
+        assert_eq!(good.windows.len(), 1);
+        assert_eq!(good.windows[0].used_percent, 12.0);
+
+        // Not a reading, then no program at all: the last good value stays.
+        fake_vibe(&dir, "Not a plan.");
+        assert!(!collect().await);
+        assert_eq!(vibe_runs(&dir), 2);
+        std::fs::remove_file(dir.join("vibe-acp")).unwrap();
+        assert!(!collect().await);
+        assert_eq!(cache.get("v", kind), Some(good));
+        assert_eq!(cache.get("other", kind), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// One local HTTP response, and the request received for its assertions.

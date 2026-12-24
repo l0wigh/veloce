@@ -3,4 +3,4 @@
 /**
  * The kind of subscription a quota belongs to.
  */
-export type QuotaProviderKind = "claude_code" | "opencode_go";
+export type QuotaProviderKind = "claude_code" | "opencode_go" | "mistral_vibe";

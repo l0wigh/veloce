@@ -1,5 +1,6 @@
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { putVibe } from "./helpers";
 import { bot, expect, PHONE, test, type Veloce } from "./veloce";
 
 /** A `claude` that says whether it is signed in, and names an account. */
@@ -91,35 +92,6 @@ test("a second installation is refused while one runs", async ({ veloce }) => {
     /only Claude Code/,
   );
 });
-
-/** A `vibe-acp` that says its version and answers `/usage` as Vibe does (never Mistral). */
-const vibeAcp = (usage: string) => `#!/bin/sh
-if [ "$1" = "--version" ]; then echo "vibe-acp 9.9.9"; exit 0; fi
-n=0
-while read line; do
-  n=$((n+1))
-  case $n in
-    1) echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}';;
-    2) echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s"}}';;
-    3) echo '{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"${usage}"}}}}'
-       echo '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}';;
-  esac
-done
-`;
-
-/** Only the fake program is in the PATH; its sign-in files are in the home of the test. */
-function putVibe(veloce: Veloce, usage: string, signedIn = true) {
-  const dir = join(veloce.home, ".local/bin");
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "vibe-acp"), vibeAcp(usage));
-  chmodSync(join(dir, "vibe-acp"), 0o755);
-  if (signedIn) {
-    const vibeHome = join(veloce.home, ".config/veloce/mistral-vibe");
-    mkdirSync(vibeHome, { recursive: true });
-    writeFileSync(join(vibeHome, "oidc_tokens.json"), '{"secret":"tok-private-0123"}');
-  }
-  veloce.extraEnv = { PATH: `${dir}:/usr/bin:/bin` };
-}
 
 test("Vibe shows its allowance once read, and its warnings", async ({ veloce, browsers }) => {
   putVibe(veloce, "Vibe plan: 12% used, resets on 22 Jan 2027.");

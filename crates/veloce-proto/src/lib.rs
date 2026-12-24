@@ -1464,6 +1464,7 @@ pub struct Allowance {
 pub enum QuotaProviderKind {
     ClaudeCode,
     OpencodeGo,
+    MistralVibe,
 }
 
 /// One time window of a subscription allowance.
