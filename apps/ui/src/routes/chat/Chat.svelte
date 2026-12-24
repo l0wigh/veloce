@@ -19,6 +19,7 @@
   import { router } from "../../lib/router/router.svelte";
   import type { Conversation } from "../../lib/proto/Conversation";
   import type { Undone } from "../../lib/proto/Undone";
+  import { keyOf, pick } from "../permissions/queue";
   import { visible } from "../permissions/visible";
   import CallsBar from "./CallsBar.svelte";
   import GoalBar from "./GoalBar.svelte";
@@ -67,7 +68,8 @@
   const conversation = $derived(view?.conversation);
   const bot = $derived(conversation?.bot ?? "");
   const running = $derived(view?.running ?? false);
-  const pending = $derived(pendingRequests().filter((p) => p.conversation === id).length);
+  const requests = $derived(pendingRequests().filter((p) => p.conversation === id));
+  const pending = $derived(requests.length);
   const waiting = $derived(pending > 0);
   const heading = $derived(
     conversations.get(id)?.title || conversation?.title || t("untitled"),
@@ -162,7 +164,8 @@
 
   function approve() {
     showInfo(false);
-    ui.permissionsOpen = true;
+    const first = pick(requests);
+    ui.review(first && keyOf(first));
   }
 
   let pinned = $state(true);
@@ -176,6 +179,16 @@
     pinned = true;
     bottom();
   }
+
+  // A toast pushes the top of the thread down: what is read midway does not move.
+  let pushed = untrack(() => ui.islandExtra);
+  $effect(() => {
+    const delta = ui.islandExtra - pushed;
+    pushed = ui.islandExtra;
+    if (!delta || !scroller) return;
+    if (untrack(() => pinned)) bottom();
+    else if (scroller.scrollTop > 0) scroller.scrollTop += delta;
+  });
 
   // The thread scrolls under the floating prompt: it keeps its height as room at the bottom.
   const clearance = (footer: HTMLElement) => {

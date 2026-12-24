@@ -14,5 +14,13 @@ export async function say(page: Page, bot: string, text: string) {
   await page.getByRole("button", { name: "Send" }).click();
 }
 
+/** Opens the waiting request from its toast; gives the window. */
+export async function look(page: Page) {
+  await page.getByRole("button", { name: "Look at the request" }).click();
+  const request = page.getByRole("dialog", { name: "Your permission is needed" });
+  await expect(request).toBeVisible();
+  return request;
+}
+
 export const write = (path: string, content: string) =>
   `!call write ${JSON.stringify({ path, content })}`;

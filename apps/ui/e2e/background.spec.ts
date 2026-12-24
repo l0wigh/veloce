@@ -4,7 +4,7 @@ import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import type { Page, TestInfo } from "@playwright/test";
-import { newConversation, say } from "./helpers";
+import { look, newConversation, say } from "./helpers";
 import { DESKTOP, expect, PHONE, test } from "./veloce";
 
 type Message = { role: string; content: unknown };
@@ -135,7 +135,7 @@ test("two bots in the background, a message meanwhile, then their answers", asyn
 
   // The permission of a bot shown above the message can be answered.
   await model.release("left");
-  const request = page.getByRole("dialog", { name: "Your permission is needed" });
+  const request = await look(page);
   await expect(request).toContainText("left.txt");
   await request.getByRole("button", { name: "Allow" }).click();
   await expect(request).toBeHidden();

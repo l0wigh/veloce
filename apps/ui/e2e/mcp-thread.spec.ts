@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { newConversation, say } from "./helpers";
+import { look, newConversation, say } from "./helpers";
 import { bot, DESKTOP, expect, MOCK, PHONE, test } from "./veloce";
 
 /** An MCP server over stdio, built by `build.ts`. */
@@ -55,7 +55,7 @@ test("a tool of a server asks with its server, and Always allow writes one rule"
   await newConversation(page, "careful");
 
   await say(page, "careful", call("echo", { text: "hello" }));
-  const request = page.getByRole("dialog", { name: "Your permission is needed" });
+  const request = await look(page);
   await expect(request).toContainText("demo \u203a echo");
   await expect(request).toContainText("MCP server demo");
   await expect(request).toContainText("hello");
@@ -77,6 +77,7 @@ test("a tool of a server asks with its server, and Always allow writes one rule"
 
   // For good: one rule for this tool, nothing wider.
   await say(page, "careful", call("echo", { text: "again" }));
+  await look(page);
   await expect(request).toBeVisible();
   await request.getByText("again").scrollIntoViewIfNeeded();
   await expect(always).toBeEnabled();
@@ -92,6 +93,7 @@ test("a tool of a server asks with its server, and Always allow writes one rule"
   await expect(page.getByText("third").first()).toBeVisible();
   await expect(request).toBeHidden();
   await say(page, "careful", call("pid"));
+  await look(page);
   await expect(request).toContainText("demo \u203a pid");
   await expect(request.getByRole("button", { name: "Deny" })).toBeVisible();
 });
@@ -160,7 +162,7 @@ for (const [label, options] of [
     const hash = createHash("sha256").update(`${name}\0${original}`).digest("hex").slice(0, 6);
     const shown = `mcp__${name}__${original}`.slice(0, 57) + `_${hash}`;
     await say(page, "careful", `!call ${shown} ${JSON.stringify({ text: long })}`);
-    const request = page.getByRole("dialog", { name: "Your permission is needed" });
+    const request = await look(page);
     await expect(request).toContainText(name);
     await request.getByText(long).first().scrollIntoViewIfNeeded();
     fits(await measure("dialog[open]"), "request");

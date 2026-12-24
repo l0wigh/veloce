@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { newConversation, say } from "./helpers";
+import { look, newConversation, say } from "./helpers";
 import { DESKTOP, expect, test } from "./veloce";
 
 type Call = [name: string, args: object];
@@ -82,7 +82,7 @@ test("two consulted bots, each under its call, asking one after the other", asyn
     // Both bots are on screen while one of them waits.
     await expect(page.getByText("left was consulted")).toBeVisible();
     await expect(page.getByText("right was consulted")).toBeVisible();
-    await expect(request).toBeVisible();
+    await look(page);
     const text = await request.innerText();
     const bot = text.includes("left.txt") ? "left" : "right";
     expect(asking).not.toContain(bot);

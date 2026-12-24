@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { newConversation, say } from "./helpers";
+import { look, newConversation, say } from "./helpers";
 import { bot, DESKTOP, expect, MOCK, PHONE, test } from "./veloce";
 
 const FOLDED = ".cartouche.collab";
@@ -257,10 +257,9 @@ test("F5 while a consulted bot waits for the user: the request comes back, then 
     const page = await browsers.paired(DESKTOP);
     await newConversation(page, "lead");
     await say(page, "lead", "go");
-    const request = page.getByRole("dialog", { name: "Your permission is needed" });
-    await expect(request).toBeVisible();
+    await look(page);
     await page.reload();
-    await expect(request).toBeVisible();
+    const request = await look(page);
     await expect(request).toContainText("greeting.txt");
     await expect(page.locator(BAR)).toBeVisible();
     await request.getByRole("button", { name: "Allow" }).click();

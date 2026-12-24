@@ -1,4 +1,4 @@
-import { newConversation, say, write } from "./helpers";
+import { look, newConversation, say, write } from "./helpers";
 import type { WebSocketRoute } from "@playwright/test";
 import { bot, DESKTOP, expect, PHONE, test } from "./veloce";
 
@@ -9,7 +9,7 @@ test("the server restarts under an open conversation", async ({ veloce, browsers
   await say(page, "careful", "before");
   await expect(page.getByText("(mock) before")).toBeVisible();
   await say(page, "careful", write("lost.txt", "x"));
-  await expect(page.getByRole("dialog")).toContainText("lost.txt");
+  await expect(await look(page)).toContainText("lost.txt");
 
   await veloce.stop();
   await expect(page.getByText("Offline", { exact: true })).toBeAttached();
@@ -53,7 +53,7 @@ test("the connection drops while a request waits", async ({ veloce, browsers }) 
   await page.reload();
   await newConversation(page, "careful");
   await say(page, "careful", write("kept.txt", "x"));
-  const request = page.getByRole("dialog", { name: "Your permission is needed" });
+  const request = await look(page);
   await expect(request).toContainText("kept.txt");
 
   const drop = async () => {
@@ -64,12 +64,16 @@ test("the connection drops while a request waits", async ({ veloce, browsers }) 
   await drop();
   await expect(request).toContainText("kept.txt");
 
-  // Put away by the user: the replay leaves it so.
+  // Closed, it is a toast again; put away, the replay leaves it so.
   const approval = page.getByRole("button", { name: "Review the pending approvals" });
+  const toast = page.getByRole("group", { name: "Your permission is needed" });
   await request.getByRole("button", { name: "Close" }).click();
+  await expect(toast).toBeVisible();
+  await toast.getByRole("button", { name: "Put away without answering" }).click();
   await drop();
   await expect(approval).toBeVisible();
   await expect(request).toBeHidden();
+  await expect(toast).toBeHidden();
 
   // Asked back, it is shown again after the next cut.
   await approval.click();

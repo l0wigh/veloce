@@ -2,7 +2,7 @@
 // dark lines, the floating dock, the logo, every page. Numbers measured in the mock-up
 // (desktop 1280×800, phone 390×780, dark and light) and asserted on our own pages.
 import type { Page } from "@playwright/test";
-import { newConversation, say, write } from "./helpers";
+import { look, newConversation, say, write } from "./helpers";
 import { box, px } from "./mockup";
 import { bot, DESKTOP, expect, PHONE, test } from "./veloce";
 
@@ -269,8 +269,7 @@ test("phone: the floating dock, its tabs, the amber dot, room under the content,
   // The amber dot: a request waits.
   await newConversation(page, "careful");
   await say(page, "careful", write("notes.txt", "hello"));
-  await expect(page.getByRole("dialog")).toBeVisible();
-  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Look at the request" })).toBeVisible();
   await page.goto("/");
   const dot = await page.locator("nav li .dot").first().evaluate((el) => {
     const s = getComputedStyle(el);
@@ -359,7 +358,8 @@ test("pairing, first run and the permission window do not overflow", async ({ ve
   const other = await browsers.paired(DESKTOP);
   await newConversation(other, "careful");
   await say(other, "careful", write("notes.txt", "hello"));
-  await expect(other.getByRole("dialog")).toBeVisible();
+  await noOverflow(other, "permission toast");
+  await look(other);
   await noOverflow(other, "permission window");
 });
 
