@@ -1,6 +1,8 @@
 <script lang="ts">
   import { conversations } from "../../lib/stores";
-  import { Button, Icon, Modal, showError } from "../../lib/ui";
+  import type { DraftFile } from "../../lib/stores/drafts.svelte";
+  import { Button, Icon, Modal, PixelIcon, showError } from "../../lib/ui";
+  import AttachmentList from "./AttachmentList.svelte";
   import { capText, defaults, MAX_OBJECTIVE, minutesText, PRESETS, read, request, type Problem, type Row } from "./goals";
   import { t } from "./messages";
 
@@ -14,6 +16,8 @@
     id,
     objective = "",
     planVersion,
+    files = [],
+    onattach,
     onclose,
     onstarted,
   }: {
@@ -22,8 +26,13 @@
     objective?: string;
     /** Opened from a proposed plan: Start approves that version and starts the goal. */
     planVersion?: number;
+    /** The files of the message being written: they leave with the objective. */
+    files?: DraftFile[];
+    /** Chooses more of them; absent, the goal takes none. */
+    onattach?: () => void;
     onclose: () => void;
-    onstarted: () => void;
+    /** `sent`: the keys of the files that left. */
+    onstarted: (sent: number[]) => void;
   } = $props();
 
   // The window starts from what it was given; it is not tied to it afterwards.
@@ -37,7 +46,9 @@
   const reading = $derived(Object.fromEntries(rows.map((r) => [r, read(limits, r)])) as Record<Row, ReturnType<typeof read>>);
   const wrong = $derived(rows.some((r) => reading[r].problem));
   const tooLong = $derived(text.length > MAX_OBJECTIVE);
-  const ready = $derived(!busy && !wrong && text.trim() !== "" && !tooLong);
+  // As for a message: it waits for the uploads, and a failed one is removed by hand.
+  const uploaded = $derived(files.every((f) => f.id));
+  const ready = $derived(!busy && !wrong && text.trim() !== "" && !tooLong && uploaded);
 
   const title = (row: Row) => t(`goal_${row}` as "goal_turns");
   const tag = (row: Row) => t(`goal_${row}_tag` as "goal_turns_tag");
@@ -70,9 +81,12 @@
     const asked = request(limits);
     if (!ready || !asked) return;
     busy = true;
+    // More may be attached while these leave.
+    const sent = [...files];
     try {
-      await conversations.startGoal(id, text.trim(), asked, planVersion);
-      onstarted();
+      const ids = sent.map((f) => f.id!);
+      await conversations.startGoal(id, text.trim(), asked, planVersion, ids);
+      onstarted(sent.map((f) => f.key));
     } catch (e) {
       showError(e);
       busy = false;
@@ -101,6 +115,13 @@
       </label>
     {:else}
       <p class="strip" title={text}><b>{t("goal_objective")}</b><span>{text}</span></p>
+    {/if}
+
+    {#if onattach}
+      <div class="files">
+        {#if files.length}<AttachmentList {id} {files} sending={busy} />{/if}
+        <Button small disabled={busy} onclick={onattach}><PixelIcon name="clip" /> {t("attach")}</Button>
+      </div>
     {/if}
 
     <div class="rows">
@@ -229,6 +250,13 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .files {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-2);
+    min-width: 0;
   }
   .ask {
     display: flex;

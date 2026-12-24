@@ -891,3 +891,6 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 - **Fixed:** with `claude-code` and `mistral-vibe`, which get the history as text, a model sometimes wrote its elements itself: a call that ran nothing, once even a made-up result. The text is now cut at the first one, unless it is quoted as code, and neither shown, kept nor sent back. A trailing `<br>` goes too.
 - **Done:** when nothing else was called, the model is told that nothing ran and goes on in the same turn, twice at most; then a warning says so.
 - **Limit:** old messages stay as they are in the database and on screen; only what the model reads is cleaned. Within a run of `claude` that made a real call in the same message, the program still remembers what it wrote.
+
+## 2026-12-24 — Files with a goal
+- **Fixed:** files attached to a `/goal` message stayed in the message field and never reached the bot. They now leave with the objective (`goal.start` takes `attachments`), and the start window lists them, takes more (button or paste) and waits for the uploads.
