@@ -1,7 +1,7 @@
 //! Builds the bots from the configuration and gives them the tools
 //! to talk to each other and create others.
 
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -161,6 +161,47 @@ impl Team {
             team.folder = Some(path);
         }
         Ok(team)
+    }
+
+    /// Creates the folder of a new conversation when nothing is there yet.
+    /// `bot` is checked first: a refusal leaves nothing behind.
+    pub(crate) fn create_missing(&self, folder: &str, bot: &str) -> Result<(), ConfigError> {
+        let path = expand_home(folder);
+        // Something is there: `in_folder` decides.
+        if path.symlink_metadata().is_ok() {
+            return Ok(());
+        }
+        let fail = |why: String| {
+            ConfigError::Memory(veloce_i18n::t!(
+                "core.folder_not_created",
+                path = folder,
+                error = why
+            ))
+        };
+        if !path.is_absolute() {
+            return Err(fail(veloce_i18n::t!("core.config.folder_not_absolute")));
+        }
+        if path.components().any(|c| c == Component::ParentDir) {
+            return Err(fail(veloce_i18n::t!("core.folder_parent_dir")));
+        }
+        // The nearest parent there is; a broken link stops here and does not
+        // resolve, so nothing is created through it.
+        let parent = path
+            .ancestors()
+            .skip(1)
+            .find(|p| p.symlink_metadata().is_ok())
+            .unwrap_or(Path::new("/"));
+        let base = parent.canonicalize().map_err(|e| fail(e.to_string()))?;
+        let rest = path.strip_prefix(parent).map_err(|e| fail(e.to_string()))?;
+        let real = base.join(rest);
+        let private = self.global.canonicalize();
+        if real.starts_with(private.as_deref().unwrap_or(&self.global)) {
+            return Err(fail(veloce_i18n::t!("core.config.folder_private")));
+        }
+        // Seen from the parent: a bot of its project is found, a file is refused.
+        let parent = parent.display().to_string();
+        self.in_folder(Some(&parent))?.config()?.bot(bot)?;
+        std::fs::create_dir_all(&real).map_err(|e| fail(e.to_string()))
     }
 
     pub fn store(&self) -> Result<&Arc<Store>, ConfigError> {

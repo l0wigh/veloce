@@ -2101,6 +2101,9 @@ impl Hub {
     }
 
     pub fn create(&self, bot: &str, folder: Option<&str>) -> Result<Conversation, ConfigError> {
+        if let Some(folder) = folder {
+            self.team.create_missing(folder, bot)?;
+        }
         let team = self.team.in_folder(folder)?;
         team.config()?.bot(bot)?;
         let created = team.conversation(bot, true)?;

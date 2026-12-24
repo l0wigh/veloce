@@ -870,3 +870,7 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 ## 2026-12-24 — Cron page: a job that failed says so
 - **Done:** an occurrence that did not start (server not running, damaged bot file, previous run still going) is kept on the job, new nullable columns `missed_run` and `missed_why`, and shown on its card until a run starts. A last run that failed or was interrupted is shown there too, no longer only in the folded past runs.
 - **Limit:** no push notification. A `[[cron]]` table left out because it is invalid is only in the log of the server.
+
+## 2026-12-24 — New conversation: a missing folder is created
+- **Done:** the folder typed for a new conversation is created with its parents when the conversation starts, never while typing or with "Open". Refused: a relative path, `..`, the private folder of Veloce, a file in the way. The path field says so.
+- **Unchanged:** reopening, undo and `set_folder` still refuse a missing folder.
