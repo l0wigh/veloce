@@ -11,8 +11,8 @@ use tokio::sync::mpsc;
 use veloce_memory::{Store, UsageRow};
 use veloce_policy::{Access, Decision, Policy, turn_id};
 use veloce_proto::{
-    BotSpec, ContentPart, Effort, Event, Message, Nudge, PlanPhase, PlanState, ProcessState,
-    Profile, Role, ToolCall, Usage,
+    BotSpec, ContentPart, Effort, Event, GoalState, Message, Nudge, PlanPhase, PlanState,
+    ProcessState, Profile, Role, ToolCall, Usage,
 };
 use veloce_providers::{Chunk, Provider, Request};
 use veloce_tools::{Call, Context, Monitor, Order, Owner, Processes, Tool, run_shell, truncate};
@@ -23,6 +23,7 @@ use crate::pricing::{self, Pricing};
 use crate::context::{self, Archive, Lightening, RECALL, recall_def, session_of};
 use crate::cron_tool::CronTool;
 use crate::goal;
+use crate::goal_check;
 use crate::judge::{Case, deny, judge};
 use crate::later::{Asks, Consultation, JOB, Job, Place, Source};
 use crate::limits;
@@ -475,11 +476,11 @@ impl Agent {
     pub(crate) fn finish(&mut self) -> Outcome {
         self.deactivate_durable();
         self.state.close();
-        let late = self.state.asks.close();
+        let mut late = self.state.asks.close();
         let id = self.state.id;
         let mut answered: Vec<Event> = late.iter().filter_map(|a| answer_event(id, a)).collect();
         if !late.is_empty() && !self.state.done.is_empty() {
-            self.state.beside(late);
+            self.state.beside(std::mem::take(&mut late));
         }
         let done = std::mem::take(&mut self.state.done);
         // A provider may still wait for results, after an interruption.
@@ -500,6 +501,14 @@ impl Agent {
             .collect::<Vec<_>>()
             .join("\n");
         if done.is_empty() && !self.passed {
+            // The answers of durable tickets go with the message: they are
+            // said again at the start of the next turn.
+            if self.history.last().is_some_and(|m| m.role == Role::Tool) {
+                late.extend(self.history.pop().into_iter().flat_map(|m| m.content));
+            }
+            if let (false, Some((tasks, id))) = (late.is_empty(), self.durable()) {
+                tasks.conversation(id).give_back(late);
+            }
             self.history.pop();
         } else if !self.passed || !text.is_empty() {
             self.history.extend(done);
@@ -768,6 +777,7 @@ impl Agent {
                 if !self.passed {
                     self.reflect(id, &checkpoint, &mut total, events, &desk)
                         .await;
+                    self.review_turn(&checkpoint, events, inbox).await;
                 }
                 // The cost stays: the asking bot reads it once this turn is over.
                 let (spent, delegated) = {
@@ -1300,11 +1310,11 @@ impl Agent {
         // The plan is the human's to approve: no permission is asked for these,
         // and the server, not the bot, writes the file.
         if (call.name == plan::PRESENT || call.name == plan::DONE) && self.plan_slot.is_some() {
-            return self.plan_call(call, events).await;
+            return self.plan_call(call, checkpoint, events).await;
         }
         // The report of a goal is for the human to read: no permission is asked.
         if call.name == goal::DONE && self.goal_slot.is_some() {
-            return self.goal_done_call(call, events).await;
+            return self.goal_done_call(call, checkpoint, events).await;
         }
         // The questions are the human's to answer: no permission is asked.
         if call.name == questions::ASK && self.plan_slot.is_some() {
@@ -1468,7 +1478,8 @@ impl Agent {
     async fn goal_done_call(
         &self,
         call: &ToolCall,
-        _events: &mpsc::Sender<Event>,
+        turn: &str,
+        events: &mpsc::Sender<Event>,
     ) -> Result<String, String> {
         if self.halt.load(Ordering::SeqCst) {
             return Err(
@@ -1496,6 +1507,7 @@ impl Agent {
             }
             Some(_) => {}
         }
+        self.review_report(report, turn, events).await?;
         goal::Facts::lock(&self.facts).report = Some(report.to_owned());
         self.halt.store(true, Ordering::SeqCst);
         Ok("Report shown to the user. Stop here and wait for their answer.".into())
@@ -1506,6 +1518,7 @@ impl Agent {
     async fn plan_call(
         &self,
         call: &ToolCall,
+        turn: &str,
         events: &mpsc::Sender<Event>,
     ) -> Result<String, String> {
         let slot = self.plan_slot.as_ref().ok_or("no plan here")?;
@@ -1572,7 +1585,7 @@ impl Agent {
             );
             (state, result)
         } else {
-            text("report")?;
+            let report = text("report")?;
             if call.arguments["report"]
                 .as_str()
                 .map_or(0, |r| r.chars().count())
@@ -1586,6 +1599,9 @@ impl Agent {
             let Some(current) = slot.get().filter(|p| p.phase != PlanPhase::Proposed) else {
                 return Err("`plan_done` is only available while a plan is in progress".into());
             };
+            if self.goal_running().is_some_and(|g| g.from_plan) {
+                self.review_report(&report, turn, events).await?;
+            }
             let state = PlanState {
                 phase: PlanPhase::Reported,
                 ..current
@@ -1712,10 +1728,7 @@ impl Agent {
         turn: &str,
         events: &mpsc::Sender<Event>,
     ) -> bool {
-        let model = [&self.bot.judge_model, &self.bot.light_model]
-            .into_iter()
-            .find_map(Clone::clone)
-            .unwrap_or_else(|| self.bot.model.clone());
+        let model = self.reviewer();
         let case = Case {
             bot: &self.bot.name,
             folder: context.workspace.display().to_string(),
@@ -1746,6 +1759,151 @@ impl Agent {
         };
         let _ = events.send(judged).await;
         verdict.allow
+    }
+
+    /// The goal of the conversation, if it runs.
+    fn goal_running(&self) -> Option<GoalState> {
+        self.goal_slot.as_ref().and_then(goal::Slot::running)
+    }
+
+    /// The end of a turn that reported nothing: the reviewer says whether the
+    /// goal is reached. Not asked when something else decides what follows.
+    async fn review_turn(
+        &mut self,
+        turn: &str,
+        events: &mpsc::Sender<Event>,
+        inbox: Option<&Inbox>,
+    ) {
+        // What it said of a refused report is about an earlier step.
+        goal::Facts::lock(&self.facts).check = None;
+        let asked = goal::Facts::lock(&self.facts).asked;
+        let busy = || {
+            self.durable()
+                .is_some_and(|(tasks, conversation)| tasks.busy(conversation))
+        };
+        if asked || inbox.is_some_and(|i| !i.is_empty()) || busy() {
+            return;
+        }
+        // After `busy`: an answer is handed over before its ticket closes. The
+        // next turn reads it, and the reviewer would judge without it.
+        self.state.asks.collect();
+        if !self.state.asks.ready.is_empty() {
+            return;
+        }
+        let check = self.check_goal(None, turn, events).await;
+        goal::Facts::lock(&self.facts).check = check;
+    }
+
+    /// The reviewer reads a report before the human does. An error sends the
+    /// bot back to work in the same turn, `goal::MAX_REFUSALS` times at most.
+    async fn review_report(
+        &self,
+        report: &str,
+        turn: &str,
+        events: &mpsc::Sender<Event>,
+    ) -> Result<(), String> {
+        // Refused enough: the human reads it, with what the reviewer said last.
+        if goal::Facts::lock(&self.facts).refusals >= goal::MAX_REFUSALS {
+            return Ok(());
+        }
+        let check = self.check_goal(Some(report), turn, events).await;
+        // Another call of the same message may have ended the turn meanwhile,
+        // or the human the goal.
+        if self.halt.load(Ordering::SeqCst) {
+            return Err("the turn already ends with another call: stop here".into());
+        }
+        if self.goal_running().is_none() {
+            return Err("the goal is not in progress anymore".into());
+        }
+        let mut facts = goal::Facts::lock(&self.facts);
+        facts.check = check.clone();
+        match check {
+            Some(check) if check.outcome == goal_check::Outcome::Continue => {
+                facts.refusals += 1;
+                Err(format!(
+                    "Not accepted yet: {}. Keep working, then report again.",
+                    check.reason.trim_end_matches('.')
+                ))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Asks the reviewer about the goal that runs. `None` without one, past a
+    /// limit, or when it gave no usable answer: the goal then goes on as
+    /// without a reviewer.
+    async fn check_goal(
+        &self,
+        report: Option<&str>,
+        turn: &str,
+        events: &mpsc::Sender<Event>,
+    ) -> Option<goal_check::Check> {
+        let goal = self.goal_running()?;
+        if self.limit_reached().is_some() {
+            return None;
+        }
+        let plan = match self.plan_slot.as_ref().filter(|_| goal.from_plan) {
+            Some(slot) => {
+                let path = slot.get()?.path;
+                let read = tokio::task::spawn_blocking(move || std::fs::read_to_string(path));
+                read.await.ok()?.ok()
+            }
+            None => None,
+        };
+        // From the objective, which is a message of the human; compacted
+        // since, all that is left.
+        let said = |m: &Message| {
+            m.role == Role::User
+                && m.content.iter().any(|p| {
+                    matches!(p, ContentPart::Text { text } if text.trim() == goal.objective.trim())
+                })
+        };
+        let from = self.history.iter().rposition(said);
+        let earlier = match (from, &self.archive) {
+            (None, Some(archive)) => archive.summary.clone(),
+            _ => None,
+        };
+        let from = from.unwrap_or(0);
+        let mut messages = self.history[from..].to_vec();
+        let begun = messages.iter().rposition(|m| m.role == Role::User);
+        messages.extend(self.state.done.iter().cloned());
+        // The step under way is not stored yet.
+        messages.push(Message {
+            role: Role::Assistant,
+            content: self.state.parts.clone(),
+        });
+        messages.push(Message {
+            role: Role::Tool,
+            content: self.state.results().clone(),
+        });
+        messages.retain(|m| !m.content.is_empty());
+        let case = goal_check::Case {
+            objective: &goal.objective,
+            plan,
+            earlier,
+            messages: &messages,
+            turn: begun.unwrap_or(0),
+            report,
+        };
+        let model = self.reviewer();
+        let mut spent = Usage::default();
+        let check =
+            goal_check::check(self.provider.as_ref(), model.clone(), case, &mut spent).await;
+        if spent != Usage::default() {
+            let cost = self.record(turn, "goal_check", &model, spent, events).await;
+            let mut tally = self.tally();
+            tally.spent.add(cost);
+            add_usage(&mut tally.delegated, spent);
+        }
+        check
+    }
+
+    /// The model that judges: calls, and goals.
+    fn reviewer(&self) -> String {
+        [&self.bot.judge_model, &self.bot.light_model]
+            .into_iter()
+            .find_map(Clone::clone)
+            .unwrap_or_else(|| self.bot.model.clone())
     }
 
     /// Calls on another bot: waits for its answer, or with `wait: false` lets

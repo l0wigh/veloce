@@ -115,7 +115,7 @@ can_create_bots = false
 # context_window = 200000       # 400000 by default, whatever the model: set it for a smaller one; compaction starts at 70 %
 # light_model = "..."           # same provider, used for summaries and reflection
 # reflect_every = 10            # 0 disables; needs `skills` or `memory`
-# judge_model = "..."           # same provider; judges calls under `smart`
+# judge_model = "..."           # same provider; judges calls under `smart`, and reviews goals
 # mcp = ["github"]              # servers of `[mcp.<name>]` it may use (see veloce-mcp.md)
 # parent = "lead"               # set by bot_create
 # reasoning = "high"            # off | low | medium | high | max; absent: the model's default
@@ -134,7 +134,8 @@ other bots run; `veloce bot set <name> --tools ...` repairs it.
 Under `policy = "smart"`, a model (`judge_model`, else `light_model`, else `model`) reviews
 each call that would ask the human: it either allows it or passes the question on, it never
 refuses. Explicit `ask` rules, writes to git or Veloce configuration and fixed denials never
-go through it. Its verdict is the `judged` event.
+go through it. Its verdict is the `judged` event. The same model reviews the goals of the bot
+(goal mode), under any policy.
 
 ### Cron jobs ([[cron]])
 

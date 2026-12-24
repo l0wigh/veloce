@@ -276,11 +276,43 @@ impl Session {
     /// The line of the turn that resumes a goal, if one runs.
     fn resumed(&self) -> Option<Nudge> {
         let goal = self.agent.goal_slot.as_ref()?.running()?;
-        Some(goal::nudge(&goal))
+        Some(goal::nudge(&goal, None))
+    }
+
+    /// Whether the goal was waiting for background work when the conversation
+    /// was closed (its model or its folder changed): the wait goes on. Only
+    /// where the tickets are kept: elsewhere, nobody told that it runs.
+    fn was_waiting(&self) -> bool {
+        self.agent.durable().is_some()
+            && (self.agent.goal_slot.as_ref())
+                .and_then(goal::Slot::running)
+                .is_some_and(|goal| goal.waiting)
+    }
+
+    /// Whether background work is still to answer in this conversation.
+    fn busy(&self) -> bool {
+        self.agent
+            .durable()
+            .is_some_and(|(tasks, id)| tasks.busy(id))
+    }
+
+    /// Ends once the work a goal waits for has answered, or if none is left to.
+    async fn answered(&self) {
+        if let Some((tasks, id)) = self.agent.durable() {
+            tasks.conversation(id).answered().await;
+        }
     }
 
     pub(crate) fn marks(&self) -> Marks {
         self.marks.clone()
+    }
+
+    /// Stops the goal that waits, and tells it; `false` if nobody listens.
+    async fn stop_waiting(&self, events: &mpsc::Sender<Event>) -> bool {
+        match self.agent.goal_slot.as_ref().and_then(goal::stop_waiting) {
+            Some(goal) => events.send(Event::Goal { goal: Some(goal) }).await.is_ok(),
+            None => true,
+        }
     }
 
     fn refresh(&mut self) {
@@ -323,14 +355,33 @@ impl Session {
         let inbox = Inbox::default();
         // What the last turn did not read, merged.
         let mut next: Option<Incoming> = None;
+        // The goal goes on once background work has answered.
+        let mut waiting = self.was_waiting();
         loop {
             let message = match next.take() {
                 Some(message) => message,
-                None => match commands.recv().await {
+                None => match tokio::select! {
+                    // A Stop, a message or the end of the session come first.
+                    biased;
+                    command = commands.recv() => command,
+                    () = self.answered(), if waiting => Some(Command::GoalResume),
+                } {
                     Some(Command::GoalResume) => match self.resumed() {
                         Some(nudge) => Incoming::nudged(nudge, self.agent.turn_reasoning),
-                        None => continue,
+                        // Stopped meanwhile: the answer is for the next message.
+                        None => {
+                            waiting = false;
+                            continue;
+                        }
                     },
+                    // No turn to cut, but the goal would start one.
+                    Some(Command::Cancel) if waiting => {
+                        waiting = false;
+                        if !self.stop_waiting(&events).await {
+                            return;
+                        }
+                        continue;
+                    }
                     // `Cancel` and `Permission` outside a turn are meaningless.
                     Some(command) => match Incoming::from(command) {
                         Some(message) => message,
@@ -350,6 +401,7 @@ impl Session {
             {
                 continue;
             }
+            let by_human = message.nudge.is_none();
             let id = self.next_id;
             self.next_id += 1;
             self.refresh();
@@ -373,6 +425,10 @@ impl Session {
                 message.replies,
                 message.nudge,
             );
+            let planning = self.agent.plan.load(Ordering::SeqCst);
+            if let (true, Some(slot)) = (by_human && !planning, &self.agent.goal_slot) {
+                goal::heard(slot);
+            }
             // A turn under a goal counts, and spends from the goal's cap.
             let goal = self.agent.goal_slot.as_ref().and_then(goal::begin);
             self.agent.goal_meter = goal.as_ref().map(|g| Arc::new(goal::Meter::of(g)));
@@ -408,6 +464,14 @@ impl Session {
             };
             // A partial answer stays in the history; a turn with nothing leaves it.
             let outcome = self.agent.finish();
+            let mut stopped = false;
+            while let Ok(command) = commands.try_recv() {
+                stopped |= matches!(command, Command::Cancel);
+                inbox.push(command);
+            }
+            // What the reviewer said does not count what came since: an answer
+            // from the background, a message of the human.
+            let since = !outcome.answered.is_empty() || !inbox.is_empty();
             for answered in outcome.answered {
                 let _ = events.send(answered).await;
             }
@@ -418,7 +482,10 @@ impl Session {
             // whoever sees the end knows the goal's state.
             let settled = match (&self.agent.goal_slot, &self.agent.goal_meter) {
                 (Some(slot), Some(meter)) => {
-                    let facts = std::mem::take(&mut *goal::Facts::lock(&self.agent.facts));
+                    let mut facts = std::mem::take(&mut *goal::Facts::lock(&self.agent.facts));
+                    if since && facts.report.is_none() {
+                        facts.check = None;
+                    }
                     Some(goal::settle(
                         slot,
                         meter,
@@ -426,6 +493,8 @@ impl Session {
                         &end,
                         &facts,
                         timed_out,
+                        // After `finish`: what answers from now on is kept.
+                        self.busy(),
                     ))
                 }
                 _ => None,
@@ -435,23 +504,32 @@ impl Session {
             }
             // Sent before the end of the turn, not read yet.
             while let Ok(command) = commands.try_recv() {
+                stopped |= matches!(command, Command::Cancel);
                 inbox.push(command);
             }
+            waiting = settled.as_ref().is_some_and(|s| s.waiting);
             // A message of the human takes the next turn, and the goal goes on
             // after it.
             let nudge = settled.and_then(|s| s.nudge).filter(|_| inbox.is_empty());
             if events.send(end).await.is_err() {
                 return;
             }
-            let waiting = inbox.take();
-            if waiting.len() > 1 {
+            // A Stop that came too late for the turn is for the goal.
+            if waiting && stopped {
+                waiting = false;
+                if !self.stop_waiting(&events).await {
+                    return;
+                }
+            }
+            let unread = inbox.take();
+            if unread.len() > 1 {
                 let merged = Event::Absorbed {
                     id: self.next_id,
-                    count: waiting.len() - 1,
+                    count: unread.len() - 1,
                 };
                 let _ = events.send(merged).await;
             }
-            next = Incoming::merged(waiting);
+            next = Incoming::merged(unread);
             if let (None, Some(nudge)) = (&next, nudge) {
                 next = Some(Incoming::nudged(nudge, self.agent.turn_reasoning));
             }

@@ -434,6 +434,8 @@ fn the_goal_state_is_kept_and_a_restart_pauses_the_running_ones() {
         errors: 0,
         idle_turns: 0,
         from_plan: false,
+        note: None,
+        waiting: false,
     };
     assert_eq!(store.goal_state(1).unwrap(), None);
     assert!(store.goal_state(9).unwrap().is_none());

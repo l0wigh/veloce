@@ -138,19 +138,26 @@ something the user wrote: the judge of the `smart` profile reads the objective a
 For a bot called by `ask`, that judge also gets the human's request, not the caller's question. `/tmp` counts as part of the project for `read`, `write` and read-only shell commands.
 - `goal_done(report)` is offered only while a goal runs, and only to the bot of the conversation
   (not the bots it consults, not its subagents). It ends the turn and the loop; the human confirms
-  that the goal is reached, or answers and the loop starts again. Call it when the work is done
-  and checked, not before.
+  that the goal is reached, or makes the loop go on. Call it when the work is done and checked,
+  not before.
+- A reviewer (another model call) reads each turn that ends and each report. It may end the goal
+  by itself, pause it when you can only wait for the user, or say what is missing: in the line of
+  the next turn, or as the error of `goal_done` or `plan_done`. Then do what is missing and report
+  again. Say precisely what was done and how it was checked: it goes by that.
+- Work left in the background (`ask` or `subagent` with `wait: false`): just end your turn. The
+  loop waits and starts again at the first answer.
 - A tool call in each turn is expected: two turns in a row without a tool call and without
   `goal_done` stop the goal. Three errors in a row stop it too.
 - `ask_user` pauses the loop until the human answers; a permission request pauses it as it
   pauses any turn. Nothing is stopped.
-- A message of the human during the goal is read at the next turn, and the loop goes on.
+- A message of the human during the goal is read at the next turn, and the loop goes on. Once the
+  goal is reported, a message is an ordinary turn: only the human starts the loop again.
 - The goal stops at its turn limit (20 unless set), its duration, or its spending cap (counted
   over you, the bots you consult and your subagents; a subscription such as `claude-code` counts
   for nothing). When the quota of a subscription is reached it pauses, and the human resumes it.
   Stop, in the interface or on the turn, ends it. A restart of the server pauses a running goal;
   Veloce never resumes one by itself.
-- Not available in plan mode, nor with a plan to review, nor while another goal runs.
+- Not available in plan mode, nor with a plan to review, nor while another goal runs or is paused.
 
 ## Plan mode
 Only the human turns it on or off, for a conversation (the "Plan mode" line of the + menu, or

@@ -22,6 +22,11 @@
     ondelete?: () => void;
   } = $props();
 
+  const WHY: Record<string, "goal_why_waiting" | "goal_why_subscription" | "goal_why_restart" | undefined> = {
+    waiting: "goal_why_waiting",
+    subscription: "goal_why_subscription",
+    restart: "goal_why_restart",
+  };
   const title = $derived(c.title || t("untitled"));
   /** Questions wait: after a turn under way or a request for permission, which come first. */
   const awaiting = $derived(!!c.awaiting_answer && state === "idle");
@@ -30,6 +35,8 @@
   const goal = $derived(aside ? c.goal_state : undefined);
   const running = $derived(goal?.phase === "running");
   const paused = $derived(goal?.phase === "paused");
+  /** Why it is paused; the reason may come after the phase, with the next list. */
+  const why = $derived(paused ? WHY[goal?.reason ?? ""] : undefined);
   const folder = $derived(
     c.folder && c.folder !== session.info?.default_folder
       ? folderName(c.folder)
@@ -57,8 +64,8 @@
     <span class="preview asking">{t("asks", { bot: c.bot })}</span>
   {:else if goal && running}
     <span class="preview">{t("goal_turn", { n: goal.turn, max: goal.max_turns })}{c.preview ? ` · ${c.preview}` : ""}</span>
-  {:else if goal && paused}
-    <span class="preview">{t("goal_paused_why", { why: t(goal.reason === "subscription" ? "goal_why_subscription" : "goal_why_restart") })}</span>
+  {:else if why}
+    <span class="preview">{t("goal_paused_why", { why: t(why) })}</span>
   {:else if c.preview}
     <span class="preview">{c.preview}</span>
   {/if}

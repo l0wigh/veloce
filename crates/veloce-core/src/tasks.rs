@@ -3,14 +3,14 @@
 //! when a server opens it; the running tickets are kept here, with what
 //! cuts them and where their answers go.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use futures::future::{AbortHandle, Abortable, BoxFuture};
 use serde_json::Value;
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{Notify, broadcast, mpsc};
 use veloce_memory::Store;
 use veloce_proto::{ContentPart, Event, PulsePermission, TaskInfo, TaskState};
 
@@ -60,6 +60,11 @@ pub(crate) struct ConversationTasks {
     active: Mutex<Option<Active>>,
     /// Answers arrived while no turn ran, by ticket number.
     pending: Mutex<BTreeMap<i64, ContentPart>>,
+    /// Tickets whose answer is still to be handed over. A stopped one is among
+    /// them until its answer says so.
+    open: Mutex<HashSet<i64>>,
+    /// Told of each answer kept, maybe before anybody waits for one.
+    kept: Notify,
     /// Permissions asked and not answered yet, the oldest first.
     requests: Mutex<Vec<Request>>,
 }
@@ -91,13 +96,31 @@ impl ConversationTasks {
         true
     }
 
+    /// Whether a ticket is still to answer. Read once the turn is
+    /// deactivated, `true` means that its answer will be kept.
+    fn busy(&self) -> bool {
+        !lock(&self.open).is_empty()
+    }
+
+    /// Ends once an answer is kept for the next turn, or no ticket is left to
+    /// give one. Looked at before each wait: an answer kept earlier is seen,
+    /// and a signal whose answer was read since only makes it look again.
+    pub async fn answered(&self) {
+        while lock(&self.pending).is_empty() && self.busy() {
+            self.kept.notified().await;
+        }
+    }
+
     /// Gives an answer to the turn under way, or keeps it for the next:
     /// `true` if it is kept.
     fn deliver(&self, id: i64, mut answer: ContentPart) -> bool {
         let mut active = lock(&self.active);
         if let Some(turn) = active.as_ref() {
             match turn.answers.send(answer) {
-                Ok(()) => return false,
+                Ok(()) => {
+                    lock(&self.open).remove(&id);
+                    return false;
+                }
                 // The turn is gone: the next one will read it.
                 Err(sent) => {
                     answer = sent.0;
@@ -105,8 +128,22 @@ impl ConversationTasks {
                 }
             }
         }
+        // Kept before it is closed: a reader sees one or the other.
         lock(&self.pending).insert(id, answer);
+        lock(&self.open).remove(&id);
+        self.kept.notify_one();
         true
+    }
+
+    /// Keeps again the answers given to a turn that left nothing.
+    pub fn give_back(&self, answers: Vec<ContentPart>) {
+        let mut pending = lock(&self.pending);
+        for answer in answers {
+            if let ContentPart::Answer { ticket, .. } = &answer {
+                pending.entry(i64::from(*ticket)).or_insert(answer);
+            }
+        }
+        self.kept.notify_one();
     }
 
     /// The answers arrived while no turn ran, in ticket order.
@@ -160,6 +197,13 @@ impl TaskStore {
     /// The input a ticket was given, to replay it.
     pub(crate) fn input(&self, id: i64) -> Result<Option<String>, String> {
         self.store.task_input(id)
+    }
+
+    /// Whether an ask or a subagent at work is still to answer in
+    /// `conversation`. A `cron` run is not one: it follows a turn of the
+    /// conversation, which would wait for itself.
+    pub(crate) fn busy(&self, conversation: i64) -> bool {
+        self.conversation(conversation).busy()
     }
 
     /// The number of the next ticket, whatever runs it: durable tickets are
@@ -350,6 +394,9 @@ impl TaskStore {
         // already there, and given again to the next turn it would only be
         // read twice.
         let deliver = info.kind != crate::cron::KIND;
+        if deliver {
+            lock(&self.conversation(conversation).open).insert(id);
+        }
         tokio::spawn(async move {
             let mut said = Said {
                 ticket: id,

@@ -880,3 +880,9 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 ## 2026-12-24 — New conversation: a missing folder is created
 - **Done:** the folder typed for a new conversation is created with its parents when the conversation starts, never while typing or with "Open". Refused: a relative path, `..`, the private folder of Veloce, a file in the way. The path field says so.
 - **Unchanged:** reopening, undo and `set_folder` still refuse a missing folder.
+
+## 2026-12-24 — Goal mode, version 2
+- **Fixed:** a bot that waits for another one no longer loses its goal: no turn starts while an `ask` or a `subagent` works in the background, and the first answer starts the next one. An answer is kept if the turn it started fails at once. A new model or folder does not end the wait.
+- **Done:** a reviewer (`judge_model`, else `light_model`, else `model`) says at the end of each turn whether the goal is reached, what is missing, or that the bot waits for the human (paused, reason `waiting`). It reads each `goal_done` and `plan_done` report, and refuses two in a turn at most. When it fails, the goal goes on as before.
+- **Changed:** `goal.resume` also starts a stopped or a reported goal again, with 20 more turns or 60 more minutes if they were used up; never past the spending cap. A message no longer starts a reported goal again. A new goal takes the place of a reported one.
+- **Limit:** a goal does not remember which plan it came from: resumed after another plan was approved, it goes on with that one. A model changed during a turn of a goal still leaves it running without a turn. An answer that comes while an update installs may start a turn that the restart cuts. An older Veloce does not read a goal paused for the reason `waiting`: it shows none.

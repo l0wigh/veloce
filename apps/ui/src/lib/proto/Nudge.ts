@@ -18,6 +18,10 @@ spent_microusd?: number, cap_microusd?: number,
  */
 elapsed_minutes?: number, max_minutes?: number, 
 /**
+ * What is missing, according to the reviewer.
+ */
+reason?: string, 
+/**
  * What the model reads.
  */
 text: string, };

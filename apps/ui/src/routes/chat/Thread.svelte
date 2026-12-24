@@ -12,7 +12,7 @@
   import { mcpNotice } from "./mcpNotice";
   import NudgeLine from "./NudgeLine.svelte";
   import { galleryOf, giveFocusBack, provideGallery } from "./gallery";
-  import { cardAfter, hasCard } from "./goals";
+  import { cardAfter, confirmsPlan, hasCard } from "./goals";
   import { cards } from "./plans";
   import { series } from "./questions";
   import { artifacts } from "./shown";
@@ -42,7 +42,7 @@
 
   const planned = $derived({
     id: view.id,
-    cards: cards(view.items, view.conversation?.plan_state),
+    cards: cards(view.items, view.conversation?.plan_state, confirmsPlan(view.conversation?.goal_state)),
     running,
   });
   const asked = $derived({ id: view.id, series: series(view), running });
@@ -65,8 +65,8 @@
   );
 </script>
 
-<!-- The end of a goal takes its place in the thread, after its last turn. A goal
-  started from a plan reports with the plan's card, which is confirmed once. -->
+<!-- The end of a goal takes its place in the thread, after its last turn. For a
+  goal started from a plan, it confirms both; the report stays in the plan's card. -->
 {#snippet end(goal: GoalState)}
   <GoalCard
     id={view.id}

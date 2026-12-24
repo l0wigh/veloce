@@ -9,6 +9,7 @@ mod cron_tool;
 pub mod data;
 pub mod docs;
 pub mod goal;
+mod goal_check;
 pub mod hub;
 pub mod images;
 mod journal;

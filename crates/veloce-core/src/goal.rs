@@ -12,6 +12,8 @@ use serde_json::json;
 use veloce_memory::Store;
 use veloce_proto::{Event, GoalPhase, GoalReason, GoalState, Nudge, ToolDef};
 
+use crate::goal_check::{Check, Outcome};
+
 pub(crate) const DONE: &str = "goal_done";
 
 /// Turns when the human sets none.
@@ -25,6 +27,10 @@ pub const MAX_OBJECTIVE: usize = 4000;
 pub const MAX_REPORT: usize = 20_000;
 /// Errors in a row that stop the goal.
 const MAX_ERRORS: u32 = 3;
+/// Reports the reviewer may refuse in a turn: the next one is for the human.
+pub(crate) const MAX_REFUSALS: u32 = 2;
+/// Working time given to a goal that starts again with none left, in minutes.
+const MORE_MINUTES: u32 = 60;
 /// Turns in a row without a tool call that stop the goal.
 const MAX_IDLE: u32 = 2;
 
@@ -137,6 +143,10 @@ pub(crate) struct Facts {
     pub calls: u32,
     /// The subscription's quota stopped a model call.
     pub subscription: bool,
+    /// What the reviewer said last; none if it was not asked or did not answer.
+    pub check: Option<Check>,
+    /// Reports it refused.
+    pub refusals: u32,
 }
 
 impl Facts {
@@ -175,8 +185,53 @@ fn end_tool(goal: &GoalState) -> &'static str {
     if goal.from_plan { "plan_done" } else { DONE }
 }
 
-/// The line that starts the turn after `goal.turn`.
-pub(crate) fn nudge(goal: &GoalState) -> Nudge {
+/// The goal has no money left: no model call can start.
+pub(crate) fn cap_reached(goal: &GoalState) -> bool {
+    goal.cap_microusd
+        .is_some_and(|cap| goal.spent_microusd >= cap)
+}
+
+/// The goal is back under way, with more turns or time if none is left.
+pub(crate) fn run_again(goal: &mut GoalState) {
+    goal.phase = GoalPhase::Running;
+    goal.reason = None;
+    goal.waiting = false;
+    (goal.errors, goal.idle_turns) = (0, 0);
+    if goal.turn >= goal.max_turns {
+        goal.max_turns = goal.turn + DEFAULT_TURNS;
+    }
+    if remaining(goal).is_some_and(|left| left.is_zero()) {
+        let used = u32::try_from(goal.elapsed_ms.div_ceil(60_000)).unwrap_or(u32::MAX);
+        goal.max_minutes = Some(used.saturating_add(MORE_MINUTES));
+    }
+}
+
+/// Paused until the human says something. Not once its cap is reached, where
+/// no model call could start.
+pub(crate) fn held(goal: &GoalState) -> bool {
+    goal.phase == GoalPhase::Paused
+        && goal.reason == Some(GoalReason::Waiting)
+        && !cap_reached(goal)
+}
+
+/// A message of the human is about to be read. The hub has already set the
+/// goal back under way, unless the reviewer paused it since the message left.
+pub(crate) fn heard(slot: &Slot) {
+    if slot.get().as_ref().is_some_and(held) {
+        let _ = slot.change(|current| {
+            Ok(current.map(|mut g| {
+                if held(&g) {
+                    run_again(&mut g);
+                }
+                g
+            }))
+        });
+    }
+}
+
+/// The line that starts the turn after `goal.turn`; `missing`: what the
+/// reviewer found missing.
+pub(crate) fn nudge(goal: &GoalState, missing: Option<&str>) -> Nudge {
     let turn = goal.turn + 1;
     let spent = goal.cap_microusd.map(|_| goal.spent_microusd);
     let minutes = |ms: u64| u32::try_from(ms / 60_000).unwrap_or(u32::MAX);
@@ -196,8 +251,15 @@ pub(crate) fn nudge(goal: &GoalState) -> Nudge {
     if let (Some(elapsed), Some(max)) = (elapsed, goal.max_minutes) {
         text.push_str(&format!(", {elapsed} of {max} minutes used"));
     }
+    text.push('.');
+    if let Some(missing) = missing {
+        text.push_str(&format!(
+            " A reviewer says what is missing: {}.",
+            missing.trim_end_matches('.')
+        ));
+    }
     text.push_str(&format!(
-        ". When it is done, call `{}` with a report. If a decision is the user's, call \
+        " When it is done, call `{}` with a report. If a decision is the user's, call \
          `ask_user`.",
         end_tool(goal)
     ));
@@ -208,6 +270,7 @@ pub(crate) fn nudge(goal: &GoalState) -> Nudge {
         cap_microusd: goal.cap_microusd,
         elapsed_minutes: elapsed,
         max_minutes: goal.max_minutes,
+        reason: missing.map(str::to_owned),
         text,
     }
 }
@@ -218,6 +281,7 @@ pub(crate) fn begin(slot: &Slot) -> Option<GoalState> {
         Ok(current.map(|mut g| {
             if g.phase == GoalPhase::Running {
                 g.turn += 1;
+                g.waiting = false;
             }
             g
         }))
@@ -239,6 +303,8 @@ pub(crate) struct Settled {
     pub goal: Option<GoalState>,
     /// The line of the next turn, if the loop goes on.
     pub nudge: Option<Nudge>,
+    /// The loop goes on once background work of the bot has answered.
+    pub waiting: bool,
 }
 
 fn stop(goal: &mut GoalState, reason: GoalReason) {
@@ -248,6 +314,7 @@ fn stop(goal: &mut GoalState, reason: GoalReason) {
 
 /// A turn of the goal is over: counts what it spent and took, then decides.
 /// `timed_out`: the time of the goal ran out during the turn, which was cut.
+/// `busy`: background work of the bot is still to answer.
 pub(crate) fn settle(
     slot: &Slot,
     meter: &Meter,
@@ -255,6 +322,7 @@ pub(crate) fn settle(
     end: &Event,
     facts: &Facts,
     timed_out: bool,
+    busy: bool,
 ) -> Settled {
     let mut next = false;
     let kept = slot.change(|current| {
@@ -267,7 +335,7 @@ pub(crate) fn settle(
         goal.cost_partial = goal.priced_calls > 0 && goal.unpriced_calls > 0;
         goal.elapsed_ms += u64::try_from(took.as_millis()).unwrap_or(u64::MAX);
         if goal.phase == GoalPhase::Running {
-            next = decide(&mut goal, meter, end, facts, timed_out);
+            next = decide(&mut goal, meter, end, facts, timed_out, busy);
         }
         Ok(Some(goal))
     });
@@ -275,31 +343,42 @@ pub(crate) fn settle(
         return Settled {
             goal: None,
             nudge: None,
+            waiting: false,
         };
     };
     Settled {
-        nudge: next.then(|| nudge(&goal)),
+        nudge: next.then(|| {
+            let missing = facts.check.as_ref();
+            let missing = missing.filter(|c| c.outcome == Outcome::Continue);
+            nudge(&goal, missing.map(|c| c.reason.as_str()))
+        }),
+        waiting: goal.phase == GoalPhase::Running && goal.waiting,
         goal: Some(goal),
     }
 }
 
 /// Changes the phase if the turn ends the goal or pauses it; `true` if the
 /// loop goes on with a new turn. `false` with the phase still running: the
-/// human is to answer first.
+/// human is to answer first, or background work if `goal.waiting` is set.
 fn decide(
     goal: &mut GoalState,
     meter: &Meter,
     end: &Event,
     facts: &Facts,
     timed_out: bool,
+    busy: bool,
 ) -> bool {
+    let said = facts.check.as_ref().map(|c| c.reason.clone());
+    let said = said.filter(|reason| !reason.is_empty());
     if let Some(report) = &facts.report {
         (goal.errors, goal.idle_turns) = (0, 0);
         goal.phase = GoalPhase::Reported;
         goal.reason = None;
         goal.report = Some(report.clone());
+        goal.note = said;
         return false;
     }
+    let (mut wait, mut held) = (false, false);
     match end {
         Event::Cancelled { .. } => {
             stop(
@@ -335,7 +414,19 @@ fn decide(
             if facts.asked {
                 return false;
             }
-            goal.idle_turns = if facts.calls == 0 {
+            goal.note = said;
+            let verdict = facts.check.as_ref().filter(|_| !busy).map(|c| c.outcome);
+            if verdict == Some(Outcome::Done) {
+                // The answer of the bot is in the thread: no report repeats it.
+                goal.idle_turns = 0;
+                goal.phase = GoalPhase::Reported;
+                (goal.reason, goal.report) = (None, None);
+                return false;
+            }
+            // Waiting is not a lack of progress.
+            wait = busy;
+            held = verdict == Some(Outcome::Wait);
+            goal.idle_turns = if facts.calls == 0 && !busy && !held {
                 goal.idle_turns + 1
             } else {
                 0
@@ -350,10 +441,7 @@ fn decide(
         Some(GoalReason::Turns)
     } else if remaining(goal).is_some_and(|left| left.is_zero()) {
         Some(GoalReason::Time)
-    } else if goal
-        .cap_microusd
-        .is_some_and(|cap| goal.spent_microusd >= cap)
-    {
+    } else if cap_reached(goal) {
         Some(GoalReason::Cap)
     } else {
         None
@@ -363,8 +451,33 @@ fn decide(
             stop(goal, reason);
             false
         }
-        None => true,
+        None if held => {
+            goal.phase = GoalPhase::Paused;
+            goal.reason = Some(GoalReason::Waiting);
+            false
+        }
+        None => {
+            goal.waiting = wait;
+            !wait
+        }
     }
+}
+
+/// The human stops the goal while it waits for background work, with the Stop
+/// of a turn: none runs that would end it. The state, if it ran.
+pub(crate) fn stop_waiting(slot: &Slot) -> Option<GoalState> {
+    slot.change(|current| match current {
+        Some(mut goal) if goal.phase == GoalPhase::Running => {
+            stop(&mut goal, GoalReason::Stop);
+            goal.waiting = false;
+            Ok(Some(goal))
+        }
+        _ => Err("no goal runs".into()),
+    })
+    .ok()
+    .flatten()
+    // Stopped by another way: told again, after the wait it was told before.
+    .or_else(|| slot.get().filter(|g| g.phase == GoalPhase::Stopped))
 }
 
 #[cfg(test)]
@@ -390,12 +503,14 @@ mod tests {
             errors: 0,
             idle_turns: 0,
             from_plan: false,
+            note: None,
+            waiting: false,
         }
     }
 
     #[test]
     fn the_nudge_reads_the_turn_and_the_limits_that_are_set() {
-        let plain = nudge(&running());
+        let plain = nudge(&running(), None);
         assert_eq!((plain.turn, plain.max_turns), (4, 20));
         assert!(
             plain
@@ -404,13 +519,16 @@ mod tests {
         );
         assert!(plain.text.contains("`goal_done`") && plain.text.contains("`ask_user`"));
         assert_eq!((plain.spent_microusd, plain.elapsed_minutes), (None, None));
-        let capped = nudge(&GoalState {
-            cap_microusd: Some(5_000_000),
-            spent_microusd: 380_000,
-            max_minutes: Some(120),
-            elapsed_ms: 12 * 60_000,
-            ..running()
-        });
+        let capped = nudge(
+            &GoalState {
+                cap_microusd: Some(5_000_000),
+                spent_microusd: 380_000,
+                max_minutes: Some(120),
+                elapsed_ms: 12 * 60_000,
+                ..running()
+            },
+            None,
+        );
         assert!(
             capped
                 .text
@@ -435,6 +553,71 @@ mod tests {
         let free = Meter::of(&running());
         free.charge(Some(1_000_000_000));
         assert!(free.reached().is_none());
+    }
+
+    /// Without background work.
+    fn decide(goal: &mut GoalState, meter: &Meter, end: &Event, facts: &Facts, cut: bool) -> bool {
+        super::decide(goal, meter, end, facts, cut, false)
+    }
+
+    #[test]
+    fn background_work_is_waited_for_unless_the_turn_ends_or_blocks_the_goal() {
+        let meter = Meter::default();
+        let busy = |goal: &mut GoalState, end: &Event, facts: &Facts| {
+            assert!(!goal.waiting);
+            let next = super::decide(goal, &meter, end, facts, false, true);
+            (next, goal.waiting, goal.phase)
+        };
+        let ok = Event::MessageEnd {
+            id: 1,
+            usage: Default::default(),
+            stop_reason: None,
+            cost_usd: None,
+            cost_partial: false,
+        };
+        let idle = Facts::default();
+        // The second turn without a tool call: not a lack of progress.
+        let mut g = GoalState {
+            idle_turns: 1,
+            ..running()
+        };
+        let waits = (false, true, GoalPhase::Running);
+        assert_eq!(busy(&mut g, &ok, &idle), waits);
+        assert_eq!(g.idle_turns, 0);
+        // The human is to answer first.
+        let asked = Facts {
+            asked: true,
+            ..Facts::default()
+        };
+        let blocked = (false, false, GoalPhase::Running);
+        assert_eq!(busy(&mut running(), &ok, &asked), blocked);
+        // A failed turn is tried again at once.
+        let bad = Event::Error {
+            message: "x".into(),
+        };
+        let again = (true, false, GoalPhase::Running);
+        assert_eq!(busy(&mut running(), &bad, &idle), again);
+        // The limits hold.
+        let limits = [
+            GoalState {
+                turn: 20,
+                ..running()
+            },
+            GoalState {
+                max_minutes: Some(5),
+                elapsed_ms: 300_000,
+                ..running()
+            },
+            GoalState {
+                cap_microusd: Some(10),
+                spent_microusd: 10,
+                ..running()
+            },
+        ];
+        for mut g in limits {
+            let stopped = (false, false, GoalPhase::Stopped);
+            assert_eq!(busy(&mut g, &ok, &idle), stopped);
+        }
     }
 
     #[test]

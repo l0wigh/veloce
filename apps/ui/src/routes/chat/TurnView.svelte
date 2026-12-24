@@ -121,8 +121,8 @@
           <PlanCard card={planned} id={plan.id} running={plan.running} />
         {:else if series && asked}
           <QuestionCard {series} id={asked.id} bot={turn.bot} running={asked.running} />
-        {:else if block.name === GOAL_DONE}
-          <!-- The report is the card of the goal, below the turn. -->
+        {:else if block.name === GOAL_DONE && !block.result?.isError}
+          <!-- The report is the card of the goal, below the turn; a refused one says why. -->
         {:else if block.name === ASK && !block.result}
           <!-- Still being written: the card comes with the result of the call. -->
         {:else if image}

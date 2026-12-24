@@ -4,13 +4,13 @@
   import { Button, Card, Chip, Icon, Markdown, PixelIcon, showError } from "../../lib/ui";
   import { visible } from "../permissions/visible";
   import Confetti from "./Confetti.svelte";
-  import { elapsedText, failed, money, capText, subscription } from "./goals";
+  import { capped, elapsedText, failed, money, capText, DEFAULT_TURNS, resumable, subscription } from "./goals";
   import { t } from "./messages";
 
   /**
    * The end of a goal, in the thread: "Reported" (the report, to confirm or to
-   * answer), "Stopped" (why), or, once confirmed, one folded line.
-   * `running`: a turn is under way, nothing can be confirmed.
+   * continue), "Stopped" (why, to resume), or, once confirmed, one folded line.
+   * `running`: a turn is under way, nothing can be decided.
    */
   let {
     id,
@@ -24,18 +24,21 @@
     running: boolean;
   } = $props();
 
-  let busy = $state(false);
+  let busy = $state<"confirm" | "resume" | null>(null);
   /** Confetti, once, when the human confirms the goal with the button. */
   let cheer = $state(false);
-  async function confirm() {
-    busy = true;
+  async function act(what: "confirm" | "resume") {
+    if (busy || running) return;
+    busy = what;
     try {
-      await conversations.closeGoal(id);
-      cheer = true;
+      if (what === "confirm") {
+        await conversations.closeGoal(id);
+        cheer = true;
+      } else await conversations.resumeGoal(id);
     } catch (e) {
       showError(e);
     } finally {
-      busy = false;
+      busy = null;
     }
   }
 
@@ -47,6 +50,17 @@
       ? t(`goal_why_${known}` as "goal_why_turns", { n: goal.turn, max: goal.max_turns })
       : t("goal_why_other"),
   );
+  /** What "Resume" adds, or why there is no such key. */
+  const tip = $derived(
+    goal.reason === "cap" || capped(goal)
+      ? t("goal_resume_cap")
+      : goal.reason === "turns"
+        ? t("goal_resume_turns", { n: DEFAULT_TURNS })
+        : goal.reason === "time"
+          ? t("goal_resume_time")
+          : "",
+  );
+  const note = $derived(goal.note?.trim());
   const bad = $derived(failed(goal.reason));
   const cost = $derived(subscription(goal) ? t("goal_cost_subscription") : money(goal.spent_microusd));
 </script>
@@ -66,6 +80,17 @@
   {#if goal.cost_partial}<p class="partial">{t("goal_cost_partial")}</p>{/if}
 {/snippet}
 
+<!-- The words of a model: plain text, never Markdown. -->
+{#snippet review()}
+  {#if note}<p class="review" data-goal-note><b>{t("goal_review")}</b><span>{visible(note)}</span></p>{/if}
+{/snippet}
+
+{#snippet resume(label: string)}
+  <Button busy={busy === "resume"} disabled={running || busy !== null} onclick={() => act("resume")}>
+    <PixelIcon name="play" />{label}
+  </Button>
+{/snippet}
+
 <div class="wrap">
 {#if cheer}<Confetti ondone={() => (cheer = false)} />{/if}
 {#if goal.phase === "done"}
@@ -80,18 +105,28 @@
       <div class="inner">
         <div class="top">
           <Chip tone="ok"><Icon name="flag" size={13} />{t("goal_card_reported")}</Chip>
-          <span class="title">{t("goal_reported_title", { bot })}</span>
+          <span class="title">{goal.report ? t("goal_reported_title", { bot }) : t("goal_reviewed_title")}</span>
         </div>
         <p class="goal"><b>{t("goal_objective")}</b><span>{visible(goal.objective)}</span></p>
-        {#if goal.report}
+        <!-- The report of a plan is in the plan's own card. -->
+        {#if goal.report && !goal.from_plan}
           <div class="report"><Markdown source={goal.report} copy /></div>
         {/if}
+        {@render review()}
         {@render stats()}
         <div class="foot">
-          <span class="tip">{t("goal_reported_tip")}</span>
-          <Button variant="primary" {busy} disabled={running} onclick={confirm}>
-            <PixelIcon name="check" />{t("goal_confirm")}
-          </Button>
+          <span class="tip">{capped(goal) ? t("goal_resume_cap") : t("goal_reported_tip")}</span>
+          <div class="keys">
+            {#if !capped(goal)}{@render resume(t("goal_continue"))}{/if}
+            <Button
+              variant="primary"
+              busy={busy === "confirm"}
+              disabled={running || busy !== null}
+              onclick={() => act("confirm")}
+            >
+              <PixelIcon name="check" />{t("goal_confirm")}
+            </Button>
+          </div>
         </div>
       </div>
     </Card>
@@ -109,7 +144,14 @@
           {#if bad}<Icon name="alert" size={15} />{/if}
           <span>{why}</span>
         </p>
+        {@render review()}
         {@render stats()}
+        {#if tip || resumable(goal)}
+          <div class="foot">
+            <span class="tip">{tip}</span>
+            {#if resumable(goal)}<div class="keys">{@render resume(t("goal_resume"))}</div>{/if}
+          </div>
+        {/if}
       </div>
     </Card>
   </section>
@@ -181,6 +223,22 @@
     background: var(--surface-2);
     overflow-wrap: anywhere;
   }
+  .review {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    font-size: var(--text-sm);
+    line-height: 1.5;
+  }
+  .review b {
+    color: var(--text-3);
+    font-size: var(--text-xs);
+    font-weight: 600;
+  }
+  .review span {
+    overflow-wrap: anywhere;
+  }
   .why {
     display: flex;
     align-items: flex-start;
@@ -246,6 +304,17 @@
     flex-wrap: wrap;
     gap: var(--space-3);
   }
+  .keys {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+  .tip:empty {
+    display: none;
+  }
+  .foot .keys {
+    margin-left: auto;
+  }
   .tip {
     color: var(--text-2);
     font-size: var(--text-sm);
@@ -280,7 +349,11 @@
       flex-direction: column;
       align-items: stretch;
     }
+    .foot .keys {
+      margin-left: 0;
+    }
     .foot :global(.key) {
+      flex: 1 1 auto;
       min-height: 44px;
       font-size: var(--text-md);
     }

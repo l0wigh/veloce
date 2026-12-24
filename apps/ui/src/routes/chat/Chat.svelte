@@ -23,7 +23,7 @@
   import { visible } from "../permissions/visible";
   import CallsBar from "./CallsBar.svelte";
   import GoalBar from "./GoalBar.svelte";
-  import { waitsForAnswer } from "./goals";
+  import { goalFree, waitsForAnswer } from "./goals";
   import Composer from "./Composer.svelte";
   import { compaction } from "../../lib/ui/compact";
   import { carriesFiles } from "./files";
@@ -339,7 +339,7 @@
             reasoning={conversation.reasoning}
             model={chosen(conversation)}
             plan={conversation.plan ?? false}
-            goal={["running", "paused", "reported"].includes(conversation.goal_state?.phase ?? "")}
+            goal={!goalFree(conversation.goal_state)}
             onsent={toLatest}
           />
         {/if}

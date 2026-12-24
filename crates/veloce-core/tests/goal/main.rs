@@ -1,7 +1,12 @@
 //! Goal mode: the server starts a new turn each time one ends, until the bot
 //! reports with `goal_done` or a stop is reached.
 
+#[path = "../script/mod.rs"]
 mod script;
+
+mod check;
+mod resume;
+mod wait;
 
 use std::time::Duration;
 
@@ -18,7 +23,7 @@ const TURNS: u32 = 20;
 
 fn lead(f: &Fixture, extra: &str) {
     let spec = format!(
-        "name='lead'\nprovider='s'\nmodel='lead'\npolicy='yolo'\n\
+        "name='lead'\nprovider='s'\nmodel='lead'\njudge_model='checker'\npolicy='yolo'\n\
          tools=['ask','subagent','read','write']\n{extra}"
     );
     std::fs::write(f.team.global.join("bots/lead.toml"), spec).unwrap();
@@ -164,7 +169,8 @@ async fn the_bot_is_started_again_until_it_reports() {
     let g = goal(&hub, id);
     assert_eq!((g.phase, g.turn), (GoalPhase::Reported, 3));
     assert_eq!(g.report.as_deref(), Some("All 38 files moved"));
-    assert_eq!((g.spent_microusd > 0, g.priced_calls), (true, 5));
+    // Those of the bot, and one of the reviewer for each turn.
+    assert_eq!((g.spent_microusd > 0, g.priced_calls), (true, 5 + 3));
 
     // 2 + 2 + 1 requests, with the tool from the first one on.
     let requests = f.script.requests("lead");
@@ -217,7 +223,7 @@ async fn the_bot_is_started_again_until_it_reports() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_human_answers_a_report_to_start_it_again() {
+async fn a_message_leaves_a_report_as_it_is_and_the_human_starts_it_again() {
     let Setup {
         f,
         hub,
@@ -229,27 +235,24 @@ async fn the_human_answers_a_report_to_start_it_again() {
         .await
         .unwrap();
     until_phase(&mut window, GoalPhase::Reported).await;
-    assert!(
-        hub.start_goal(id, "Another".into(), 5, None, None, None)
-            .await
-            .is_err()
-    );
-    assert!(hub.close_goal(id).is_ok());
-    // Not closed this time: a goal reported then answered runs again, one
-    // turn more than it had.
-    f.script.calls("lead", vec![done("done again")]);
-    hub.start_goal(id, "Again".into(), 1, None, None, None)
-        .await
-        .unwrap();
-    until_phase(&mut window, GoalPhase::Reported).await;
-    f.script.calls("lead", vec![done("really done")]);
-    hub.send(id, "no, check the edge cases".into(), None)
-        .await
-        .unwrap();
-    let events = until_phase(&mut window, GoalPhase::Reported).await;
+    // An ordinary turn: not counted, not followed by another.
+    f.script.text("lead", "you are welcome");
+    hub.send(id, "thanks".into(), None).await.unwrap();
+    one_turn(&mut window).await;
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    assert_eq!(f.script.requests("lead").len(), 2);
     let g = goal(&hub, id);
-    assert_eq!(g.report.as_deref(), Some("really done"), "{events:?}");
-    assert_eq!((g.turn, g.max_turns), (2, 2));
+    assert_eq!((g.phase, g.turn), (GoalPhase::Reported, 1));
+    assert_eq!(g.report.as_deref(), Some("done"));
+
+    works(&f, "the edge cases");
+    f.script.calls("lead", vec![done("really done")]);
+    let resumed = hub.resume_goal(id).await.unwrap().goal_state.unwrap();
+    assert_eq!(resumed.report, None);
+    until_phase(&mut window, GoalPhase::Reported).await;
+    let g = goal(&hub, id);
+    assert_eq!(g.report.as_deref(), Some("really done"));
+    assert_eq!((g.turn, g.max_turns), (3, 1 + TURNS));
 }
 
 #[tokio::test(start_paused = true)]
@@ -358,7 +361,10 @@ async fn the_quota_of_the_subscription_pauses_without_a_new_try() {
     );
     tokio::time::sleep(Duration::from_secs(3600)).await;
     assert_eq!(f.script.requests("lead").len(), 1, "no new try");
-    assert_eq!(told(&mut notices).await, [Notable::GoalPaused]);
+    assert_eq!(
+        told(&mut notices).await,
+        [Notable::GoalPaused(GoalReason::Subscription)]
+    );
     // Only the human starts it again, and a goal paused is not another one.
     assert!(
         hub.start_goal(id, "Other".into(), 5, None, None, None)
@@ -370,6 +376,7 @@ async fn the_quota_of_the_subscription_pauses_without_a_new_try() {
     hub.resume_goal(id).await.unwrap();
     until_phase(&mut window, GoalPhase::Reported).await;
     assert_eq!(goal(&hub, id).report.as_deref(), Some("finished"));
+    hub.close_goal(id).unwrap();
     assert!(hub.resume_goal(id).await.is_err(), "nothing to resume");
 }
 
@@ -784,11 +791,15 @@ policy='smart'
         .calls("lead", vec![("shell", json!({"command": "echo hello"}))]);
     f.script.text("lead", "two");
     f.script.calls("lead", vec![done("done")]);
+    // The same model reviews the goal: two tries after the first turn.
+    f.script.text("jj", "unreadable");
+    f.script.text("jj", "unreadable");
     f.script
         .text("jj", r#"{"allow": true, "reason": "harmless"}"#);
     start(&hub, id, "Migrate the tests").await;
     until_phase(&mut window, GoalPhase::Reported).await;
-    let judged = f.script.requests("jj");
+    let mut judged = f.script.requests("jj");
+    judged.retain(|r| r.messages[0].plain_text().contains("\"flagged_because\""));
     assert_eq!(judged.len(), 1, "the shell call of the second turn");
     let asked = judged[0].messages[0].plain_text();
     assert!(

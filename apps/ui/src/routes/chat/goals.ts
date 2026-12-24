@@ -82,10 +82,28 @@ export function read(limits: Limits, row: Row): { value: number | null; problem:
     : { value: null, problem: "minutes_range" };
 }
 
-/** No goal is running, paused or waiting for the human's confirmation: a new one can start. */
+/** No goal is running or paused: a new one can start, and takes the place of a reported one. */
 export function goalFree(goal: GoalState | undefined): boolean {
-  return !goal || !["running", "paused", "reported"].includes(goal.phase);
+  return !goal || !["running", "paused"].includes(goal.phase);
 }
+
+/**
+ * "Resume" on a stopped goal: the server gives more turns or time if they ran
+ * out, but never goes over a spending cap.
+ */
+export const resumable = (goal: GoalState) => goal.phase === "stopped" && goal.reason !== "cap" && !capped(goal);
+
+/** The spending cap is reached: the server refuses to start this goal again. */
+export const capped = (goal: GoalState) =>
+  goal.cap_microusd !== undefined && goal.spent_microusd >= goal.cap_microusd;
+
+/**
+ * The goal of a plan is confirmed on its own card, where it can also go on:
+ * the report of the plan then has no key of its own. True while it runs too,
+ * as the plan is reported a moment before the goal, at the end of the turn.
+ */
+export const confirmsPlan = (goal: GoalState | undefined) =>
+  !!goal && !!goal.from_plan && ["running", "reported"].includes(goal.phase);
 
 /** What `goal.start` is called with; `null` while a row is wrong. */
 export function request(limits: Limits) {
@@ -137,8 +155,15 @@ export function capText(usd: number): string {
   }).format(usd);
 }
 
-/** What the thin line of the thread says: turn, then spent and time if limits were set. */
-export function nudgeParts(n: Nudge): { turn: { n: number; max: number }; extra: string[] } {
+/**
+ * What the thin line of the thread says: turn, then spent and time if limits
+ * were set; below it, what is missing according to the reviewer.
+ */
+export function nudgeParts(n: Nudge): {
+  turn: { n: number; max: number };
+  extra: string[];
+  reason?: string;
+} {
   const extra: string[] = [];
   if (n.cap_microusd !== undefined) {
     extra.push(`${money(n.spent_microusd ?? 0)} / ${capText(n.cap_microusd / 1_000_000)}`);
@@ -146,11 +171,15 @@ export function nudgeParts(n: Nudge): { turn: { n: number; max: number }; extra:
   if (n.max_minutes !== undefined) {
     extra.push(`${minutesText(n.elapsed_minutes ?? 0)} / ${minutesText(n.max_minutes)}`);
   }
-  return { turn: { n: n.turn, max: n.max_turns }, extra };
+  return { turn: { n: n.turn, max: n.max_turns }, extra, reason: n.reason?.trim() || undefined };
 }
 
-/** What the bar shows: the loop works, waits for an answer, or is paused for a reason. */
-export type Standing = "run" | "ask" | "subscription" | "restart";
+/**
+ * What the bar shows: the loop works, waits for an answer (`ask`) or for work
+ * in the background (`work`), or is paused for a reason (`waiting`: the bot
+ * cannot go on without the human or something outside).
+ */
+export type Standing = "run" | "work" | "ask" | "waiting" | "subscription" | "restart";
 
 /**
  * Whether the loop waits for the human. `awaiting_answer` is read from the
@@ -163,9 +192,9 @@ export const waitsForAnswer = (awaitingAnswer: boolean | undefined, running: boo
 /** `null` when the bar does not show: the goal is over (or there is none). */
 export function standing(goal: GoalState | undefined, awaiting: boolean): Standing | null {
   if (!goal) return null;
-  if (goal.phase === "running") return awaiting ? "ask" : "run";
+  if (goal.phase === "running") return awaiting ? "ask" : goal.waiting ? "work" : "run";
   if (goal.phase !== "paused") return null;
-  return goal.reason === "subscription" ? "subscription" : "restart";
+  return goal.reason === "subscription" || goal.reason === "waiting" ? goal.reason : "restart";
 }
 
 /** The fill of the gauge, 0 to 5, when a cap is set; any spending lights one. */
@@ -187,9 +216,7 @@ export const failed = (reason?: GoalReason) => reason === "errors";
 /** The phases in which the card says the goal is over. */
 export const OVER: readonly GoalState["phase"][] = ["reported", "stopped", "done"];
 
-/** The card is shown for these (a goal from a plan reports with the plan's card). */
-export const hasCard = (goal: GoalState | undefined): goal is GoalState =>
-  !!goal && OVER.includes(goal.phase) && !(goal.from_plan && goal.phase === "reported");
+export const hasCard = (goal: GoalState | undefined): goal is GoalState => !!goal && OVER.includes(goal.phase);
 
 /**
  * Where the end card takes its place in the thread: the index of the item
@@ -197,7 +224,9 @@ export const hasCard = (goal: GoalState | undefined): goal is GoalState =>
  * begins at the message of the human that is the objective; its turns are
  * counted from there (a turn that goes on below a message, `split`, is the
  * same turn), up to `goal.turn`. A turn after an answer of the human has no
- * nudge, so the nudges alone cannot say where it is. Without that message
+ * nudge, so the nudges alone cannot say where it is; but each one sets the
+ * count right, as the turns between a report and "Continue" are not the
+ * goal's. The last turn with that number is the one. Without that message
  * (a goal started from a plan), the nudge numbered `goal.turn` starts the
  * final turn. Whatever follows (pieces, warnings, errors) belongs to it. When
  * neither is shown (summarized), the last turn that reported. If nothing is
@@ -210,9 +239,10 @@ export function cardAfter(items: readonly Item[], goal: GoalState): number {
   let start = -1;
   if (from >= 0) {
     let n = 0;
-    for (let k = from + 1; k < items.length && start < 0; k++) {
+    for (let k = from + 1; k < items.length; k++) {
       const item = items[k];
-      if (item.kind === "turn" && !item.split && ++n === goal.turn) start = k;
+      if (item.kind === "nudge") n = item.nudge.turn - 1;
+      else if (item.kind === "turn" && !item.split && ++n === goal.turn) start = k;
     }
     // The first turn answers the objective itself.
     if (start < 0 && goal.turn <= 1) start = from;
