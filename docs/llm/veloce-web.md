@@ -19,8 +19,10 @@ running after logout.
 - Settings (`/settings`) is a list of categories, each with its page: Appearance, AI providers,
   MCP servers, usage, spending limits, devices and notifications, application (install, version,
   updates).
-- Subscription limits: when a bot uses `claude-code` or the built-in `opencode-go`, a gauge shows
-  the most used window (sidebar on a computer, page header on a phone); a click lists the windows
+- Subscription limits: when a bot or a conversation uses `claude-code` or the built-in
+  `opencode-go`, a gauge shows the most used window (sidebar on a computer, page header on a
+  phone). In a conversation it is that of the provider that answers there, and there is no gauge if
+  that provider has no such plan; elsewhere, that of the most used plan. A click lists the windows
   (5 hours, week, and month for OpenCode Go) and their resets. It follows the end of each turn.
   "Unavailable" means that the provider reported nothing, not 0 %.
 - Settings also holds the MCP servers (add, test, sign in, which bots may use them): see

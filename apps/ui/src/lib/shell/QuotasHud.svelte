@@ -1,9 +1,11 @@
 <script lang="ts">
   import { formatTime } from "../i18n";
-  import { quotaTone } from "../quota";
+  import { conversationProvider, highestUse, mostUsed, quotaTone } from "../quota";
   import type { QuotaStatus } from "../proto/QuotaStatus";
   import type { QuotaWindowKind } from "../proto/QuotaWindowKind";
-  import { quotas } from "../stores";
+  import { match } from "../router/match";
+  import { router } from "../router/router.svelte";
+  import { bots, chats, conversations, quotas } from "../stores";
   import Modal from "../ui/Modal.svelte";
   import QuotaGauge from "./QuotaGauge.svelte";
   import { t } from "./messages";
@@ -23,31 +25,43 @@
         return t("quota_monthly");
     }
   };
-  const summary = $derived(
-    quotas.highest === null
-      ? t("quota_unavailable")
-      : t("quota_used", { used: Math.round(quotas.highest) }),
-  );
-  const shown = $derived(quotas.list.length > 0);
-  const tone = $derived(quotaTone(quotas.highest));
+
+  // In a conversation, the limits of the provider that answers there, and no
+  // gauge if it has none: another plan's percentage would mislead. Everywhere
+  // else, the most used plan.
+  const id = $derived(match("/c/:id", router.path)?.id);
+  const focus = $derived.by(() => {
+    if (id === undefined) return mostUsed(quotas.list);
+    const c = conversations.get(Number(id)) ?? chats.views[Number(id)]?.conversation;
+    const provider = c && conversationProvider(c, bots.providers);
+    return quotas.list.find((q) => q.provider === provider);
+  });
+  const used = $derived(focus ? highestUse(focus) : null);
+  const summary = $derived.by(() => {
+    if (!focus) return "";
+    const said = used === null ? t("quota_unavailable") : t("quota_used", { used: Math.round(used) });
+    return `${providerName(focus)}, ${said}`;
+  });
+  const tone = $derived(quotaTone(used));
 </script>
 
-{#if shown}
+{#if focus}
   <div class={place}>
     <button
       type="button"
       class="quota-button"
       data-tone={tone}
       aria-label={t("quota_open", { summary })}
+      title={summary}
       aria-haspopup="dialog"
       aria-expanded={open}
       onclick={() => (open = true)}
     >
       <span class="pixel-mark" aria-hidden="true"><i></i><i></i><i></i></span>
-      {#if place === "sidebar" && quotas.highest !== null}
+      {#if place === "sidebar" && used !== null}
         {@const window = {
           kind: "five_hour" as const,
-          used_percent: quotas.highest,
+          used_percent: used,
         }}
         <QuotaGauge {window} label={t("quotas")} compact />
       {/if}

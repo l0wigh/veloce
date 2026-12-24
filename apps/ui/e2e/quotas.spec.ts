@@ -108,3 +108,61 @@ test("no gauge when no bot uses a subscription", async ({ veloce, browsers }) =>
   await expect(page.getByRole("heading").first()).toBeVisible();
   await expect(page.getByRole("button", { name: /^Subscription limits/ })).toHaveCount(0);
 });
+
+test("in a conversation, the gauge is that of the provider that answers there", async ({ veloce, browsers }) => {
+  const program = (name: string, five: number, model = "haiku") => {
+    const out = join(veloce.root, `${name}-out`);
+    const path = join(veloce.root, name);
+    const models = JSON.stringify({
+      type: "control_response",
+      response: { response: { models: [{ value: model }] } },
+    });
+    writeFileSync(out, event(five, 0.01));
+    writeFileSync(
+      path,
+      `#!/bin/sh
+read -r first
+case "$first" in *control_request*) echo '${models}'; exit 0 ;; esac
+cat > /dev/null
+cat "${out}"
+`,
+    );
+    chmodSync(path, 0o755);
+    return `[providers.${name}]\nkind = "claude-code"\ncommand = "${path}"\n`;
+  };
+  const on = (name: string, provider: string) =>
+    `name = "${name}"\nprovider = "${provider}"\nmodel = "haiku"\ntools = []\n`;
+  await veloce.install(
+    { low: on("low", "one"), high: on("high", "two"), plain: bot("plain") },
+    `${MOCK}\n${program("one", 0.12)}${program("two", 0.42)}${program("three", 0.66, "sonnet")}`,
+  );
+  const page = await browsers.paired(DESKTOP);
+  const gauge = page.getByRole("button", { name: /^Subscription limits/ });
+
+  await newConversation(page, "high");
+  await say(page, "high", "hello");
+  await expect(gauge).toHaveAccessibleName(/42 % used/);
+  await newConversation(page, "low");
+  await expect(gauge).toHaveAccessibleName(/unavailable/);
+  await say(page, "low", "hello");
+  await expect(gauge).toHaveAccessibleName(/12 % used/);
+  const low = new URL(page.url()).pathname;
+
+  // Elsewhere, the most used one; and back, also after a reload.
+  await page.goto("/bots");
+  await expect(gauge).toHaveAccessibleName(/42 % used/);
+  await page.goto(low);
+  await expect(gauge).toHaveAccessibleName(/12 % used/);
+
+  // Another model in the same conversation: a provider that no bot runs on.
+  await page.getByRole("button", { name: /^Model:/ }).click();
+  await page.getByRole("option", { name: "sonnet", exact: true }).click();
+  await expect(gauge).toHaveAccessibleName(/unavailable/);
+  await say(page, "low", "again");
+  await expect(gauge).toHaveAccessibleName(/66 % used/);
+
+  // A provider without a plan: no percentage of another one.
+  await newConversation(page, "plain");
+  await expect(page.getByRole("textbox", { name: "Message plain" })).toBeVisible();
+  await expect(gauge).toHaveCount(0);
+});

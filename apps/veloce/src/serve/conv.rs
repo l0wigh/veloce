@@ -11,7 +11,7 @@ use veloce_core::hub::Hub;
 use veloce_proto::{Activity, ConversationState, Effort, Pulse, TaskState};
 
 use super::rpc::{Client, Outcome, Params, Reply, event, notification, relay, reply, unknown};
-use super::{Notice, bots};
+use super::{Notice, bots, quotas};
 
 /// Files of one message.
 const MAX_ATTACHMENTS: usize = 20;
@@ -55,14 +55,21 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
             let model = chosen_model(&hub, &p).await?;
             let created = hub.create(p.text("bot")?, p.optional_text("folder")?)?;
             match model {
-                Some(model) => reply(hub.set_model(created.id, Some(model)).await?),
+                Some(model) => {
+                    let set = hub.set_model(created.id, Some(model)).await?;
+                    quotas::tell(&client.server);
+                    reply(set)
+                }
                 None => reply(created),
             }
         }
         "conversation.set_model" => {
             let id = p.conversation()?;
             let model = chosen_model(&hub, &p).await?;
-            reply(hub.set_model(id, model).await?)
+            let set = hub.set_model(id, model).await?;
+            // The provider may be in use only from now on.
+            quotas::tell(&client.server);
+            reply(set)
         }
         "conversation.open" => {
             let id = p.conversation()?;

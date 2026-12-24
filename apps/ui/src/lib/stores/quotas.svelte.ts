@@ -1,5 +1,4 @@
 // The last global subscription quotas. Empty windows mean unavailable, never 0%.
-import { finitePercent } from "../quota";
 import type { QuotaStatus } from "../proto/QuotaStatus";
 import type { RpcClient } from "../rpc/client";
 
@@ -18,18 +17,6 @@ export class QuotaStore {
       if (client.can("quotas.get")) void this.refresh();
       else this.clear();
     });
-  }
-
-  /** Highest finite reported use, for the small global gauge. Null if unknown. */
-  get highest(): number | null {
-    const values = this.list
-      .flatMap((q) => q.windows.map((w) => finitePercent(w.used_percent)))
-      .filter((value): value is number => value !== null);
-    return values.length ? Math.max(...values) : null;
-  }
-
-  get unavailable(): boolean {
-    return this.loaded && this.highest === null;
   }
 
   async refresh() {

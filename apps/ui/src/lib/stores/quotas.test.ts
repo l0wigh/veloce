@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { fakeClient, settle } from "./fake";
+import { highestUse, mostUsed } from "../quota";
 import { QuotaStore } from "./quotas.svelte";
+
+const highest = (store: QuotaStore) => {
+  const top = mostUsed(store.list);
+  return top ? highestUse(top) : null;
+};
 
 const quotas = [
   {
@@ -28,13 +34,12 @@ describe("QuotaStore", () => {
     socket().reply("quotas.get", quotas);
     await settle();
     expect(store.list).toEqual(quotas);
-    expect(store.highest).toBe(75);
-    expect(store.unavailable).toBe(false);
+    expect(highest(store)).toBe(75);
 
     const next = [{ ...quotas[0], windows: [{ kind: "five_hour", used_percent: 90 }] }];
     socket().notify("quotas", { quotas: next });
     expect(store.list).toEqual(next);
-    expect(store.highest).toBe(90);
+    expect(highest(store)).toBe(90);
     client.stop();
   });
 
@@ -46,8 +51,7 @@ describe("QuotaStore", () => {
     const empty = [{ provider: "claude-code", kind: "claude_code", windows: [] }];
     socket().reply("quotas.get", empty);
     await settle();
-    expect(store.highest).toBeNull();
-    expect(store.unavailable).toBe(true);
+    expect(highest(store)).toBeNull();
 
     const before = socket().sent.filter((r) => r.method === "quotas.get").length;
     const first = store.refresh();
@@ -55,7 +59,7 @@ describe("QuotaStore", () => {
     expect(socket().sent.filter((r) => r.method === "quotas.get")).toHaveLength(before + 1);
     socket().reply("quotas.get", quotas);
     await Promise.all([first, second]);
-    expect(store.highest).toBe(75);
+    expect(highest(store)).toBe(75);
     client.stop();
   });
 
@@ -91,15 +95,13 @@ describe("QuotaStore", () => {
     }];
     socket().reply("quotas.get", invalid);
     await settle();
-    expect(store.highest).toBeNull();
-    expect(store.unavailable).toBe(true);
+    expect(highest(store)).toBeNull();
 
     socket().notify("quotas", { quotas: [
       ...invalid,
       { provider: "opencode-go", kind: "opencode_go", windows: [{ kind: "monthly", used_percent: 70 }] },
     ] });
-    expect(store.highest).toBe(70);
-    expect(store.unavailable).toBe(false);
+    expect(highest(store)).toBe(70);
     client.stop();
   });
 

@@ -11,6 +11,8 @@ export class BotStore {
   looks = $state<Record<string, Appearance>>({});
   /** What each bot is for ("Lead Dev"), by bot; absent when it has none. */
   roles = $state<Record<string, string>>({});
+  /** The provider each bot runs on, unless its conversation chose another. */
+  providers = $state<Record<string, string>>({});
 
   constructor(private readonly client: RpcClient) {
     client.onReady(() => void this.refresh().catch(() => {}));
@@ -26,15 +28,19 @@ export class BotStore {
     );
     const looks: Record<string, Appearance> = {};
     const roles: Record<string, string> = {};
+    const providers: Record<string, string> = {};
     for (const [i, one] of found.entries()) {
       const name = this.names[i];
       const look = one ? one[1].appearance : this.looks[name];
       if (look) looks[name] = look;
       const role = one ? one[1].role : this.roles[name];
       if (role) roles[name] = role;
+      const provider = one ? one[1].provider : this.providers[name];
+      if (provider) providers[name] = provider;
     }
     this.looks = looks;
     this.roles = roles;
+    this.providers = providers;
   }
 
   async get(bot: string): Promise<BotDetails> {
@@ -48,6 +54,7 @@ export class BotStore {
     this.looks = details.spec.appearance ? { ...others, [bot]: details.spec.appearance } : others;
     const { [bot]: __, ...rest } = this.roles;
     this.roles = details.spec.role ? { ...rest, [bot]: details.spec.role } : rest;
+    this.providers = { ...this.providers, [bot]: details.spec.provider };
   }
 
   async create(spec: BotSpec, personaText?: string) {
@@ -72,6 +79,7 @@ export class BotStore {
     this.names = [];
     this.looks = {};
     this.roles = {};
+    this.providers = {};
     this.loaded = false;
   }
 }

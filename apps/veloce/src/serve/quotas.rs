@@ -1,13 +1,13 @@
 //! Global subscription quotas, read on request and refreshed when a turn ends.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::{Mutex, broadcast};
 use veloce_core::Config;
 use veloce_core::config::ProviderKind;
-use veloce_proto::{ConversationState, QuotaProviderKind, QuotaStatus};
+use veloce_proto::{Conversation, ConversationState, QuotaProviderKind, QuotaStatus};
 
 use super::rpc::{Client, Outcome, Params, reply, unknown};
 use super::{Notice, Server};
@@ -65,23 +65,27 @@ pub async fn call(client: &mut Client, method: &str, _p: Params<'_>) -> Outcome 
     }
 }
 
-/// Whether a bot runs on this provider. The built-in declarations are always
-/// there: without this, everyone would see limits of plans they do not have,
-/// and a key of OpenCode Zen (the same variable) would be sent to ask for Go's.
-fn in_use(config: &Config, name: &str) -> bool {
-    config.bots.values().any(|bot| bot.provider == name)
+/// The providers that a bot runs on, or that a conversation chose instead. The
+/// built-in declarations are always there: without this, everyone would see
+/// limits of plans they do not have, and a key of OpenCode Zen (the same
+/// variable) would be sent to ask for Go's.
+fn in_use(config: &Config, conversations: Vec<Conversation>) -> BTreeSet<String> {
+    let bots = config.bots.values().map(|bot| bot.provider.clone());
+    let chosen = conversations.into_iter().filter_map(|c| c.provider);
+    bots.chain(chosen).collect()
 }
 
-/// The Claude Code and OpenCode Go providers that bots use. A provider without a
+/// The Claude Code and OpenCode Go providers in use. A provider without a
 /// successful reading is present with no windows: the UI says « unavailable ».
 fn snapshot(server: &Server) -> Vec<QuotaStatus> {
     let Ok(config) = server.hub.team().config() else {
         return Vec::new();
     };
+    let used = in_use(&config, server.hub.conversations().unwrap_or_default());
     config
         .providers
         .iter()
-        .filter(|(name, _)| in_use(&config, name))
+        .filter(|(name, _)| used.contains(*name))
         .filter_map(|(name, provider)| {
             let kind = match provider.kind {
                 ProviderKind::ClaudeCode => QuotaProviderKind::ClaudeCode,
@@ -109,7 +113,7 @@ fn snapshot(server: &Server) -> Vec<QuotaStatus> {
         .collect()
 }
 
-/// Collects the Go provider if a bot uses it, then tells all connections the new
+/// Collects the Go provider if it is in use, then tells all connections the new
 /// snapshot. Failures keep the last good value; nothing is fabricated.
 async fn collect(server: Arc<Server>) {
     let Ok(config) = server.hub.team().config() else {
@@ -122,8 +126,9 @@ async fn collect(server: Arc<Server>) {
     let Ok(client) = client else {
         return;
     };
+    let used = in_use(&config, server.hub.conversations().unwrap_or_default());
     for (name, provider) in &config.providers {
-        if !in_use(&config, name) {
+        if !used.contains(name) {
             continue;
         }
         quotas::collect(&client, name, provider, &server.hub.team().quotas).await;
@@ -133,7 +138,8 @@ async fn collect(server: Arc<Server>) {
     tell(&server);
 }
 
-fn tell(server: &Server) {
+/// Sends the last readings to all connections; reads nothing.
+pub fn tell(server: &Server) {
     let _ = server.notices.send(Notice::Quotas(snapshot(server)));
 }
 
@@ -196,7 +202,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_built_in_provider_that_no_bot_uses_is_left_out() {
+    fn only_the_providers_of_bots_and_conversations_are_in_use() {
         let home = std::env::temp_dir().join(format!("veloce-quotas-use-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(home.join("bots")).unwrap();
@@ -208,8 +214,18 @@ mod tests {
         let config = Config::load(&home, None).unwrap();
         std::fs::remove_dir_all(&home).unwrap();
         assert!(config.providers.contains_key("opencode-go"));
-        assert!(in_use(&config, "claude-code"));
-        assert!(!in_use(&config, "opencode-go"));
+        let conversation = |more: serde_json::Value| -> Conversation {
+            let mut c = serde_json::json!({"id": 1, "bot": "a", "folder": null, "title": ""});
+            c.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            serde_json::from_value(c).unwrap()
+        };
+        let plain = conversation(serde_json::json!({}));
+        let used = in_use(&config, vec![plain]);
+        assert_eq!(used, BTreeSet::from(["claude-code".to_owned()]));
+        let chosen = conversation(serde_json::json!({"provider": "opencode-go", "model": "m"}));
+        assert!(in_use(&config, vec![chosen]).contains("opencode-go"));
     }
 
     #[test]
