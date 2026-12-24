@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use tokio::sync::{Notify, Semaphore, broadcast};
 use veloce_core::hub::{Notable, Notice as Happened};
 use veloce_memory::Store;
+use veloce_proto::GoalReason;
 
 use super::Notice;
 use super::rpc::{Client, Outcome, Params, reply, unknown};
@@ -82,6 +83,13 @@ fn text(lang: &str, what: Notable) -> String {
             .or_else(|| veloce_i18n::embedded(veloce_i18n::DEFAULT_LANG).remove(key))
             .unwrap_or_default()
     };
+    let because = |key: &str, reason: GoalReason| {
+        let reason = serde_json::to_value(reason)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        word(key).replace("{reason}", &word(&format!("push.goal_reason_{reason}")))
+    };
     let key = match what {
         Notable::Permission => "push.permission",
         Notable::Finished => "push.finished",
@@ -90,15 +98,8 @@ fn text(lang: &str, what: Notable) -> String {
         Notable::ReportReady => "push.report_ready",
         Notable::Questions => "push.questions",
         Notable::GoalReported => "push.goal_reported",
-        Notable::GoalPaused => "push.goal_paused",
-        Notable::GoalStopped(reason) => {
-            let reason = serde_json::to_value(reason)
-                .ok()
-                .and_then(|v| v.as_str().map(str::to_owned))
-                .unwrap_or_default();
-            return word("push.goal_stopped")
-                .replace("{reason}", &word(&format!("push.goal_reason_{reason}")));
-        }
+        Notable::GoalPaused(reason) => return because("push.goal_paused", reason),
+        Notable::GoalStopped(reason) => return because("push.goal_stopped", reason),
     };
     word(key)
 }

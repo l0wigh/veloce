@@ -738,6 +738,7 @@ impl Store {
             };
             goal.phase = veloce_proto::GoalPhase::Paused;
             goal.reason = Some(veloce_proto::GoalReason::Restart);
+            goal.waiting = false;
             let body = serde_json::to_string(&goal).map_err(|e| e.to_string())?;
             tx.execute(
                 "UPDATE conversations SET goal_state = ?1 WHERE id = ?2",

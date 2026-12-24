@@ -38,6 +38,8 @@ const MAX_TITLE: usize = 200;
 /// Least delay between two pulses of a conversation, but for the changes
 /// that cannot wait.
 const PULSE_EVERY: Duration = Duration::from_millis(500);
+/// Working time given to a goal that starts again with none left, in minutes.
+const MORE_MINUTES: u32 = 60;
 
 /// What may be worth telling someone who is away.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,9 +59,8 @@ pub enum Notable {
     GoalReported,
     /// The goal ended on its own, for this reason (never the human's Stop).
     GoalStopped(GoalReason),
-    /// The goal waits for the human to resume it (the quota of the
-    /// subscription is reached).
-    GoalPaused,
+    /// The goal waits for the human to resume it, for this reason.
+    GoalPaused(GoalReason),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -377,7 +378,7 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
                     (GoalPhase::Stopped, Some(reason)) if reason != GoalReason::Stop => {
                         Some(Notable::GoalStopped(reason))
                     }
-                    (GoalPhase::Paused, _) => Some(Notable::GoalPaused),
+                    (GoalPhase::Paused, Some(reason)) => Some(Notable::GoalPaused(reason)),
                     _ => None,
                 };
                 if what.is_some() {
@@ -481,6 +482,27 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
             live.keep_traces(s);
             s.journal.clear();
         });
+    }
+}
+
+/// The goal has no money left: no model call can start.
+fn cap_reached(goal: &GoalState) -> bool {
+    goal.cap_microusd
+        .is_some_and(|cap| goal.spent_microusd >= cap)
+}
+
+/// The goal is back under way, with more turns or time if none is left.
+fn run_again(goal: &mut GoalState) {
+    goal.phase = GoalPhase::Running;
+    goal.reason = None;
+    goal.waiting = false;
+    (goal.errors, goal.idle_turns) = (0, 0);
+    if goal.turn >= goal.max_turns {
+        goal.max_turns = goal.turn + goal::DEFAULT_TURNS;
+    }
+    if goal::remaining(goal).is_some_and(|left| left.is_zero()) {
+        let used = u32::try_from(goal.elapsed_ms.div_ceil(60_000)).unwrap_or(u32::MAX);
+        goal.max_minutes = Some(used.saturating_add(MORE_MINUTES));
     }
 }
 
@@ -1571,6 +1593,7 @@ impl Hub {
                     {
                         g.phase = GoalPhase::Stopped;
                         g.reason = Some(GoalReason::Stop);
+                        g.waiting = false;
                         Ok(Some(g))
                     }
                     other => Ok(other),
@@ -1667,7 +1690,7 @@ impl Hub {
     /// and the server starts a new turn each time one ends, until the bot
     /// reports with `goal_done` or a limit is reached. Refused in plan mode or
     /// with a plan to review, while a turn runs, and while another goal is
-    /// running, paused or reported.
+    /// running or paused; one that is reported is replaced.
     ///
     /// With `plan_version`, the goal carries out the plan proposed in that
     /// version: it is approved and the goal starts in this one operation, and
@@ -1760,12 +1783,7 @@ impl Hub {
         };
         let before = store
             .change_goal_state(id, |current| match current {
-                Some(g)
-                    if matches!(
-                        g.phase,
-                        GoalPhase::Running | GoalPhase::Paused | GoalPhase::Reported
-                    ) =>
-                {
+                Some(g) if matches!(g.phase, GoalPhase::Running | GoalPhase::Paused) => {
                     Err(veloce_i18n::t!("core.hub.goal_exists"))
                 }
                 other => {
@@ -1840,6 +1858,7 @@ impl Hub {
                 Some(mut g) if matches!(g.phase, GoalPhase::Running | GoalPhase::Paused) => {
                     g.phase = GoalPhase::Stopped;
                     g.reason = Some(GoalReason::Stop);
+                    g.waiting = false;
                     Ok(Some(g))
                 }
                 Some(_) => Err(veloce_i18n::t!("core.hub.goal_not_active")),
@@ -1853,12 +1872,16 @@ impl Hub {
         self.conversation(id)
     }
 
-    /// The human resumes the goal that paused (the quota of the subscription,
-    /// a restart of the server): a new turn starts at once.
+    /// The human starts again the goal that paused, stopped or was reported: a
+    /// new turn starts at once, with more turns or time if they were used up.
+    /// Refused once the spending cap is reached, in plan mode or with a plan to
+    /// review. The plan a goal carries out goes back under way with it, and if
+    /// either cannot, neither changes.
     pub async fn resume_goal(&self, id: i64) -> Result<Conversation, ConfigError> {
         let (live, _) = self.live(id)?;
+        let refuse = |message: String| Err(Self::memory(message));
         if live.state() != ConversationState::Idle {
-            return Err(Self::memory(veloce_i18n::t!("core.hub.goal_busy")));
+            return refuse(veloce_i18n::t!("core.hub.goal_busy"));
         }
         let room = live
             .commands
@@ -1867,23 +1890,58 @@ impl Hub {
             .map_err(|_| Self::memory(veloce_i18n::t!("core.hub.conversation_stopped")))?;
         let closed = lock(&self.folders);
         if *closed {
-            return Err(Self::memory(veloce_i18n::t!("core.hub.updating")));
+            return refuse(veloce_i18n::t!("core.hub.updating"));
         }
-        let resumed = self
-            .team
-            .store()?
-            .change_goal_state(id, |state| match state {
-                Some(mut g) if g.phase == GoalPhase::Paused => {
-                    g.phase = GoalPhase::Running;
-                    g.reason = None;
-                    g.errors = 0;
-                    g.idle_turns = 0;
-                    Ok(Some(g))
+        // Again, under the lock that counts the turns: a message may have
+        // started one since.
+        if live.state() != ConversationState::Idle {
+            return refuse(veloce_i18n::t!("core.hub.goal_busy"));
+        }
+        let conversation = self.conversation(id)?;
+        let proposed = |p: &PlanState| p.phase == PlanPhase::Proposed;
+        if conversation.plan || conversation.plan_state.as_ref().is_some_and(proposed) {
+            return refuse(veloce_i18n::t!("core.hub.goal_plan"));
+        }
+        let store = self.team.store()?;
+        let mut before = None;
+        let resumed = store
+            .change_goal_state(id, |state| {
+                before = state.clone();
+                match state {
+                    Some(g) if matches!(g.phase, GoalPhase::Running | GoalPhase::Done) => {
+                        Err(veloce_i18n::t!("core.hub.goal_not_paused"))
+                    }
+                    Some(g) if cap_reached(&g) => Err(veloce_i18n::t!("core.hub.goal_cap_reached")),
+                    Some(mut g) => {
+                        run_again(&mut g);
+                        (g.report, g.note) = (None, None);
+                        Ok(Some(g))
+                    }
+                    None => Err(veloce_i18n::t!("core.hub.goal_none")),
                 }
-                Some(_) => Err(veloce_i18n::t!("core.hub.goal_not_paused")),
-                None => Err(veloce_i18n::t!("core.hub.goal_none")),
             })
             .map_err(Self::memory)?;
+        if resumed.as_ref().is_some_and(|g| g.from_plan) {
+            let plan = store.change_plan_state(id, |state| match state {
+                Some(p) if p.phase != PlanPhase::Proposed => Ok(Some(PlanState {
+                    phase: PlanPhase::Approved,
+                    ..p
+                })),
+                Some(_) => Err(veloce_i18n::t!("core.hub.goal_plan")),
+                None => Err(veloce_i18n::t!("core.hub.plan_none")),
+            });
+            match plan {
+                Ok(plan) if plan != conversation.plan_state => live.tell_plan(plan),
+                Ok(_) => {}
+                Err(e) => {
+                    // Nothing was told: the goal stays as it was.
+                    let _ = store.change_goal_state(id, |_| Ok(before));
+                    return refuse(e);
+                }
+            }
+        }
+        // Questions left without an answer do not hold the loop anymore.
+        live.update(|s| s.awaiting = false);
         // The conversation is not idle from now: the session starts the turn.
         live.tell_goal(resumed);
         room.send(Command::GoalResume);
@@ -1905,11 +1963,12 @@ impl Hub {
                 None => Err(veloce_i18n::t!("core.hub.goal_none")),
             })
             .map_err(Self::memory)?;
-        // Confirmed once: the plan it reported with is closed too.
+        // Confirmed once: its plan is closed too, even without a report of its
+        // own (the human wrote after it, or the goal ended without `plan_done`).
         if closed.as_ref().is_some_and(|g| g.from_plan) {
             let plan = store
                 .change_plan_state(id, |state| match state {
-                    Some(p) if p.phase == PlanPhase::Reported => Ok(None),
+                    Some(p) if p.phase != PlanPhase::Proposed => Ok(None),
                     other => Ok(other),
                 })
                 .map_err(Self::memory)?;
@@ -2342,21 +2401,17 @@ impl Hub {
             });
             live.tell_plan(back.map_err(Self::memory)?);
         }
-        // The human answers a report: the goal is back under way, with a turn
-        // more if it was the last.
-        if conversation
-            .goal_state
-            .as_ref()
-            .is_some_and(|g| g.phase == GoalPhase::Reported)
-        {
+        // What the goal waited for may be in this message: it is back under way.
+        // Not once its cap is reached, where no model call could start.
+        let held = |g: &GoalState| {
+            g.phase == GoalPhase::Paused && g.reason == Some(GoalReason::Waiting) && !cap_reached(g)
+        };
+        if conversation.goal_state.as_ref().is_some_and(held) {
             let store = self.team.store()?;
             let back = store.change_goal_state(id, |state| {
                 Ok(state.map(|mut g| {
-                    if g.phase == GoalPhase::Reported {
-                        g.phase = GoalPhase::Running;
-                        g.errors = 0;
-                        g.idle_turns = 0;
-                        g.max_turns = g.max_turns.max(g.turn + 1);
+                    if held(&g) {
+                        run_again(&mut g);
                     }
                     g
                 }))

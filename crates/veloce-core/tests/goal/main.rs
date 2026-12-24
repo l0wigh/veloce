@@ -222,7 +222,7 @@ async fn the_bot_is_started_again_until_it_reports() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_human_answers_a_report_to_start_it_again() {
+async fn a_message_leaves_a_report_as_it_is_and_the_human_starts_it_again() {
     let Setup {
         f,
         hub,
@@ -234,27 +234,24 @@ async fn the_human_answers_a_report_to_start_it_again() {
         .await
         .unwrap();
     until_phase(&mut window, GoalPhase::Reported).await;
-    assert!(
-        hub.start_goal(id, "Another".into(), 5, None, None, None)
-            .await
-            .is_err()
-    );
-    assert!(hub.close_goal(id).is_ok());
-    // Not closed this time: a goal reported then answered runs again, one
-    // turn more than it had.
-    f.script.calls("lead", vec![done("done again")]);
-    hub.start_goal(id, "Again".into(), 1, None, None, None)
-        .await
-        .unwrap();
-    until_phase(&mut window, GoalPhase::Reported).await;
-    f.script.calls("lead", vec![done("really done")]);
-    hub.send(id, "no, check the edge cases".into(), None)
-        .await
-        .unwrap();
-    let events = until_phase(&mut window, GoalPhase::Reported).await;
+    // An ordinary turn: not counted, not followed by another.
+    f.script.text("lead", "you are welcome");
+    hub.send(id, "thanks".into(), None).await.unwrap();
+    one_turn(&mut window).await;
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    assert_eq!(f.script.requests("lead").len(), 2);
     let g = goal(&hub, id);
-    assert_eq!(g.report.as_deref(), Some("really done"), "{events:?}");
-    assert_eq!((g.turn, g.max_turns), (2, 2));
+    assert_eq!((g.phase, g.turn), (GoalPhase::Reported, 1));
+    assert_eq!(g.report.as_deref(), Some("done"));
+
+    works(&f, "the edge cases");
+    f.script.calls("lead", vec![done("really done")]);
+    let resumed = hub.resume_goal(id).await.unwrap().goal_state.unwrap();
+    assert_eq!(resumed.report, None);
+    until_phase(&mut window, GoalPhase::Reported).await;
+    let g = goal(&hub, id);
+    assert_eq!(g.report.as_deref(), Some("really done"));
+    assert_eq!((g.turn, g.max_turns), (3, 1 + TURNS));
 }
 
 #[tokio::test(start_paused = true)]
@@ -363,7 +360,10 @@ async fn the_quota_of_the_subscription_pauses_without_a_new_try() {
     );
     tokio::time::sleep(Duration::from_secs(3600)).await;
     assert_eq!(f.script.requests("lead").len(), 1, "no new try");
-    assert_eq!(told(&mut notices).await, [Notable::GoalPaused]);
+    assert_eq!(
+        told(&mut notices).await,
+        [Notable::GoalPaused(GoalReason::Subscription)]
+    );
     // Only the human starts it again, and a goal paused is not another one.
     assert!(
         hub.start_goal(id, "Other".into(), 5, None, None, None)
@@ -375,6 +375,7 @@ async fn the_quota_of_the_subscription_pauses_without_a_new_try() {
     hub.resume_goal(id).await.unwrap();
     until_phase(&mut window, GoalPhase::Reported).await;
     assert_eq!(goal(&hub, id).report.as_deref(), Some("finished"));
+    hub.close_goal(id).unwrap();
     assert!(hub.resume_goal(id).await.is_err(), "nothing to resume");
 }
 
