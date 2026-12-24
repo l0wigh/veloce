@@ -20,6 +20,10 @@ use veloce_providers::{Chunk, ChunkStream, ClaudeError, Provider, ProviderError,
 pub enum Reply {
     Calls(Vec<(&'static str, Value)>),
     Text(&'static str),
+    /// A text cut where the bot wrote a call, which ran nothing.
+    Imitated(&'static str),
+    /// The same, then real calls.
+    ImitatedThen(&'static str, Vec<(&'static str, Value)>),
     /// A text whose second half waits for the test.
     Halves(&'static str, &'static str, Arc<Semaphore>),
     Fail,
@@ -109,6 +113,10 @@ impl Provider for Script {
                 }
                 Gate::Held(held) => held.acquire().await.unwrap().forget(),
             }
+            let (before, reply) = match reply {
+                Reply::ImitatedThen(text, calls) => (Some(text), Reply::Calls(calls)),
+                reply => (None, reply),
+            };
             let mut chunks: Vec<Result<Chunk, ProviderError>> = match reply {
                 Reply::Calls(calls) => calls
                     .into_iter()
@@ -122,7 +130,8 @@ impl Provider for Script {
                     })
                     .collect(),
                 Reply::Text(text) => vec![Ok(Chunk::Text(text.into()))],
-                Reply::Halves(..) => unreachable!("streamed above"),
+                Reply::Imitated(text) => vec![Ok(Chunk::Text(text.into())), Ok(Chunk::Imitated)],
+                Reply::ImitatedThen(..) | Reply::Halves(..) => unreachable!("streamed above"),
                 Reply::Fail => return vec![Err(ProviderError::Stream("broken".into()))],
                 Reply::Limit => {
                     return vec![Err(ProviderError::Claude(ClaudeError::Limit(
@@ -130,6 +139,10 @@ impl Provider for Script {
                     )))];
                 }
             };
+            if let Some(text) = before {
+                chunks.insert(0, Ok(Chunk::Text(text.into())));
+                chunks.push(Ok(Chunk::Imitated));
+            }
             chunks.push(Ok(done()));
             chunks
         };

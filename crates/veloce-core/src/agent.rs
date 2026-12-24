@@ -263,6 +263,15 @@ fn system_prompt(bot: &BotSpec, persona: &str) -> String {
     system
 }
 
+/// Times in a turn that a model is told that a call it wrote as text ran nothing.
+const MAX_IMITATED: u32 = 2;
+
+/// Read by the model, after what is left of its message; never kept.
+const IMITATED_NOTE: &str = "[Automatic message from Veloce, not from the user] Your last message \
+contained a tool call or a tool result written as text. It was removed: nothing was executed, and \
+any result you wrote was invented. Go on from there: call the tool through the tool interface, or \
+answer without it. To quote such an element, put it in a code block.";
+
 /// Some models write "pass" instead of calling the tool. Taken for a
 /// message, it would restart the other bots endlessly.
 fn is_written_pass(text: &str) -> bool {
@@ -601,6 +610,9 @@ impl Agent {
         }
         let max_steps = self.max_steps;
         let mut light = Lightening::default();
+        // Messages of this turn with a call written as text, and whether the
+        // last one had nothing else to go on with.
+        let (mut imitations, mut retry) = (0, false);
         for step in 0..max_steps {
             if let Some(message) = self.limit_reached() {
                 return Event::Error { message };
@@ -671,6 +683,9 @@ impl Agent {
                     text: goal::note(goal),
                 });
             }
+            if std::mem::take(&mut retry) {
+                messages.push(Message::text(Role::User, IMITATED_NOTE));
+            }
             // In plan mode a tool from outside is only offered if it says it
             // changes nothing.
             let mut tools: Vec<_> = self
@@ -709,6 +724,7 @@ impl Agent {
                 session: self.archive.as_ref().map(|a| session_of(a.key())),
             });
             let mut calls = Vec::new();
+            let mut imitated = false;
             let stop_reason = loop {
                 match stream.next().await {
                     Some(Ok(Chunk::Text(text))) => {
@@ -729,6 +745,7 @@ impl Agent {
                         self.state.parts.push(ContentPart::ToolCall(call.clone()));
                         calls.push(call);
                     }
+                    Some(Ok(Chunk::Imitated)) => imitated = true,
                     Some(Ok(Chunk::Done { usage, stop_reason })) => {
                         let spent = self
                             .record(&checkpoint, "reply", &self.bot.model, usage, events)
@@ -773,7 +790,16 @@ impl Agent {
                 self.state.parts.clear();
                 self.passed = true;
             }
-            if self.passed || (calls.is_empty() && !self.state.asks.unanswered()) {
+            let last = step + 1 == max_steps;
+            if imitated && calls.is_empty() && !self.passed {
+                imitations += 1;
+                retry = !last && imitations <= MAX_IMITATED;
+                if !retry {
+                    let message = veloce_i18n::t!("core.agent.imitated_call");
+                    let _ = events.send(Event::Warning { message }).await;
+                }
+            }
+            if self.passed || (calls.is_empty() && !retry && !self.state.asks.unanswered()) {
                 if !self.passed {
                     self.reflect(id, &checkpoint, &mut total, events, &desk)
                         .await;
@@ -797,7 +823,6 @@ impl Agent {
                     cost_partial: spent.partial(),
                 };
             }
-            let last = step + 1 == max_steps;
             if !calls.is_empty() {
                 let made = u32::try_from(calls.len()).unwrap_or(u32::MAX);
                 {
@@ -823,6 +848,14 @@ impl Agent {
                         cost_partial: spent.partial(),
                     };
                 }
+            } else if retry {
+                // What it says next is another paragraph.
+                if !self.state.text().trim().is_empty() {
+                    let text = "\n\n".to_owned();
+                    self.state.push_text(&text);
+                    let _ = events.send(Event::Delta { id, text }).await;
+                }
+                self.state.close();
             } else if !last {
                 // What is still to come could not be read: not worth waiting.
                 if let Some(message) = self.limit_reached() {

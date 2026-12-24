@@ -1115,7 +1115,7 @@ impl Provider for MistralVibe {
         let (bridge, park_for, keep_for) = (self.bridge.clone(), self.park_for, self.keep_for);
         let lives = self.lives.clone();
         let thinking = thinking_of(request.reasoning);
-        Box::pin(try_stream! {
+        crate::imitation::guard(Box::pin(try_stream! {
             let mut taken = take(&lives, &request);
             'run: loop {
                 let reused = taken.is_some();
@@ -1265,7 +1265,7 @@ impl Provider for MistralVibe {
                     }
                 }
             }
-        })
+        }))
     }
 
     fn end_turn(&self, call_ids: &[String]) {
