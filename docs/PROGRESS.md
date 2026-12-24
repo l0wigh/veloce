@@ -886,3 +886,6 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 - **Done:** a reviewer (`judge_model`, else `light_model`, else `model`) says at the end of each turn whether the goal is reached, what is missing, or that the bot waits for the human (paused, reason `waiting`). It reads each `goal_done` and `plan_done` report, and refuses two in a turn at most. When it fails, the goal goes on as before.
 - **Changed:** `goal.resume` also starts a stopped or a reported goal again, with 20 more turns or 60 more minutes if they were used up; never past the spending cap. A message no longer starts a reported goal again. A new goal takes the place of a reported one.
 - **Limit:** a goal does not remember which plan it came from: resumed after another plan was approved, it goes on with that one. A model changed during a turn of a goal still leaves it running without a turn. An answer that comes while an update installs may start a turn that the restart cuts. An older Veloce does not read a goal paused for the reason `waiting`: it shows none.
+
+## 2026-12-24 — Files with a goal
+- **Fixed:** files attached to a `/goal` message stayed in the message field and never reached the bot. They now leave with the objective (`goal.start` takes `attachments`), and the start window lists them, takes more (button or paste) and waits for the uploads.

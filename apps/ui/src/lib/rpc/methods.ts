@@ -154,6 +154,7 @@ export interface Methods {
       cap_usd?: number;
       max_minutes?: number;
       plan_version?: number;
+      attachments?: string[];
     },
     Conversation
   >;

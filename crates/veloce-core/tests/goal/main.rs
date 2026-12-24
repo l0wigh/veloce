@@ -987,3 +987,36 @@ async fn dropping_the_plan_stops_its_goal() {
         (GoalPhase::Stopped, Some(GoalReason::Stop))
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn the_files_of_the_objective_are_read_with_it() {
+    let mut s = setup("goal-files");
+    let files = &s.f.team.attachments;
+    let mut upload = files.upload(1000).unwrap();
+    upload.write(b"a,b").unwrap();
+    let file = upload.finish("table.csv").unwrap();
+    s.f.script.calls("lead", vec![done("imported")]);
+    let limits = veloce_core::hub::GoalLimits {
+        max_turns: TURNS,
+        cap_usd: None,
+        max_minutes: None,
+    };
+    s.hub
+        .start_goal_with(
+            s.id,
+            "Import it".into(),
+            vec![file.id.clone()],
+            limits,
+            None,
+        )
+        .await
+        .unwrap();
+    let seen = until_phase(&mut s.window, GoalPhase::Reported).await;
+    // The windows show it, and the objective is only what was typed.
+    assert!(seen.iter().any(|e| matches!(e,
+        Event::UserMessage { text, attachments, .. }
+            if text == "Import it" && attachments.len() == 1 && attachments[0].id == file.id)));
+    assert_eq!(goal(&s.hub, s.id).objective, "Import it");
+    let sent = &s.f.script.requests("lead")[0].messages;
+    assert!(sent[0].plain_text().contains("table.csv"), "{sent:?}");
+}

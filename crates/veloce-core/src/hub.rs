@@ -760,6 +760,13 @@ impl Drop for Live {
     }
 }
 
+/// What stops a goal that is not reached.
+pub struct GoalLimits {
+    pub max_turns: u32,
+    pub cap_usd: Option<f64>,
+    pub max_minutes: Option<u32>,
+}
+
 impl Hub {
     /// `team` must have an open database.
     pub fn new(mut team: Team) -> Self {
@@ -1706,6 +1713,29 @@ impl Hub {
         max_minutes: Option<u32>,
         plan_version: Option<u32>,
     ) -> Result<Conversation, ConfigError> {
+        let limits = GoalLimits {
+            max_turns,
+            cap_usd,
+            max_minutes,
+        };
+        self.start_goal_with(id, objective, Vec::new(), limits, plan_version)
+            .await
+    }
+
+    /// [`Self::start_goal`] with uploaded files, sent with the objective.
+    pub async fn start_goal_with(
+        &self,
+        id: i64,
+        objective: String,
+        attachments: Vec<String>,
+        limits: GoalLimits,
+        plan_version: Option<u32>,
+    ) -> Result<Conversation, ConfigError> {
+        let GoalLimits {
+            max_turns,
+            cap_usd,
+            max_minutes,
+        } = limits;
         let objective = objective.trim().to_owned();
         let refuse = |message: String| Err(Self::memory(message));
         if objective.is_empty() {
@@ -1838,7 +1868,7 @@ impl Hub {
             live.tell_plan(None);
         }
         live.tell_goal(before);
-        if let Err(e) = self.send(id, objective, None).await {
+        if let Err(e) = self.send_with(id, objective, None, attachments).await {
             // Nothing started: no goal, and the plan stays to approve.
             let _ = store.change_goal_state(id, |_| Ok(conversation.goal_state.clone()));
             live.tell_goal(conversation.goal_state);

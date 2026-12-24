@@ -277,8 +277,8 @@
   }
 
   function paste(e: ClipboardEvent) {
-    // A dialog over the chat has its own fields.
-    if ((e.target as Element).closest?.("dialog")) return;
+    // A dialog over the chat has its own fields; the goal window takes files too.
+    if (goalWindow === null && (e.target as Element).closest?.("dialog")) return;
     const found = pasted(e.clipboardData);
     if (!found.length) return;
     e.preventDefault();
@@ -427,10 +427,13 @@
   <GoalWindow
     {id}
     objective={goalWindow}
+    {files}
+    onattach={() => picker.click()}
     onclose={() => (goalWindow = null)}
-    onstarted={() => {
+    onstarted={(sent) => {
       goalWindow = null;
       draftFiles.setText(id, "");
+      draftFiles.remove(id, sent);
       onsent();
     }}
   />

@@ -773,3 +773,53 @@ async function launchedWindow(page: Page) {
   await expect(win).toHaveCount(0);
   await expect(bar(page).getByRole("img", { name: "Running" })).toBeVisible();
 }
+
+for (const [device, options] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
+  test(`${device}: the files of a /goal message leave with the objective`, async ({ veloce, browsers }) => {
+    await veloce.install({ atlas: bot("atlas", "yolo", TOOLS) });
+    const page = await browsers.paired(options);
+    await newConversation(page, "atlas");
+    const file = (name: string) => ({ name, mimeType: "text/plain", buffer: Buffer.from(name) });
+    const written = page.locator("form:has([data-composer])").getByRole("list", { name: "Attached files" });
+    await page.locator("form input[type=file]").setInputFiles([file("one.txt"), file("two.txt")]);
+    await expect(written.getByRole("listitem")).toHaveCount(2);
+    await prompt(page).fill(`/goal ${QUICK}`);
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+
+    // The window lists them; one is removed, another chosen, one more pasted.
+    const win = windowOf(page);
+    const listed = win.getByRole("list", { name: "Attached files" });
+    await expect(listed).toContainText("one.txt");
+    await listed.getByRole("listitem").filter({ hasText: "two.txt" }).getByRole("button").click();
+    const chooser = page.waitForEvent("filechooser");
+    await win.getByRole("button", { name: "Attach files" }).click();
+    await (await chooser).setFiles([file("three.txt")]);
+    await expect(win).toBeVisible();
+    await win.evaluate((dialog) => {
+      const data = new DataTransfer();
+      data.items.add(new File(["four"], "four.txt", { type: "text/plain" }));
+      dialog.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
+    });
+    await expect(listed.getByRole("listitem")).toHaveCount(3);
+    const box = (await listed.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(options.viewport!.width);
+    await page.screenshot({ path: `test-results/goal-files-${device}.png` });
+
+    // Cancelled, nothing is lost.
+    await win.getByRole("button", { name: "Cancel" }).click();
+    await expect(written.getByRole("listitem")).toHaveCount(3);
+    await prompt(page).press("Enter");
+    if (device === "phone") await page.getByRole("button", { name: "Send", exact: true }).click();
+    await win.getByRole("button", { name: "Start", exact: true }).click();
+    await expect(win).toHaveCount(0);
+    await expect(written).toHaveCount(0);
+
+    // In the thread, after a reload too.
+    const thread = page.locator(".scroll");
+    for (const again of [false, true]) {
+      if (again) await page.reload();
+      for (const name of ["one.txt", "three.txt", "four.txt"]) await expect(thread.getByText(name).first()).toBeVisible();
+      await expect(thread.getByText("two.txt")).toHaveCount(0);
+    }
+  });
+}

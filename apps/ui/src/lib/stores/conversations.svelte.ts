@@ -93,9 +93,11 @@ export class ConversationStore {
     objective: string,
     limits: { max_turns: number; cap_usd?: number; max_minutes?: number },
     planVersion?: number,
+    attachments: string[] = [],
   ) {
+    const files = attachments.length ? { attachments } : {};
     const plan = planVersion === undefined ? {} : { plan_version: planVersion };
-    this.replace(await this.client.call("goal.start", { conversation: id, objective, ...limits, ...plan }));
+    this.replace(await this.client.call("goal.start", { conversation: id, objective, ...limits, ...plan, ...files }));
   }
 
   async stopGoal(id: number) {
