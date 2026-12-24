@@ -425,7 +425,8 @@ impl Session {
                 message.replies,
                 message.nudge,
             );
-            if let (true, Some(slot)) = (by_human, &self.agent.goal_slot) {
+            let planning = self.agent.plan.load(Ordering::SeqCst);
+            if let (true, Some(slot)) = (by_human && !planning, &self.agent.goal_slot) {
                 goal::heard(slot);
             }
             // A turn under a goal counts, and spends from the goal's cap.
@@ -463,6 +464,14 @@ impl Session {
             };
             // A partial answer stays in the history; a turn with nothing leaves it.
             let outcome = self.agent.finish();
+            let mut stopped = false;
+            while let Ok(command) = commands.try_recv() {
+                stopped |= matches!(command, Command::Cancel);
+                inbox.push(command);
+            }
+            // What the reviewer said does not count what came since: an answer
+            // from the background, a message of the human.
+            let since = !outcome.answered.is_empty() || !inbox.is_empty();
             for answered in outcome.answered {
                 let _ = events.send(answered).await;
             }
@@ -473,7 +482,10 @@ impl Session {
             // whoever sees the end knows the goal's state.
             let settled = match (&self.agent.goal_slot, &self.agent.goal_meter) {
                 (Some(slot), Some(meter)) => {
-                    let facts = std::mem::take(&mut *goal::Facts::lock(&self.agent.facts));
+                    let mut facts = std::mem::take(&mut *goal::Facts::lock(&self.agent.facts));
+                    if since && facts.report.is_none() {
+                        facts.check = None;
+                    }
                     Some(goal::settle(
                         slot,
                         meter,
@@ -491,7 +503,6 @@ impl Session {
                 let _ = events.send(Event::Goal { goal: Some(goal) }).await;
             }
             // Sent before the end of the turn, not read yet.
-            let mut stopped = false;
             while let Ok(command) = commands.try_recv() {
                 stopped |= matches!(command, Command::Cancel);
                 inbox.push(command);

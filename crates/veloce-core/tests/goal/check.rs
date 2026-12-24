@@ -338,3 +338,19 @@ async fn a_goal_that_replaces_a_reported_one_ends_its_plan() {
     assert!(plan_of(hub, id).is_none());
     assert!(!goal(hub, id).from_plan);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_message_in_plan_mode_leaves_the_goal_paused() {
+    let mut s = setup("check-planning");
+    s.f.script.text("lead", "I need the key");
+    s.f.script.text("checker", WAIT);
+    start(&s.hub, s.id, "Publish it").await;
+    until_phase(&mut s.window, GoalPhase::Paused).await;
+    proposed(&mut s).await;
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert_eq!(
+        reason(&s.hub, s.id),
+        (GoalPhase::Paused, Some(GoalReason::Waiting))
+    );
+    assert_eq!(s.f.script.requests("lead").len(), 2);
+}

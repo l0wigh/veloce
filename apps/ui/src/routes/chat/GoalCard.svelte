@@ -4,7 +4,7 @@
   import { Button, Card, Chip, Icon, Markdown, PixelIcon, showError } from "../../lib/ui";
   import { visible } from "../permissions/visible";
   import Confetti from "./Confetti.svelte";
-  import { elapsedText, failed, money, capText, DEFAULT_TURNS, resumable, subscription } from "./goals";
+  import { capped, elapsedText, failed, money, capText, DEFAULT_TURNS, resumable, subscription } from "./goals";
   import { t } from "./messages";
 
   /**
@@ -52,12 +52,12 @@
   );
   /** What "Resume" adds, or why there is no such key. */
   const tip = $derived(
-    goal.reason === "turns"
-      ? t("goal_resume_turns", { n: DEFAULT_TURNS })
-      : goal.reason === "time"
-        ? t("goal_resume_time")
-        : goal.reason === "cap"
-          ? t("goal_resume_cap")
+    goal.reason === "cap" || capped(goal)
+      ? t("goal_resume_cap")
+      : goal.reason === "turns"
+        ? t("goal_resume_turns", { n: DEFAULT_TURNS })
+        : goal.reason === "time"
+          ? t("goal_resume_time")
           : "",
   );
   const note = $derived(goal.note?.trim());
@@ -115,9 +115,9 @@
         {@render review()}
         {@render stats()}
         <div class="foot">
-          <span class="tip">{t("goal_reported_tip")}</span>
+          <span class="tip">{capped(goal) ? t("goal_resume_cap") : t("goal_reported_tip")}</span>
           <div class="keys">
-            {@render resume(t("goal_continue"))}
+            {#if !capped(goal)}{@render resume(t("goal_continue"))}{/if}
             <Button
               variant="primary"
               busy={busy === "confirm"}

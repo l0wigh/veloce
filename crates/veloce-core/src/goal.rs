@@ -476,6 +476,8 @@ pub(crate) fn stop_waiting(slot: &Slot) -> Option<GoalState> {
     })
     .ok()
     .flatten()
+    // Stopped by another way: told again, after the wait it was told before.
+    .or_else(|| slot.get().filter(|g| g.phase == GoalPhase::Stopped))
 }
 
 #[cfg(test)]

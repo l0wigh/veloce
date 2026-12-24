@@ -76,6 +76,9 @@ describe("resuming a stopped goal", () => {
       expect(resumable(goal({ phase: "stopped", reason })), reason).toBe(true);
     }
     expect(resumable(goal({ phase: "stopped", reason: "cap" }))).toBe(false);
+    const spent = { phase: "stopped", reason: "stop", cap_microusd: 10 } as const;
+    expect(resumable(goal({ ...spent, spent_microusd: 10 }))).toBe(false);
+    expect(resumable(goal({ ...spent, spent_microusd: 9 }))).toBe(true);
     for (const phase of ["running", "paused", "reported", "done"] as const) {
       expect(resumable(goal({ phase })), phase).toBe(false);
     }

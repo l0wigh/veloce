@@ -429,3 +429,81 @@ async fn a_new_model_does_not_leave_the_goal_waiting_for_a_window() {
     quiet().await;
     assert_eq!(reason(&s.hub, s.id), (GoalPhase::Reported, None));
 }
+
+const HOLD: &str = r#"{"verdict": "wait", "reason": "x has not answered"}"#;
+
+/// The answer falls at every point of the end of the turn, while a reviewer
+/// says that the bot waits: it would pause a goal whose answer is there.
+#[tokio::test(start_paused = true)]
+async fn an_answer_that_came_goes_before_what_the_reviewer_says() {
+    for steps in 0..40 {
+        let mut s = served("wait-reviewed");
+        let (x, end) = (holds(&s.f, "x", "found"), Arc::new(Semaphore::new(0)));
+        s.f.script.calls("lead", vec![later("x")]);
+        s.f.script
+            .on("lead", Gate::Open, Reply::Halves("I ", "wait", end.clone()));
+        s.f.script.text("checker", HOLD);
+        s.f.script.calls("lead", vec![done("finished")]);
+        start(&s.hub, s.id, "Go on").await;
+        while s.f.script.requests("lead").len() < 2 || s.f.script.requests("x").is_empty() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        let first = steps % 2 == 0;
+        if first { &x } else { &end }.add_permits(1);
+        for _ in 0..steps / 2 {
+            tokio::task::yield_now().await;
+        }
+        if first { &end } else { &x }.add_permits(1);
+        quiet().await;
+        assert_eq!(goal(&s.hub, s.id).phase, GoalPhase::Reported, "{steps}");
+        assert_eq!(answers(&s.f, "found"), 1, "{steps}");
+        s.window = s.hub.open(s.id).unwrap();
+        s.clean();
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_that_comes_while_the_reviewer_reads_goes_before_it() {
+    let mut s = served("wait-reviewer-message");
+    works(&s.f, "one");
+    let read = Arc::new(Semaphore::new(0));
+    let sure = r#"{"verdict": "done", "reason": "It is there"}"#;
+    s.f.script
+        .on("checker", Gate::Held(read.clone()), Reply::Text(sure));
+    works(&s.f, "both");
+    s.f.script.text("checker", sure);
+    start(&s.hub, s.id, "Go on").await;
+    while s.f.script.requests("checker").is_empty() {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    s.hub
+        .send(s.id, "the other one too".into(), None)
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    read.add_permits(1);
+    until_phase(&mut s.window, GoalPhase::Reported).await;
+    assert_eq!(goal(&s.hub, s.id).turn, 2);
+    assert_eq!(s.f.script.requests("checker").len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_that_comes_during_a_turn_that_fails_is_kept() {
+    let mut s = served("wait-late-fail");
+    asks(&s.f, &["x", "y"]);
+    let (x, y) = (holds(&s.f, "x", "from x"), holds(&s.f, "y", "from y"));
+    start(&s.hub, s.id, "Go on").await;
+    one_turn(&mut s.window).await;
+    let fail = Arc::new(Semaphore::new(0));
+    s.f.script.on("lead", Gate::Held(fail.clone()), Reply::Fail);
+    s.f.script.calls("lead", vec![done("finished")]);
+    x.add_permits(1);
+    while s.f.script.requests("lead").len() < 3 {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    y.add_permits(1);
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    fail.add_permits(1);
+    until_phase(&mut s.window, GoalPhase::Reported).await;
+    assert_eq!((answers(&s.f, "from x"), answers(&s.f, "from y")), (1, 1));
+}

@@ -2421,7 +2421,8 @@ impl Hub {
         }
         // What the goal waited for may be in this message: it is back under way.
         // Not once its cap is reached, where no model call could start.
-        if conversation.goal_state.as_ref().is_some_and(goal::held) {
+        // Nor in plan mode, where a goal does not run.
+        if !conversation.plan && conversation.goal_state.as_ref().is_some_and(goal::held) {
             let store = self.team.store()?;
             let back = store.change_goal_state(id, |state| {
                 Ok(state.map(|mut g| {

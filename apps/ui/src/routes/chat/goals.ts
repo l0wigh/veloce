@@ -91,7 +91,11 @@ export function goalFree(goal: GoalState | undefined): boolean {
  * "Resume" on a stopped goal: the server gives more turns or time if they ran
  * out, but never goes over a spending cap.
  */
-export const resumable = (goal: GoalState) => goal.phase === "stopped" && goal.reason !== "cap";
+export const resumable = (goal: GoalState) => goal.phase === "stopped" && goal.reason !== "cap" && !capped(goal);
+
+/** The spending cap is reached: the server refuses to start this goal again. */
+export const capped = (goal: GoalState) =>
+  goal.cap_microusd !== undefined && goal.spent_microusd >= goal.cap_microusd;
 
 /**
  * The goal of a plan is confirmed on its own card, where it can also go on:

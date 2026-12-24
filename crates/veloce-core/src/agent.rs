@@ -476,11 +476,11 @@ impl Agent {
     pub(crate) fn finish(&mut self) -> Outcome {
         self.deactivate_durable();
         self.state.close();
-        let late = self.state.asks.close();
+        let mut late = self.state.asks.close();
         let id = self.state.id;
         let mut answered: Vec<Event> = late.iter().filter_map(|a| answer_event(id, a)).collect();
         if !late.is_empty() && !self.state.done.is_empty() {
-            self.state.beside(late);
+            self.state.beside(std::mem::take(&mut late));
         }
         let done = std::mem::take(&mut self.state.done);
         // A provider may still wait for results, after an interruption.
@@ -504,10 +504,10 @@ impl Agent {
             // The answers of durable tickets go with the message: they are
             // said again at the start of the next turn.
             if self.history.last().is_some_and(|m| m.role == Role::Tool) {
-                let answers = self.history.pop().map(|m| m.content);
-                if let (Some(answers), Some((tasks, id))) = (answers, self.durable()) {
-                    tasks.conversation(id).give_back(answers);
-                }
+                late.extend(self.history.pop().into_iter().flat_map(|m| m.content));
+            }
+            if let (false, Some((tasks, id))) = (late.is_empty(), self.durable()) {
+                tasks.conversation(id).give_back(late);
             }
             self.history.pop();
         } else if !self.passed || !text.is_empty() {
@@ -1768,7 +1768,12 @@ impl Agent {
 
     /// The end of a turn that reported nothing: the reviewer says whether the
     /// goal is reached. Not asked when something else decides what follows.
-    async fn review_turn(&self, turn: &str, events: &mpsc::Sender<Event>, inbox: Option<&Inbox>) {
+    async fn review_turn(
+        &mut self,
+        turn: &str,
+        events: &mpsc::Sender<Event>,
+        inbox: Option<&Inbox>,
+    ) {
         // What it said of a refused report is about an earlier step.
         goal::Facts::lock(&self.facts).check = None;
         let asked = goal::Facts::lock(&self.facts).asked;
@@ -1777,6 +1782,12 @@ impl Agent {
                 .is_some_and(|(tasks, conversation)| tasks.busy(conversation))
         };
         if asked || inbox.is_some_and(|i| !i.is_empty()) || busy() {
+            return;
+        }
+        // After `busy`: an answer is handed over before its ticket closes. The
+        // next turn reads it, and the reviewer would judge without it.
+        self.state.asks.collect();
+        if !self.state.asks.ready.is_empty() {
             return;
         }
         let check = self.check_goal(None, turn, events).await;
@@ -1847,7 +1858,12 @@ impl Agent {
                     matches!(p, ContentPart::Text { text } if text.trim() == goal.objective.trim())
                 })
         };
-        let from = self.history.iter().rposition(said).unwrap_or(0);
+        let from = self.history.iter().rposition(said);
+        let earlier = match (from, &self.archive) {
+            (None, Some(archive)) => archive.summary.clone(),
+            _ => None,
+        };
+        let from = from.unwrap_or(0);
         let mut messages = self.history[from..].to_vec();
         let begun = messages.iter().rposition(|m| m.role == Role::User);
         messages.extend(self.state.done.iter().cloned());
@@ -1864,6 +1880,7 @@ impl Agent {
         let case = goal_check::Case {
             objective: &goal.objective,
             plan,
+            earlier,
             messages: &messages,
             turn: begun.unwrap_or(0),
             report,
