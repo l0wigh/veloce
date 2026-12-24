@@ -58,4 +58,12 @@ errors: number, idle_turns: number,
  * Started from an approved plan: `plan_done` reports on both, and
  * `goal_done` is not offered.
  */
-from_plan?: boolean, };
+from_plan?: boolean, 
+/**
+ * What the reviewer last said of the goal, in a sentence.
+ */
+note?: string, 
+/**
+ * Running, but no turn starts before background work of the bot answers.
+ */
+waiting?: boolean, };

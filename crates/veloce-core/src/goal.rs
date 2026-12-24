@@ -208,6 +208,7 @@ pub(crate) fn nudge(goal: &GoalState) -> Nudge {
         cap_microusd: goal.cap_microusd,
         elapsed_minutes: elapsed,
         max_minutes: goal.max_minutes,
+        reason: None,
         text,
     }
 }
@@ -390,6 +391,8 @@ mod tests {
             errors: 0,
             idle_turns: 0,
             from_plan: false,
+            note: None,
+            waiting: false,
         }
     }
 

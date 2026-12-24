@@ -671,6 +671,8 @@ pub enum GoalReason {
     Subscription,
     /// Paused: the server restarted.
     Restart,
+    /// Paused: the bot waits for the human or for something outside.
+    Waiting,
 }
 
 /// The goal of a conversation: what was asked, the limits and the count so far.
@@ -730,6 +732,14 @@ pub struct GoalState {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(test, ts(optional, as = "Option<bool>"))]
     pub from_plan: bool,
+    /// What the reviewer last said of the goal, in a sentence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub note: Option<String>,
+    /// Running, but no turn starts before background work of the bot answers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(optional, as = "Option<bool>"))]
+    pub waiting: bool,
 }
 
 /// The line that starts a turn of a goal: said to the model, shown to the
@@ -754,6 +764,10 @@ pub struct Nudge {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub max_minutes: Option<u32>,
+    /// What is missing, according to the reviewer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub reason: Option<String>,
     /// What the model reads.
     #[serde(default)]
     pub text: String,

@@ -1,7 +1,12 @@
 //! Goal mode: the server starts a new turn each time one ends, until the bot
 //! reports with `goal_done` or a stop is reached.
 
+#[path = "../script/mod.rs"]
 mod script;
+
+mod check;
+mod resume;
+mod wait;
 
 use std::time::Duration;
 
@@ -18,7 +23,7 @@ const TURNS: u32 = 20;
 
 fn lead(f: &Fixture, extra: &str) {
     let spec = format!(
-        "name='lead'\nprovider='s'\nmodel='lead'\npolicy='yolo'\n\
+        "name='lead'\nprovider='s'\nmodel='lead'\njudge_model='checker'\npolicy='yolo'\n\
          tools=['ask','subagent','read','write']\n{extra}"
     );
     std::fs::write(f.team.global.join("bots/lead.toml"), spec).unwrap();

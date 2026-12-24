@@ -1755,6 +1755,8 @@ impl Hub {
             errors: 0,
             idle_turns: 0,
             from_plan: plan_version.is_some(),
+            note: None,
+            waiting: false,
         };
         let before = store
             .change_goal_state(id, |current| match current {
