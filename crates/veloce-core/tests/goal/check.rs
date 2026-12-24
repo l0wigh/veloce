@@ -298,3 +298,43 @@ async fn a_message_that_waits_goes_before_the_reviewer() {
     assert_eq!(asked.len(), 1);
     assert!(asked[0].contains("and the other one"), "{}", asked[0]);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_message_sent_while_the_reviewer_says_wait_starts_the_goal_again() {
+    let mut s = setup("check-race");
+    let (f, hub, id) = (&s.f, &s.hub, s.id);
+    f.script.text("lead", "I need the key");
+    let held = std::sync::Arc::new(tokio::sync::Semaphore::new(0));
+    f.script
+        .on("checker", Gate::Held(held.clone()), Reply::Text(WAIT));
+    works(f, "published");
+    f.script.text("checker", DONE);
+    start(hub, id, "Publish it").await;
+    while f.script.requests("checker").is_empty() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    hub.send(id, "here it is".into(), None).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    held.add_permits(1);
+    until_phase(&mut s.window, GoalPhase::Reported).await;
+    assert_eq!(goal(hub, id).turn, 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_goal_that_replaces_a_reported_one_ends_its_plan() {
+    let mut s = setup("check-replaced");
+    proposed(&mut s).await;
+    let (f, hub, id) = (&s.f, &s.hub, s.id);
+    works(f, "exported");
+    f.script.text("checker", DONE);
+    hub.start_goal(id, "Run the plan".into(), TURNS, None, None, Some(1))
+        .await
+        .unwrap();
+    until_phase(&mut s.window, GoalPhase::Reported).await;
+    works(f, "moved");
+    f.script.text("checker", DONE);
+    start(hub, id, "Move the file").await;
+    until_phase(&mut s.window, GoalPhase::Reported).await;
+    assert!(plan_of(hub, id).is_none());
+    assert!(!goal(hub, id).from_plan);
+}

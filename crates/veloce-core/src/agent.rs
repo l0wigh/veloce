@@ -501,6 +501,14 @@ impl Agent {
             .collect::<Vec<_>>()
             .join("\n");
         if done.is_empty() && !self.passed {
+            // The answers of durable tickets go with the message: they are
+            // said again at the start of the next turn.
+            if self.history.last().is_some_and(|m| m.role == Role::Tool) {
+                let answers = self.history.pop().map(|m| m.content);
+                if let (Some(answers), Some((tasks, id))) = (answers, self.durable()) {
+                    tasks.conversation(id).give_back(answers);
+                }
+            }
             self.history.pop();
         } else if !self.passed || !text.is_empty() {
             self.history.extend(done);

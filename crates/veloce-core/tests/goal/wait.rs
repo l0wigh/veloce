@@ -387,32 +387,45 @@ async fn an_old_signal_starts_no_turn() {
 
 #[tokio::test(start_paused = true)]
 async fn the_wait_goes_on_once_the_conversation_is_opened_again() {
-    // The model changes, which closes the conversation; the answer comes after
-    // it is opened again, or before.
-    for (name, reopened_first) in [("wait-reopen", true), ("wait-reopen-late", false)] {
-        let (mut s, held) = waiting(name).await;
-        s.f.script.calls("lead", vec![done("finished")]);
-        s.hub.set_model(s.id, Some(("s", "lead"))).await.unwrap();
-        if reopened_first {
-            s.window = s.hub.open(s.id).unwrap();
-            quiet().await;
-            assert_eq!(s.f.script.requests("lead").len(), 2);
-            assert_eq!(
-                s.hub.conversation(s.id).unwrap().state,
-                Some(ConversationState::Idle)
-            );
-            held.add_permits(1);
-        } else {
-            held.add_permits(1);
-            quiet().await;
-            // Nobody opened it: nothing runs.
-            assert_eq!(s.f.script.requests("lead").len(), 2);
-            s.window = s.hub.open(s.id).unwrap();
-        }
-        until_phase(&mut s.window, GoalPhase::Reported).await;
-        quiet().await;
-        assert_eq!(answers(&s.f, "found"), 1);
-        assert_eq!(s.f.script.requests("lead").len(), 3);
-        assert_eq!(goal(&s.hub, s.id).turn, 2);
-    }
+    // The model changes, which closes the conversation.
+    let (mut s, held) = waiting("wait-reopen").await;
+    s.f.script.calls("lead", vec![done("finished")]);
+    s.hub.set_model(s.id, Some(("s", "lead"))).await.unwrap();
+    s.window = s.hub.open(s.id).unwrap();
+    quiet().await;
+    assert_eq!(s.f.script.requests("lead").len(), 2);
+    assert_eq!(
+        s.hub.conversation(s.id).unwrap().state,
+        Some(ConversationState::Idle)
+    );
+    held.add_permits(1);
+    until_phase(&mut s.window, GoalPhase::Reported).await;
+    quiet().await;
+    assert_eq!(answers(&s.f, "found"), 1);
+    assert_eq!(s.f.script.requests("lead").len(), 3);
+    assert_eq!(goal(&s.hub, s.id).turn, 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_is_said_again_if_the_turn_it_started_fails_at_once() {
+    let (mut s, held) = waiting("wait-fail").await;
+    s.f.script.on("lead", Gate::Open, Reply::Fail);
+    s.f.script.calls("lead", vec![done("finished")]);
+    held.add_permits(1);
+    until_phase(&mut s.window, GoalPhase::Reported).await;
+    assert_eq!(s.f.script.requests("lead").len(), 4);
+    assert_eq!(answers(&s.f, "found"), 1);
+    // Once, and nothing is left of the turn that failed.
+    let kept = history(&s.hub, s.id);
+    assert_eq!(nudges(&kept).len(), 1, "{kept:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_model_does_not_leave_the_goal_waiting_for_a_window() {
+    let (s, held) = waiting("wait-closed").await;
+    s.hub.set_model(s.id, Some(("s", "other"))).await.unwrap();
+    s.f.script.calls("other", vec![done("finished")]);
+    held.add_permits(1);
+    quiet().await;
+    assert_eq!(reason(&s.hub, s.id), (GoalPhase::Reported, None));
 }

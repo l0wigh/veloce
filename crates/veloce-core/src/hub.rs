@@ -38,8 +38,6 @@ const MAX_TITLE: usize = 200;
 /// Least delay between two pulses of a conversation, but for the changes
 /// that cannot wait.
 const PULSE_EVERY: Duration = Duration::from_millis(500);
-/// Working time given to a goal that starts again with none left, in minutes.
-const MORE_MINUTES: u32 = 60;
 
 /// What may be worth telling someone who is away.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -493,27 +491,6 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
             live.keep_traces(s);
             s.journal.clear();
         });
-    }
-}
-
-/// The goal has no money left: no model call can start.
-fn cap_reached(goal: &GoalState) -> bool {
-    goal.cap_microusd
-        .is_some_and(|cap| goal.spent_microusd >= cap)
-}
-
-/// The goal is back under way, with more turns or time if none is left.
-fn run_again(goal: &mut GoalState) {
-    goal.phase = GoalPhase::Running;
-    goal.reason = None;
-    goal.waiting = false;
-    (goal.errors, goal.idle_turns) = (0, 0);
-    if goal.turn >= goal.max_turns {
-        goal.max_turns = goal.turn + goal::DEFAULT_TURNS;
-    }
-    if goal::remaining(goal).is_some_and(|left| left.is_zero()) {
-        let used = u32::try_from(goal.elapsed_ms.div_ceil(60_000)).unwrap_or(u32::MAX);
-        goal.max_minutes = Some(used.saturating_add(MORE_MINUTES));
     }
 }
 
@@ -1506,6 +1483,7 @@ impl Hub {
         released(|| store.set_folder(id, folder.as_deref()))
             .await
             .map_err(Self::memory)?;
+        self.wait_on(id);
         self.conversation(id)
     }
 
@@ -1521,7 +1499,19 @@ impl Hub {
         released(|| store.set_model(id, model))
             .await
             .map_err(Self::memory)?;
+        self.wait_on(id);
         self.conversation(id)
+    }
+
+    /// Opens again a conversation that was closed while its goal waited for
+    /// background work: nobody else would start the turn that reads the answer.
+    fn wait_on(&self, id: i64) {
+        let waits = |g: GoalState| g.phase == GoalPhase::Running && g.waiting;
+        let goal = self.conversation(id).ok().and_then(|c| c.goal_state);
+        if goal.is_some_and(waits) {
+            // Refused now, it is opened with its next message.
+            let _ = self.live(id);
+        }
     }
 
     /// The conversation as the interfaces see it.
@@ -1837,11 +1827,25 @@ impl Hub {
             live.plan.store(false, Ordering::SeqCst);
             live.tell_plan(Some(a.clone()));
         }
+        // The plan of the reported goal it takes the place of ends with it, or
+        // the bot would be told to carry out both.
+        let replaced = conversation.goal_state.as_ref();
+        let ended = approved.is_none()
+            && conversation.plan_state.is_some()
+            && replaced.is_some_and(|g| g.from_plan && g.phase == GoalPhase::Reported);
+        if ended {
+            let _ = store.change_plan_state(id, |_| Ok(None));
+            live.tell_plan(None);
+        }
         live.tell_goal(before);
         if let Err(e) = self.send(id, objective, None).await {
             // Nothing started: no goal, and the plan stays to approve.
             let _ = store.change_goal_state(id, |_| Ok(conversation.goal_state.clone()));
             live.tell_goal(conversation.goal_state);
+            if ended {
+                let _ = store.change_plan_state(id, |_| Ok(conversation.plan_state.clone()));
+                live.tell_plan(conversation.plan_state);
+            }
             if let Some(a) = approved {
                 let back = PlanState {
                     phase: PlanPhase::Proposed,
@@ -1877,9 +1881,9 @@ impl Hub {
             })
             .map_err(Self::memory)?;
         live.tell_goal(stopped);
-        if live.state() != ConversationState::Idle {
-            let _ = live.commands.send(Command::Cancel).await;
-        }
+        // Even if it seems idle: background work may just have started a turn.
+        // Without one, it does nothing.
+        let _ = live.commands.send(Command::Cancel).await;
         self.conversation(id)
     }
 
@@ -1922,9 +1926,11 @@ impl Hub {
                     Some(g) if matches!(g.phase, GoalPhase::Running | GoalPhase::Done) => {
                         Err(veloce_i18n::t!("core.hub.goal_not_paused"))
                     }
-                    Some(g) if cap_reached(&g) => Err(veloce_i18n::t!("core.hub.goal_cap_reached")),
+                    Some(g) if goal::cap_reached(&g) => {
+                        Err(veloce_i18n::t!("core.hub.goal_cap_reached"))
+                    }
                     Some(mut g) => {
-                        run_again(&mut g);
+                        goal::run_again(&mut g);
                         (g.report, g.note) = (None, None);
                         Ok(Some(g))
                     }
@@ -2415,15 +2421,12 @@ impl Hub {
         }
         // What the goal waited for may be in this message: it is back under way.
         // Not once its cap is reached, where no model call could start.
-        let held = |g: &GoalState| {
-            g.phase == GoalPhase::Paused && g.reason == Some(GoalReason::Waiting) && !cap_reached(g)
-        };
-        if conversation.goal_state.as_ref().is_some_and(held) {
+        if conversation.goal_state.as_ref().is_some_and(goal::held) {
             let store = self.team.store()?;
             let back = store.change_goal_state(id, |state| {
                 Ok(state.map(|mut g| {
-                    if held(&g) {
-                        run_again(&mut g);
+                    if goal::held(&g) {
+                        goal::run_again(&mut g);
                     }
                     g
                 }))

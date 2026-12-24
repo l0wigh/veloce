@@ -169,7 +169,8 @@ async fn the_bot_is_started_again_until_it_reports() {
     let g = goal(&hub, id);
     assert_eq!((g.phase, g.turn), (GoalPhase::Reported, 3));
     assert_eq!(g.report.as_deref(), Some("All 38 files moved"));
-    assert_eq!((g.spent_microusd > 0, g.priced_calls), (true, 5));
+    // Those of the bot, and one of the reviewer for each turn.
+    assert_eq!((g.spent_microusd > 0, g.priced_calls), (true, 5 + 3));
 
     // 2 + 2 + 1 requests, with the tool from the first one on.
     let requests = f.script.requests("lead");
@@ -790,11 +791,15 @@ policy='smart'
         .calls("lead", vec![("shell", json!({"command": "echo hello"}))]);
     f.script.text("lead", "two");
     f.script.calls("lead", vec![done("done")]);
+    // The same model reviews the goal: two tries after the first turn.
+    f.script.text("jj", "unreadable");
+    f.script.text("jj", "unreadable");
     f.script
         .text("jj", r#"{"allow": true, "reason": "harmless"}"#);
     start(&hub, id, "Migrate the tests").await;
     until_phase(&mut window, GoalPhase::Reported).await;
-    let judged = f.script.requests("jj");
+    let mut judged = f.script.requests("jj");
+    judged.retain(|r| r.messages[0].plain_text().contains("\"flagged_because\""));
     assert_eq!(judged.len(), 1, "the shell call of the second turn");
     let asked = judged[0].messages[0].plain_text();
     assert!(

@@ -1,9 +1,6 @@
 //! The reviewer of a goal: a model that reads what was asked and what was done,
 //! and says whether the goal is reached, or what is missing.
 
-// Until the turns call it.
-#![allow(dead_code)]
-
 use serde_json::{Value, json};
 use veloce_proto::{ContentPart, Message, Role, ToolCall, Usage};
 use veloce_providers::Provider;
@@ -12,7 +9,7 @@ use crate::judge::{Failure, consult};
 use crate::{goal, plan};
 
 /// Characters of the plan.
-const MAX_PLAN: usize = 16_000;
+const MAX_PLAN: usize = crate::plan_file::MAX_PLAN;
 /// Characters of what the human and the bot wrote, the latest kept.
 const MAX_TEXTS: usize = 16_000;
 /// A message that would be cut shorter than this is left out.
@@ -139,13 +136,37 @@ fn texts(messages: &[Message]) -> (Vec<Value>, usize) {
         }
     }
     let mut room = MAX_TEXTS;
+    // What the human asked is not pushed out by what the bot says since.
+    let human: usize = (all.iter().filter(|(from, _)| *from == "human"))
+        .map(|(_, text)| text.chars().count())
+        .sum();
+    let mut reserved = human.min(MAX_TEXTS / 2);
+    let mut full = false;
     let mut kept = Vec::new();
     for (from, text) in all.iter().rev() {
-        if room < MIN_TEXT && text.chars().count() > room {
+        let bot = *from == "bot";
+        let free = if bot {
+            room.saturating_sub(reserved)
+        } else {
+            room
+        };
+        // Older texts of the bot would leave a hole.
+        if bot && full {
+            continue;
+        }
+        if free < MIN_TEXT && text.chars().count() > free {
+            if bot {
+                full = true;
+                continue;
+            }
             break;
         }
-        let text = tail(text, room);
-        room = room.saturating_sub(text.chars().count());
+        let text = tail(text, free);
+        let taken = text.chars().count();
+        room = room.saturating_sub(taken);
+        if !bot {
+            reserved = reserved.saturating_sub(taken);
+        }
         kept.push(json!({"from": from, "text": text}));
     }
     kept.reverse();
@@ -620,17 +641,19 @@ mod tests {
             Message::text(Role::User, "last"),
         ];
         let (shown, left_out) = texts(&messages);
-        assert_eq!((shown.len(), left_out), (3, 1));
+        // What the bot says pushes out no message of the human.
+        assert_eq!((shown.len(), left_out), (4, 0));
         assert_eq!(size(&shown), MAX_TEXTS);
-        let cut = shown[0]["text"].as_str().unwrap();
+        assert_eq!(shown[0], json!({"from": "human", "text": "first"}));
+        let cut = shown[1]["text"].as_str().unwrap();
         assert!(cut.starts_with(CUT) && cut.ends_with("éend"));
-        assert_eq!(shown[2], json!({"from": "human", "text": "last"}));
+        assert_eq!(shown[3], json!({"from": "human", "text": "last"}));
 
         // Too little room left for a piece of the next one.
         messages[2] = Message::text(Role::Assistant, "ü".repeat(MAX_TEXTS - 100));
         let (shown, left_out) = texts(&messages);
-        assert_eq!((shown.len(), left_out), (2, 2));
-        assert_eq!(size(&shown), MAX_TEXTS - 96);
+        assert_eq!((shown.len(), left_out), (3, 1));
+        assert_eq!(size(&shown), MAX_TEXTS - 91);
     }
 
     #[test]

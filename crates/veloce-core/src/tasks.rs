@@ -135,6 +135,17 @@ impl ConversationTasks {
         true
     }
 
+    /// Keeps again the answers given to a turn that left nothing.
+    pub fn give_back(&self, answers: Vec<ContentPart>) {
+        let mut pending = lock(&self.pending);
+        for answer in answers {
+            if let ContentPart::Answer { ticket, .. } = &answer {
+                pending.entry(i64::from(*ticket)).or_insert(answer);
+            }
+        }
+        self.kept.notify_one();
+    }
+
     /// The answers arrived while no turn ran, in ticket order.
     pub fn drain(&self) -> Vec<ContentPart> {
         std::mem::take(&mut *lock(&self.pending))

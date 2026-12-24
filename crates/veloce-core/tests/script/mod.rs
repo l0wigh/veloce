@@ -155,7 +155,8 @@ pub fn fixture(test: &str, policy: &str) -> Fixture {
         format!("[prices.\"s/{bot}\"]\ninput=1.0\noutput=1.0\ncache_read=1.0\ncache_write=1.0\n")
     };
     let config = format!(
-        "[providers.s]\nkind='mock'\n{}{}{}",
+        "[providers.s]\nkind='mock'\n{}{}{}{}",
+        price("checker"),
         price("lead"),
         price("x"),
         price("y")

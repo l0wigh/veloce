@@ -276,7 +276,7 @@ impl Session {
     /// The line of the turn that resumes a goal, if one runs.
     fn resumed(&self) -> Option<Nudge> {
         let goal = self.agent.goal_slot.as_ref()?.running()?;
-        Some(goal::nudge(&goal))
+        Some(goal::nudge(&goal, None))
     }
 
     /// Whether the goal was waiting for background work when the conversation
@@ -401,6 +401,7 @@ impl Session {
             {
                 continue;
             }
+            let by_human = message.nudge.is_none();
             let id = self.next_id;
             self.next_id += 1;
             self.refresh();
@@ -424,6 +425,9 @@ impl Session {
                 message.replies,
                 message.nudge,
             );
+            if let (true, Some(slot)) = (by_human, &self.agent.goal_slot) {
+                goal::heard(slot);
+            }
             // A turn under a goal counts, and spends from the goal's cap.
             let goal = self.agent.goal_slot.as_ref().and_then(goal::begin);
             self.agent.goal_meter = goal.as_ref().map(|g| Arc::new(goal::Meter::of(g)));
