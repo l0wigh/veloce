@@ -604,3 +604,42 @@ async fn a_stopped_ticket_no_longer_asks_and_says_nothing_new() {
     assert!(!hub.conversation(id).unwrap().unread);
     assert!(!f.folder.join("out.txt").exists());
 }
+
+/// Whether a request holds the answer of a ticket.
+fn answered(requests: &[veloce_providers::Request]) -> bool {
+    requests
+        .iter()
+        .flat_map(|r| &r.messages)
+        .flat_map(|m| &m.content)
+        .any(|p| matches!(p, ContentPart::Answer { content, .. } if content == "found"))
+}
+
+#[tokio::test(start_paused = true)]
+#[ignore = "known bug: the answer to an ask with wait false made by a consulted bot goes to the bot of the conversation"]
+async fn the_answer_to_a_consulted_bot_comes_back_to_it() {
+    let (f, tasks, conversation) = durable("durable-nested", "yolo");
+    f.script.calls("lead", vec![ask("x", "a question")]);
+    f.script.text("lead", "done");
+    f.script.calls("x", vec![later("y", "a sub-question")]);
+    f.script.text("x", "asked");
+    f.script.text("y", "found");
+    let mut handle = Session::resume(f.team.clone(), &conversation)
+        .unwrap()
+        .spawn();
+    send(&mut handle, message("go")).await;
+    finish(&mut handle).await;
+    settled(&mut handle).await;
+    f.script.text("lead", "next done");
+    send(&mut handle, message("next")).await;
+    finish(&mut handle).await;
+
+    let listed = tasks.list(conversation.id).unwrap();
+    let lead = f.script.requests("lead");
+    let x = f.script.requests("x");
+    assert!(
+        answered(&x) && !answered(&lead),
+        "tickets: {listed:#?}\nx has it: {}\nlead has it: {}\nlead: {lead:#?}",
+        answered(&x),
+        answered(&lead)
+    );
+}

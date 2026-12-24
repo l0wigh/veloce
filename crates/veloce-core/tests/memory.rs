@@ -377,3 +377,61 @@ async fn a_delegated_bot_works_in_the_folder_and_reaches_the_user() {
     let second = requests.iter().rfind(|r| r.model == "d").unwrap();
     assert_eq!(texts(second)[0], "a: write f");
 }
+
+/// The answers to `calls`, made one after the other by a bot with `tools`.
+async fn answers(test: &str, tools: &str, calls: &[(&'static str, Value)]) -> Vec<String> {
+    let (team, script) = team(test, tools);
+    let mut answers = Vec::new();
+    for (name, args) in calls {
+        script.calls.lock().unwrap().push_back((name, args.clone()));
+        once(&team, "go").await;
+        let requests = script.requests.lock().unwrap().clone();
+        answers.push(last_result(requests.last().unwrap()));
+    }
+    answers
+}
+
+#[tokio::test]
+async fn memory_save_says_what_the_prompt_leaves_out() {
+    let save = |size: usize, pinned: bool| {
+        let args = json!({"text": "m".repeat(size), "scope": "me", "pinned": pinned});
+        ("memory_save", args)
+    };
+    let calls = [
+        save(200, true),
+        save(200, true),
+        save(700, true),
+        save(700, false),
+        save(397, true),
+    ];
+    let got = answers("pinned-full", "tools=['memory']\n", &calls).await;
+    assert_eq!(got[0], "saved as 1");
+    assert_eq!(got[1], "saved as 2");
+    assert_eq!(
+        got[2],
+        "saved as 3; it does not fit in the 600 bytes of pinned memories, so it is not in your \
+         prompt"
+    );
+    assert_eq!(got[3], "saved as 4");
+    // What is left holds the more recent of the two entries of 200 bytes only.
+    assert_eq!(
+        got[4],
+        "saved as 5; older pinned memories no longer in your prompt: 1"
+    );
+}
+
+#[tokio::test]
+async fn skill_write_says_that_the_description_was_cut() {
+    let write = |description: String| {
+        let args = json!({"name": "s", "description": description, "content": "c",
+                          "scope": "global"});
+        ("skill_write", args)
+    };
+    let calls = [write("d".repeat(120)), write("d".repeat(121))];
+    let got = answers("skill-cut", "tools=['skills']\npolicy='yolo'\n", &calls).await;
+    assert_eq!(got[0], "version 1");
+    assert_eq!(
+        got[1],
+        "version 2; the description was cut to 120 characters"
+    );
+}

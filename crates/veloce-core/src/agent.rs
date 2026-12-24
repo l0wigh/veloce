@@ -35,7 +35,7 @@ use crate::skills;
 use crate::tasks::{Active, TaskStore};
 use crate::team::{ASK, Delegate, Team};
 
-mod subagent;
+pub(crate) mod subagent;
 use crate::images::{SEND_FILE, SHOW_HTML, SHOW_IMAGE};
 use subagent::Crew;
 pub(crate) use subagent::{SUBAGENT, Subagent};
@@ -145,6 +145,8 @@ pub struct Agent {
     pub(crate) delegate: Option<Delegate>,
     /// Length of `system` before what a room adds, which a copy does not get.
     pub(crate) own_system: Option<usize>,
+    /// The conversation chose no folder: the bot works in the default one.
+    pub(crate) default_folder: bool,
     /// Present if the bot can run copies of itself.
     pub(crate) spawn: Option<Team>,
     /// Shared with the bots called on, like `turn_spent`.
@@ -307,6 +309,7 @@ impl Agent {
             archive: None,
             delegate: None,
             own_system: None,
+            default_folder: false,
             spawn: None,
             crew: Arc::default(),
             copy_of: None,
@@ -346,10 +349,13 @@ impl Agent {
         context: Context,
     ) -> Self {
         if !tools.is_empty() && !context.workspace.as_os_str().is_empty() {
-            self.system.push_str(&format!(
-                "\nProject folder: {}",
-                context.workspace.display()
-            ));
+            let kind = if self.default_folder {
+                "Default"
+            } else {
+                "Project"
+            };
+            self.system
+                .push_str(&format!("\n{kind} folder: {}", context.workspace.display()));
         }
         // `job` follows the commands and the bots called in the background.
         if tools

@@ -18,7 +18,7 @@ use crate::team::Team;
 pub(crate) const SUBAGENT: &str = "subagent";
 
 /// At once in one turn, consulted bots included.
-const AT_ONCE: usize = 4;
+pub(crate) const AT_ONCE: usize = 4;
 
 /// All a copy may use, among the tools of the bot: a tool added later is not
 /// given unless listed here.
@@ -67,7 +67,8 @@ impl Tool for Subagent {
                           conversation, so put all it needs in `task`. Calls made in one \
                           message run at once (4 at most). Prefer reading and searching; if \
                           they write, give each its own files. With `wait`: false, you get a \
-                          ticket at once and the answer later."
+                          ticket at once; the answer comes later, in this turn or at the start \
+                          of your next one."
                 .into(),
             schema: json!({
                 "type": "object",

@@ -4,6 +4,10 @@
 //! What runs in the background belongs to the turn that asked: it is polled
 //! along with the turn and dropped with it, never spawned. Stopping a turn so
 //! stops all of it at once, and frees the memory of the bots called on.
+//!
+//! Except under a server that keeps the registry of tickets (`tasks.rs`):
+//! there an `ask` or a `subagent` not waited for is a durable ticket, spawned,
+//! which outlives the turn. Commands stay with their turn.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::convert::Infallible;

@@ -24,7 +24,7 @@ use crate::tasks::TaskStore;
 pub(crate) const ASK: &str = "ask";
 
 /// Maximum depth of nested `ask`.
-const MAX_DEPTH: u8 = 3;
+pub(crate) const MAX_DEPTH: u8 = 3;
 
 pub type ProviderFactory =
     Arc<dyn Fn(&Config, &str) -> Result<Arc<dyn Provider>, ConfigError> + Send + Sync>;
@@ -451,6 +451,7 @@ impl Team {
             &self.global,
             &context.workspace,
         );
+        agent.default_folder = self.folder.is_none();
         agent = agent.with_tools(tools, policy, context);
         agent.warnings = missing
             .into_iter()
@@ -521,15 +522,51 @@ impl Tool for DocTool {
 }
 
 /// Maximum size of the pinned memories injected (about 150 tokens).
-const MAX_PINNED: usize = 600;
+pub(crate) const MAX_PINNED: usize = 600;
 
-fn pinned(store: &Store, scopes: &[String]) -> Result<String, ConfigError> {
-    let mut notes = String::new();
-    for memory in store.list(scopes).map_err(ConfigError::Memory)? {
-        if memory.pinned && notes.len() + memory.text.len() <= MAX_PINNED {
-            notes.push_str(&format!("\n- {}", memory.text));
+/// The pinned memories shown in the prompt, from the most recent: one that
+/// does not fit in what is left is skipped.
+fn shown(store: &Store, scopes: &[String]) -> Result<Vec<(i64, String)>, String> {
+    let mut size = 0;
+    let mut shown = Vec::new();
+    for memory in store.list(scopes)? {
+        if memory.pinned && size + memory.text.len() <= MAX_PINNED {
+            let line = format!("\n- {}", memory.text);
+            size += line.len();
+            shown.push((memory.id, line));
         }
     }
+    Ok(shown)
+}
+
+/// The answer to `memory_save`: says what a pinned entry leaves out of the
+/// prompt. `before`: what was shown before it was saved.
+fn saved(id: i64, before: &[(i64, String)], after: &[(i64, String)]) -> String {
+    let kept = |id: i64| after.iter().any(|(k, _)| *k == id);
+    let mut answer = format!("saved as {id}");
+    if !kept(id) {
+        answer.push_str(&format!(
+            "; it does not fit in the {MAX_PINNED} bytes of pinned memories, so it is not in your \
+             prompt"
+        ));
+    }
+    let dropped: Vec<String> = before
+        .iter()
+        .filter(|(old, _)| !kept(*old))
+        .map(|(old, _)| old.to_string())
+        .collect();
+    if !dropped.is_empty() {
+        answer.push_str(&format!(
+            "; older pinned memories no longer in your prompt: {}",
+            dropped.join(", ")
+        ));
+    }
+    answer
+}
+
+fn pinned(store: &Store, scopes: &[String]) -> Result<String, ConfigError> {
+    let shown = shown(store, scopes).map_err(ConfigError::Memory)?;
+    let mut notes: String = shown.into_iter().map(|(_, line)| line).collect();
     if !notes.is_empty() {
         notes.insert_str(0, "\nRemembered:");
     }
@@ -627,12 +664,15 @@ impl Tool for MemoryTool {
         async move {
             veloce_i18n::in_english(|| match kind {
                 Recollection::Save => {
-                    let id = store.put(
-                        &scope(&call.args, &scopes)?,
-                        &arg(&call.args, "text")?,
-                        call.args["pinned"].as_bool().unwrap_or(false),
-                    )?;
-                    Ok(format!("saved as {id}"))
+                    let pinned = call.args["pinned"].as_bool().unwrap_or(false);
+                    let scope = scope(&call.args, &scopes)?;
+                    let text = arg(&call.args, "text")?;
+                    if !pinned {
+                        return Ok(format!("saved as {}", store.put(&scope, &text, false)?));
+                    }
+                    let before = shown(&store, &scopes)?;
+                    let id = store.put(&scope, &text, true)?;
+                    Ok(saved(id, &before, &shown(&store, &scopes)?))
                 }
                 Recollection::Search => {
                     let found = store.search(&arg(&call.args, "query")?, &scopes, 5)?;
@@ -724,15 +764,23 @@ impl Tool for SkillTool {
                 if !write {
                     return skills.load(&name);
                 }
+                let description = arg(&call.args, "description")?;
                 let version = skills.write(
                     &store,
                     &author,
                     &name,
-                    &arg(&call.args, "description")?,
+                    &description,
                     &arg(&call.args, "content")?,
                     global,
                 )?;
-                Ok(format!("version {version}"))
+                let mut answer = format!("version {version}");
+                if skills::is_cut(&description) {
+                    answer.push_str(&format!(
+                        "; the description was cut to {} characters",
+                        skills::MAX_DESCRIPTION
+                    ));
+                }
+                Ok(answer)
             })
         }
         .boxed()
@@ -895,7 +943,8 @@ impl Tool for Ask {
                 "Ask another bot to do or answer something and wait. Several asks in one \
                  message run at once. It works in the same folder (give each its own files) and \
                  remembers your earlier requests, not your conversation. With `wait`: false, \
-                 you get a ticket at once and the answer later. Bots:\n{}",
+                 you get a ticket at once; the answer comes later, in this turn or at the start of \
+                 your next one. Bots:\n{}",
                 self.peers
             ),
             json!({"bot": {"type": "string"}, "question": {"type": "string"},

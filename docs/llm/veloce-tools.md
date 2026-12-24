@@ -30,9 +30,18 @@ shell, network, memory…) waits for the calls before it other than `ask`, and w
 waits for it. A write does not wait for a bot asked before it: put it in a later message if it
 must. Bots share the folder: two that edit the same files can undo each other's work.
 
-`ask` with `"wait": false` returns a ticket at once: the bot goes on, and the answer is given to it
-between two of its steps, its turn ending only once every answer has come. Stopping the turn stops
-the bots still at work. Asks of the same bot still follow each other, in the order they were made.
+`ask` or `subagent` with `"wait": false` returns a ticket at once: the bot goes on, and the answer
+is given to it between two of its steps. Under `veloce serve` the ticket outlives the turn: if the
+turn ends first, the bot asked goes on working and the answer is given at the start of the next
+turn; nothing starts that turn, except a running goal. The human's Stop ends the turn, not these
+tickets: `job(ticket, stop: true)` does, or the human stopping the ticket. A restart of the server
+interrupts it: no answer comes, `job(ticket)` says so, and it is not run again by itself. A
+permission it asks for is refused after 10 minutes. A bot that was itself called by `ask` must not
+use it for `ask` or `subagent`: the answer would go to the bot of the conversation. Elsewhere
+(`chat`, `room`) the turn ends only once every answer has come, and stopping it (or `pass`, an
+error, the step limit) stops the bots still at work. Within a turn, asks of the same bot follow
+each other, in the order they were made; a ticket of an earlier turn that still runs does not hold
+a new ask to that bot, which then remembers nothing.
 
 ### The web: `web_search` and `http_fetch`
 
@@ -75,9 +84,8 @@ and its end. With `"wait": false` the permission is asked first, then the bot ge
 numbered with those of `ask`, and goes on as above. `job(ticket)` shows the last lines and the
 time of one of its own commands of the turn, `job(ticket, stop: true)` ends it. On the ticket of an
 `ask` without waiting, `job(ticket)` says whether the bot still works and `job(ticket, stop: true)`
-cuts its work short like the Stop button: nothing it did is kept, and its answer is "stopped on
-request". Every background ask still running when the turn ends is stopped with it. Without `keep`,
-nothing outlives the turn: its end or a stop kills the whole process group.
+cuts its work short: it will not remember this request, the files it already changed stay so, and
+its answer is "stopped on request". Without `keep`, no command outlives the turn: its end or a stop kills the whole process group.
 
 `shell(command, keep: true)`, without `timeout` or `wait`, starts a process that goes on after
 the turn: a server, a watcher. Only under `veloce serve`: `chat` and `room` refuse it. It is a
