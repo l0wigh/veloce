@@ -219,6 +219,7 @@ pub(crate) fn begin(slot: &Slot) -> Option<GoalState> {
         Ok(current.map(|mut g| {
             if g.phase == GoalPhase::Running {
                 g.turn += 1;
+                g.waiting = false;
             }
             g
         }))
@@ -240,6 +241,8 @@ pub(crate) struct Settled {
     pub goal: Option<GoalState>,
     /// The line of the next turn, if the loop goes on.
     pub nudge: Option<Nudge>,
+    /// The loop goes on once background work of the bot has answered.
+    pub waiting: bool,
 }
 
 fn stop(goal: &mut GoalState, reason: GoalReason) {
@@ -249,6 +252,7 @@ fn stop(goal: &mut GoalState, reason: GoalReason) {
 
 /// A turn of the goal is over: counts what it spent and took, then decides.
 /// `timed_out`: the time of the goal ran out during the turn, which was cut.
+/// `busy`: background work of the bot is still to answer.
 pub(crate) fn settle(
     slot: &Slot,
     meter: &Meter,
@@ -256,6 +260,7 @@ pub(crate) fn settle(
     end: &Event,
     facts: &Facts,
     timed_out: bool,
+    busy: bool,
 ) -> Settled {
     let mut next = false;
     let kept = slot.change(|current| {
@@ -268,7 +273,7 @@ pub(crate) fn settle(
         goal.cost_partial = goal.priced_calls > 0 && goal.unpriced_calls > 0;
         goal.elapsed_ms += u64::try_from(took.as_millis()).unwrap_or(u64::MAX);
         if goal.phase == GoalPhase::Running {
-            next = decide(&mut goal, meter, end, facts, timed_out);
+            next = decide(&mut goal, meter, end, facts, timed_out, busy);
         }
         Ok(Some(goal))
     });
@@ -276,23 +281,26 @@ pub(crate) fn settle(
         return Settled {
             goal: None,
             nudge: None,
+            waiting: false,
         };
     };
     Settled {
         nudge: next.then(|| nudge(&goal)),
+        waiting: goal.phase == GoalPhase::Running && goal.waiting,
         goal: Some(goal),
     }
 }
 
 /// Changes the phase if the turn ends the goal or pauses it; `true` if the
 /// loop goes on with a new turn. `false` with the phase still running: the
-/// human is to answer first.
+/// human is to answer first, or background work if `goal.waiting` is set.
 fn decide(
     goal: &mut GoalState,
     meter: &Meter,
     end: &Event,
     facts: &Facts,
     timed_out: bool,
+    busy: bool,
 ) -> bool {
     if let Some(report) = &facts.report {
         (goal.errors, goal.idle_turns) = (0, 0);
@@ -301,6 +309,7 @@ fn decide(
         goal.report = Some(report.clone());
         return false;
     }
+    let mut wait = false;
     match end {
         Event::Cancelled { .. } => {
             stop(
@@ -336,7 +345,9 @@ fn decide(
             if facts.asked {
                 return false;
             }
-            goal.idle_turns = if facts.calls == 0 {
+            // Waiting for an answer is not a lack of progress.
+            wait = busy;
+            goal.idle_turns = if facts.calls == 0 && !busy {
                 goal.idle_turns + 1
             } else {
                 0
@@ -364,8 +375,26 @@ fn decide(
             stop(goal, reason);
             false
         }
-        None => true,
+        None => {
+            goal.waiting = wait;
+            !wait
+        }
     }
+}
+
+/// The human stops the goal while it waits for background work, with the Stop
+/// of a turn: none runs that would end it. The state, if it ran.
+pub(crate) fn stop_waiting(slot: &Slot) -> Option<GoalState> {
+    slot.change(|current| match current {
+        Some(mut goal) if goal.phase == GoalPhase::Running => {
+            stop(&mut goal, GoalReason::Stop);
+            goal.waiting = false;
+            Ok(Some(goal))
+        }
+        _ => Err("no goal runs".into()),
+    })
+    .ok()
+    .flatten()
 }
 
 #[cfg(test)]
@@ -438,6 +467,71 @@ mod tests {
         let free = Meter::of(&running());
         free.charge(Some(1_000_000_000));
         assert!(free.reached().is_none());
+    }
+
+    /// Without background work.
+    fn decide(goal: &mut GoalState, meter: &Meter, end: &Event, facts: &Facts, cut: bool) -> bool {
+        super::decide(goal, meter, end, facts, cut, false)
+    }
+
+    #[test]
+    fn background_work_is_waited_for_unless_the_turn_ends_or_blocks_the_goal() {
+        let meter = Meter::default();
+        let busy = |goal: &mut GoalState, end: &Event, facts: &Facts| {
+            assert!(!goal.waiting);
+            let next = super::decide(goal, &meter, end, facts, false, true);
+            (next, goal.waiting, goal.phase)
+        };
+        let ok = Event::MessageEnd {
+            id: 1,
+            usage: Default::default(),
+            stop_reason: None,
+            cost_usd: None,
+            cost_partial: false,
+        };
+        let idle = Facts::default();
+        // The second turn without a tool call: not a lack of progress.
+        let mut g = GoalState {
+            idle_turns: 1,
+            ..running()
+        };
+        let waits = (false, true, GoalPhase::Running);
+        assert_eq!(busy(&mut g, &ok, &idle), waits);
+        assert_eq!(g.idle_turns, 0);
+        // The human is to answer first.
+        let asked = Facts {
+            asked: true,
+            ..Facts::default()
+        };
+        let blocked = (false, false, GoalPhase::Running);
+        assert_eq!(busy(&mut running(), &ok, &asked), blocked);
+        // A failed turn is tried again at once.
+        let bad = Event::Error {
+            message: "x".into(),
+        };
+        let again = (true, false, GoalPhase::Running);
+        assert_eq!(busy(&mut running(), &bad, &idle), again);
+        // The limits hold.
+        let limits = [
+            GoalState {
+                turn: 20,
+                ..running()
+            },
+            GoalState {
+                max_minutes: Some(5),
+                elapsed_ms: 300_000,
+                ..running()
+            },
+            GoalState {
+                cap_microusd: Some(10),
+                spent_microusd: 10,
+                ..running()
+            },
+        ];
+        for mut g in limits {
+            let stopped = (false, false, GoalPhase::Stopped);
+            assert_eq!(busy(&mut g, &ok, &idle), stopped);
+        }
     }
 
     #[test]

@@ -112,6 +112,8 @@ struct Status {
     awaiting: bool,
     /// Where the goal stands.
     goal: Option<GoalPhase>,
+    /// The goal waits for background work of the bot, and starts no turn.
+    goal_waiting: bool,
     told_goal: Option<GoalPhase>,
     /// First and last event of each call served by a consulted bot, in
     /// milliseconds: the journal does not date what it holds.
@@ -135,13 +137,22 @@ impl Status {
     fn state(&self) -> ConversationState {
         if self.pending.is_some() {
             ConversationState::Permission
-        } else if self.turns > 0 || (self.goal == Some(GoalPhase::Running) && !self.awaiting) {
+        } else if self.turns > 0
+            || (self.goal == Some(GoalPhase::Running) && !self.awaiting && !self.goal_waiting)
+        {
             // A goal that runs starts its turns by itself: the conversation is
-            // not idle between two, only while it waits for the human.
+            // not idle between two, only while it waits for the human or, as
+            // without a goal, for background work: an update may go on then.
             ConversationState::Running
         } else {
             ConversationState::Idle
         }
+    }
+
+    /// Keeps what the state depends on.
+    fn follow_goal(&mut self, goal: Option<&GoalState>) {
+        self.goal = goal.map(|g| g.phase);
+        self.goal_waiting = goal.is_some_and(|g| g.waiting);
     }
 
     /// Questions wait for the human: only once the turn that asked is over.
@@ -436,7 +447,7 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
                 s.awaiting = true;
             }
             match &event {
-                Event::Goal { goal } => s.goal = goal.as_ref().map(|g| g.phase),
+                Event::Goal { goal } => s.follow_goal(goal.as_ref()),
                 // The session starts a turn by itself.
                 Event::Nudged { .. } => s.turns += 1,
                 _ => {}
@@ -712,7 +723,7 @@ impl Live {
     /// opens reads the state with the conversation.
     fn tell_goal(&self, goal: Option<GoalState>) {
         self.update(|s| {
-            s.goal = goal.as_ref().map(|g| g.phase);
+            s.follow_goal(goal.as_ref());
             // Nobody listening is not an error.
             let _ = self.events.send(Event::Goal { goal });
         });
@@ -2201,6 +2212,7 @@ impl Hub {
                 awaiting: conversation.awaiting_answer,
                 told_awaiting: conversation.awaiting_answer,
                 goal,
+                goal_waiting: conversation.goal_state.as_ref().is_some_and(|g| g.waiting),
                 told_goal: goal,
                 pulse: Tracker::new(conversation.plan_state.as_ref().map(|p| p.phase)),
                 tasks: self.team.tasks.clone(),
