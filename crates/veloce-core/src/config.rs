@@ -342,6 +342,41 @@ fn create(path: &Path, content: &str) -> Result<(), ConfigError> {
     std::io::Write::write_all(&mut file, content.as_bytes()).map_err(io)
 }
 
+/// Replaces the content of a file at once: a reader sees the old one or the new
+/// one, and a write that fails leaves the old one. A link is followed, the
+/// rights of the file are kept, and a read-only file is refused.
+fn replace(path: &Path, content: &str) -> std::io::Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    // Opened first, and not cut: a file that refuses to be written stays.
+    let rights = match std::fs::OpenOptions::new().write(true).open(path) {
+        Ok(file) => file.metadata()?.permissions(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return std::fs::write(path, content);
+        }
+        Err(e) => return Err(e),
+    };
+    let path = path.canonicalize()?;
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    // Not a `.toml`: a load of the bots does not read it.
+    let mut temporary = path.clone().into_os_string();
+    temporary.push(format!(".{}-{number}", std::process::id()));
+    let temporary = PathBuf::from(temporary);
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .and_then(|mut file| {
+            file.set_permissions(rights)?;
+            std::io::Write::write_all(&mut file, content.as_bytes())?;
+            file.sync_all()?;
+            std::fs::rename(&temporary, &path)
+        });
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written
+}
+
 /// Global folder: `$VELOCE_HOME`, else `~/.veloce`.
 pub fn global_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("VELOCE_HOME") {
@@ -923,7 +958,7 @@ impl Config {
         let file = self.bot_file(&bot.name)?;
         let mut bot = bot.clone();
         let write = |path: &Path, text: &str| {
-            std::fs::write(path, text).map_err(|source| ConfigError::Io {
+            replace(path, text).map_err(|source| ConfigError::Io {
                 path: path.to_owned(),
                 source,
             })
@@ -1356,6 +1391,72 @@ mod tests {
             again.bot("a").unwrap().tools,
             ["read", "subagent", "web_search"]
         );
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    /// A turn, a tick or a page loads the files while another saves one: a bot
+    /// file seen half written would fail the load of every bot.
+    #[test]
+    fn a_bot_file_is_never_seen_half_written() {
+        let home = std::env::temp_dir().join(format!("veloce-torn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("bots")).unwrap();
+        let file = home.join("bots/a.toml");
+        std::fs::write(&file, "name='a'\nprovider='p'\nmodel='m'\n").unwrap();
+        let config = Config::load(&home, None).unwrap();
+        let bot = config.stored_bot("a").unwrap();
+        let over = std::sync::atomic::AtomicBool::new(false);
+        let torn = std::thread::scope(|scope| {
+            let reader = scope.spawn(|| {
+                let mut torn = 0;
+                while !over.load(std::sync::atomic::Ordering::Relaxed) {
+                    torn += u32::from(Config::load(&home, None).is_err());
+                }
+                torn
+            });
+            for _ in 0..300 {
+                config.update_bot(&bot, None).unwrap();
+            }
+            over.store(true, std::sync::atomic::Ordering::Relaxed);
+            reader.join().unwrap()
+        });
+        assert_eq!(torn, 0, "loads that failed during a save");
+        // Nothing is left beside the file.
+        assert_eq!(std::fs::read_dir(home.join("bots")).unwrap().count(), 1);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    /// The rights of a bot file and a link to it outlive a save.
+    #[cfg(unix)]
+    #[test]
+    fn saving_a_bot_keeps_the_rights_and_the_link_of_its_file() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let home = std::env::temp_dir().join(format!("veloce-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("bots")).unwrap();
+        let real = home.join("kept.toml");
+        std::fs::write(&real, "name='a'\nprovider='p'\nmodel='m'\n").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let link = home.join("bots/a.toml");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        let config = Config::load(&home, None).unwrap();
+        let mut bot = config.stored_bot("a").unwrap();
+        bot.model = "other".into();
+        config.update_bot(&bot, None).unwrap();
+        assert!(link.symlink_metadata().unwrap().is_symlink());
+        assert!(std::fs::read_to_string(&real).unwrap().contains("other"));
+        let mode = real.metadata().unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o640);
+
+        // Read-only, it is left alone (root writes everywhere).
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o440)).unwrap();
+        if std::fs::OpenOptions::new().write(true).open(&real).is_err() {
+            bot.model = "refused".into();
+            assert!(config.update_bot(&bot, None).is_err());
+            assert!(std::fs::read_to_string(&real).unwrap().contains("other"));
+        }
         std::fs::remove_dir_all(home).unwrap();
     }
 
