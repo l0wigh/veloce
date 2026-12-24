@@ -273,6 +273,7 @@ pub fn new_bot(team: &Team, new: New) -> Result<()> {
             Text::new(&t!("setup.name")).prompt()?.trim().to_owned()
         }
     };
+    config.readable(&name)?;
     ensure!(
         !config.bots.contains_key(&name),
         t!("setup.exists", name = name)

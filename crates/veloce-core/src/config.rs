@@ -104,6 +104,9 @@ pub enum ConfigError {
     CutWithoutAll { path: PathBuf, tool: String },
     #[error("{}", veloce_i18n::t!("core.config.unknown_bot", name = .0))]
     UnknownBot(String),
+    /// Its file does not read: why, naming the file.
+    #[error("{0}")]
+    BrokenBot(String),
     #[error("{}", veloce_i18n::t!("core.config.invalid_mcp", name = .name, reason = .reason))]
     InvalidMcp { name: String, reason: String },
     #[error("{}", veloce_i18n::t!("core.config.unknown_mcp", bot = .bot, server = .server))]
@@ -278,6 +281,9 @@ pub struct Config {
     pub warnings: Vec<String>,
     pub providers: BTreeMap<String, ProviderConfig>,
     pub bots: BTreeMap<String, BotSpec>,
+    /// The bots left out because their file does not read, by the name of the
+    /// file, and why. They still exist: nothing may take them for deleted.
+    pub broken: BTreeMap<String, String>,
     /// By `provider/model`; global config only.
     pub prices: BTreeMap<String, Price>,
     pub update: Option<UpdateConfig>,
@@ -625,8 +631,8 @@ pub(crate) fn parse_bot(path: &Path, text: &str) -> Result<BotSpec, ConfigError>
 
 /// Reads a bot file for `Config::load`: a `[[cron]]` table that does not read
 /// (unknown key, missing field, bad value) is left out alone, with a warning,
-/// instead of failing the load of every bot. Any other fault of the file is
-/// still an error. `stored_bot` stays strict: a change is refused while the
+/// instead of leaving out the bot. Any other fault of the file leaves out this
+/// bot alone (`Config::broken`). `stored_bot` stays strict: a change is refused while the
 /// file is wrong, so that rewriting it never drops a table.
 fn load_bot(path: &Path, text: &str) -> Result<(BotSpec, Vec<String>), ConfigError> {
     let error = match parse_bot(path, text) {
@@ -748,6 +754,7 @@ impl Config {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(source) => return Err(ConfigError::Io { path: dir, source }),
             };
+            let mut broken = BTreeMap::new();
             for entry in entries {
                 let path = entry
                     .map_err(|source| ConfigError::Io {
@@ -758,15 +765,40 @@ impl Config {
                 if path.extension().is_none_or(|e| e != "toml") {
                     continue;
                 }
-                let Some(text) = read(&path)? else { continue };
-                let (mut bot, warnings) = load_bot(&path, &text)?;
+                let loaded = read(&path).and_then(|text| {
+                    let Some(text) = text else { return Ok(None) };
+                    let (bot, warnings) = load_bot(&path, &text)?;
+                    valid_name(&bot.name)?;
+                    Ok(Some((bot, warnings)))
+                });
+                // One file that does not read never stops the other bots.
+                let (mut bot, warnings) = match loaded {
+                    Ok(Some(loaded)) => loaded,
+                    Ok(None) => continue,
+                    Err(e) => {
+                        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+                        let mut why = e.to_string().trim().to_owned();
+                        let file = path.display().to_string();
+                        if !why.contains(&file) {
+                            why = format!("{file}: {why}");
+                        }
+                        broken.insert(name.into_owned(), why);
+                        continue;
+                    }
+                };
                 config.warnings.extend(warnings);
                 // A cloned repository cannot lift the safeguards.
                 if root != global && bot.policy > Profile::Auto {
                     bot.policy = Profile::Auto;
                 }
-                valid_name(&bot.name)?;
+                config.broken.remove(&bot.name);
                 config.bots.insert(bot.name.clone(), bot);
+            }
+            // The bot of the same name in the global folder does not stand in
+            // for one of the project: it may have other rights.
+            for (name, why) in broken {
+                config.bots.remove(&name);
+                config.broken.insert(name, why);
             }
         }
         Ok(config)
@@ -776,6 +808,7 @@ impl Config {
     pub fn create_bot(&self, root: &Path, bot: &BotSpec, persona: &str) -> Result<(), ConfigError> {
         valid_name(&bot.name)?;
         self.check_mcp(bot)?;
+        self.readable(&bot.name)?;
         if self.bots.contains_key(&bot.name) {
             return Err(ConfigError::Exists(bot.name.clone()));
         }
@@ -944,8 +977,28 @@ impl Config {
         Some(Pricing::new(prices, published))
     }
 
-    /// A persona named after the bot that no other bot uses.
+    /// Fails with the reason if the file of this bot does not read.
+    pub fn readable(&self, name: &str) -> Result<(), ConfigError> {
+        match self.broken.get(name) {
+            Some(why) => Err(ConfigError::BrokenBot(why.clone())),
+            None => Ok(()),
+        }
+    }
+
+    /// A persona named after the bot that no other bot uses. A file that does
+    /// not read may use it as soon as its text holds the name.
     fn owns_persona(&self, name: &str) -> bool {
+        let maybe = |other: &String| {
+            let text = self.bot_file(other).and_then(|file| read(&file));
+            text.map_or(true, |text| text.is_some_and(|text| text.contains(name)))
+        };
+        if self
+            .broken
+            .keys()
+            .any(|other| other != name && maybe(other))
+        {
+            return false;
+        }
         !self
             .bots
             .values()
@@ -1046,6 +1099,7 @@ impl Config {
     /// error here (it may have been deleted): see `Team::agent`; editing a bot
     /// still goes through `check_mcp`.
     pub fn bot(&self, name: &str) -> Result<&BotSpec, ConfigError> {
+        self.readable(name)?;
         let bot = self
             .bots
             .get(name)
@@ -1394,8 +1448,62 @@ mod tests {
         std::fs::remove_dir_all(home).unwrap();
     }
 
+    #[test]
+    fn a_bot_file_that_does_not_read_leaves_out_this_bot_alone() {
+        let home = std::env::temp_dir().join(format!("veloce-broken-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let project = home.join("project");
+        for dir in ["bots", "personas", "project/bots"] {
+            std::fs::create_dir_all(home.join(dir)).unwrap();
+        }
+        let write = |file: &str, text: &str| std::fs::write(home.join(file), text).unwrap();
+        let good = |name: &str| format!("name='{name}'\nprovider='p'\nmodel='m'\n");
+        write("bots/good.toml", &good("good"));
+        write("bots/torn.toml", "name='torn'\nprovider=");
+        write("bots/empty.toml", "");
+        write("bots/typo.toml", &format!("{}modle='x'\n", good("typo")));
+        write("bots/named.toml", &good("not/plain"));
+        std::fs::write(home.join("bots/bytes.toml"), [0xff, 0xfe]).unwrap();
+
+        let config = Config::load(&home, None).unwrap();
+        assert_eq!(config.bots.keys().collect::<Vec<_>>(), ["good"]);
+        let broken: Vec<_> = config.broken.keys().collect();
+        assert_eq!(broken, ["bytes", "empty", "named", "torn", "typo"]);
+        for (name, why) in &config.broken {
+            assert!(why.contains(&format!("{name}.toml")), "{why}");
+        }
+        // It is not an unknown bot, and its name is not free.
+        let why = config.bot("torn").unwrap_err().to_string();
+        assert!(why.contains("torn.toml"), "{why}");
+        let mut taken = config.bot("good").unwrap().clone();
+        taken.name = "torn".into();
+        assert!(config.create_bot(&home, &taken, "x").is_err());
+        assert!(!home.join("personas/torn.md").exists());
+
+        // The global bot does not stand in for a broken one of the project; a
+        // good one of the project does for a broken global one.
+        write("project/bots/good.toml", "name=");
+        write("project/bots/torn.toml", &good("torn"));
+        let config = Config::load(&home, Some(&project)).unwrap();
+        assert!(config.bot("good").is_err());
+        assert!(config.bot("torn").is_ok());
+
+        // A persona a broken bot may share is not deleted with its owner.
+        write("personas/good.md", "shared");
+        write("bots/torn.toml", "name='torn'\npersona='good'\nprovider=");
+        let config = Config::load(&home, None).unwrap();
+        config.remove_bot("good").unwrap();
+        assert!(home.join("personas/good.md").exists());
+        // Repaired, the bot is back at the next load; broken, it can be deleted.
+        write("bots/torn.toml", &good("torn"));
+        assert!(Config::load(&home, None).unwrap().bot("torn").is_ok());
+        config.remove_bot("typo").unwrap();
+        assert!(!home.join("bots/typo.toml").exists());
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
     /// A turn, a tick or a page loads the files while another saves one: a bot
-    /// file seen half written would fail the load of every bot.
+    /// file seen half written would leave out the bot.
     #[test]
     fn a_bot_file_is_never_seen_half_written() {
         let home = std::env::temp_dir().join(format!("veloce-torn-{}", std::process::id()));
@@ -1410,7 +1518,8 @@ mod tests {
             let reader = scope.spawn(|| {
                 let mut torn = 0;
                 while !over.load(std::sync::atomic::Ordering::Relaxed) {
-                    torn += u32::from(Config::load(&home, None).is_err());
+                    let seen = Config::load(&home, None).unwrap();
+                    torn += u32::from(seen.bot("a").is_err());
                 }
                 torn
             });
@@ -1503,12 +1612,16 @@ mod tests {
         assert!(config.bot("a").unwrap().cron.is_empty());
         assert_eq!(config.warnings.len(), 1, "{:?}", config.warnings);
 
-        // A fault outside the jobs is still an error of the load.
+        // A fault outside the jobs leaves out the bot, and it alone.
         write(
             "a",
             "name='a'\nprovider='p'\nmodel='m'\ncolour='red'\n[[cron]]\nname='x'\n",
         );
-        let error = Config::load(&home, None).unwrap_err().to_string();
+        let error = Config::load(&home, None)
+            .unwrap()
+            .bot("a")
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("colour"), "{error}");
         std::fs::remove_dir_all(home).unwrap();
     }

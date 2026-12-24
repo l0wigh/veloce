@@ -640,7 +640,7 @@ fn server(listen: std::net::SocketAddr, stdio: bool) -> Result<()> {
     ));
     // A field of `config.toml` that Veloce does not know is ignored, not hidden.
     if let Ok(config) = team.config() {
-        for warning in &config.warnings {
+        for warning in config.warnings.iter().chain(config.broken.values()) {
             eprintln!("warning: {warning}");
         }
     }
@@ -803,6 +803,9 @@ fn bot(command: BotCmd) -> Result<()> {
                 })
                 .collect();
             print!("{}", out::table(&rows));
+            for why in config.broken.values() {
+                eprintln!("{why}");
+            }
         }
         BotCmd::New {
             name,

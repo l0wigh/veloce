@@ -3,7 +3,7 @@
   import { router } from "../../lib/router/router.svelte";
   import { bots, session } from "../../lib/stores";
   import {
-    Avatar, BotFrame, Button, Chip, EmptyState, Icon, ListRow, Loading, Page, showError, } from "../../lib/ui";
+    Avatar, BotFrame, Button, Chip, EmptyState, Icon, ListRow, Loading, Notice, Page, showError, } from "../../lib/ui";
   import DeleteBot from "./DeleteBot.svelte";
   import { t } from "./messages";
 
@@ -49,6 +49,13 @@
       </Button>
     {/if}
   {/snippet}
+
+  {#each Object.entries(bots.broken) as [name, why] (name)}
+    <Notice tone="danger" role="alert">
+      <strong>{t("broken", { name })}</strong>
+      <span class="why">{why}</span>
+    </Notice>
+  {/each}
 
   {#if !bots.loaded}
     <Loading />
@@ -103,10 +110,18 @@
     padding: 0;
     list-style: none;
   }
+  .why {
+    display: block;
+    margin-top: var(--space-1);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
   .role {
     font-weight: 400;
   }
-  strong,
+  ul strong,
   small {
     overflow: hidden;
     white-space: nowrap;

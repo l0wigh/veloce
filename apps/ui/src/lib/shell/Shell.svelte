@@ -56,7 +56,7 @@
   $effect(() => {
     if (welcomed || !bots.loaded || !session.can("bot.create")) return;
     welcomed = true;
-    if (bots.names.length === 0 && router.path === "/") {
+    if (bots.names.length === 0 && Object.keys(bots.broken).length === 0 && router.path === "/") {
       router.navigate("/setup", { replace: true });
     }
   });

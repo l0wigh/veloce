@@ -194,6 +194,9 @@ fn check_config(
     for warning in &config.warnings {
         report.add("config", None, Status::Warning, warning.clone());
     }
+    for (name, why) in &config.broken {
+        report.add("bots", Some(name), Status::Error, why.clone());
+    }
 
     let (status, message) = if config.bots.is_empty() {
         (Status::Warning, t!("doctor.bots.none"))

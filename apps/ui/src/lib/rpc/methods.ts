@@ -113,6 +113,8 @@ export interface Methods {
   "fs.complete": M<{ conversation: number; query: string }, Completion[]>;
   "skill.list": M<{ bot: string; conversation?: number }, SkillInfo[]>;
   "bot.list": M<None, string[]>;
+  /** The bots left out because their file does not read, and why. */
+  "bot.broken": M<None, Record<string, string>>;
   "bot.get": M<{ bot: string }, BotDetails>;
   "bot.create": M<{ spec: BotSpec; persona_text?: string }, BotDetails>;
   "bot.update": M<{ spec: BotSpec; persona_text?: string }, BotDetails>;

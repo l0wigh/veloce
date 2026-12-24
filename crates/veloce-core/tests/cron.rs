@@ -567,6 +567,35 @@ async fn a_catch_up_job_runs_once_for_the_occurrence_it_missed() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_jobs_of_a_bot_whose_file_does_not_read_wait_for_its_repair() {
+    let _alone = ALONE.lock().await;
+    let f = prepared("cron-broken", "yolo", "");
+    declare(&f, "x", "yolo", &table("daily", "the daily report", ""));
+    drop(start(&f));
+    let file = f.team.global.join("bots/x.toml");
+    let good = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, "name='x'\nprovider=").unwrap();
+
+    // The server starts; the job stays enabled, but cannot run nor change.
+    let hub = start(&f);
+    assert!(hub.bots().unwrap().contains(&"lead".to_owned()));
+    assert!(hub.broken_bots().unwrap()["x"].contains("x.toml"));
+    assert!(job(&hub, "x/daily").enabled);
+    for refused in [
+        hub.run_cron("x/daily").await.map(drop),
+        hub.set_cron_job_enabled("x/daily", false).map(drop),
+        hub.remove_cron_job("x/daily"),
+    ] {
+        assert!(refused.unwrap_err().to_string().contains("x.toml"));
+    }
+
+    // Repaired, it runs without a restart.
+    std::fs::write(&file, good).unwrap();
+    let ticket = hub.run_cron("x/daily").await.unwrap();
+    assert_eq!(over(&hub, &ticket).await.state, TaskState::Done);
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_jobs_of_a_retired_bot_are_disabled_at_the_next_start() {
     let _alone = ALONE.lock().await;
     let f = prepared("cron-retired", "yolo", "");

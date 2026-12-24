@@ -1,7 +1,7 @@
 //! Open conversations, shared between several interfaces: this is what lets
 //! two windows see the same thing.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
@@ -1063,6 +1063,10 @@ impl Hub {
         let store = self.team.store()?;
         let known = store.cronjob(id).map_err(Self::memory)?.is_some();
         let config = self.team.config()?;
+        // Left in a file that does not read, the table would come back.
+        if let Some((bot, _)) = id.split_once('/') {
+            config.readable(bot)?;
+        }
         let mut declared = false;
         // The id is `<bot>/<name>`: only the file of a bot that exists is
         // read, whatever the text of the id.
@@ -1106,6 +1110,7 @@ impl Hub {
         // The declaration follows: a table left unchanged in the bot file
         // would overwrite the change at the next sync.
         let config = self.team.config()?;
+        config.readable(&job.bot)?;
         let declared = config.stored_bot(&job.bot).ok().and_then(|mut stored| {
             let index = stored.cron.iter().position(|spec| spec.name == job.name)?;
             stored.cron[index].enabled = enabled;
@@ -1150,9 +1155,12 @@ impl Hub {
             }
         }
         // The jobs of a bot retired meanwhile no longer run; they stay
-        // listed, with their tickets.
+        // listed, with their tickets. Those of a bot whose file does not read
+        // are left as they are: they run again once it is repaired.
         for job in store.cronjobs().map_err(Self::memory)? {
-            if job.enabled && !config.bots.contains_key(&job.bot) {
+            let retired =
+                !config.bots.contains_key(&job.bot) && !config.broken.contains_key(&job.bot);
+            if job.enabled && retired {
                 store
                     .set_cronjob_enabled(&job.id, false)
                     .map_err(Self::memory)?;
@@ -2066,6 +2074,11 @@ impl Hub {
 
     pub fn bots(&self) -> Result<Vec<String>, ConfigError> {
         Ok(self.team.config()?.bots.into_keys().collect())
+    }
+
+    /// The bots left out because their file does not read, and why.
+    pub fn broken_bots(&self) -> Result<BTreeMap<String, String>, ConfigError> {
+        Ok(self.team.config()?.broken)
     }
 
     pub fn conversations(&self) -> Result<Vec<Conversation>, ConfigError> {

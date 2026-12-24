@@ -17,6 +17,7 @@ use crate::setup;
 /// Implemented methods of this module, announced by `server.hello`.
 pub const METHODS: &[&str] = &[
     "bot.list",
+    "bot.broken",
     "bot.get",
     "bot.create",
     "bot.update",
@@ -33,6 +34,7 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
     let team = hub.team();
     match method {
         "bot.list" => reply(hub.bots()?),
+        "bot.broken" => reply(hub.broken_bots()?),
         "bot.get" => reply(details(&team.config()?, team, p.text("bot")?)?),
         "bot.create" => reply(create(team, spec(p.0)?, p.optional_text("persona_text")?)?),
         "bot.update" => reply(update(team, spec(p.0)?, p.optional_text("persona_text")?)?),
@@ -197,6 +199,7 @@ fn create(team: &Team, spec: BotSpec, persona_text: Option<&str>) -> Result<BotD
         plain(&name) && name.len() <= 64 && name.starts_with(|c: char| c.is_ascii_alphanumeric()),
         t!("setup.web.bad_name")
     );
+    config.readable(&name)?;
     ensure!(
         !config.bots.contains_key(&name),
         t!("setup.exists", name = name)

@@ -381,7 +381,7 @@ impl Import {
             if bot.persona.as_deref().is_some_and(|p| !valid_name(p)) {
                 return Err(veloce_i18n::t!("core.data.invalid_persona", path = path));
             }
-            if config.bots.contains_key(&bot.name) {
+            if config.bots.contains_key(&bot.name) || config.broken.contains_key(&bot.name) {
                 self.notes
                     .push(veloce_i18n::t!("core.data.bot_present", name = bot.name));
                 continue;

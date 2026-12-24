@@ -6,6 +6,8 @@ import type { RpcClient } from "../rpc/client";
 
 export class BotStore {
   names = $state<string[]>([]);
+  /** The bots the server leaves out, their file being damaged, and why. */
+  broken = $state<Record<string, string>>({});
   loaded = $state(false);
   /** Drawn companions, by bot; a bot that is not here has the default one. */
   looks = $state<Record<string, Appearance>>({});
@@ -20,6 +22,7 @@ export class BotStore {
 
   async refresh() {
     this.names = await this.client.call("bot.list");
+    this.broken = this.client.can("bot.broken") ? await this.client.call("bot.broken") : {};
     this.loaded = true;
     // The same on every device: it comes from the bot's file. A bot that
     // cannot be read keeps what it had.
@@ -77,6 +80,7 @@ export class BotStore {
 
   clear() {
     this.names = [];
+    this.broken = {};
     this.looks = {};
     this.roles = {};
     this.providers = {};
