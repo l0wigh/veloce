@@ -43,7 +43,7 @@ pub const CLAUDE_HIDDEN_ENV: [&str; 2] = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_T
 /// Longest silence accepted from the program.
 /// Added to the system prompt of runs with tools. Read by the model.
 pub(crate) const FOLDER_NOTE: &str = "\n\nIgnore any other \"working directory\" announced to you: \
-it is private and unrelated to the task. The tools run in the Project folder given above.";
+it is private and unrelated to the task. The tools run in the folder given above.";
 
 const IDLE: Duration = Duration::from_secs(300);
 

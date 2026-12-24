@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 
 use veloce_memory::Store;
 
-const MAX_BODY: usize = 8_000;
-const MAX_DESCRIPTION: usize = 120;
+pub(crate) const MAX_BODY: usize = 8_000;
+pub(crate) const MAX_DESCRIPTION: usize = 120;
 /// Size of the index injected into the system prompt.
-const MAX_INDEX: usize = 2_000;
+pub(crate) const MAX_INDEX: usize = 2_000;
 
 /// Skills built into the binary, readable by all bots and not modifiable.
 const CORE: &[(&str, &str)] = &[
@@ -38,12 +38,19 @@ fn reserved(name: &str) -> bool {
 }
 
 fn description(text: &str) -> String {
-    field(text, "description")
-        .unwrap_or_default()
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(MAX_DESCRIPTION)
-        .collect()
+    cut(&field(text, "description").unwrap_or_default())
+}
+
+/// A description as it is kept: one line, of bounded length.
+fn cut(description: &str) -> String {
+    let kept = description.chars().filter(|c| !c.is_control());
+    kept.take(MAX_DESCRIPTION).collect()
+}
+
+/// Whether [`cut`] loses the end of this description.
+pub(crate) fn is_cut(description: &str) -> bool {
+    let kept = description.chars().filter(|c| !c.is_control());
+    kept.count() > MAX_DESCRIPTION
 }
 
 fn core_text(name: &str) -> Option<&'static str> {
@@ -193,15 +200,26 @@ impl Skills {
 
     /// One line per skill, for the system prompt.
     pub fn index(&self) -> String {
+        let line = |s: &Skill| format!("\n- {}: {}", s.name, s.description);
+        let lines: Vec<String> = self.list().iter().map(line).collect();
+        let all = lines.concat();
+        if all.len() <= MAX_INDEX {
+            return all;
+        }
+        let note = |left: usize| {
+            format!("\n- ({left} more skills not listed: `skill_load` reads them by name)")
+        };
         let mut index = String::new();
-        for skill in self.list() {
-            let line = format!("\n- {}: {}", skill.name, skill.description);
-            if index.len() + line.len() > MAX_INDEX {
+        let mut listed = 0;
+        for line in &lines {
+            // Room is kept for the note about those after this one.
+            if index.len() + line.len() + note(lines.len() - listed - 1).len() > MAX_INDEX {
                 break;
             }
-            index.push_str(&line);
+            index.push_str(line);
+            listed += 1;
         }
-        index
+        index + &note(lines.len() - listed)
     }
 
     /// Creates or replaces a skill. Returns its version number.
@@ -223,11 +241,7 @@ impl Skills {
         if body.len() > MAX_BODY {
             return Err(format!("content longer than {MAX_BODY} bytes"));
         }
-        let description: String = description
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(MAX_DESCRIPTION)
-            .collect();
+        let description = cut(description);
         let root = if global {
             &self.global
         } else {
@@ -336,4 +350,42 @@ fn diff(old: &str, new: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::subagent::AT_ONCE;
+    use crate::team::{MAX_DEPTH, MAX_PINNED};
+
+    /// The text of a built-in skill, on one line.
+    fn flat(name: &str) -> String {
+        let text = load_core(name).unwrap();
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    /// The figures the built-in skills give follow the code.
+    #[test]
+    fn the_built_in_skills_give_the_limits_of_the_code() {
+        let memory = flat("veloce-memory");
+        for figure in [
+            format!("share {MAX_PINNED} bytes"),
+            format!("{MAX_DESCRIPTION} characters at most"),
+            format!("{MAX_BODY} bytes at most"),
+            format!("holds {MAX_INDEX} bytes"),
+        ] {
+            assert!(memory.contains(&figure), "veloce-memory: {figure}");
+        }
+        let team = flat("veloce-team");
+        assert_eq!(MAX_DEPTH, 3);
+        assert!(team.contains("three deep at most"));
+        let at_once = format!("{AT_ONCE} run at once");
+        assert!(team.contains(&at_once), "veloce-team: {at_once}");
+
+        // The limit of a tool result is private to its crate: seen by what it does.
+        let longest = 16_000;
+        let kept = |size| veloce_tools::truncate("a".repeat(size)).len() == size;
+        assert!(kept(longest) && !kept(longest + 1));
+        assert!(flat("veloce-basics").contains(&format!("longer than {longest} bytes")));
+    }
 }

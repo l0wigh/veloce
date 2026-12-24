@@ -372,3 +372,46 @@ async fn messages_sent_meanwhile_wait_for_every_tool_of_the_step() {
         [ContentPart::ToolResult { .. }, ContentPart::ToolResult { .. }, ContentPart::Text { text }]
         if text == "also"));
 }
+
+#[tokio::test(start_paused = true)]
+async fn bots_and_copies_called_on_are_told_of_the_default_folder_too() {
+    let mut f = fixture("default-folder", "yolo");
+    let root = f.folder.parent().unwrap().to_owned();
+    let config = std::fs::read_to_string(root.join("home/config.toml")).unwrap();
+    let config = format!(
+        "default_folder='{}'\n{config}",
+        root.join("default").display()
+    );
+    std::fs::write(root.join("home/config.toml"), config).unwrap();
+    let spec = "name='lead'\nprovider='s'\nmodel='lead'\npolicy='yolo'\n\
+                tools=['ask','subagent','read']\n";
+    std::fs::write(root.join("home/bots/lead.toml"), spec).unwrap();
+    f.team.folder = None;
+    f.script.calls("lead", vec![ask("x", "a question")]);
+    f.script.calls(
+        "lead",
+        vec![("subagent", serde_json::json!({"task": "look"}))],
+    );
+    let mut handle = f.session();
+    send(&mut handle, message("go")).await;
+    finish(&mut handle).await;
+
+    let requests: Vec<_> = ["lead", "x"]
+        .iter()
+        .flat_map(|bot| f.script.requests(bot))
+        .collect();
+    // The copy runs on the model of `lead`: three of its own, one of the copy.
+    assert_eq!(requests.len(), 5, "{requests:#?}");
+    for request in requests {
+        assert!(
+            request.system.contains("\nDefault folder: "),
+            "{}",
+            request.system
+        );
+        assert!(
+            !request.system.contains("Project folder"),
+            "{}",
+            request.system
+        );
+    }
+}
