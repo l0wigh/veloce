@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fakeClient, settle } from "./fake";
 import { highestUse, mostUsed } from "../quota";
 import { QuotaStore } from "./quotas.svelte";
@@ -14,8 +14,8 @@ const quotas = [
     kind: "claude_code",
     updated_at: 100,
     windows: [
-      { kind: "five_hour", used_percent: 12.5, resets_at: 200 },
-      { kind: "weekly", used_percent: 40, resets_at: 300 },
+      { kind: "five_hour", used_percent: 12.5, resets_at: 4_000_000_000 },
+      { kind: "weekly", used_percent: 40, resets_at: 4_000_000_000 },
     ],
   },
   {
@@ -103,6 +103,39 @@ describe("QuotaStore", () => {
     ] });
     expect(highest(store)).toBe(70);
     client.stop();
+  });
+
+  it("leaves out a window once it has reset, on a page left open", async () => {
+    vi.useFakeTimers();
+    try {
+      const { client, socket } = fakeClient();
+      const store = new QuotaStore(client);
+      client.start();
+      socket().accept(["quotas.get"]);
+      const now = Math.floor(Date.now() / 1000);
+      const day = 86_400;
+      const windows = [
+        { kind: "five_hour", used_percent: 95, resets_at: now + 3600 },
+        // Further than a timer goes.
+        { kind: "monthly", used_percent: 40, resets_at: now + 30 * day },
+      ];
+      socket().notify("quotas", { quotas: [{ ...quotas[0], windows }] });
+      expect(highest(store)).toBe(95);
+      vi.advanceTimersByTime(3599_000);
+      expect(highest(store)).toBe(95);
+      vi.advanceTimersByTime(2000);
+      expect(highest(store)).toBe(40);
+      vi.advanceTimersByTime(29 * day * 1000);
+      expect(highest(store)).toBe(40);
+      vi.advanceTimersByTime(day * 1000);
+      expect(highest(store)).toBeNull();
+      expect(store.list).toHaveLength(1);
+      expect(vi.getTimerCount()).toBeLessThan(3);
+      store.clear();
+      client.stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("stays empty on a server without the method", async () => {
