@@ -876,3 +876,7 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 - **Changed:** the amber pill of the other pages shows only once the toast was put away. The keys of a conversation open the request of this conversation.
 - **Fixed:** `--island-extra` never had any effect (`--island-clear` was computed on `:root`), so the pill covered the top of the pages. The content now starts below the toast or the pill, and a thread read midway does not move.
 - **Limit:** put away while in another conversation, a request is only seen in the sidebar (computer) or on the list (phone). Without an answer it is still refused after 10 minutes.
+
+## 2026-12-24 — New conversation: a missing folder is created
+- **Done:** the folder typed for a new conversation is created with its parents when the conversation starts, never while typing or with "Open". Refused: a relative path, `..`, the private folder of Veloce, a file in the way. The path field says so.
+- **Unchanged:** reopening, undo and `set_folder` still refuse a missing folder.

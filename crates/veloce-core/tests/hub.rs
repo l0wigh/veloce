@@ -356,3 +356,83 @@ fn cron_jobs_are_written_into_the_bot_file() {
     assert_eq!(store.cronjob("a/daily").unwrap(), None);
     assert!(hub.remove_cron_job("a/daily").is_err());
 }
+
+#[test]
+fn a_missing_folder_is_created_with_its_parents() {
+    let (hub, _, folder) = hub("create-folder");
+    let wanted = folder.join("new/deep/app");
+    let made = hub.create("a", wanted.to_str()).unwrap();
+    let real = wanted.canonicalize().unwrap();
+    assert_eq!(made.folder, Some(real.display().to_string()));
+
+    std::fs::write(wanted.join("kept.txt"), "x").unwrap();
+    hub.create("a", wanted.to_str()).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(wanted.join("kept.txt")).unwrap(),
+        "x"
+    );
+}
+
+#[test]
+fn a_refused_conversation_creates_no_folder() {
+    let (hub, _, folder) = hub("refused-folder");
+    let home = folder.parent().unwrap().join("home");
+    let refused = |bot: &str, wanted: &std::path::Path| {
+        assert!(
+            hub.create(bot, wanted.to_str()).is_err(),
+            "{}",
+            wanted.display()
+        );
+    };
+
+    refused("nobody", &folder.join("new/app"));
+    assert!(!folder.join("new").exists());
+
+    let relative = format!("veloce-relative-{}", std::process::id());
+    refused("a", std::path::Path::new(&relative));
+    assert!(!std::path::Path::new(&relative).exists());
+
+    refused("a", &folder.join("new/../other"));
+    assert!(!folder.join("new").exists() && !folder.join("other").exists());
+
+    refused("a", &home.join("new/app"));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&home, folder.join("link")).unwrap();
+        refused("a", &folder.join("link/new/app"));
+        // A broken link among the parents: nothing is created through it.
+        std::os::unix::fs::symlink(folder.join("gone"), folder.join("broken")).unwrap();
+        refused("a", &folder.join("broken/app"));
+        assert!(!folder.join("gone").exists());
+    }
+    assert!(!home.join("new").exists());
+
+    std::fs::write(folder.join("file"), "x").unwrap();
+    refused("a", &folder.join("file"));
+    refused("a", &folder.join("file/new/app"));
+    assert_eq!(std::fs::read_to_string(folder.join("file")).unwrap(), "x");
+}
+
+#[test]
+fn a_bot_of_a_parent_project_opens_a_missing_folder() {
+    let (hub, _, folder) = hub("project-folder");
+    std::fs::create_dir_all(folder.join(".veloce/bots")).unwrap();
+    std::fs::write(
+        folder.join(".veloce/bots/local.toml"),
+        "name='local'\nprovider='s'\nmodel='m'\n",
+    )
+    .unwrap();
+    let wanted = folder.join("new/app");
+    hub.create("local", wanted.to_str()).unwrap();
+    assert!(wanted.is_dir());
+}
+
+#[tokio::test]
+async fn a_folder_deleted_since_is_not_created_again() {
+    let (hub, _, folder) = hub("deleted-folder");
+    let wanted = folder.join("app");
+    let id = hub.create("a", wanted.to_str()).unwrap().id;
+    std::fs::remove_dir(&wanted).unwrap();
+    assert!(hub.open(id).is_err());
+    assert!(!wanted.exists());
+}

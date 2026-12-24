@@ -84,6 +84,7 @@
         <Button onclick={() => void browse(path.trim() || undefined)}>{t("go")}</Button>
       {/if}
     </div>
+    <p class="muted small">{t("path_hint")}</p>
 
     {#if listing}
       <p class="muted mono small where">{listing.path}</p>
