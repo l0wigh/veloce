@@ -2002,8 +2002,7 @@ impl Agent {
         let monitor = Monitor::default();
         // When the registry exists, the number comes from it, as the durable
         // tickets' does: one numbering space, so the two never collide.
-        let registry = self.durable().map(|(tasks, _)| tasks);
-        let ticket = self.state.asks.ticket(registry.as_deref())?;
+        let ticket = self.state.asks.ticket(self.tasks.as_deref())?;
         let sent = Event::AskSent {
             id,
             call_id: call.id.clone(),
@@ -2045,8 +2044,12 @@ impl Agent {
     }
 
     /// The durable tickets of the conversation, if this bot runs one on a
-    /// server that keeps the registry.
+    /// server that keeps the registry. Not for a bot called on: they answer
+    /// to the bot of the conversation, so what it asks stays with its turn.
     pub(crate) fn durable(&self) -> Option<(Arc<TaskStore>, i64)> {
+        if self.checkpoint.is_some() {
+            return None;
+        }
         let tasks = self.tasks.clone()?;
         let conversation = self.origin.conversation?;
         Some((tasks, conversation))
@@ -2055,9 +2058,6 @@ impl Agent {
     /// Gives the turn as the destination of what the durable tickets of the
     /// conversation say, until `finish`.
     fn activate_durable(&self, id: u64, events: &mpsc::Sender<Event>) {
-        if self.checkpoint.is_some() {
-            return;
-        }
         let Some((tasks, conversation)) = self.durable() else {
             return;
         };
@@ -2080,9 +2080,6 @@ impl Agent {
     }
 
     fn deactivate_durable(&self) {
-        if self.checkpoint.is_some() {
-            return;
-        }
         let Some((tasks, conversation)) = self.durable() else {
             return;
         };

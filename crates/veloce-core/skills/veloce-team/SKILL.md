@@ -21,7 +21,7 @@ Gets one other bot to answer or do something. Its description lists the bots.
 - Its answer is a claim, not a proof: check what matters.
 - When you are the one called: you have no `ask_user`, `present_plan`, `plan_done`, `goal_done`,
   `show_image`, `show_html` or `send_file`. If a decision is the human's, say so in your answer.
-  Do not use `wait`: false with `ask` or `subagent`: the answer would not reach you.
+  With `wait`: false, your turn ends only once every answer has come.
 
 ## subagent(task, wait?)
 Only if you were given `subagent`. It runs a copy of you with, among your tools, only those for

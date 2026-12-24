@@ -229,9 +229,11 @@ impl Agent {
                 "#{ticket} sent to {name}; its answer will come to you, do not wait or ask again"
             ));
         }
-        // No registry: as before, the ticket belongs to the turn.
+        // No registry, or a bot called on: the ticket belongs to the turn,
+        // which ends once the answer has come. Numbered by the registry, if
+        // any, not to share a number with a durable ticket.
         let asks = &self.state.asks;
-        let ticket = asks.ticket(None)?;
+        let ticket = asks.ticket(self.tasks.as_deref())?;
         let sent = Event::AskSent {
             id,
             call_id: call.id.clone(),
