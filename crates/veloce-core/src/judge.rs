@@ -108,7 +108,7 @@ fn logged(text: &str) -> String {
 }
 
 enum Read {
-    /// The judge answered to the end.
+    /// The model answered to the end.
     Done(String),
     /// The stream ended before the answer was done.
     Incomplete(String),
@@ -116,27 +116,28 @@ enum Read {
     Failed(String),
 }
 
-enum Attempt {
-    /// The judge answered with a readable verdict.
-    Verdict(Verdict),
-    /// A complete answer that is not JSON.
+/// Why a question to a reviewer got no usable answer.
+pub(crate) enum Failure {
+    /// A complete answer that does not read.
     Unreadable(String),
     /// The stream ended before the answer was done.
     Incomplete(String),
-    /// The provider failed or timed out: no new try.
-    Failed(String),
+    /// The provider failed: no new try.
+    Provider(String),
+    /// No answer within [`TIMEOUT`]: no new try.
+    Timeout,
 }
 
-async fn attempt(
+async fn attempt<T>(
     provider: &dyn Provider,
     model: &str,
     system: &str,
     question: &str,
+    parse: fn(&str) -> Option<T>,
     total: &mut Usage,
-) -> Attempt {
+) -> Result<T, Failure> {
     let mut stream = provider.stream(Request {
         model: model.to_owned(),
-        // The reason is shown to the human: ask for it in their language.
         system: system.to_owned(),
         messages: vec![Message::text(Role::User, question.to_owned())],
         max_tokens: None,
@@ -160,15 +161,41 @@ async fn attempt(
         }
     };
     match tokio::time::timeout(TIMEOUT, read).await {
-        Ok(Read::Done(text)) => match parse(&text) {
-            Some(verdict) => Attempt::Verdict(verdict),
-            None => Attempt::Unreadable(text),
-        },
-        Ok(Read::Incomplete(text)) => Attempt::Incomplete(text),
-        Ok(Read::Failed(e)) => {
-            Attempt::Failed(veloce_i18n::t!("core.judge.unavailable", error = e))
+        Ok(Read::Done(text)) => parse(&text).ok_or(Failure::Unreadable(text)),
+        Ok(Read::Incomplete(text)) => Err(Failure::Incomplete(text)),
+        Ok(Read::Failed(e)) => Err(Failure::Provider(e)),
+        Err(_) => Err(Failure::Timeout),
+    }
+}
+
+/// Asks a model for an answer that `parse` reads, with one more try when the
+/// answer itself is at fault: an unreadable answer says nothing about the
+/// case, and asking again may give a usable one. `who` is named in the log.
+pub(crate) async fn consult<T>(
+    provider: &dyn Provider,
+    who: &str,
+    model: &str,
+    system: &str,
+    question: &str,
+    parse: fn(&str) -> Option<T>,
+    total: &mut Usage,
+) -> Result<T, Failure> {
+    let mut pass = 1u8;
+    loop {
+        let answer = attempt(provider, model, system, question, parse, total).await;
+        match &answer {
+            Err(Failure::Unreadable(raw)) => {
+                eprintln!("{who} attempt {pass}: unreadable answer: {}", logged(raw));
+            }
+            Err(Failure::Incomplete(raw)) => {
+                eprintln!("{who} attempt {pass}: incomplete answer: {}", logged(raw));
+            }
+            _ => return answer,
         }
-        Err(_) => Attempt::Failed(veloce_i18n::t!("core.judge.timeout")),
+        if pass == 2 {
+            return answer;
+        }
+        pass += 1;
     }
 }
 
@@ -198,41 +225,28 @@ pub(crate) async fn judge(
         });
     }
     let question = format!("{question}\n\n{FORMAT}");
+    // The reason is shown to the human: ask for it in their language.
     let system = format!(
         "{PROMPT} Write `reason` in the language with ISO 639 code `{}`.",
         veloce_i18n::language()
     );
-    // One more try when the answer itself is at fault: an unreadable answer
-    // says nothing about the call, and asking again may give a usable one.
-    for pass in 1..=2u8 {
-        match attempt(provider, &model, &system, &question, total).await {
-            Attempt::Verdict(verdict) => return verdict,
-            Attempt::Unreadable(raw) => {
-                eprintln!("judge attempt {pass}: unreadable answer: {}", logged(&raw));
-                if pass == 2 {
-                    return deny(veloce_i18n::t!(
-                        "core.judge.unreadable_detail",
-                        excerpt = excerpt(&raw)
-                    ));
-                }
-            }
-            Attempt::Incomplete(raw) => {
-                eprintln!("judge attempt {pass}: incomplete answer: {}", logged(&raw));
-                if pass == 2 {
-                    return deny(veloce_i18n::t!(
-                        "core.judge.incomplete_detail",
-                        excerpt = excerpt(&raw)
-                    ));
-                }
-            }
-            Attempt::Failed(reason) => return deny(reason),
-        }
+    match consult(provider, "judge", &model, &system, &question, parse, total).await {
+        Ok(verdict) => verdict,
+        Err(Failure::Unreadable(raw)) => deny(veloce_i18n::t!(
+            "core.judge.unreadable_detail",
+            excerpt = excerpt(&raw)
+        )),
+        Err(Failure::Incomplete(raw)) => deny(veloce_i18n::t!(
+            "core.judge.incomplete_detail",
+            excerpt = excerpt(&raw)
+        )),
+        Err(Failure::Provider(e)) => deny(veloce_i18n::t!("core.judge.unavailable", error = e)),
+        Err(Failure::Timeout) => deny(veloce_i18n::t!("core.judge.timeout")),
     }
-    unreachable!("two attempts always return")
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::VecDeque;
     use std::sync::Mutex;
 
@@ -242,25 +256,25 @@ mod tests {
 
     use super::*;
 
-    struct Fake {
+    pub(crate) struct Fake {
         steps: Mutex<VecDeque<Vec<Result<Chunk, ProviderError>>>>,
         requests: Mutex<Vec<(String, String)>>,
     }
 
     impl Fake {
-        fn new(steps: Vec<Vec<Result<Chunk, ProviderError>>>) -> Self {
+        pub(crate) fn new(steps: Vec<Vec<Result<Chunk, ProviderError>>>) -> Self {
             Self {
                 steps: Mutex::new(steps.into_iter().collect()),
                 requests: Mutex::new(Vec::new()),
             }
         }
 
-        fn requests(&self) -> usize {
+        pub(crate) fn requests(&self) -> usize {
             self.requests.lock().unwrap().len()
         }
 
         /// `(system, question)` de chaque appel reçu.
-        fn seen(&self) -> Vec<(String, String)> {
+        pub(crate) fn seen(&self) -> Vec<(String, String)> {
             self.requests.lock().unwrap().clone()
         }
     }
@@ -298,11 +312,20 @@ mod tests {
         })
     }
 
-    fn step(text: &str, input: u64, output: u64) -> Vec<Result<Chunk, ProviderError>> {
+    pub(crate) fn step(text: &str, input: u64, output: u64) -> Vec<Result<Chunk, ProviderError>> {
         vec![Ok(Chunk::Text(text.to_owned())), done(input, output)]
     }
 
-    async fn run(provider: &Fake) -> (Verdict, Usage) {
+    /// Never answers.
+    pub(crate) struct Stuck;
+
+    impl Provider for Stuck {
+        fn stream(&self, _: Request) -> veloce_providers::ChunkStream {
+            Box::pin(stream::pending())
+        }
+    }
+
+    async fn run(provider: &dyn Provider) -> (Verdict, Usage) {
         let arguments = serde_json::json!({"command": "ls"});
         let case = Case {
             bot: "a",
@@ -380,6 +403,29 @@ mod tests {
         assert!(!verdict.allow);
         assert!(verdict.reason.contains("usage limit"), "{}", verdict.reason);
         assert_eq!(fake.requests(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_provider_denies_after_one_delay() {
+        let start = tokio::time::Instant::now();
+        let (verdict, total) = run(&Stuck).await;
+        assert!(!verdict.allow);
+        assert_eq!(verdict.reason, veloce_i18n::t!("core.judge.timeout"));
+        assert_eq!(start.elapsed().as_secs(), TIMEOUT.as_secs());
+        assert_eq!(total, Usage::default());
+    }
+
+    #[tokio::test]
+    async fn incomplete_twice_denies_with_excerpt() {
+        let cut = || vec![Ok(Chunk::Text(r#"{"allow": tr"#.into()))];
+        let fake = Fake::new(vec![cut(), cut()]);
+        let (verdict, _) = run(&fake).await;
+        assert!(!verdict.allow);
+        assert_eq!(
+            verdict.reason,
+            veloce_i18n::t!("core.judge.incomplete_detail", excerpt = r#"{"allow": tr"#)
+        );
+        assert_eq!(fake.requests(), 2);
     }
 
     #[tokio::test]
