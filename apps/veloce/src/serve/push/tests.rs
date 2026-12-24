@@ -135,8 +135,12 @@ async fn sends_each_event_once_per_device_unless_a_window_answers() {
         "Objectif atteint : confirme la fin"
     );
     assert_eq!(
-        text("en", Notable::GoalPaused),
-        "Goal paused: the subscription limit is reached"
+        text("en", Notable::GoalPaused(GoalReason::Subscription)),
+        "Goal paused: subscription limit"
+    );
+    assert_eq!(
+        text("fr", Notable::GoalPaused(GoalReason::Waiting)),
+        "Objectif en pause : le bot t'attend"
     );
 
     // A window that says it shows the conversation: silence.
