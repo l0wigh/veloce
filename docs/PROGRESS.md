@@ -894,3 +894,6 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 
 ## 2026-12-24 — Files with a goal
 - **Fixed:** files attached to a `/goal` message stayed in the message field and never reached the bot. They now leave with the objective (`goal.start` takes `attachments`), and the start window lists them, takes more (button or paste) and waits for the uploads.
+
+## 2026-12-24 — 0.14.0: version
+- Version 0.14.0: goal mode v2 and resume, Mistral Vibe in the subscription gauge, nested `ask` answers, visible cron failures, permission toasts, missing folder creation, robust bot files, tool-call imitation cutting, built-in skill corrections, and files attached to goals.
