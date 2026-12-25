@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 use veloce_core::hub::Hub;
 use veloce_core::{Session, Store, TaskStore, Team};
-use veloce_proto::{ContentPart, Conversation, Event, TaskState};
+use veloce_proto::{ContentPart, Conversation, Event, Role, TaskState};
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("veloce-core-tasks-{name}-{}", std::process::id()));
@@ -210,6 +210,47 @@ async fn a_durable_ask_outlives_its_turn_and_answers_at_the_next_one() {
         ),
         "{last:?}"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_plan_mode_is_told_to_a_turn_that_starts_with_an_answer() {
+    let (f, _tasks, conversation) = durable("durable-plan", "yolo");
+    let (held, gate) = held();
+    f.script.calls("lead", vec![later("x", "a question")]);
+    f.script.text("lead", "on it");
+    f.script.on("x", gate, Reply::Text("found"));
+    let mut handle = Session::resume(f.team.clone(), &conversation)
+        .unwrap()
+        .spawn();
+    send(&mut handle, message("go")).await;
+    finish(&mut handle).await;
+    held.add_permits(1);
+    settled(&mut handle).await;
+
+    // The human switches to the plan mode meanwhile.
+    drop(handle);
+    f.store.set_plan(conversation.id, true).unwrap();
+    let conversation = f.store.conversation(conversation.id).unwrap().unwrap();
+    let mut handle = Session::resume(f.team.clone(), &conversation)
+        .unwrap()
+        .spawn();
+    f.script
+        .calls("lead", vec![("read", json!({"path": "a.txt"}))]);
+    f.script.text("lead", "seen");
+    send(&mut handle, message("next")).await;
+    finish(&mut handle).await;
+    // At each step of the turn, on the message of the human.
+    let requests = f.script.requests("lead");
+    for request in &requests[requests.len() - 2..] {
+        let user = request.messages.iter().rfind(|m| m.role == Role::User);
+        let told = user.unwrap().content.iter().any(
+            |p| matches!(p, ContentPart::Text { text } if text.starts_with("Plan mode is on:")),
+        );
+        assert!(told, "{request:?}");
+        let answered = (request.messages.iter().flat_map(|m| &m.content))
+            .any(|p| matches!(p, ContentPart::Answer { .. }));
+        assert!(answered, "{request:?}");
+    }
 }
 
 #[tokio::test(start_paused = true)]

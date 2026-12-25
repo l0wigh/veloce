@@ -274,6 +274,12 @@ contained a tool call or a tool result written as text. It was removed: nothing 
 any result you wrote was invented. Go on from there: call the tool through the tool interface, or \
 answer without it. To quote such an element, put it in a code block.";
 
+/// The message that started the turn, as long as nothing of the turn follows:
+/// answers from the background may come after it.
+fn asked(messages: &mut [Message]) -> Option<&mut Message> {
+    messages.iter_mut().rfind(|m| m.role == Role::User)
+}
+
 /// Some models write "pass" instead of calling the tool. Taken for a
 /// message, it would restart the other bots endlessly.
 fn is_written_pass(text: &str) -> bool {
@@ -639,13 +645,13 @@ impl Agent {
                 }
             }
             if let Some(text) = processes.clone()
-                && let Some(last) = messages.last_mut().filter(|m| m.role == Role::User)
+                && let Some(last) = asked(&mut messages)
             {
                 last.content.push(ContentPart::Text { text });
             }
             // Read at each step: a change during a turn counts from the next one.
             let plan = self.plan.load(Ordering::SeqCst);
-            if plan && let Some(last) = messages.last_mut().filter(|m| m.role == Role::User) {
+            if plan && let Some(last) = asked(&mut messages) {
                 last.content.push(ContentPart::Text {
                     text: plan::NOTE.into(),
                 });
@@ -657,7 +663,7 @@ impl Agent {
                 .and_then(plan::Slot::get)
                 .filter(|p| p.phase != PlanPhase::Proposed);
             if let Some(p) = &progress
-                && let Some(last) = messages.last_mut().filter(|m| m.role == Role::User)
+                && let Some(last) = asked(&mut messages)
             {
                 last.content.push(ContentPart::Text {
                     text: plan::progress_note(&p.path),
