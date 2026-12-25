@@ -510,13 +510,15 @@ impl Session {
             waiting = settled.as_ref().is_some_and(|s| s.waiting);
             // A message of the human takes the next turn, and the goal goes on
             // after it.
-            let nudge = settled.and_then(|s| s.nudge).filter(|_| inbox.is_empty());
+            let follows = settled.and_then(|s| s.nudge);
+            let goes_on = waiting || follows.is_some();
+            let mut nudge = follows.filter(|_| inbox.is_empty());
             if events.send(end).await.is_err() {
                 return;
             }
             // A Stop that came too late for the turn is for the goal.
-            if waiting && stopped {
-                waiting = false;
+            if goes_on && stopped {
+                (waiting, nudge) = (false, None);
                 if !self.stop_waiting(&events).await {
                     return;
                 }

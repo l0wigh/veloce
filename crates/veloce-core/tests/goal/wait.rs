@@ -260,6 +260,35 @@ async fn a_stop_at_the_very_end_of_the_turn_is_never_missed() {
     }
 }
 
+/// The same without background work: the goal would go on with a new turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_at_the_very_end_of_a_turn_stops_a_goal_that_goes_on() {
+    for round in 0..80 {
+        let s = served(&format!("go-on-stop-end-{round}"));
+        s.f.script
+            .calls("lead", vec![("read", json!({"path": "a.txt"}))]);
+        let end = holds(&s.f, "lead", "One part is done");
+        // The next turn, if one starts, never ends by itself.
+        let _next = holds(&s.f, "lead", "another turn");
+        start(&s.hub, s.id, "Go on").await;
+        while s.f.script.requests("lead").len() < 2 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        end.add_permits(1);
+        std::thread::sleep(Duration::from_micros(100 * round));
+        s.hub.cancel(s.id).await.unwrap();
+        let stopped = async {
+            while goal(&s.hub, s.id).phase == GoalPhase::Running {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        let stopped = tokio::time::timeout(Duration::from_secs(5), stopped).await;
+        assert!(stopped.is_ok(), "missed at round {round}");
+        assert_eq!(goal(&s.hub, s.id).reason, Some(GoalReason::Stop));
+        s.clean();
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_message_is_read_while_the_goal_waits_and_the_wait_goes_on() {
     let (mut s, held) = waiting("wait-message").await;
