@@ -491,7 +491,10 @@ struct Proc {
     child: Child,
     out: mpsc::UnboundedSender<String>,
     lines: mpsc::UnboundedReceiver<String>,
-    errors: oneshot::Receiver<String>,
+    /// Taken once read: a receiver read again after its value panics.
+    errors: Option<oneshot::Receiver<String>>,
+    /// The end of what it said on its error output, once it is over.
+    detail: String,
     /// Calls received by the MCP server; closed without tools.
     calls: mpsc::UnboundedReceiver<McpCall>,
     /// Calls whose result has not come yet. Their `tool_use_id` is their id.
@@ -523,10 +526,12 @@ fn classify(error: &Value) -> VibeError {
     let text = detail.to_lowercase();
     let code = error["code"].as_i64().unwrap_or(0);
     let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
+    // "402" on its own, not in "140200 tokens".
+    let says = |code: &str| text.split(|c: char| !c.is_ascii_digit()).any(|n| n == code);
     if matches!(code, 402 | 429)
+        || says("402")
+        || says("429")
         || has(&[
-            "402",
-            "429",
             "usage limit",
             "quota",
             "pauses at 100%",
@@ -537,8 +542,8 @@ fn classify(error: &Value) -> VibeError {
     {
         VibeError::Limit(detail)
     } else if code == 401
+        || says("401")
         || has(&[
-            "401",
             "unauthorized",
             "unauthenticated",
             "not signed in",
@@ -637,7 +642,8 @@ impl Proc {
             child,
             out,
             lines,
-            errors,
+            errors: Some(errors),
+            detail: String::new(),
             calls,
             waiting: Vec::new(),
             session: String::new(),
@@ -891,13 +897,14 @@ impl Proc {
             Err(e) => return VibeError::Io(e),
         };
         // A process left behind by the program could keep the pipe open.
-        let detail = match timeout(Duration::from_secs(2), &mut self.errors).await {
-            Ok(Ok(text)) => tail(&text, 500),
-            _ => String::new(),
-        };
+        if let Some(errors) = self.errors.take()
+            && let Ok(Ok(text)) = timeout(Duration::from_secs(2), errors).await
+        {
+            self.detail = tail(&text, 500);
+        }
         VibeError::Exited {
             status: status.to_string(),
-            detail,
+            detail: self.detail.clone(),
         }
     }
 }
@@ -1366,9 +1373,17 @@ mod tests {
             classify(&json!({"code": 402, "message": "x"})),
             VibeError::Limit(_)
         ));
-        assert!(matches!(
-            classify(&error(-32603, "boom")),
-            VibeError::Failed(_)
-        ));
+        // A code is a number of its own, not digits of another one.
+        for message in [
+            "boom",
+            "prompt too long: 140200 tokens",
+            "request 84291 failed",
+            "line 14013",
+        ] {
+            assert!(
+                matches!(classify(&error(-32603, message)), VibeError::Failed(_)),
+                "{message}"
+            );
+        }
     }
 }

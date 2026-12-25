@@ -284,7 +284,7 @@ pub(crate) fn content(messages: &[Message]) -> Vec<Value> {
                     ..
                 } => Some(image(media_type, data)),
                 ContentPart::Image { name, .. } => Some(block(format!("[image: {name}]"))),
-                _ => None,
+                part => crate::answer_of(part).map(block),
             })
             .collect(),
         _ => std::iter::once(block(HISTORY_PREAMBLE.to_owned()))

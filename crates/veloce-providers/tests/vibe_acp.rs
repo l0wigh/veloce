@@ -414,6 +414,53 @@ async fn a_second_turn_reuses_the_session_and_sends_only_what_is_new() {
     assert_eq!(fake.starts(), 2);
 }
 
+/// Said alone to a program that is kept: nothing else tells the model.
+#[tokio::test]
+async fn the_line_of_a_goal_reaches_a_session_that_is_reused() {
+    let fake = Fake::new("nudge", json!([[{"text": "one"}], [{"text": "two"}]]));
+    let provider = fake.provider();
+    ok(&provider, request(vec![user("q1")])).await;
+    let nudge = Message {
+        role: Role::User,
+        content: vec![ContentPart::GoalNudge(veloce_proto::Nudge {
+            turn: 2,
+            max_turns: 20,
+            spent_microusd: None,
+            cap_microusd: None,
+            elapsed_minutes: None,
+            max_minutes: None,
+            reason: None,
+            text: "Keep working toward the goal".into(),
+        })],
+    };
+    ok(
+        &provider,
+        request(vec![user("q1"), assistant("one"), nudge]),
+    )
+    .await;
+    assert_eq!(fake.starts(), 1);
+    assert_eq!(
+        fake.prompts()[1],
+        [json!({"type": "text", "text": "Keep working toward the goal"})]
+    );
+}
+
+/// The end of the program is then read twice.
+#[tokio::test]
+async fn a_program_that_dies_while_it_is_set_up_is_an_error() {
+    let fake = Fake::new("dies-setup", json!([]));
+    std::fs::write(fake.0.join("dies-on-thinking"), "").unwrap();
+    let provider = fake.provider();
+    let last = run(&provider, request(vec![user("q1")])).await.pop();
+    assert!(
+        matches!(
+            last,
+            Some(Err(ProviderError::Vibe(VibeError::Exited { .. })))
+        ),
+        "{last:?}"
+    );
+}
+
 #[tokio::test]
 async fn another_history_setup_or_a_dead_program_starts_a_new_session_with_everything() {
     type Change = Box<dyn Fn(&mut Request)>;

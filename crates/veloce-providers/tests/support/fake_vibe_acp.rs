@@ -10,7 +10,8 @@
 //! Called as `vibe-acp mcp-bridge --socket S`, it is the bridge of the tools:
 //! it copies its standard streams to the unix socket `S` (relative to its
 //! folder), as `veloce` does. A `/usage` prompt gets the text of `allowance.txt`
-//! if there is one. The tools server is read from `config.toml`.
+//! if there is one. With a file `dies-on-thinking`, it exits when the thinking
+//! level is set. The tools server is read from `config.toml`.
 //!
 //! Actions: `{"text"}`, `{"thought"}`, `{"internal"}` (a call of `search_tool_functions`),
 //! `{"tool", "args"}` (announced, permission asked, then run through MCP if it
@@ -142,7 +143,14 @@ impl Agent {
                     json!({"sessionId": "fake-session"})
                 }
                 "session/set_mode" => json!({}),
-                "session/set_config_option" => json!({"configOptions": []}),
+                "session/set_config_option" => {
+                    if message["params"]["configId"] == "thinking"
+                        && self.dir.join("dies-on-thinking").exists()
+                    {
+                        std::process::exit(3);
+                    }
+                    json!({"configOptions": []})
+                }
                 "session/prompt" => {
                     // `/usage` is answered by the program itself, from
                     // `allowance.txt`, without the scenario.
