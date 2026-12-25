@@ -1275,7 +1275,11 @@ impl Store {
             };
             match all.iter_mut().find(|t| t.call_id == trace.call_id) {
                 Some(old) => {
-                    old.started_ms = old.started_ms.min(trace.started_ms);
+                    // A row written after the turn does not know when it began.
+                    old.started_ms = match (old.started_ms, trace.started_ms) {
+                        (0, known) | (known, 0) => known,
+                        (a, b) => a.min(b),
+                    };
                     old.ended_ms = old.ended_ms.max(trace.ended_ms);
                     old.events.extend(trace.events);
                 }

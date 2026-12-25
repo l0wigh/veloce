@@ -54,29 +54,45 @@ export function segments(places: Place[]): Segment[] {
   return out;
 }
 
-/** A file a turn wrote or edited, with what it added and removed. */
+/** A file a turn changed, with the lines added and removed. */
 export interface Change {
   path: string;
   added: number;
   removed: number;
 }
 
-/** The files the successful `write` and `edit` calls of these blocks changed, each once. */
-export function changes(blocks: Block[]): Change[] {
+/**
+ * The files the calls of these blocks changed, those of the consulted bots
+ * included, each once. What the server saw of a call is what counts; without
+ * it, the arguments of a `write` or `edit` that did not fail. `more`: changed
+ * and not listed by the server.
+ */
+export function changes(blocks: Block[]): { files: Change[]; more: number } {
   const found = new Map<string, Change>();
-  for (const block of blocks) {
-    if (block.kind !== "tool" || block.result?.isError !== false) continue;
-    const base = baseName(block.name);
-    if (base !== "write" && base !== "edit") continue;
-    const path = describe(block.name, block.args).target;
-    if (!path) continue;
+  let more = 0;
+  const add = (path: string, added: number, removed: number) => {
     const change = found.get(path) ?? { path, added: 0, removed: 0 };
-    for (const part of parts(block.name, block.args)) {
-      if (part.kind !== "diff") continue;
-      change.added += part.lines.filter((l) => l.sign === "+").length;
-      change.removed += part.lines.filter((l) => l.sign === "-").length;
-    }
+    change.added += added;
+    change.removed += removed;
     found.set(path, change);
-  }
-  return [...found.values()];
+  };
+  const visit = (block: Block) => {
+    if (block.kind === "delegated") block.turn.blocks.forEach(visit);
+    if (block.kind !== "tool") return;
+    block.delegated?.blocks.forEach(visit);
+    if (block.changed) {
+      more += block.changed.more;
+      for (const file of block.changed.files) add(file.path, file.added, file.removed);
+      return;
+    }
+    if (block.result?.isError !== false) return;
+    const base = baseName(block.name);
+    if (base !== "write" && base !== "edit") return;
+    const path = describe(block.name, block.args).target;
+    if (!path) return;
+    const lines = parts(block.name, block.args).flatMap((p) => (p.kind === "diff" ? p.lines : []));
+    add(path, lines.filter((l) => l.sign === "+").length, lines.filter((l) => l.sign === "-").length);
+  };
+  blocks.forEach(visit);
+  return { files: [...found.values()], more };
 }

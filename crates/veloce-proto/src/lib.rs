@@ -335,6 +335,48 @@ pub struct Trace {
     pub events: Vec<Event>,
 }
 
+/// A file of the working folder that a call changed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct FileChange {
+    /// Relative to the working folder, with `/`.
+    pub path: String,
+    pub kind: ChangeKind,
+    /// Lines; 0 without a diff.
+    pub added: u32,
+    pub removed: u32,
+    /// Unified diff with its `@@` headers, three lines of context.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub diff: Option<String>,
+    /// Why there is no diff; `large` beside a diff: only its beginning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub why_no_diff: Option<NoDiff>,
+}
+
+/// A renaming is a deletion and a creation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub enum ChangeKind {
+    Created,
+    Modified,
+    Deleted,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub enum NoDiff {
+    Binary,
+    Large,
+    /// Likely to hold a secret: neither copied nor sent.
+    Sensitive,
+    /// What it was before is not known.
+    Unknown,
+}
+
 /// What a finished turn showed besides its messages, kept so that a reopened
 /// conversation shows it again: the usage line (`message_end`) and what the
 /// bot learned (`learned`). Replayed without celebration.
@@ -977,6 +1019,19 @@ pub enum Event {
         call_id: Option<String>,
         bot: String,
         event: Box<Event>,
+    },
+    /// What the call `call_id` really changed in the working folder. For
+    /// `write` and `edit` it is sent even with no file; for the others only
+    /// if something changed. The model does not read it.
+    FilesChanged {
+        #[cfg_attr(test, ts(type = "number"))]
+        id: u64,
+        call_id: String,
+        /// Other calls ran meanwhile: changed during this call, maybe not by it.
+        shared: bool,
+        /// Files changed and not listed.
+        more: u32,
+        files: Vec<FileChange>,
     },
     /// The `ask` or `shell` call `call_id` goes on in the background: its
     /// result, which follows, is only a ticket. The `delegated` events of an
@@ -1665,6 +1720,9 @@ mod bindings {
             Message,
             Trace,
             Note,
+            FileChange,
+            ChangeKind,
+            NoDiff,
             UpdatePhase,
             UpdateHow,
             UpdateStatus,

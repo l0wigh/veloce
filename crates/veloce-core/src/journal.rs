@@ -8,10 +8,14 @@
 
 use std::collections::HashSet;
 
-use veloce_proto::Event;
+use veloce_proto::{Event, NoDiff};
 
 /// Bytes kept, roughly: more only if what cannot be lost needs it.
 const LIMIT: usize = 1 << 20;
+/// Bytes of diffs kept for a turn, apart from [`LIMIT`]: a list of changed
+/// files is never trimmed away; past this, the diffs that follow are left out.
+/// Every opening of the conversation sends them, to phones too.
+const DIFFS: usize = 1 << 20;
 /// How far back a piece of text is looked for, past those of other bots.
 const REACH: usize = 32;
 
@@ -24,6 +28,8 @@ pub(crate) struct Journal {
     /// What the consulted bots did and trimming took out, not yet handed over
     /// by [`Journal::take_lost`]: it belongs in the traces.
     lost: Vec<Event>,
+    /// Bytes of diffs of the turn.
+    diffs: usize,
 }
 
 impl Default for Journal {
@@ -33,6 +39,7 @@ impl Default for Journal {
             size: 0,
             full: LIMIT,
             lost: Vec::new(),
+            diffs: 0,
         }
     }
 }
@@ -133,13 +140,36 @@ fn cut(event: &mut Event, size: usize, excess: usize) -> Option<usize> {
 
 impl Journal {
     pub fn push(&mut self, event: &Event) {
-        if !self.merged(event) {
+        if matches!(unwrapped(event).1, Event::FilesChanged { .. }) {
+            let mut event = event.clone();
+            self.bound(&mut event);
+            self.entries.push((event, 0));
+        } else if !self.merged(event) {
             let size = serde_json::to_string(event).map_or(0, |s| s.len());
             self.size += size;
             self.entries.push((event.clone(), size));
         }
         if self.size > self.full {
             self.trim();
+        }
+    }
+
+    /// Counts the diffs of a list of changed files; past [`DIFFS`], leaves
+    /// them out and says so.
+    fn bound(&mut self, event: &mut Event) {
+        match event {
+            Event::Delegated { event, .. } => self.bound(event),
+            Event::FilesChanged { files, .. } => {
+                for file in files {
+                    let size = file.diff.as_ref().map_or(0, String::len);
+                    if self.diffs + size > DIFFS {
+                        (file.diff, file.why_no_diff) = (None, Some(NoDiff::Large));
+                    } else {
+                        self.diffs += size;
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -263,16 +293,17 @@ impl Journal {
         });
         self.size = self.entries.iter().map(|(_, size)| size).sum();
         self.full = LIMIT;
+        self.diffs = 0;
     }
 
     /// What the turn that `end` closes showed besides its messages, to keep:
-    /// what the bot learned, then the usage line of a finished turn.
+    /// the files its calls changed, what the bot learned, then the usage line
+    /// of a finished turn.
     pub fn notes(&self, end: &Event) -> Vec<Event> {
-        let learned = self
-            .entries
-            .iter()
-            .map(|(event, _)| event)
-            .filter(|event| matches!(event, Event::Learned { .. }));
+        let learned =
+            self.entries.iter().map(|(event, _)| event).filter(|event| {
+                matches!(event, Event::Learned { .. } | Event::FilesChanged { .. })
+            });
         learned
             .chain(Some(end).filter(|e| matches!(e, Event::MessageEnd { .. })))
             .cloned()

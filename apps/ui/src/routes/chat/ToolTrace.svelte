@@ -28,11 +28,13 @@
   let open = $state(false);
   const described = $derived(describe(block.name, block.args));
   const side = sideLink();
-  /** The file of a write or an edit: the side view has its changes. */
+  /** A file the call changed: the side view has its changes. */
   const changedPath = $derived(
-    (described.tool === "write" || described.tool === "edit") && block.result?.isError === false
-      ? described.target
-      : "",
+    block.changed
+      ? (block.changed.files[0]?.path ?? "")
+      : (described.tool === "write" || described.tool === "edit") && block.result?.isError === false
+        ? described.target
+        : "",
   );
   const progress = $derived(status(block, running));
   /** The request of this call, in the conversation on screen (`/c/<id>`). */

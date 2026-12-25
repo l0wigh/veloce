@@ -771,6 +771,10 @@ impl Hub {
     /// `team` must have an open database.
     pub fn new(mut team: Team) -> Self {
         team.processes = Processes::open(&team.global);
+        // Only the server that holds the directory: another may be using them.
+        if team.processes.is_some() {
+            crate::changes::sweep(&team.global);
+        }
         Self {
             team,
             open: Mutex::default(),

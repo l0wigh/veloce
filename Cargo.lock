@@ -2992,6 +2992,7 @@ dependencies = [
  "veloce-proto",
  "veloce-providers",
  "veloce-tools",
+ "walkdir",
 ]
 
 [[package]]

@@ -56,11 +56,26 @@ describe("segments", () => {
 });
 
 describe("changes", () => {
+  const edit = (over: Partial<ToolBlock> = {}) =>
+    tool({ name: "edit", args: { path: "a.ts", old: "x", new: "y\nz" }, result: ok, ...over });
+
   it("counts each successfully changed file once", () => {
-    const edit = (over: Partial<ToolBlock>) =>
-      tool({ name: "edit", args: { path: "a.ts", old: "x", new: "y\nz" }, result: ok, ...over });
-    expect(changes([edit({}), edit({ callId: "c2" }), edit({ result: undefined }), tool({ result: ok })])).toEqual([
-      { path: "a.ts", added: 4, removed: 2 },
-    ]);
+    expect(changes([edit(), edit({ callId: "c2" }), edit({ result: undefined }), tool({ result: ok })])).toEqual({
+      files: [{ path: "a.ts", added: 4, removed: 2 }],
+      more: 0,
+    });
+  });
+
+  it("goes by what the server saw, never twice, consulted bots included", () => {
+    const file = { path: "b.ts", kind: "modified" as const, added: 7, removed: 1 };
+    const changed = { files: [file], more: 2, shared: false };
+    const inner = { kind: "turn" as const, key: "t", bot: "b", status: "done" as const, blocks: [edit({ changed })] };
+    const sed = tool({ name: "shell", result: { content: "exit 1", isError: true }, changed });
+    expect(changes([sed, tool({ name: "ask", result: ok, delegated: inner })])).toEqual({
+      files: [{ path: "b.ts", added: 14, removed: 2 }],
+      more: 4,
+    });
+    // A `write` that changed nothing says so.
+    expect(changes([edit({ changed: { files: [], more: 0, shared: false } })]).files).toEqual([]);
   });
 });

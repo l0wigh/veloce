@@ -645,6 +645,7 @@ pub fn clean(global: &Path, store: &Store, attachments: &Attachments) -> Result<
         "rooms",
         "skills",
         "checkpoints",
+        crate::changes::DIR,
         "prices",
         "processes",
     ] {

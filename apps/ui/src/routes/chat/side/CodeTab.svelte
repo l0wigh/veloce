@@ -2,13 +2,27 @@
   import { untrack } from "svelte";
   import { Button, CopyButton } from "../../../lib/ui";
   import { visible } from "../../permissions/visible";
-  import { botLabel } from "../tools";
-  import { contentOf, diffOf, samePath, totals, type ChangedFile } from "./derive";
+  import { botLabel, describe, title } from "../tools";
+  import {
+    contentOf,
+    diffOf,
+    fileState,
+    hunksOf,
+    samePath,
+    totals,
+    type Change,
+    type ChangedFile,
+  } from "./derive";
   import DiffView from "./DiffView.svelte";
   import FileText from "./FileText.svelte";
   import { t } from "./messages";
 
-  let { files, target, onpick }: { files: ChangedFile[]; target?: string; onpick: (path: string) => void } = $props();
+  let {
+    files,
+    more = 0,
+    target,
+    onpick,
+  }: { files: ChangedFile[]; more?: number; target?: string; onpick: (path: string) => void } = $props();
 
   // The last one changed when the tab opens: it does not move under the reader afterwards.
   const first = untrack(() => files.at(-1)?.path);
@@ -22,13 +36,21 @@
   const content = $derived(contentOf(file));
   const copied = $derived(content.whole ? content.text : content.pieces.join("\n"));
 
+  /** The tool and what it worked on: the command of a shell. */
+  function source(change: Change & { kind: "server" }) {
+    const d = describe(change.tool, change.args);
+    return d.target && d.tool !== "write" && d.tool !== "edit" ? `${title(d)} · ${d.target}` : title(d);
+  }
+
   const name = (path: string) => path.split("/").pop() || path;
   const folder = (path: string) => path.slice(0, path.length - name(path).length);
 </script>
 
 {#snippet counts(file: ChangedFile)}
   {@const { added, removed } = totals(file)}
+  {@const state = fileState(file)}
   <span class="counts">
+    {#if state}<span class="state">{t(`state_${state}`)}</span>{/if}
     <span class="sr">{t("lines", { added, removed })}</span>
     <span class="added" aria-hidden="true">+{added}</span>
     <span class="removed" aria-hidden="true">−{removed}</span>
@@ -47,13 +69,14 @@
     {/each}
   </ul>
 {/if}
+{#if more}<p class="note more">{t(more === 1 ? "unlisted_one" : "unlisted_other", { n: more })}</p>{/if}
 
 <div class="bar">
   <span class="current" title={visible(file.path, true)}>{visible(files.length > 1 ? name(file.path) : file.path, true)}</span>
   {#if files.length === 1}{@render counts(file)}{/if}
   <span class="keys">
     <Button small onclick={() => (diff = !diff)}>{diff ? t("diff_hide") : t("diff_show")}</Button>
-    <CopyButton text={copied} />
+    {#if copied}<CopyButton text={copied} />{/if}
   </span>
 </div>
 
@@ -61,9 +84,24 @@
   {#if diff}
     {#each file.changes as change, i (change.key)}
       <section>
-        <h3>{t(`change_${change.kind}`, { bot: visible(botLabel(change.bot)) })}</h3>
-        {#if change.kind === "write" && i === 0}<p class="note">{t("before_unknown")}</p>{/if}
-        <DiffView lines={diffOf(change).lines} numbered={change.kind === "write"} />
+        {#if change.kind === "server"}
+          {@const { file: seen } = change}
+          <h3>{t(`${seen.kind}_${change.shared ? "during" : "by"}`, { bot: visible(botLabel(change.bot)) })}</h3>
+          <p class="note source">{visible(source(change), true)}</p>
+          {#if seen.why_no_diff}
+            <p class="note">{t(seen.why_no_diff === "large" && seen.diff ? "why_cut" : `why_${seen.why_no_diff}`)}</p>
+          {:else if !seen.diff}
+            <p class="note">{t("no_lines")}</p>
+          {/if}
+          {#each hunksOf(seen) as hunk, j (j)}
+            <p class="note hunk">{hunk.header}</p>
+            <DiffView lines={hunk.lines} />
+          {/each}
+        {:else}
+          <h3>{t(`change_${change.kind}`, { bot: visible(botLabel(change.bot)) })}</h3>
+          {#if change.kind === "write" && i === 0}<p class="note">{t("before_unknown")}</p>{/if}
+          <DiffView lines={diffOf(change).lines} numbered={change.kind === "write"} />
+        {/if}
       </section>
     {/each}
   {:else if content.whole}
@@ -195,5 +233,23 @@
   }
   .note {
     font-weight: 400;
+  }
+  .source,
+  .hunk {
+    font-family: var(--font-mono);
+  }
+  .source {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+  }
+  .more {
+    padding: var(--space-2) var(--space-3);
+    border-bottom: 1px solid var(--border);
+  }
+  .state {
+    color: var(--text-2);
   }
 </style>

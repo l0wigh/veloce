@@ -7,7 +7,7 @@
   import ArtifactTab from "./ArtifactTab.svelte";
   import CallsTab from "./CallsTab.svelte";
   import CodeTab from "./CodeTab.svelte";
-  import { botCalls, changedFiles, lastPlan, pages, sources } from "./derive";
+  import { botCalls, changedFiles, lastPlan, pages, sources, unlisted } from "./derive";
   import { t } from "./messages";
   import PlanTab from "./PlanTab.svelte";
   import SourcesTab from "./SourcesTab.svelte";
@@ -119,7 +119,7 @@
   {#if tab}
     <div class="content" data-scroll role="tabpanel" id="side-content" aria-labelledby="side-tab-{tab}" tabindex="0">
       {#if tab === "code"}
-        <CodeTab {files} target={view.target} onpick={pick} />
+        <CodeTab {files} more={unlisted(items)} target={view.target} onpick={pick} />
       {:else if tab === "artifact"}
         <ArtifactTab pages={shown} target={view.target} onpick={pick} />
       {:else if tab === "plan"}

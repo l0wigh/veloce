@@ -11,8 +11,8 @@ use std::time::Duration;
 use futures::future::{AbortHandle, Abortable, BoxFuture};
 use serde_json::Value;
 use tokio::sync::{Notify, broadcast, mpsc};
-use veloce_memory::Store;
-use veloce_proto::{ContentPart, Event, GoalState, PulsePermission, TaskInfo, TaskState};
+use veloce_memory::{Store, chat_key};
+use veloce_proto::{ContentPart, Event, GoalState, PulsePermission, TaskInfo, TaskState, Trace};
 
 use crate::agent::Left;
 use crate::goal::Meter;
@@ -450,6 +450,7 @@ impl TaskStore {
                 calling_turn,
                 permissions,
                 arguments: HashMap::new(),
+                requested: HashMap::new(),
             };
             let mut work = Box::pin(Abortable::new(work, registration));
             let outcome = loop {
@@ -506,6 +507,9 @@ struct Said {
     permissions: mpsc::UnboundedSender<(String, bool)>,
     /// Arguments of the calls without a result yet, to show with a request.
     arguments: HashMap<String, Value>,
+    /// Their requests as received, kept with what they changed after the
+    /// calling turn.
+    requested: HashMap<String, Event>,
 }
 
 impl Said {
@@ -518,6 +522,7 @@ impl Said {
             Event::ToolCallRequested { call, .. } => {
                 self.arguments
                     .insert(call.id.clone(), call.arguments.clone());
+                self.requested.insert(call.id.clone(), event.clone());
             }
             Event::ToolResult { call_id, .. } => {
                 self.arguments.remove(call_id);
@@ -555,7 +560,38 @@ impl Said {
         let active = lock(&tasks.active);
         if let Some(active) = active.as_ref().filter(|active| active.id == turn) {
             let _ = active.events.send(event);
+            return;
         }
+        drop(active);
+        self.keep_changes(store, conversation, event);
+    }
+
+    /// What a call changed once the calling turn is over goes to the traces,
+    /// with the request of the call: it is read when the conversation is.
+    fn keep_changes(&self, store: &TaskStore, conversation: i64, event: Event) {
+        let (bot, Event::FilesChanged { call_id, .. }) = innermost(&event) else {
+            return;
+        };
+        let (
+            Some(bot),
+            Event::Delegated {
+                call_id: Some(outer),
+                ..
+            },
+        ) = (bot, &event)
+        else {
+            return;
+        };
+        let requested = self.requested.get(call_id).cloned();
+        let trace = Trace {
+            call_id: outer.clone(),
+            bot: bot.to_owned(),
+            appearance: None,
+            started_ms: 0,
+            ended_ms: 0,
+            events: requested.into_iter().chain([event.clone()]).collect(),
+        };
+        let _ = store.store.add_trace(&chat_key(conversation), &trace);
     }
 }
 

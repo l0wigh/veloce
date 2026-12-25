@@ -5,8 +5,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use futures::StreamExt;
+use futures::FutureExt;
 use futures::stream::FuturesUnordered;
+use futures::stream::StreamExt;
 use tokio::sync::mpsc;
 use veloce_memory::{Store, UsageRow};
 use veloce_policy::{Access, Decision, Policy, turn_id};
@@ -18,6 +19,7 @@ use veloce_providers::{Chunk, Provider, Request};
 use veloce_tools::{Call, Context, Monitor, Order, Owner, Processes, Tool, run_shell, truncate};
 
 use crate::attachments::Attachments;
+use crate::changes::{FileWatch, Watch};
 use crate::pricing::{self, Pricing};
 
 use crate::context::{self, Archive, Lightening, RECALL, recall_def, session_of};
@@ -1572,16 +1574,35 @@ impl Agent {
             };
         }
         if keep {
-            return self.keep(&call.arguments, &context).await;
+            // Only what its launch writes is seen.
+            let watch = Watch::start(&context, events, id, &call.id).await;
+            let started = self.keep(&call.arguments, &context).await;
+            watch.finish().await;
+            return started;
         }
         if call.name == SHELL && call.arguments["wait"] == false {
             return self.background(id, call, context, events).await;
         }
-        let call = Call {
+        let run = Call {
             args: call.arguments.clone(),
             turn: checkpoint.to_owned(),
         };
-        tool.run(call, context).await
+        if call.name == SHELL || (tool.external() && !tool.read_only()) {
+            // Before `run`, so that dropped it looks after the command is killed.
+            let watch = Watch::start(&context, events, id, &call.id).await;
+            let outcome = tool.run(run, context).await;
+            watch.finish().await;
+            return outcome;
+        }
+        if let Access::Write(path) = &access
+            && (call.name == "write" || call.name == "edit")
+        {
+            let watch = FileWatch::start(&context, path, events, id, &call.id).await;
+            let outcome = tool.run(run, context).await;
+            watch.finish(outcome.is_ok()).await;
+            return outcome;
+        }
+        tool.run(run, context).await
     }
 
     /// `ask_user`. Ends the turn once it succeeds; a second one in the turn is
@@ -2112,7 +2133,14 @@ impl Agent {
             command: Some(line.clone()),
         };
         let _ = events.send(sent).await;
-        let work = run_shell(order, context, monitor.clone());
+        let (told, call_id, watched) = (events.clone(), call.id.clone(), monitor.clone());
+        let work = async move {
+            let watch = Watch::start(&context, &told, id, &call_id).await;
+            let outcome = run_shell(order, context, watched).await;
+            watch.finish().await;
+            outcome
+        }
+        .boxed();
         let source = Source::Command { line, monitor };
         self.state
             .asks

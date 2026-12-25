@@ -9,6 +9,8 @@ import {
   contentOf,
   diffOf,
   excerpt,
+  fileState,
+  hunksOf,
   lastPlan,
   linesOf,
   pages,
@@ -17,6 +19,7 @@ import {
   sideCount,
   sources,
   totals,
+  unlisted,
   waitingId,
   webLink,
 } from "./derive";
@@ -76,6 +79,33 @@ describe("changed files", () => {
     const [file] = changedFiles([turn([write("a", "1\n2"), edit("a", "1\n2", "1\n3\n4")])]);
     expect(totals(file)).toEqual({ added: 4, removed: 1 });
     expect(diffOf(file.changes[1])).toBe(diffOf(file.changes[1]));
+  });
+
+  it("takes what the server saw over the arguments, commands and failed ones included", () => {
+    const diff = "@@ -1,2 +1,2 @@\n one\n-two\n+2\n";
+    const file = { path: "a.txt", kind: "modified" as const, added: 1, removed: 1, diff };
+    const changed = { files: [file], more: 3, shared: true };
+    const items = [turn([call("shell", { command: "sed -i s/two/2/ a.txt" }, "", { ...failed, changed })])];
+    const [found] = changedFiles(items);
+    expect(found.changes.map((c) => c.kind)).toEqual(["server"]);
+    expect(totals(found)).toEqual({ added: 1, removed: 1 });
+    expect(fileState(found)).toBe("modified");
+    expect(hunksOf(file)).toEqual([
+      { header: "@@ -1,2 +1,2 @@", lines: [{ sign: " ", text: "one" }, { sign: "-", text: "two" }, { sign: "+", text: "2" }] },
+    ]);
+    expect(contentOf(found)).toEqual({ whole: false, pieces: ["one\n2"] });
+    expect(unlisted(items)).toBe(3);
+  });
+
+  it("knows the whole of a file the server saw created, until a change it cannot follow", () => {
+    const created = { path: "n", kind: "created" as const, added: 2, removed: 0, diff: "@@ -0,0 +1,2 @@\n+a\n+b\n" };
+    const gone = { path: "n", kind: "deleted" as const, added: 0, removed: 2 };
+    const sh = (file: typeof created | typeof gone) =>
+      call("shell", { command: "x" }, "", { changed: { files: [file], more: 0, shared: false } });
+    const [made] = changedFiles([turn([sh(created)])]);
+    expect([fileState(made), contentOf(made)]).toEqual(["created", { whole: true, text: "a\nb\n" }]);
+    const [removed] = changedFiles([turn([sh(created), sh(gone)])]);
+    expect([fileState(removed), contentOf(removed).whole]).toEqual(["deleted", false]);
   });
 
   it("does not read the text of a reply: a piece of it computes nothing again", () => {

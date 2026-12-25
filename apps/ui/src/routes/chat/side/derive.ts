@@ -1,6 +1,7 @@
 // What the side view shows, read from the transcript. Two speeds: the lists are light and
 // never read the text a reply streams in; the diffs and the contents are computed for
 // what is on screen only, once per call (the arguments and the result of a call do not change).
+import type { FileChange } from "../../../lib/proto/FileChange";
 import type { JsonValue } from "../../../lib/proto/serde_json/JsonValue";
 import type { Item, ToolBlock, Turn } from "../../../lib/stores/transcript";
 import type { DiffLine } from "../../permissions/diff";
@@ -54,31 +55,74 @@ export function samePath(path: string): string {
 
 // ---- Code ----
 
-export interface Change {
-  key: string;
-  callId: string;
-  bot: string;
-  kind: "write" | "edit";
-  args: JsonValue;
-}
+export type Change = { key: string; callId: string; bot: string; args: JsonValue } & (
+  | /** Read from the arguments: a history kept before the server told what changed. */
+    { kind: "write" | "edit" }
+  /** What the server saw on disk. `tool` and `target`: the call it changed during. */
+  | { kind: "server"; file: FileChange; tool: string; shared: boolean }
+);
 export interface ChangedFile {
   path: string;
   changes: Change[];
 }
 
-/** The files written or edited, in the order they were first touched. A failed call changed nothing. */
+/**
+ * The files changed, in the order they were first touched. What the server saw
+ * of a call is what counts; without it, the arguments of a `write` or `edit`
+ * that did not fail.
+ */
 export function changedFiles(items: Item[]): ChangedFile[] {
   const files = new Map<string, ChangedFile>();
+  const add = (path: string, change: Change) => {
+    let file = files.get(path);
+    if (!file) files.set(path, (file = { path, changes: [] }));
+    file.changes.push(change);
+  };
   for (const { block, turn, key } of made(items)) {
+    const from = { key, callId: block.callId, bot: turn.bot, args: block.args };
+    if (block.changed) {
+      for (const file of block.changed.files) {
+        add(file.path, { ...from, kind: "server", file, tool: block.name, shared: block.changed.shared });
+      }
+      continue;
+    }
     const kind = baseName(block.name);
     if ((kind !== "write" && kind !== "edit") || !worked(block)) continue;
     const path = samePath(text(block.args, "path"));
-    if (!path) continue;
-    let file = files.get(path);
-    if (!file) files.set(path, (file = { path, changes: [] }));
-    file.changes.push({ key, callId: block.callId, bot: turn.bot, kind, args: block.args });
+    if (path) add(path, { ...from, kind });
   }
   return [...files.values()];
+}
+
+/** How many changed files the server saw and did not list. */
+export function unlisted(items: Item[]): number {
+  return made(items).reduce((n, { block }) => n + (block.changed?.more ?? 0), 0);
+}
+
+/** `undefined` when only the arguments are known. */
+export function fileState({ changes }: ChangedFile): FileChange["kind"] | undefined {
+  const seen = changes.flatMap((c) => (c.kind === "server" ? [c.file.kind] : []));
+  if (!seen.length) return undefined;
+  if (seen.at(-1) === "deleted") return "deleted";
+  return changes[0]!.kind === "server" && seen[0] === "created" ? "created" : "modified";
+}
+
+export interface Hunk {
+  header: string;
+  lines: DiffLine[];
+}
+const cuts = new WeakMap<object, Hunk[]>();
+
+/** The unified diff of the server, hunk by hunk. */
+export function hunksOf(file: FileChange): Hunk[] {
+  let out = cuts.get(file);
+  if (out) return out;
+  cuts.set(file, (out = []));
+  for (const line of (file.diff ?? "").replace(/\n$/, "").split("\n")) {
+    if (line.startsWith("@@")) out.push({ header: line, lines: [] });
+    else out.at(-1)?.lines.push({ sign: line[0] as DiffLine["sign"], text: line.slice(1) });
+  }
+  return out;
 }
 
 export interface Diff {
@@ -90,6 +134,10 @@ const diffs = new WeakMap<object, Diff>();
 
 /** What one call changed, with the same count of lines as in the thread. */
 export function diffOf(change: Change): Diff {
+  if (change.kind === "server") {
+    const { added, removed } = change.file;
+    return { lines: hunksOf(change.file).flatMap((h) => h.lines), added, removed };
+  }
   const cached = diffs.get(change.args as object);
   if (cached) return cached;
   const part = parts(change.kind, change.args).find((p) => p.kind === "diff");
@@ -110,26 +158,50 @@ export function totals(file: ChangedFile): { added: number; removed: number } {
   return { added, removed };
 }
 
+/** `write` or `edit`, when the call was one: its arguments say the text it gave. */
+function given(change: Change): "write" | "edit" | null {
+  if (change.kind !== "server") return change.kind;
+  const tool = baseName(change.tool);
+  return tool === "write" || tool === "edit" ? tool : null;
+}
+
+const newSide = (lines: DiffLine[]) => lines.filter((l) => l.sign !== "-").map((l) => l.text);
+
+/** The file after `change`, from what it held before; `null` if not known. */
+function after(content: string | null, change: Change): string | null {
+  if (change.kind === "server") {
+    const { file } = change;
+    // Neither copied nor shown, whatever the arguments hold.
+    if (file.why_no_diff === "sensitive" || file.kind === "deleted") return null;
+  }
+  const tool = given(change);
+  if (tool === "write") return text(change.args, "content");
+  if (tool === "edit") {
+    const old = text(change.args, "old");
+    const found = content?.split(old);
+    // The tool replaces a single occurrence: anything else means the file changed in between.
+    return old && found?.length === 2 ? found.join(text(change.args, "new")) : null;
+  }
+  if (change.kind !== "server" || change.file.kind !== "created" || change.file.why_no_diff) return null;
+  const lines = newSide(diffOf(change).lines);
+  return lines.length ? `${lines.join("\n")}\n` : "";
+}
+
+function piece(change: Change): string {
+  if (change.kind === "server" && (change.file.why_no_diff === "sensitive" || !given(change))) {
+    return newSide(diffOf(change).lines).join("\n");
+  }
+  return text(change.args, given(change) === "write" ? "content" : "new");
+}
+
 /**
  * What the conversation knows of a file: the whole of it if it was written in
- * one go and every later edit applies, else only the new text of each edit.
+ * one go and every later change is known, else only the new text of each change.
  */
 export function contentOf(file: ChangedFile): { whole: true; text: string } | { whole: false; pieces: string[] } {
-  const from = file.changes.findLastIndex((c) => c.kind === "write");
-  if (from >= 0) {
-    let content: string | null = text(file.changes[from].args, "content");
-    for (const { args } of file.changes.slice(from + 1)) {
-      const found: string[] = content.split(text(args, "old"));
-      // The tool replaces a single occurrence: anything else means the file changed in between.
-      if (!text(args, "old") || found.length !== 2) {
-        content = null;
-        break;
-      }
-      content = found.join(text(args, "new"));
-    }
-    if (content !== null) return { whole: true, text: content };
-  }
-  return { whole: false, pieces: file.changes.map((c) => text(c.args, c.kind === "write" ? "content" : "new")) };
+  const content = file.changes.reduce(after, null);
+  if (content !== null) return { whole: true, text: content };
+  return { whole: false, pieces: file.changes.map(piece).filter(Boolean) };
 }
 
 // ---- Artifacts ----

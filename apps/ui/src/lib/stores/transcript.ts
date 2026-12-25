@@ -4,6 +4,7 @@ import type { TaskInfo } from "../proto/TaskInfo";
 import type { Appearance } from "../proto/Appearance";
 import type { ContentPart } from "../proto/ContentPart";
 import type { Event } from "../proto/Event";
+import type { FileChange } from "../proto/FileChange";
 import type { JsonValue } from "../proto/serde_json/JsonValue";
 import type { Message } from "../proto/Message";
 import type { Note } from "../proto/Note";
@@ -32,6 +33,11 @@ export interface ToolBlock {
   permission?: Permission;
   /** What the consulted bot did during this call. */
   delegated?: Turn;
+  /**
+   * What the call really changed in the working folder, as the server saw it.
+   * Absent for an older history, and for the calls that changed nothing.
+   */
+  changed?: { files: FileChange[]; more: number; shared: boolean };
   /** An `ask` or `shell` that does not wait: `result` is only its ticket. */
   background?: {
     ticket: number;
@@ -276,11 +282,33 @@ export function fromHistory(
     let at = note.message;
     while (at >= 0 && !owners[at]) at--;
     const owner = owners[at];
-    if (owner) applyToTurn(t, owner, note.event);
+    if (!owner) continue;
+    if (note.event.type === "files_changed") attach(t, owner, note.event);
+    else applyToTurn(t, owner, note.event);
   }
   for (const item of t.items) if (item.kind === "turn") fabricate(t, item);
   for (const item of t.items) if (item.kind === "turn") settle(item);
   return t;
+}
+
+type FilesChanged = Extract<Event, { type: "files_changed" }>;
+
+function record(tool: ToolBlock, { files, more, shared }: FilesChanged) {
+  const before = tool.changed;
+  tool.changed = {
+    files: [...(before?.files ?? []), ...files],
+    more: (before?.more ?? 0) + more,
+    shared: shared || !!before?.shared,
+  };
+}
+
+/** The call may be in an earlier part of the turn, or in an earlier turn than its note says. */
+function attach(t: Transcript, from: Turn, event: FilesChanged) {
+  for (let i = t.items.indexOf(from); i >= 0; i--) {
+    const item = t.items[i]!;
+    const tool = item.kind === "turn" && findTool(item, event.call_id);
+    if (tool) return record(tool, event);
+  }
 }
 
 /** The delegated events of a call, applied to the turn that made it. */
@@ -534,6 +562,12 @@ function applyToTurn(t: Transcript, turn: Turn, event: Event) {
       applyToTurn(t, child, event.event);
       break;
     }
+    // Of a consulted bot: those of the bot of the conversation go through `apply`.
+    case "files_changed": {
+      const tool = findTool(turn, event.call_id);
+      if (tool) record(tool, event);
+      break;
+    }
     case "learned":
       turn.blocks.push({
         kind: "learned",
@@ -640,6 +674,11 @@ export function apply(t: Transcript, event: Event) {
     case "idle":
       t.running = false;
       return;
+    case "files_changed": {
+      const last = t.items.findLast((i): i is Turn => i.kind === "turn" && !!findTool(i, event.call_id));
+      if (last) attach(t, last, event);
+      return;
+    }
     case "absorbed":
       absorb(t, event.id, event.count);
       return;

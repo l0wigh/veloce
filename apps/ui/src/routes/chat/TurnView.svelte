@@ -88,7 +88,10 @@
     const d = describe(block.name, block.args);
     return visible(cleanText(d.target ? `${title(d)} · ${d.target}` : title(d)));
   }
-  const changed = $derived(running || nested ? [] : changes(turn.blocks));
+  const changed = $derived(running || nested ? { files: [], more: 0 } : changes(turn.blocks));
+  /** More chips than this and the rest is counted: the side view has them all. */
+  const CHIPS = 6;
+  const others = $derived(changed.files.length - Math.min(changed.files.length, CHIPS) + changed.more);
   const written = $derived(
     turn.blocks
       .filter((b) => b.kind === "text")
@@ -222,15 +225,20 @@
     {/if}
   </div>
 
-  {#if changed.length && side}
+  {#if changed.files.length && side}
     <div class="refs">
-      {#each changed as file (file.path)}
+      {#each changed.files.slice(0, CHIPS) as file (file.path)}
         <button type="button" class="ref" title={visible(file.path)} onclick={() => side("code", file.path)}>
           <Icon name="code" size={12} />
           <span class="file">{visible(file.path.split(/[\\/]/).pop() ?? file.path)}</span>
           <span class="delta">+{file.added} −{file.removed}</span>
         </button>
       {/each}
+      {#if others}
+        <button type="button" class="ref" onclick={() => side("code")}>
+          {t(others === 1 ? "files_more_one" : "files_more_other", { n: others })}
+        </button>
+      {/if}
     </div>
   {/if}
   {#if turn.status === "cancelled"}

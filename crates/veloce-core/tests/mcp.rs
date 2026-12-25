@@ -697,3 +697,34 @@ async fn an_oauth_server_to_reconnect_is_not_offered() {
     let requests = f.script.requests("lead");
     assert!(mcp_names(&requests[0]).is_empty());
 }
+
+#[tokio::test]
+async fn what_a_tool_of_a_server_writes_is_told() {
+    let f = setup("changes", "yolo");
+    // The tool `sleep` writes its mark, here in the folder of the conversation.
+    let file = f.team.global.join("config.toml");
+    let config = std::fs::read_to_string(&file).unwrap();
+    let outside = f.folder.parent().unwrap().join("start");
+    let inside = f.folder.join("start");
+    let config = config.replace(
+        &format!("'{}'", outside.display()),
+        &format!("'{}'", inside.display()),
+    );
+    std::fs::write(&file, config).unwrap();
+    f.script
+        .calls("lead", vec![("mcp__srv__sleep", json!({"ms": 10}))]);
+    f.script.text("lead", "done");
+    let mut lead = session(&f, "lead");
+    let events = turn(&mut lead, "go").await;
+    let changed: Vec<&str> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::FilesChanged { files, .. } => Some(files),
+            _ => None,
+        })
+        .flatten()
+        .map(|f| f.path.as_str())
+        .collect();
+    assert_eq!(changed, ["start"], "{events:#?}");
+    f.team.mcp.shutdown().await;
+}
