@@ -10,7 +10,7 @@
   const COMMAND = "veloce update";
 
   /** The sidebar of a wide screen, or the top bar of a narrow one. */
-  let { place }: { place: "sidebar" | "topbar" } = $props();
+  let { place }: { place: "sidebar" | "topbar" | "drawer" } = $props();
 
   let open = $state(false);
   let sending = $state(false);
@@ -48,7 +48,7 @@
 
 {#if shown && status}
   <div class={place}>
-    <Button block={place === "sidebar"} onclick={() => (open = true)}>
+    <Button block={place !== "topbar"} onclick={() => (open = true)}>
       {t("update")}
     </Button>
   </div>
@@ -136,7 +136,7 @@
     overflow-wrap: anywhere;
   }
   .failed {
-    color: var(--danger);
+    color: var(--danger-text);
   }
   .progress,
   .command {

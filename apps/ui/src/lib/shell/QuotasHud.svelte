@@ -10,7 +10,7 @@
   import QuotaGauge from "./QuotaGauge.svelte";
   import { t } from "./messages";
 
-  let { place }: { place: "sidebar" | "mobile" } = $props();
+  let { place }: { place: "sidebar" | "mobile" | "drawer" } = $props();
   let open = $state(false);
 
   const providerName = (q: QuotaStatus) => {
@@ -66,7 +66,7 @@
       onclick={() => (open = true)}
     >
       <span class="pixel-mark" aria-hidden="true"><i></i><i></i><i></i></span>
-      {#if place === "sidebar" && used !== null}
+      {#if place !== "mobile" && used !== null}
         {@const window = {
           kind: "five_hour" as const,
           used_percent: used,
@@ -130,9 +130,8 @@
     min-height: var(--touch-sm);
     padding: 5px var(--space-2);
     border: 1px solid var(--border);
-    border-radius: 9px;
-    background: var(--island-raised);
-    box-shadow: var(--tab-bevel);
+    border-radius: var(--radius-sm);
+    background: var(--canvas);
     color: var(--text-1);
     font-size: var(--text-xs);
     text-align: left;
@@ -161,7 +160,7 @@
     color: var(--accent);
   }
   [data-tone="warn"] .pixel-mark {
-    color: var(--accent-warn);
+    color: var(--text-1);
   }
   [data-tone="danger"] .pixel-mark {
     color: var(--danger);
@@ -180,9 +179,12 @@
   .pixel-mark i:nth-child(3) { height: 13px; }
   /* The gauge says it all; without a reading, the words stay. */
   .sidebar .label,
+  .drawer .label,
+  .drawer .quota-button:not([data-tone="unavailable"]) .summary,
   .sidebar .quota-button:not([data-tone="unavailable"]) .summary {
     display: none;
   }
+  .drawer .quota-button,
   .sidebar .quota-button {
     justify-content: space-between;
   }
@@ -251,7 +253,7 @@
       min-height: 36px;
       justify-content: center;
       padding: 0;
-      border-radius: 10px;
+      border-radius: var(--radius-sm);
     }
     /* The key is 36px, its tap area more. */
     .mobile .quota-button::after {

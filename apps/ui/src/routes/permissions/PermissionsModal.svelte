@@ -132,7 +132,7 @@
           <span class="muted small">{t("in_conversation", { title: visible(conversationTitle) })}</span>
         </div>
         {#if current.expiresAt}
-          <Chip tone="accent">
+          <Chip tone="warn">
             {t("time_left", { time: remaining(current.expiresAt, now) })}
           </Chip>
         {/if}
@@ -227,7 +227,7 @@
   }
   .action {
     font-size: var(--text-lg);
-    font-weight: 700;
+    font-weight: 600;
   }
   .small {
     font-size: var(--text-xs);
@@ -270,7 +270,7 @@
     margin-top: var(--space-3);
   }
   .more {
-    color: var(--accent-warn);
+    color: var(--warn-text);
     font-size: var(--text-sm);
     font-weight: 600;
   }

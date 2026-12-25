@@ -54,7 +54,7 @@
       {#if target}<span class="target">{visible(target.slice(0, 200), true)}</span>{/if}
     </div>
   </div>
-  <Button icon aria-label={t("look")} title={t("look")} onclick={onlook}><Icon name="eye" /></Button>
+  <Button small variant="primary" onclick={onlook}>{t("look")}</Button>
   <Button icon aria-label={t("put_away")} title={t("put_away")} onclick={onclose}><Icon name="close" /></Button>
 </div>
 
@@ -65,13 +65,13 @@
     gap: var(--space-2);
     width: 100%;
     padding: var(--space-2) var(--space-3);
-    border: 1px solid color-mix(in srgb, var(--accent-warn) 35%, transparent);
-    border-radius: 12px;
-    /* The island's surface, tinted amber. */
+    border: 1px solid var(--warn-border);
+    border-radius: var(--radius-md);
+    /* The bar's surface, tinted amber. */
     background:
       linear-gradient(var(--accent-warn-soft), var(--accent-warn-soft)),
-      var(--island-bg);
-    box-shadow: var(--island-shadow);
+      var(--canvas);
+    box-shadow: var(--float-shadow);
     pointer-events: auto;
   }
   .text {
@@ -95,7 +95,7 @@
     font-variant-numeric: tabular-nums;
   }
   .more {
-    color: var(--accent-warn);
+    color: var(--warn-text);
     font-weight: 600;
   }
   .target {

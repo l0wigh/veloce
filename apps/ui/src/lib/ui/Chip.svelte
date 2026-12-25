@@ -7,7 +7,7 @@
     onclick,
     children,
   }: {
-    tone?: "neutral" | "accent" | "ok" | "danger" | "info";
+    tone?: "neutral" | "accent" | "ok" | "danger" | "info" | "warn" | "plan";
     /** For a chip used as a filter. */
     selected?: boolean;
     onclick?: () => void;
@@ -69,6 +69,17 @@
     border-color: var(--danger-border);
     background: var(--danger-soft);
     color: var(--danger-text);
+  }
+  /* Amber: only for permission requests. */
+  .warn {
+    border-color: var(--warn-border);
+    background: var(--accent-warn-soft);
+    color: var(--warn-text);
+  }
+  .plan {
+    border-color: var(--plan-border);
+    background: var(--plan-soft);
+    color: var(--plan-text);
   }
   .info {
     background: var(--info-soft);

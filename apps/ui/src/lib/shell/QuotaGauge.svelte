@@ -36,7 +36,7 @@
     color: var(--accent);
   }
   .quota[data-tone="warn"] {
-    color: var(--accent-warn);
+    color: var(--text-1);
   }
   .quota[data-tone="danger"] {
     color: var(--danger);
