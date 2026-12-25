@@ -906,3 +906,14 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 
 ## 2026-12-25 — 0.14.1: version
 - Version 0.14.1, fixes only: spending cap, plan mode and Stop of a goal, messages of a failed turn kept, Mistral Vibe, plan mode note, deleted conversations, answers cut by mistake.
+
+## 2026-12-25 — A new design, and every changed file
+- **Changed:** the web interface has a new look: flat surfaces, thin lines, one set of line icons, new colors in both themes (amber is only for permission requests). Pixel art is left to the companions of the bots. The steps of a turn fold under "N actions", one status strip replaces the stacked bars, and a phone has a fixed tab bar.
+- **Done:** a side view in a conversation (code, artifacts, plan, sources, calls). Search and date groups in Conversations, a bot editor in four tabs, schedules in plain words, a chart of the daily spending.
+- **Changed:** a permission request is no longer allowed in one click from Activity: "Review" opens the whole request.
+- **Done:** the Code tab shows every file changed in the working folder, whatever the tool: the folder is compared before and after each `shell` command and each MCP tool that may write (event `files_changed`, see `PROTOCOL.md`). Reference copies are in `snapshots`, 300 MB at most per folder, removed at the next start.
+- **Fixed:** a sub-agent has the look of its bot; work in the background stays in sight.
+- **Limit:** changes made at the same time by someone else may be given to a command. `undo` still covers `write` and `edit` only. An older Veloce does not show the exchanges between bots that hold a `files_changed`.
+
+## 2026-12-25 — 0.14.2: version
+- Version 0.14.2: new design of the web interface, side view, and every changed file in the Code tab.
