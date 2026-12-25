@@ -129,6 +129,14 @@ export class ChatStore {
     }
   }
 
+  /** After a close: a deleted conversation ends with an error, and asks nothing more. */
+  private async reopen(id: number) {
+    if (!this.views[id]) return;
+    await this.load(id);
+    const view = this.views[id];
+    if (view?.error) for (const p of pendingPermissions(view)) answered(view, p.callId);
+  }
+
   /** The message appears through the `user_message` event. */
   async send(id: number, text: string, reasoning?: Effort, attachments?: string[]) {
     await this.client.call("message.send", { conversation: id, text, reasoning, attachments });
@@ -174,12 +182,13 @@ export class ChatStore {
         // Likewise the goal.
         view.conversation = { ...view.conversation, goal_state: event.goal ?? undefined };
       } else apply(view, event as Event);
-    } else if (n.method === "lagged" || n.method === "closed") {
-      // Reopen; a deleted conversation then ends with an error.
+    } else if (n.method === "lagged") {
       if (this.views[n.params.conversation]) void this.load(n.params.conversation);
+    } else if (n.method === "closed") {
+      void this.reopen(n.params.conversation);
     } else if (n.method === "conversations_deleted") {
       // It may have been reopened before its data was gone.
-      for (const id of n.params.conversations) if (this.views[id]) void this.load(id);
+      for (const id of n.params.conversations) void this.reopen(id);
     }
   }
 }

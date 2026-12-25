@@ -56,6 +56,16 @@ describe("OverviewStore", () => {
     ]);
   });
 
+  it("forgets the conversations that are deleted", async () => {
+    const { overview, socket } = setup();
+    socket().reply("overview.subscribe", [pulse(1, { awaiting_answer: true }), pulse(2)]);
+    await settle();
+    expect(overview.waiting).toHaveLength(1);
+    socket().notify("conversations_deleted", { conversations: [1] });
+    expect(overview.waiting).toEqual([]);
+    expect(overview.get(2)).toBeTruthy();
+  });
+
   it("takes the snapshot, then the pulses", async () => {
     const { overview, socket } = setup();
     expect(overview.loaded).toBe(false);

@@ -51,6 +51,7 @@ export class OverviewStore {
   constructor(private readonly client: RpcClient) {
     client.onNotification((n) => {
       if (n.method === "pulse") this.set(n.params);
+      else if (n.method === "conversations_deleted") this.drop(n.params.conversations);
     });
     client.onReady(() => void this.sync());
   }
@@ -75,6 +76,12 @@ export class OverviewStore {
   private set(pulse: Pulse) {
     const next = new Map(this.pulses);
     next.set(pulse.conversation, pulse);
+    this.pulses = next;
+  }
+
+  private drop(conversations: number[]) {
+    const next = new Map(this.pulses);
+    for (const id of conversations) next.delete(id);
     this.pulses = next;
   }
 
