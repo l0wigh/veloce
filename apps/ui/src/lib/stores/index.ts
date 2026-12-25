@@ -53,3 +53,4 @@ export function pendingRequests(): Pending[] {
 export { prefs } from "./prefs.svelte";
 export { ui } from "./ui.svelte";
 export type { ChatView, Pending } from "./chats.svelte";
+export { sidePanel, type SideTab } from "./sidePanel.svelte";
