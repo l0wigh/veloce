@@ -162,7 +162,7 @@ For a bot called by `ask`, that judge also gets the human's request, not the cal
 - The goal stops at its turn limit (20 unless set), its duration, or its spending cap (counted
   over you, the bots you consult and your subagents; a subscription such as `claude-code` counts
   for nothing). When the quota of a subscription is reached it pauses, and the human resumes it.
-  Stop, in the interface or on the turn, ends it. A restart of the server pauses a running goal;
+  Stop, in the interface or on the turn, ends it. A restart of the server, or plan mode, pauses a running goal;
   Veloce never resumes one by itself.
 - Not available in plan mode, nor with a plan to review, nor while another goal runs or is paused.
 

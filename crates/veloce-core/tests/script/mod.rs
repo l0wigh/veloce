@@ -27,6 +27,8 @@ pub enum Reply {
     /// A text whose second half waits for the test.
     Halves(&'static str, &'static str, Arc<Semaphore>),
     Fail,
+    /// The provider refuses the request itself.
+    Refused,
     /// The quota of the subscription.
     Limit,
 }
@@ -133,6 +135,12 @@ impl Provider for Script {
                 Reply::Imitated(text) => vec![Ok(Chunk::Text(text.into())), Ok(Chunk::Imitated)],
                 Reply::ImitatedThen(..) | Reply::Halves(..) => unreachable!("streamed above"),
                 Reply::Fail => return vec![Err(ProviderError::Stream("broken".into()))],
+                Reply::Refused => {
+                    return vec![Err(ProviderError::Status {
+                        status: 400,
+                        body: "bad image".into(),
+                    })];
+                }
                 Reply::Limit => {
                     return vec![Err(ProviderError::Claude(ClaudeError::Limit(
                         "quota".into(),

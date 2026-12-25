@@ -1,10 +1,5 @@
 //! A goal whose bot waits for background work.
 
-use std::sync::Arc;
-
-use tokio::sync::Semaphore;
-use veloce_core::TaskStore;
-
 use super::*;
 
 struct Waiting {
@@ -535,4 +530,39 @@ async fn an_answer_that_comes_during_a_turn_that_fails_is_kept() {
     fail.add_permits(1);
     until_phase(&mut s.window, GoalPhase::Reported).await;
     assert_eq!((answers(&s.f, "from x"), answers(&s.f, "from y")), (1, 1));
+}
+
+/// 110 millionths per call.
+#[tokio::test(start_paused = true)]
+async fn what_works_in_the_background_counts_in_the_cap() {
+    let mut s = served("wait-cap");
+    asks(&s.f, &["x"]);
+    let held = holds(&s.f, "x", "found");
+    s.hub
+        .start_goal(s.id, "Go on".into(), 20, Some(0.0003), None, None)
+        .await
+        .unwrap();
+    one_turn(&mut s.window).await;
+    quiet().await;
+    assert_eq!(goal(&s.hub, s.id).spent_microusd, 220);
+    held.add_permits(1);
+    until_phase(&mut s.window, GoalPhase::Stopped).await;
+    let g = goal(&s.hub, s.id);
+    assert_eq!(g.reason, Some(GoalReason::Cap), "{g:?}");
+    assert_eq!((g.spent_microusd, g.priced_calls), (330, 3));
+    assert_eq!(s.f.script.requests("lead").len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_ends_after_the_goal_is_counted_too() {
+    let (s, held) = waiting("wait-cost-late").await;
+    let before = goal(&s.hub, s.id).spent_microusd;
+    s.hub.stop_goal(s.id).await.unwrap();
+    held.add_permits(1);
+    quiet().await;
+    let g = goal(&s.hub, s.id);
+    assert_eq!(
+        (g.phase, g.spent_microusd),
+        (GoalPhase::Stopped, before + 110)
+    );
 }

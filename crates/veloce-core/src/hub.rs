@@ -895,6 +895,10 @@ impl Hub {
             ..Origin::default()
         };
         caller.plan.store(stored.plan, Ordering::SeqCst);
+        // Work for the goal that runs: in its cap, as when the bot asks.
+        caller.goal_meter = (stored.goal_state.as_ref())
+            .filter(|g| g.phase == GoalPhase::Running)
+            .map(|g| tasks.conversation(conversation).meter(g));
         // The bot called on, as the calling bot would have lent it.
         let checkpoint = turn_id();
         let mut target = if info.kind == "subagent" {
@@ -1473,6 +1477,10 @@ impl Hub {
         let mut open = lock(&self.open);
         ids.iter().for_each(|id| {
             open.remove(id);
+            // The number may serve again.
+            if let Some(tasks) = &self.team.tasks {
+                lock(&tasks.conversation(*id).left).clear();
+            }
         });
         Deleting { hub: self, ids }
     }
@@ -1581,7 +1589,7 @@ impl Hub {
     }
 
     /// Plan mode of the next steps, even of a turn under way. Turning it on
-    /// again erases the plan under way.
+    /// again erases the plan under way, and pauses a goal that runs.
     pub fn set_plan(&self, id: i64, plan: bool) -> Result<Conversation, ConfigError> {
         let store = self.team.store()?;
         let before = store.plan_state(id).map_err(Self::memory)?;
@@ -1614,6 +1622,22 @@ impl Hub {
             {
                 live.tell_goal(Some(g));
                 let _ = live.commands.try_send(Command::Cancel);
+            }
+        }
+        if plan {
+            // Another goal waits: its loop would go on instead of leaving the
+            // plan to the human. The turn under way ends by itself.
+            let paused = store.change_goal_state(id, |state| match state {
+                Some(mut g) if g.phase == GoalPhase::Running => {
+                    g.phase = GoalPhase::Paused;
+                    g.reason = Some(GoalReason::Plan);
+                    g.waiting = false;
+                    Ok(Some(g))
+                }
+                _ => Err("no goal runs".into()),
+            });
+            if let (Some(live), Ok(goal)) = (&live, paused) {
+                live.tell_goal(goal);
             }
         }
         self.conversation(id)

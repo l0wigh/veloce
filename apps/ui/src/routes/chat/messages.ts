@@ -217,12 +217,15 @@ export const t = messages(
     goal_why_subscription: "subscription",
     goal_why_restart: "restart",
     goal_why_waiting: "the bot is waiting",
+    goal_why_plan: "plan mode",
     goal_chip_subscription: "Paused · subscription limit",
     goal_chip_restart: "Paused · server restarted",
     goal_chip_waiting: "Paused · the bot is waiting",
+    goal_chip_plan: "Paused · plan mode",
     goal_note_ask: "{bot} asked a question, the loop waits. Your answer starts the next turn.",
     goal_note_work: "{bot} waits for work given in the background. The goal goes on by itself at the first answer.",
     goal_note_waiting: "{bot} cannot go on alone. A message or “Resume” starts the work again.",
+    goal_note_plan: "Plan mode is on. Once the plan is settled and plan mode is off, “Resume” goes on at turn {n}.",
     goal_note_subscription:
       "The limit of your subscription is reached. Nothing starts by itself: press “Resume” when your window is back.",
     goal_note_restart:
@@ -533,12 +536,15 @@ export const t = messages(
     goal_why_subscription: "abonnement",
     goal_why_restart: "redémarrage",
     goal_why_waiting: "le bot attend",
+    goal_why_plan: "mode plan",
     goal_chip_subscription: "En pause · limite de l’abonnement",
     goal_chip_restart: "En pause · serveur redémarré",
     goal_chip_waiting: "En pause · le bot attend",
+    goal_chip_plan: "En pause · mode plan",
     goal_note_ask: "{bot} a posé une question, la boucle attend. Ta réponse relance le tour.",
     goal_note_work: "{bot} attend un travail confié en arrière-plan. L’objectif repart tout seul à la première réponse.",
     goal_note_waiting: "{bot} ne peut pas avancer seul. Un message ou « Reprendre » relance le travail.",
+    goal_note_plan: "Le mode plan est actif. Une fois le plan réglé et le mode plan coupé, « Reprendre » relance au tour {n}.",
     goal_note_subscription:
       "La limite de ton abonnement est atteinte. Rien ne repart tout seul : appuie sur « Reprendre » quand ta fenêtre est revenue.",
     goal_note_restart:

@@ -12,7 +12,10 @@ use futures::future::{AbortHandle, Abortable, BoxFuture};
 use serde_json::Value;
 use tokio::sync::{Notify, broadcast, mpsc};
 use veloce_memory::Store;
-use veloce_proto::{ContentPart, Event, PulsePermission, TaskInfo, TaskState};
+use veloce_proto::{ContentPart, Event, GoalState, PulsePermission, TaskInfo, TaskState};
+
+use crate::agent::Left;
+use crate::goal::Meter;
 
 use crate::agent::Desk;
 
@@ -67,6 +70,11 @@ pub(crate) struct ConversationTasks {
     kept: Notify,
     /// Permissions asked and not answered yet, the oldest first.
     requests: Mutex<Vec<Request>>,
+    /// Messages of the human that no turn has answered yet.
+    pub left: Left,
+    /// What the last goal has spent, and when that goal started: one count for
+    /// all its turns, and for the tickets that outlive them.
+    meter: Mutex<Option<(u64, Arc<Meter>)>>,
 }
 
 impl ConversationTasks {
@@ -94,6 +102,19 @@ impl ConversationTasks {
         };
         let _ = requests.remove(at).answer.send((call_id.to_owned(), allow));
         true
+    }
+
+    /// The count of `goal`, the same as long as it is that goal.
+    pub fn meter(&self, goal: &GoalState) -> Arc<Meter> {
+        let mut kept = lock(&self.meter);
+        match kept.as_ref() {
+            Some((started, meter)) if *started == goal.started_ms => meter.clone(),
+            _ => {
+                let meter = Arc::new(Meter::of(goal));
+                *kept = Some((goal.started_ms, meter.clone()));
+                meter
+            }
+        }
     }
 
     /// Whether a ticket is still to answer. Read once the turn is
@@ -204,6 +225,32 @@ impl TaskStore {
     /// conversation, which would wait for itself.
     pub(crate) fn busy(&self, conversation: i64) -> bool {
         self.conversation(conversation).busy()
+    }
+
+    /// Whether `text` is the prompt of a cron run under way in `conversation`.
+    pub(crate) fn scheduled(&self, conversation: i64, text: &str) -> bool {
+        let runs = self.list(conversation).unwrap_or_default();
+        runs.iter()
+            .filter(|t| t.kind == crate::cron::KIND && t.state == TaskState::Running)
+            .filter_map(|t| self.input(t.id).ok().flatten())
+            .any(|prompt| prompt.trim() == text.trim())
+    }
+
+    /// Writes what the goal of `conversation` has spent, for a ticket that ends
+    /// when no turn may follow.
+    fn count(&self, conversation: i64) {
+        let Some((started, meter)) = lock(&self.conversation(conversation).meter).clone() else {
+            return;
+        };
+        let _ = self
+            .store
+            .change_goal_state(conversation, |goal| match goal {
+                Some(mut goal) if goal.started_ms == started => {
+                    meter.write(&mut goal);
+                    Ok(Some(goal))
+                }
+                _ => Err("another goal".into()),
+            });
     }
 
     /// The number of the next ticket, whatever runs it: durable tickets are
@@ -433,6 +480,8 @@ impl TaskStore {
             }
             let mut kept = false;
             if deliver {
+                // Before the answer, which may start a turn.
+                store.count(conversation);
                 let answer = ContentPart::Answer {
                     call_id,
                     ticket,

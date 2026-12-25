@@ -12,6 +12,7 @@ use veloce_providers::{Chunk, ChunkStream, Provider, Request};
 
 #[derive(Clone)]
 enum Step {
+    Fail,
     Say(&'static str),
     Call(&'static str, Value),
 }
@@ -49,6 +50,10 @@ impl Provider for Script {
             .unwrap_or(Step::Say("again"));
         self.requests.lock().unwrap().push(request);
         let chunk = match step {
+            Step::Fail => {
+                let broken = veloce_providers::ProviderError::Stream("broken".into());
+                return Box::pin(stream::iter([Err(broken)]));
+            }
             Step::Say(text) => Chunk::Text(text.into()),
             Step::Call(name, arguments) => Chunk::ToolCall(ToolCall {
                 id: "c".into(),
@@ -215,6 +220,25 @@ async fn a_private_note_reaches_only_its_recipient() {
     send(&handle, "@a go ahead").await;
     assert_eq!(until_idle(&mut handle).await.0, ["a", "c"]);
     assert!(last_input(&script.requests("c")[0]).contains("a (private): secret"));
+}
+
+/// The message and the private note of a turn that failed are for the next one.
+#[tokio::test]
+async fn a_bot_whose_turn_failed_reads_what_it_was_told() {
+    let (team, script, _) = team("failed", &[("a", ""), ("c", "")]);
+    let note = json!({"to": "c", "message": "secret"});
+    script.plan("a", [Step::Call("send", note), Step::Say("done")]);
+    script.plan("c", [Step::Fail, pass()]);
+    let mut handle = room(team, &["a", "c"], RoomMode::Mention, None);
+    send(&handle, "@a go ahead").await;
+    until_idle(&mut handle).await;
+    send(&handle, "@c continue").await;
+    until_idle(&mut handle).await;
+    let request = script.requests("c").pop().unwrap();
+    let read: Vec<String> = request.messages.iter().map(|m| m.plain_text()).collect();
+    assert_eq!(read.len(), 2, "{read:?}");
+    assert!(read[0].contains("a (private): secret"), "{read:?}");
+    assert!(read[1].contains("human: @c continue"), "{read:?}");
 }
 
 /// A restricted bot gains nothing by questioning a more powerful one.

@@ -177,9 +177,10 @@ export function nudgeParts(n: Nudge): {
 /**
  * What the bar shows: the loop works, waits for an answer (`ask`) or for work
  * in the background (`work`), or is paused for a reason (`waiting`: the bot
- * cannot go on without the human or something outside).
+ * cannot go on without the human or something outside; `plan`: the human turned
+ * plan mode on).
  */
-export type Standing = "run" | "work" | "ask" | "waiting" | "subscription" | "restart";
+export type Standing = "run" | "work" | "ask" | "waiting" | "subscription" | "plan" | "restart";
 
 /**
  * Whether the loop waits for the human. `awaiting_answer` is read from the
@@ -194,7 +195,8 @@ export function standing(goal: GoalState | undefined, awaiting: boolean): Standi
   if (!goal) return null;
   if (goal.phase === "running") return awaiting ? "ask" : goal.waiting ? "work" : "run";
   if (goal.phase !== "paused") return null;
-  return goal.reason === "subscription" || goal.reason === "waiting" ? goal.reason : "restart";
+  const { reason } = goal;
+  return reason === "subscription" || reason === "waiting" || reason === "plan" ? reason : "restart";
 }
 
 /** The fill of the gauge, 0 to 5, when a cap is set; any spending lights one. */

@@ -5,13 +5,18 @@
 mod script;
 
 mod check;
+mod kept;
+mod planning;
 mod resume;
 mod wait;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use script::*;
 use serde_json::{Value, json};
+use tokio::sync::Semaphore;
+use veloce_core::TaskStore;
 use veloce_core::hub::{Hub, Notable, Opened};
 use veloce_proto::{
     Activity, ContentPart, ConversationState, Event, GoalPhase, GoalReason, GoalState, Message,

@@ -202,6 +202,13 @@ pub struct Agent {
     /// start of this one.
     injected: Vec<ContentPart>,
     passed: bool,
+    /// The turn failed: a message it did not answer is left for the next one.
+    pub(crate) failed: bool,
+    /// What the failed call says of the message, see [`doubt`].
+    doubts: u8,
+    pub(crate) left: Left,
+    /// Messages of the human this turn started with, those left included.
+    opening: usize,
     /// Ids of the tool calls so far, shared with the bots called on: an answer
     /// to a permission request names a call, and must never fit a later one.
     issued: Arc<Mutex<HashSet<String>>>,
@@ -274,6 +281,46 @@ contained a tool call or a tool result written as text. It was removed: nothing 
 any result you wrote was invented. Go on from there: call the tool through the tool interface, or \
 answer without it. To quote such an element, put it in a code block.";
 
+/// A message of the human whose turn failed before any answer: the next turn
+/// reads it before its own.
+#[derive(Clone)]
+pub(crate) struct Unread {
+    message: Message,
+    /// How much the failures point to the message itself, see [`doubt`].
+    doubts: u8,
+}
+
+/// Messages left for the next turn; shared with the registry of tickets, if
+/// there is one, to outlive the session: the human may change the model then.
+pub(crate) type Left = Arc<Mutex<Vec<Unread>>>;
+
+/// From here a message is dropped: kept, it would make every turn fail.
+const MAX_DOUBTS: u8 = 3;
+
+/// Whether the message may be why the call failed: refused for what it holds,
+/// maybe, or not at all (network, quota, sign-in).
+fn doubt(error: &veloce_providers::ProviderError) -> u8 {
+    use veloce_providers::{ClaudeError, ProviderError, VibeError};
+    match error {
+        ProviderError::Status {
+            status: 400 | 413 | 422,
+            ..
+        } => MAX_DOUBTS,
+        ProviderError::Claude(ClaudeError::Failed(_))
+        | ProviderError::Vibe(VibeError::Failed(_)) => 1,
+        _ => 0,
+    }
+}
+
+/// Sent again, or another answer to the same questions: only the last is read.
+fn replaces(new: &Message, old: &Message) -> bool {
+    let answers = |m: &Message| match m.content.first() {
+        Some(ContentPart::Replies { call_id, .. }) => Some(call_id.clone()),
+        _ => None,
+    };
+    new == old || answers(new).is_some_and(|id| answers(old) == Some(id))
+}
+
 /// The message that started the turn, as long as nothing of the turn follows:
 /// answers from the background may come after it.
 fn asked(messages: &mut [Message]) -> Option<&mut Message> {
@@ -343,6 +390,10 @@ impl Agent {
             tasks: None,
             injected: Vec::new(),
             passed: false,
+            failed: false,
+            doubts: 0,
+            left: Left::default(),
+            opening: 0,
             issued: Arc::default(),
         }
     }
@@ -409,7 +460,9 @@ impl Agent {
         let plan = self.plan.clone();
         let slot = self.plan_slot.take();
         let goal_slot = self.goal_slot.take();
+        let left = self.left.clone();
         *self = fresh;
+        self.left = left;
         self.plan = plan;
         self.plan_slot = slot;
         self.goal_slot = goal_slot;
@@ -450,10 +503,19 @@ impl Agent {
             content = vec![ContentPart::GoalNudge(nudge)];
         }
         *goal::Facts::lock(&self.facts) = goal::Facts::default();
-        self.history.push(Message {
+        let message = Message {
             role: Role::User,
             content,
-        });
+        };
+        (self.failed, self.doubts, self.opening) = (false, 0, 1);
+        // Read again if this turn fails too: they leave the list in `finish`.
+        if self.checkpoint.is_none() {
+            let mut left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
+            left.retain(|l| !replaces(&message, &l.message));
+            self.opening += left.len();
+            self.history.extend(left.iter().map(|l| l.message.clone()));
+        }
+        self.history.push(message);
         self.injected.clear();
         // What durable tickets answered while no turn ran is said at the
         // start of this one, in ticket order.
@@ -492,8 +554,30 @@ impl Agent {
         text.into_iter().chain(added).collect()
     }
 
+    /// The turn answered nothing: takes back the messages it started with. If
+    /// it failed, that of the human is left for the next turn with the others.
+    fn take_back(&mut self) {
+        let from = self.history.len().saturating_sub(self.opening);
+        let message = self.history.split_off(from).pop();
+        if !self.failed || self.checkpoint.is_some() {
+            return;
+        }
+        // The server says the line of a goal again; a job runs again on time.
+        let mine = message.filter(|m| match m.content.first() {
+            Some(ContentPart::GoalNudge(_)) => false,
+            Some(ContentPart::Text { text }) => !self
+                .durable()
+                .is_some_and(|(tasks, conversation)| tasks.scheduled(conversation, text)),
+            _ => true,
+        });
+        let mut left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
+        left.extend(mine.map(|message| Unread { message, doubts: 0 }));
+        left.iter_mut().for_each(|l| l.doubts += self.doubts);
+        left.retain(|l| l.doubts < MAX_DOUBTS);
+    }
+
     /// Stores the turn, finished or interrupted. Without an answer, the received
-    /// message is removed, unless the bot chose to pass: it did read it then.
+    /// message is taken back, unless the bot chose to pass: it did read it then.
     pub(crate) fn finish(&mut self) -> Outcome {
         self.deactivate_durable();
         self.state.close();
@@ -530,12 +614,18 @@ impl Agent {
             if let (false, Some((tasks, id))) = (late.is_empty(), self.durable()) {
                 tasks.conversation(id).give_back(late);
             }
-            self.history.pop();
-        } else if !self.passed || !text.is_empty() {
-            self.history.extend(done);
+            self.take_back();
         } else {
-            // Nothing of the turn is kept.
-            answered.clear();
+            if self.checkpoint.is_none() {
+                let mut left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
+                left.clear();
+            }
+            if !self.passed || !text.is_empty() {
+                self.history.extend(done);
+            } else {
+                // Nothing of the turn is kept.
+                answered.clear();
+            }
         }
         let warning = self
             .archive
@@ -561,11 +651,13 @@ impl Agent {
         self.state.id = id;
         let background = self.state.asks.start();
         self.activate_durable(id, events);
-        tokio::select! {
+        let end = tokio::select! {
             biased;
             end = self.steps(id, events, desk, inbox) => end,
             never = background => match never {},
-        }
+        };
+        self.failed = matches!(end, Event::Error { .. });
+        end
     }
 
     /// Reads the tools of the MCP servers of the bot, starting them if need be.
@@ -768,6 +860,7 @@ impl Agent {
                         break stop_reason;
                     }
                     Some(Err(e)) => {
+                        self.doubts = doubt(&e);
                         if matches!(
                             e,
                             veloce_providers::ProviderError::Claude(
@@ -1738,6 +1831,8 @@ impl Agent {
             return asked.clone();
         }
         let start = self.history.iter().rposition(|m| m.role == Role::User);
+        // With those a failed turn left, which this one carries out too.
+        let start = start.map(|at| at.saturating_sub(self.opening.saturating_sub(1)));
         // The line of a goal is no request of the human: the objective is.
         let objective = self
             .goal_slot

@@ -673,6 +673,8 @@ pub enum GoalReason {
     Restart,
     /// Paused: the bot waits for the human or for something outside.
     Waiting,
+    /// Paused: the human turned plan mode on.
+    Plan,
 }
 
 /// The goal of a conversation: what was asked, the limits and the count so far.

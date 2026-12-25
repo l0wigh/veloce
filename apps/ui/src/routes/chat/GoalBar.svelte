@@ -20,7 +20,7 @@
   }: { id: number; bot: string; goal: GoalState | undefined; awaiting: boolean } = $props();
 
   const mode = $derived(standing(goal, awaiting));
-  const paused = $derived(mode === "waiting" || mode === "subscription" || mode === "restart");
+  const paused = $derived(goal?.phase === "paused");
   let open = $state(false);
 
   // Working time, live: the server adds a turn only when it ends, so while the

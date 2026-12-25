@@ -1287,3 +1287,22 @@ async fn stopping_a_run_in_a_shared_conversation_leaves_the_turn_alone() {
     let listed = tickets(&hub, shared);
     assert_eq!(listed[0].state, TaskState::Stopped);
 }
+
+/// A job runs again on time: its prompt must not come back with a later turn.
+#[tokio::test(start_paused = true)]
+async fn the_prompt_of_a_run_that_failed_is_not_said_again() {
+    let _alone = ALONE.lock().await;
+    let f = prepared("cron-failed", "yolo", &table("audit", "the audit", ""));
+    let hub = start(&f);
+    f.script.on("lead", Gate::Open, Reply::Fail);
+    let run = hub.run_cron("lead/audit").await.unwrap();
+    over(&hub, &run).await;
+    let mut window = hub.open(run.conversation).unwrap();
+    hub.send(run.conversation, "hello".into(), None)
+        .await
+        .unwrap();
+    while !window.events.recv().await.unwrap().ends_turn() {}
+    let last = f.script.requests("lead").pop().unwrap();
+    let read: Vec<String> = last.messages.iter().map(|m| m.plain_text()).collect();
+    assert_eq!(read, ["hello"]);
+}

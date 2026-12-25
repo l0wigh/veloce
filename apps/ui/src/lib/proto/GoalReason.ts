@@ -3,4 +3,4 @@
 /**
  * Why a goal is paused or stopped.
  */
-export type GoalReason = "turns" | "time" | "cap" | "errors" | "no_progress" | "stop" | "subscription" | "restart" | "waiting";
+export type GoalReason = "turns" | "time" | "cap" | "errors" | "no_progress" | "stop" | "subscription" | "restart" | "waiting" | "plan";

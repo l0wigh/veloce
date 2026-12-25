@@ -112,6 +112,13 @@ impl Meter {
         }
     }
 
+    pub fn write(&self, goal: &mut GoalState) {
+        goal.spent_microusd = self.spent.load(Ordering::Relaxed);
+        goal.priced_calls = self.priced.load(Ordering::Relaxed);
+        goal.unpriced_calls = self.unpriced.load(Ordering::Relaxed);
+        goal.cost_partial = goal.priced_calls > 0 && goal.unpriced_calls > 0;
+    }
+
     /// Why no model call may start: the cap is reached.
     pub fn reached(&self) -> Option<String> {
         let cap = self.cap?;
@@ -329,10 +336,7 @@ pub(crate) fn settle(
         let Some(mut goal) = current else {
             return Ok(None);
         };
-        goal.spent_microusd = meter.spent.load(Ordering::Relaxed);
-        goal.priced_calls = meter.priced.load(Ordering::Relaxed);
-        goal.unpriced_calls = meter.unpriced.load(Ordering::Relaxed);
-        goal.cost_partial = goal.priced_calls > 0 && goal.unpriced_calls > 0;
+        meter.write(&mut goal);
         goal.elapsed_ms += u64::try_from(took.as_millis()).unwrap_or(u64::MAX);
         if goal.phase == GoalPhase::Running {
             next = decide(&mut goal, meter, end, facts, timed_out, busy);

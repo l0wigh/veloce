@@ -257,6 +257,9 @@ impl Session {
                     crate::config::attach_error(e, ConfigError::ConversationBusy(conversation.id))
                 })?;
         }
+        if let Some(tasks) = &team.tasks {
+            agent.left = tasks.conversation(conversation.id).left.clone();
+        }
         let mut session = Self::from_agent(agent);
         session.team = Some((team, name));
         session.model = model;
@@ -431,7 +434,11 @@ impl Session {
             }
             // A turn under a goal counts, and spends from the goal's cap.
             let goal = self.agent.goal_slot.as_ref().and_then(goal::begin);
-            self.agent.goal_meter = goal.as_ref().map(|g| Arc::new(goal::Meter::of(g)));
+            let tasks = self.agent.durable();
+            self.agent.goal_meter = goal.as_ref().map(|g| match &tasks {
+                Some((tasks, id)) => tasks.conversation(*id).meter(g),
+                None => Arc::new(goal::Meter::of(g)),
+            });
             if let Some(goal) = &goal {
                 let told = Event::Goal {
                     goal: Some(goal.clone()),
@@ -462,6 +469,7 @@ impl Session {
             let Some(end) = end else {
                 return;
             };
+            self.agent.failed |= timed_out;
             // A partial answer stays in the history; a turn with nothing leaves it.
             let outcome = self.agent.finish();
             let mut stopped = false;

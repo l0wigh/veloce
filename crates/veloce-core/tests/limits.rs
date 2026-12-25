@@ -129,8 +129,12 @@ async fn the_limit_of_a_day_covers_every_conversation() {
     assert!(answered(&say(&mut first, "four").await));
     let request = f.script.requests("lead").pop().unwrap();
     valid(&request.messages);
-    // The refused messages are not part of the conversation.
-    assert_eq!(request.messages.len(), 3);
+    // The refused message is read with the next one.
+    let read: Vec<String> = request.messages.iter().map(|m| m.plain_text()).collect();
+    assert_eq!(
+        (read.len(), &read[2..]),
+        (4, &["three".into(), "four".into()][..])
+    );
 }
 
 #[tokio::test(start_paused = true)]

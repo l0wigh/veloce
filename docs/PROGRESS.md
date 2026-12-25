@@ -897,3 +897,9 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 
 ## 2026-12-24 — 0.14.0: version
 - Version 0.14.0: goal mode v2 and resume, Mistral Vibe in the subscription gauge, nested `ask` answers, visible cron failures, permission toasts, missing folder creation, robust bot files, tool-call imitation cutting, built-in skill corrections, and files attached to goals.
+
+## 2026-12-25 — Audit: goals, lost messages, Vibe
+- **Fixed:** what a bot spends in the background counts in the cap of the goal, even after the turn that started it. Plan mode pauses a goal that runs (reason `plan`): its loop went on and the plan could not be approved. A Stop at the very end of a turn stops the goal.
+- **Fixed:** a message whose turn failed before any answer is read by the next turn, in a conversation as in a room, even with another model.
+- **Fixed:** the plan mode note was missing from a turn that starts with an answer from the background. `mistral-vibe` got an empty line instead of the one of a goal, and a program that died while it was set up stopped the server. A deleted conversation no longer asks anything.
+- **Limit:** a message left this way is in memory only: a restart of the server before the next turn loses it for the bot, and a page reloaded meanwhile does not show it. Three failures that may come from the message itself drop it. An older Veloce does not read a goal paused for the reason `plan`.

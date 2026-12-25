@@ -56,7 +56,7 @@ async fn say(handle: &mut Handle, text: &str) -> Vec<Event> {
 }
 
 #[tokio::test]
-async fn session_keeps_history_and_drops_failed_turns() {
+async fn session_keeps_history_and_the_message_of_a_failed_turn() {
     let mock = MockProvider::scripted([
         Ok("one two".into()),
         Err("failure".into()),
@@ -83,7 +83,7 @@ async fn session_keeps_history_and_drops_failed_turns() {
         .iter()
         .map(|m| m.plain_text())
         .collect();
-    assert_eq!(history, ["a", "one two", "c"]);
+    assert_eq!(history, ["a", "one two", "b", "c"]);
 }
 
 fn write(root: &Path, file: &str, content: &str) {
