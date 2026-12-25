@@ -13,7 +13,7 @@ use script::*;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 use veloce_core::hub::Hub;
-use veloce_core::{Session, Store, TaskStore, Team};
+use veloce_core::{Handle, Session, Store, TaskStore, Team};
 use veloce_proto::{ContentPart, Conversation, Event, Role, TaskState};
 
 fn scratch(name: &str) -> PathBuf {
@@ -228,7 +228,14 @@ async fn the_plan_mode_is_told_to_a_turn_that_starts_with_an_answer() {
     settled(&mut handle).await;
 
     // The human switches to the plan mode meanwhile.
-    drop(handle);
+    let Handle {
+        commands,
+        mut events,
+    } = handle;
+    drop(commands);
+    while events.recv().await.is_some() {}
+    // Closed, once its task is over.
+    tokio::time::sleep(Duration::from_secs(1)).await;
     f.store.set_plan(conversation.id, true).unwrap();
     let conversation = f.store.conversation(conversation.id).unwrap().unwrap();
     let mut handle = Session::resume(f.team.clone(), &conversation)
