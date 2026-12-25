@@ -29,12 +29,13 @@
     align-items: center;
     gap: var(--space-2);
     min-height: 24px;
-    padding: 0 var(--space-3);
-    border: 1px solid transparent;
-    border-radius: var(--radius-pill);
-    background: var(--surface-3);
+    padding: 0 7px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xs);
+    background: var(--surface);
+    color: var(--text-2);
     font-size: var(--text-xs);
-    font-weight: 550;
+    font-weight: 500;
     white-space: nowrap;
   }
   button.chip {
@@ -55,16 +56,19 @@
   }
   .accent,
   .selected {
-    background: var(--accent-soft);
-    color: var(--accent);
-  }
-  .ok {
+    border-color: var(--accent-border);
     background: var(--accent-soft);
     color: var(--accent-text);
   }
+  .ok {
+    border-color: var(--success-border);
+    background: var(--success-soft);
+    color: var(--success-text);
+  }
   .danger {
+    border-color: var(--danger-border);
     background: var(--danger-soft);
-    color: var(--danger);
+    color: var(--danger-text);
   }
   .info {
     background: var(--info-soft);

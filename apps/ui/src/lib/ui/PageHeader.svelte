@@ -5,7 +5,7 @@
   import { session } from "../stores";
   import Button from "./Button.svelte";
   import Logo from "./Logo.svelte";
-  import PixelIcon from "./PixelIcon.svelte";
+  import Icon from "./Icon.svelte";
   import { t } from "./messages";
 
   let {
@@ -15,30 +15,27 @@
     backOnDesktop = true,
     leading,
     actions,
-    compact = false,
     onInfo,
     infoOpen = false,
     id,
     element = $bindable(),
   }: {
     title: string;
-    /** A second line, small: where the screen is. Hidden when compact. */
+    /** A second line, small: where the screen is. */
     subtitle?: string;
     /** Path of the parent screen. */
     back?: string;
     /** false: the back key only exists on a phone (< 800px). */
     backOnDesktop?: boolean;
-    /** Shown in a frame of var(--island-lead): 24px, 20px when compact. */
+    /** Shown in a frame of var(--island-lead): 24px. */
     leading?: Snippet;
     actions?: Snippet;
-    /** Scrolled: a lower island, the title on one line, no subtitle. */
-    compact?: boolean;
     /** Makes the leading and the titles one button (an info card, for instance). */
     onInfo?: () => void;
     /** aria-expanded of that button. */
     infoOpen?: boolean;
     id?: string;
-    /** The island itself, to place a card right under it. */
+    /** The bar itself, to place a card right under it. */
     element?: HTMLElement;
   } = $props();
 
@@ -60,12 +57,11 @@
 {/snippet}
 
 <div class="slot">
-  <div class="fade" aria-hidden="true"></div>
-  <header class="island" class:compact bind:this={element} {id} data-island>
+  <header class="island" bind:this={element} {id} data-island>
     {#if back}
       <span class="back" class:phone={!backOnDesktop}>
-        <Button icon class="island-back" href={back} onclick={router.follow} aria-label={t("back")}>
-          <PixelIcon name="back" />
+        <Button icon href={back} onclick={router.follow} aria-label={t("back")}>
+          <Icon name="back" />
         </Button>
       </span>
     {/if}
@@ -87,57 +83,25 @@
 </div>
 
 <style>
-  /* A zero-height slot at the top of the panel: the fade and the island float over
-     the content, which scrolls under them (its padding-top is var(--island-clear)). */
+  /* A flat bar at the top of the panel; the content scrolls below it, never under it. */
   .slot {
     position: relative;
     z-index: var(--z-island);
     flex: none;
-    height: 0;
-  }
-  .fade {
-    position: absolute;
-    top: 0;
-    right: 0;
-    left: 0;
-    height: calc(var(--island-top) + var(--island-height) + 14px);
-    background: var(--fade-top);
-    pointer-events: none;
   }
   .island {
     --island-lead: 24px;
-    position: absolute;
-    top: var(--island-top);
-    left: calc(var(--island-side) + env(safe-area-inset-left, 0px));
-    right: calc(var(--island-side) + env(safe-area-inset-right, 0px));
     display: flex;
     align-items: center;
     gap: 10px;
     height: var(--island-height);
-    padding: 6px 8px;
-    border: 1px solid var(--island-border);
-    border-radius: var(--island-radius);
-    background: var(--island-bg);
-    box-shadow: var(--island-shadow);
-    transition:
-      height var(--dur-panel) ease,
-      padding var(--dur-panel) ease;
-  }
-  .island.compact {
-    --island-lead: 20px;
-    height: var(--island-height-compact);
-    padding-block: 4px;
+    padding: env(safe-area-inset-top, 0px) calc(12px + env(safe-area-inset-right, 0px)) 0 calc(12px + env(safe-area-inset-left, 0px));
+    border-bottom: var(--hairline) solid var(--border);
+    background: var(--canvas);
   }
   @media (min-width: 800px) {
     .island {
-      right: 0;
-      left: 0;
-      width: min(var(--column-width), 100% - 2 * var(--island-gutter));
-      margin: 0 auto;
-      padding: 6px 10px;
-    }
-    .island.compact {
-      padding-block: 3px;
+      padding: 0 16px;
     }
     .back.phone,
     .brand {
@@ -149,19 +113,6 @@
     display: flex;
     flex: none;
   }
-  /* The back key: 36px, the 40px tap area and the PBT bevel come from Button. */
-  .back :global(.island-back) {
-    width: 36px;
-    height: 36px;
-    min-height: 36px;
-    border-radius: 10px;
-  }
-  .compact .back :global(.island-back) {
-    width: 32px;
-    height: 32px;
-    min-height: 32px;
-  }
-
   .head {
     display: flex;
     flex: 1;
@@ -174,7 +125,7 @@
     margin: -2px 0;
     padding: 0 4px;
     border: 0;
-    border-radius: 10px;
+    border-radius: var(--radius-sm);
     background: none;
     color: inherit;
     font: inherit;
@@ -222,13 +173,6 @@
     color: var(--text-2);
     font-size: var(--text-xs);
     line-height: 1.3;
-    transition:
-      opacity var(--dur-panel) ease,
-      max-height var(--dur-panel) ease;
-  }
-  .compact .sub {
-    max-height: 0;
-    opacity: 0;
   }
 
   .offline {
@@ -245,7 +189,7 @@
     padding: 0 9px;
     border-radius: var(--radius-pill);
     background: var(--danger-soft);
-    color: var(--danger);
+    color: var(--danger-text);
     font-size: var(--text-xs);
     font-weight: 600;
     white-space: nowrap;

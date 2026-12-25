@@ -38,17 +38,17 @@
   }
   .info {
     background: var(--info-soft);
-    border-color: transparent;
+    border-color: var(--accent-border);
     color: var(--info);
   }
   .ok {
-    background: var(--accent-soft);
-    border-color: var(--accent-border);
-    color: var(--accent-text);
+    background: var(--success-soft);
+    border-color: var(--success-border);
+    color: var(--success-text);
   }
   .danger {
     background: var(--danger-soft);
-    border-color: var(--danger);
-    color: var(--danger);
+    border-color: var(--danger-border);
+    color: var(--danger-text);
   }
 </style>

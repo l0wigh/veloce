@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { GoalState } from "../../lib/proto/GoalState";
   import { conversations } from "../../lib/stores";
-  import { Button, Card, Chip, Icon, Markdown, PixelIcon, showError } from "../../lib/ui";
+  import { Button, Card, Chip, Markdown, Icon, showError } from "../../lib/ui";
   import { visible } from "../permissions/visible";
   import Confetti from "./Confetti.svelte";
   import { capped, elapsedText, failed, money, capText, DEFAULT_TURNS, resumable, subscription } from "./goals";
@@ -87,7 +87,7 @@
 
 {#snippet resume(label: string)}
   <Button busy={busy === "resume"} disabled={running || busy !== null} onclick={() => act("resume")}>
-    <PixelIcon name="play" />{label}
+    <Icon name="play" />{label}
   </Button>
 {/snippet}
 
@@ -95,7 +95,7 @@
 {#if cheer}<Confetti ondone={() => (cheer = false)} />{/if}
 {#if goal.phase === "done"}
   <div class="folded" data-goal-card="done">
-    <span class="tick"><PixelIcon name="check" /></span>
+    <span class="tick"><Icon name="check" /></span>
     <b>{t("goal_card_done")}</b>
     <span class="rest">· {t("goal_turns_value", { n: goal.turn })} · {cost} · {elapsedText(goal.elapsed_ms)}</span>
   </div>
@@ -124,7 +124,7 @@
               disabled={running || busy !== null}
               onclick={() => act("confirm")}
             >
-              <PixelIcon name="check" />{t("goal_confirm")}
+              <Icon name="check" />{t("goal_confirm")}
             </Button>
           </div>
         </div>

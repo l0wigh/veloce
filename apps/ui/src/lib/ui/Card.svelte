@@ -13,7 +13,7 @@
 
 <style>
   .card {
-    background: var(--surface-1);
+    background: var(--canvas);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
     padding: var(--space-4);

@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { Button, PixelIcon } from "../../lib/ui";
+  import { Button, Icon } from "../../lib/ui";
   import { t as words } from "../../lib/ui/messages";
 
   /**
@@ -70,7 +70,7 @@
     <div class="head">
       <span>{label}</span>
       <Button icon aria-label={words("close")} title={words("close")} onclick={onclose}>
-        <PixelIcon name="close" />
+        <Icon name="close" />
       </Button>
     </div>
   {/if}

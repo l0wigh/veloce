@@ -9,27 +9,27 @@
   --font: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  --text-2xs: 0.6875rem;
+  --text-2xs: 0.71875rem;
   --text-xs: 0.75rem;
   --text-sm: 0.8125rem;
   --text-md: 0.875rem;
-  --text-body: 0.84375rem;
+  --text-body: 0.875rem;
   --text-ui: 0.78125rem;
   --text-key: 0.78125rem; /* 12.5px */
-  --text-code: 0.71875rem;
-  --text-lg: 1.0625rem;
-  --text-xl: 1.375rem;
+  --text-code: 0.75rem;
+  --text-lg: 1rem;
+  --text-xl: 1.25rem;
   /* Fields: 16px, or iOS zooms into them. */
   --text-field: 16px;
 
-  --radius-xs: 6px;
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --radius-xl: 20px;
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 8px;
+  --radius-xl: 14px;
   --radius-pill: 999px;
-  --radius-panel: 16px;
-  --radius-float: 14px;
+  --radius-panel: 0;
+  --radius-float: 8px;
 
   /* Logo previews and the app icon: the same in both themes. */
   --tile-dark-bg: #090a0d;
@@ -47,39 +47,33 @@
   --space-6: 28px;
 
   --touch: 40px;
-  --touch-sm: 30px;
-  --sidebar-width: 268px;
-  --shell-gap: 10px;
-  --column-width: 780px;
+  --touch-sm: 28px;
+  --sidebar-width: 248px;
+  --shell-gap: 0px;
+  --column-width: 720px;
   --sidebar-rail: 56px;
-  --dock-side: 16px;
-  --dock-bottom: 12px;
-  --dock-clearance: 96px;
-  --dock-height: 56px;
-  --dock-tab: 46px;
-  --dock-pad: 5px;
-  --radius-tab: 11px;
-  --page-pad: 18px 24px 28px;
+  --dock-height: 54px;
+  --radius-tab: 6px;
+  --page-pad: 20px 24px 28px;
   --page-pad-phone: 14px 16px 24px;
   --sidebar-head: 46px;
   --banner-height: 36px;
   --space-hair: 2px;
-  --key-height: 36px;
-  --key-square: 40px;
-  --key-square-sm: 30px;
+  --key-height: 32px;
+  --key-square: 32px;
+  --key-square-sm: 28px;
   --bar-height: 38px;
   /* The folded line of the bars above the prompt: a cartouche row (42px) less the 2px of the frame. */
-  --bar-line: 40px;
-  --key-icon: 34px;
+  --bar-line: 34px;
+  --key-icon: 30px;
   --key-send-width: 42px;
-  --radius-send: 9px;
-  --radius-bar: 11px;
-  --radius-box: 9px;
+  --radius-send: 6px;
+  --radius-bar: 6px;
+  --radius-box: 6px;
   --disc-height: 36px;
   --pill-dot: 7px;
   --mini-chip: 20px;
   --mini-overlap: -5px;
-  --lip: 2px;
   --bar-gap: 8px;
   --fade-height: 24px;
   --popup-width: 340px;
@@ -88,10 +82,9 @@
   --message-max: 86%;
   --prompt-min: 56px;
   --prompt-max: 120px;
-  --modal-width: 480px;
+  --modal-width: 520px;
   --modal-width-wide: 1100px;
   --touch-target: 40px;
-  --press-depth: 1.5px;
   --frame-xs: 20px;
   --frame-sm: 24px;
   --frame-md: 30px;
@@ -100,10 +93,10 @@
   --frame-tint: 16%;
   --frame-radius-xs: 5px;
   --frame-radius-sm: 6px;
-  --frame-radius-md: 8px;
-  --frame-radius-lg: 10px;
+  --frame-radius-md: 6px;
+  --frame-radius-lg: 8px;
   --cell-gap: 2px;
-  --frame-radius-grid: 9px;
+  --frame-radius-grid: 6px;
   --diode-size: 4px;
   --diode-gap: 2px;
   --check-size: 18px;
@@ -123,17 +116,15 @@
   --list-max-height: 240px;
   --code-min-height: 100px;
 
-  /* The floating top island (PageHeader). Shared contract with the shell and the chat:
-     --island-clear is the padding-top of the content that scrolls under it. The shell
-     sets it again on its <main>: --island-rest, plus --island-extra when a toast or a
-     pill floats under the island (a variable is computed where it is declared). */
-  --island-top: 11px;
+  /* The top bar (PageHeader): flat, in the flow, 48px. --island-clear is the padding-top of
+     the content below it; the shell adds --island-extra when a toast or a pill is shown. */
+  --island-top: 0px;
   --island-height: 48px;
-  --island-height-compact: 41px;
+  --island-height-compact: 48px;
   --island-side: 16px;
-  --island-gutter: 24px;
-  --island-radius: 16px;
-  --island-rest: 72px;
+  --island-gutter: 16px;
+  --island-radius: 0px;
+  --island-rest: 20px;
   --island-clear: var(--island-rest);
   /* Above the scrolling content (chat: 1 and 2), under the mobile dock (5).
      Modals are <dialog> in the top layer: always above. */
@@ -145,14 +136,93 @@
   --dur-panel: 180ms;
 }
 
-/* ---- Phone: the island hangs under the notch, 16px from the edges ---- */
+/* ---- Phone: the bar covers the notch ---- */
 @media (max-width: 799px) {
   :root {
-    --island-top: calc(env(safe-area-inset-top, 0px) + 10px);
-    --island-height: 52px;
-    --island-height-compact: 44px;
-    --island-rest: calc(env(safe-area-inset-top, 0px) + 74px);
+    --island-height: calc(env(safe-area-inset-top, 0px) + 48px);
+    --island-height-compact: var(--island-height);
+    --island-rest: 14px;
   }
+}
+/* ---- Both themes: names derived from the colors of the theme ---- */
+:root {
+  --on-accent: #ffffff;
+  --on-danger: #ffffff;
+  --info: var(--accent-text);
+  --info-soft: var(--accent-soft);
+  --plan-focus: var(--plan);
+  --accent-focus: var(--accent);
+  --accent-deep: var(--accent-strong);
+
+  --shell-bg: var(--canvas);
+  --panel-bg: var(--canvas);
+  --surface-1: var(--surface);
+  --surface-2: var(--canvas);
+  --surface-3: var(--surface-hover);
+  --card: var(--surface);
+  --card-hover: var(--surface-hover);
+  --line: var(--border);
+  --line-strong: var(--border-strong);
+  --dock-bg: var(--canvas);
+  --island-bg: var(--canvas);
+  --island-raised: var(--surface-hover);
+  --island-border: var(--border);
+  --diode-off: var(--border-strong);
+
+  /* Flat keys: a filet, no lip, no glint. */
+  --key-bg: var(--canvas);
+  --key-bg-hover: var(--surface);
+  --key-border: var(--border);
+  --key-text: var(--text-1);
+  --key-primary-bg: var(--accent-fill);
+  --key-primary-bg-hover: var(--accent-fill-hover);
+  --key-primary-border: transparent;
+  --key-danger-bg: var(--danger-fill);
+  --key-danger-bg-hover: var(--danger-strong);
+  --key-danger-border: transparent;
+  --key-success-bg: var(--success-fill);
+  --key-success-bg-hover: var(--success-fill-hover);
+  --key-success-border: transparent;
+  --success-fill: #0f766e;
+  --success-fill-hover: #115e59;
+  --key-selected-bg: var(--accent-soft);
+  --key-selected-bg-hover: var(--accent-soft);
+  --key-selected-text: var(--accent-text);
+  --recess-shadow: none;
+  --tab-bevel: none;
+  --island-shadow: none;
+  --fade-top: none;
+  --fade-bottom: none;
+
+  /* What a bot learned, and the tools: neutral, only the state has a color. */
+  --learn-memory: var(--success-text);
+  --learn-skill: var(--accent-text);
+  --learn-upgrade: var(--plan-text);
+  --tool-files: var(--text-2);
+  --tool-exec: var(--text-2);
+  --tool-web: var(--text-2);
+  --tool-memory: var(--text-2);
+  --tool-skill: var(--text-2);
+  --tool-collab: var(--text-2);
+  --tool-bots: var(--text-2);
+  --tool-other: var(--text-2);
+  --tool-external: var(--text-2);
+
+  --code-inline: var(--text-1);
+  --syn-comment: var(--text-3);
+  --syn-key: var(--syn-keyword);
+  --syn-variable: var(--syn-number);
+
+  /* The logo stays emerald; the companions keep their palette. */
+  --logo-1: #10b981;
+  --logo-2: #059669;
+  --logo-fold: #047857;
+  --avatar-1: #3b82f6;
+  --avatar-2: #10b981;
+  --avatar-3: #f59e0b;
+  --avatar-4: #f43f5e;
+  --avatar-5: #ec4899;
+  --avatar-6: #a78bfa;
 }
 
 /* ---- Dark (default) ---- */
@@ -160,243 +230,120 @@
 :root[data-theme="nocturne"] {
   color-scheme: dark;
 
-  --shell-bg: #090a0d;
-  --panel-bg: #13151b;
-  --surface-1: #171a22;
-  --surface-2: #1a1d26;
-  --surface-3: #222633;
-  --recessed: #0e1015;
-  --border: rgb(255 255 255 / 0.08);
-  --border-strong: rgb(255 255 255 / 0.15);
-  --text-1: #f2f4f8;
-  --text-2: #9ca3b2;
-  --text-3: #6b7280;
+  --canvas: #0e1013;
+  --surface: #14171c;
+  --surface-hover: #1c2027;
+  --recessed: #0a0c0f;
+  --border: #242932;
+  --border-strong: #343b48;
+  --text-1: #eef0f4;
+  --text-2: #9aa2b1;
+  --text-3: #828b9b;
 
-  --accent: #10b981;
-  --accent-strong: #059669;
-  --accent-text: #34d399;
-  --accent-soft: rgb(16 185 129 / 0.14);
-  --accent-border: rgb(16 185 129 / 0.28);
-  --on-accent: #ffffff;
+  /* Blue: actions and work in progress. The fill carries white text (AA). */
+  --accent: #3b82f6;
+  --accent-strong: #1d4ed8;
+  --accent-fill: #2563eb;
+  --accent-fill-hover: #1d4ed8;
+  --accent-text: #60a5fa;
+  --accent-soft: rgb(59 130 246 / 0.14);
+  --accent-border: rgb(59 130 246 / 0.34);
+  /* Teal: done, connected. */
+  --success: #14b8a6;
+  --success-text: #2dd4bf;
+  --success-soft: rgb(20 184 166 / 0.13);
+  --success-border: rgb(20 184 166 / 0.3);
   /* Amber: only for permission requests. */
   --accent-warn: #f59e0b;
-  /* Categories of what a bot learned: never amber nor coral. */
-  --learn-memory: #10b981;
-  --learn-skill: #06b6d4;
-  --learn-upgrade: #8b7cf6;
-  /* Tool cartridges, one colour per family; never amber (permissions only). */
-  --tool-files: #5b9cf6;
-  --tool-exec: #2dd4bf;
-  --tool-web: #38bdf8;
-  --tool-memory: #10b981;
-  --tool-skill: #06b6d4;
-  --tool-collab: #818cf8;
-  --tool-bots: #a78bfa;
-  --tool-other: #9ca3b2;
-  --tool-external: #a3e635;
-  --accent-warn-soft: rgb(245 158 11 / 0.14);
-  --danger: #f43f5e;
-  --danger-strong: #be123c;
-  --danger-soft: rgb(244 63 94 / 0.14);
-  --on-danger: #ffffff;
-  --info: #38bdf8;
-  --info-soft: rgb(56 189 248 / 0.14);
+  --warn-text: #fbbf24;
+  --accent-warn-soft: rgb(245 158 11 / 0.13);
+  --warn-border: rgb(245 158 11 / 0.34);
+  --danger: #ef4444;
+  --danger-fill: #dc2626;
+  --danger-strong: #b91c1c;
+  --danger-text: #f87171;
+  --danger-soft: rgb(239 68 68 / 0.13);
+  --danger-border: rgb(239 68 68 / 0.34);
+  /* Violet: plan mode. */
+  --plan: #a78bfa;
+  --plan-text: #c4b5fd;
+  --plan-soft: rgb(167 139 250 / 0.13);
+  --plan-border: rgb(167 139 250 / 0.35);
 
-  /* Logo ribbons. */
-  --logo-1: #10b981;
-  --logo-2: #059669;
-  --logo-fold: #047857;
+  --float-shadow: 0 12px 32px rgb(0 0 0 / 0.45), 0 2px 6px rgb(0 0 0 / 0.3);
+  --overlay: rgb(5 7 10 / 0.65);
   --logo-diamond: #99f6d0;
-
-  /* PBT keys: top glint, bottom lip, pressed lip. Never a pure white border. */
-  --key-bg: #20242f;
-  --key-bg-hover: #282d3b;
-  --key-border: rgb(255 255 255 / 0.08);
-  --key-text: var(--text-1);
-  --key-glint: rgb(255 255 255 / 0.06);
-  --key-lip: rgb(0 0 0 / 0.55);
-  --key-shadow: inset 0 1px 0 var(--key-glint), 0 2px 0 var(--key-lip);
-  --key-shadow-pressed: inset 0 1px 0 rgb(255 255 255 / 0.03), 0 0.5px 0 var(--key-lip);
-
-  --key-primary-bg: #059669;
-  --key-primary-bg-hover: #10b981;
-  --key-primary-border: rgb(255 255 255 / 0.1);
-  --key-primary-glint: rgb(255 255 255 / 0.16);
-  --key-primary-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16), 0 2px 0 #064e3b;
-  --key-primary-shadow-pressed: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 0.5px 0 #064e3b;
-
-  --key-danger-bg: #be123c;
-  --key-danger-bg-hover: #e11d48;
-  --key-danger-border: rgb(255 255 255 / 0.1);
-  --key-danger-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14), 0 2px 0 #881337;
-  --key-danger-shadow-pressed: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 0.5px 0 #881337;
-
-  --key-success-bg: #047857;
-  --key-success-bg-hover: #059669;
-  --key-success-border: rgb(255 255 255 / 0.1);
-  --key-success-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14), 0 2px 0 #022c22;
-  --key-success-shadow-pressed: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 0.5px 0 #022c22;
-
-  --key-selected-bg: var(--accent-soft);
-  --key-selected-bg-hover: rgb(16 185 129 / 0.2);
-  --key-selected-text: var(--accent-text);
-
-  /* Inset fields, logs, segmented tracks. */
-  --recess-shadow: inset 0 1px 2px rgb(0 0 0 / 0.35);
-  --diode-off: #2d3140;
-  --float-shadow: 0 10px 28px rgb(0 0 0 / 0.44), 0 2px 6px rgb(0 0 0 / 0.32);
-  --overlay: rgb(5 6 9 / 0.68);
-  --dock-bg: #161922;
-  --tab-bevel: inset 0 -2px 0 rgb(0 0 0 / 0.28);
-  --fade-bottom: linear-gradient(to top, #13151b 55%, rgb(19 21 27 / 0.88) 78%, rgb(19 21 27 / 0) 100%);
-  --fade-top: linear-gradient(to bottom, #13151b 0%, rgb(19 21 27 / 0.88) 45%, rgb(19 21 27 / 0) 100%);
-  --island-bg: #171a22;
-  --island-raised: #1e222d;
-  --island-border: rgb(255 255 255 / 0.07);
-  --island-shadow: 0 6px 18px rgb(0 0 0 / 0.32), 0 1px 0 rgb(0 0 0 / 0.4);
-
-  --diff-add-bg: rgb(16 185 129 / 0.13);
-  --diff-add-text: #6ee7b7;
-  --diff-del-bg: rgb(244 63 94 / 0.14);
-  --diff-del-text: #fda4af;
-  --code-inline: #6ee7b7;
-  --syn-keyword: #c4a7ff;
-  --syn-string: #8be9a8;
-  --syn-comment: #6b7280;
-  --syn-number: #fbbf77;
-  --syn-type: #7dd3fc;
-  --syn-key: #93c5fd;
-  --syn-variable: #fda4af;
-
-  --avatar-1: #3b82f6;
-  --avatar-2: #10b981;
-  --avatar-3: #f59e0b;
-  --avatar-4: #f43f5e;
-  --avatar-5: #ec4899;
-  --avatar-6: #a78bfa;
   --avatar-eyes: #090a0d;
   --cell-empty: rgb(255 255 255 / 0.04);
 
-  /* Floating cards, as the mock-up draws them: opaque filets. */
-  --card: #1a1d26;
-  --card-hover: #222633;
-  --line: #252a37;
-  --line-strong: #32394a;
-  --accent-deep: #064e3b;
-  --accent-focus: rgb(16 185 129 / 0.5);
-  --plan-focus: rgb(167 139 250 / 0.5);
+  --diff-add-bg: rgb(20 184 166 / 0.13);
+  --diff-add-text: #5eead4;
+  --diff-del-bg: rgb(239 68 68 / 0.14);
+  --diff-del-text: #fca5a5;
+  --syn-keyword: #60a5fa;
+  --syn-string: #fbbf24;
+  --syn-number: #f87171;
+  --syn-type: #2dd4bf;
 }
 
 /* ---- Light ---- */
 :root[data-theme="daylight"] {
   color-scheme: light;
 
-  --shell-bg: #e5e8ee;
-  --panel-bg: #ffffff;
-  --surface-1: #f7f8fa;
-  --surface-2: #ffffff;
-  --surface-3: #eaecef;
-  --recessed: #f1f3f7;
-  --border: rgb(15 23 42 / 0.09);
-  --border-strong: rgb(15 23 42 / 0.18);
-  --text-1: #14171f;
-  --text-2: #4e5566;
-  --text-3: #7b8396;
+  --canvas: #ffffff;
+  --surface: #f6f7f8;
+  --surface-hover: #eceef2;
+  --recessed: #f1f3f5;
+  --border: #e4e6ea;
+  --border-strong: #cdd2da;
+  --text-1: #111315;
+  --text-2: #555c68;
+  --text-3: #626a78;
 
-  --accent: #059669;
-  --accent-strong: #047857;
-  --accent-text: #047857;
-  --accent-soft: rgb(5 150 105 / 0.1);
-  --accent-border: rgb(5 150 105 / 0.28);
-  --on-accent: #ffffff;
+  /* Blue: actions and work in progress. The fill carries white text (AA). */
+  --accent: #0e56d8;
+  --accent-strong: #0b47b5;
+  --accent-fill: #0e56d8;
+  --accent-fill-hover: #0b47b5;
+  --accent-text: #0e56d8;
+  --accent-soft: #eff5ff;
+  --accent-border: #bfdbfe;
+  /* Teal: done, connected. */
+  --success: #0f766e;
+  --success-text: #0f766e;
+  --success-soft: #f0fdfa;
+  --success-border: #99f6e4;
+  /* Amber: only for permission requests. */
   --accent-warn: #b45309;
-  --learn-memory: #059669;
-  --learn-skill: #0891b2;
-  --learn-upgrade: #6d5ce7;
-  --tool-files: #2563eb;
-  --tool-exec: #0d9488;
-  --tool-web: #0284c7;
-  --tool-memory: #059669;
-  --tool-skill: #0891b2;
-  --tool-collab: #4f46e5;
-  --tool-bots: #7c3aed;
-  --tool-other: #4e5566;
-  --tool-external: #4d7c0f;
-  --accent-warn-soft: rgb(180 83 9 / 0.11);
-  --danger: #e11d48;
-  --danger-strong: #be123c;
-  --danger-soft: rgb(225 29 72 / 0.1);
-  --on-danger: #ffffff;
-  --info: #0369a1;
-  --info-soft: rgb(3 105 161 / 0.1);
+  --warn-text: #b45309;
+  --accent-warn-soft: #fffbeb;
+  --warn-border: #fde68a;
+  --danger: #c81e1e;
+  --danger-fill: #c81e1e;
+  --danger-strong: #a91818;
+  --danger-text: #c81e1e;
+  --danger-soft: #fef2f2;
+  --danger-border: #fecaca;
+  /* Violet: plan mode. */
+  --plan: #6d28d9;
+  --plan-text: #6d28d9;
+  --plan-soft: #f5f3ff;
+  --plan-border: #ddd6fe;
 
+  --float-shadow: 0 8px 24px rgb(17 19 21 / 0.08), 0 2px 6px rgb(17 19 21 / 0.04);
+  --overlay: rgb(17 19 21 / 0.38);
   --logo-diamond: #6ee7b7;
-
-  --key-bg: #ffffff;
-  --key-bg-hover: #f2f4f8;
-  --key-border: #d5d9e2;
-  --key-glint: #ffffff;
-  --key-lip: #d5d9e2;
-  --key-shadow: inset 0 1px 0 var(--key-glint), 0 2px 0 var(--key-lip);
-  --key-shadow-pressed: inset 0 1px 0 rgb(15 23 42 / 0.03), 0 0.5px 0 var(--key-lip);
-
-  --key-primary-bg: #059669;
-  --key-primary-bg-hover: #047857;
-  --key-primary-border: #047857;
-  --key-primary-glint: rgb(255 255 255 / 0.22);
-  --key-primary-shadow: inset 0 1px 0 rgb(255 255 255 / 0.22), 0 2px 0 #065f46;
-  --key-primary-shadow-pressed: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 0.5px 0 #065f46;
-
-  --key-danger-bg: #e11d48;
-  --key-danger-bg-hover: #be123c;
-  --key-danger-border: #be123c;
-  --key-danger-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), 0 2px 0 #9f1239;
-  --key-danger-shadow-pressed: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 0.5px 0 #9f1239;
-
-  --key-success-bg: #047857;
-  --key-success-bg-hover: #065f46;
-  --key-success-border: #065f46;
-  --key-success-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), 0 2px 0 #064e3b;
-  --key-success-shadow-pressed: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 0.5px 0 #064e3b;
-
-  --key-selected-bg-hover: rgb(5 150 105 / 0.16);
-
-  --recess-shadow: inset 0 1px 2px rgb(15 23 42 / 0.08);
-  --diode-off: #cfd4de;
-  --float-shadow: 0 8px 24px rgb(15 23 42 / 0.1), 0 2px 6px rgb(15 23 42 / 0.06);
-  --overlay: rgb(15 23 42 / 0.36);
-  --dock-bg: #ffffff;
-  --tab-bevel: inset 0 -2px 0 rgb(5 150 105 / 0.18);
-  --fade-bottom: linear-gradient(to top, #ffffff 55%, rgb(255 255 255 / 0.9) 78%, rgb(255 255 255 / 0) 100%);
-  --fade-top: linear-gradient(to bottom, #ffffff 0%, rgb(255 255 255 / 0.9) 45%, rgb(255 255 255 / 0) 100%);
-  --island-bg: #ffffff;
-  --island-raised: #f1f3f7;
-  --island-border: rgb(20 23 31 / 0.09);
-  --island-shadow: 0 4px 16px rgb(20 23 31 / 0.06), 0 1px 0 rgb(20 23 31 / 0.06);
-
-  --diff-add-bg: #e7f7ee;
-  --diff-add-text: #065f46;
-  --diff-del-bg: #fcecec;
-  --diff-del-text: #9f1239;
-  --code-inline: #047857;
-  --syn-keyword: #7c3aed;
-  --syn-string: #047857;
-  --syn-comment: #6b7280;
-  --syn-number: #b45309;
-  --syn-type: #0369a1;
-  --syn-key: #1d4ed8;
-  --syn-variable: #be123c;
-
   --avatar-eyes: #14171f;
   --cell-empty: rgb(15 23 42 / 0.06);
 
-  --card: #f4f6f9;
-  --card-hover: #eaecef;
-  --line: #dce1ea;
-  --line-strong: #c8d0dd;
-  --accent-deep: #065f46;
-  --accent-focus: rgb(5 150 105 / 0.5);
-  --plan-focus: rgb(124 58 237 / 0.45);
+  --diff-add-bg: #ecfdf5;
+  --diff-add-text: #065f46;
+  --diff-del-bg: #fef2f2;
+  --diff-del-text: #991b1b;
+  --syn-keyword: #0e56d8;
+  --syn-string: #b45309;
+  --syn-number: #be123c;
+  --syn-type: #0f766e;
 }
 
 /* ---- A finger needs 40px: the bar grows by two ---- */

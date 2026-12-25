@@ -53,33 +53,26 @@
 </svelte:element>
 
 <style>
-  /* A PBT key: glint on top, lip below. Hover changes the background only;
-     pressing sinks it and squashes the lip. */
+  /* A flat key: a 1px filet, 6px corners. Hover changes the background only. */
   .key {
     --bg: var(--key-bg);
     --bg-hover: var(--key-bg-hover);
     --edge: var(--key-border);
     --ink: var(--key-text);
-    --lip: var(--key-shadow);
-    --lip-pressed: var(--key-shadow-pressed);
     position: relative;
     min-height: var(--key-height);
-    padding: 6px 12px;
+    padding: 5px 11px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: var(--space-2);
+    gap: 6px;
     border: 1px solid var(--edge);
     border-radius: var(--radius-sm);
     background-color: var(--bg);
     color: var(--ink);
-    box-shadow: var(--lip);
-    transform: translateY(0);
     transition:
       background-color var(--dur-fast) ease,
-      color var(--dur-fast) ease,
-      transform var(--dur-press) ease-out,
-      box-shadow var(--dur-press) ease-out;
+      color var(--dur-fast) ease;
     font-size: var(--text-key);
     font-weight: 500;
     line-height: 1.2;
@@ -103,33 +96,23 @@
       background-color: var(--bg-hover);
     }
   }
-  .key:active:not(:disabled) {
-    transform: translateY(var(--press-depth));
-    box-shadow: var(--lip-pressed);
-  }
   .primary {
     --bg: var(--key-primary-bg);
     --bg-hover: var(--key-primary-bg-hover);
     --edge: var(--key-primary-border);
     --ink: var(--on-accent);
-    --lip: var(--key-primary-shadow);
-    --lip-pressed: var(--key-primary-shadow-pressed);
   }
   .success {
     --bg: var(--key-success-bg);
     --bg-hover: var(--key-success-bg-hover);
     --edge: var(--key-success-border);
     --ink: var(--on-accent);
-    --lip: var(--key-success-shadow);
-    --lip-pressed: var(--key-success-shadow-pressed);
   }
   .danger {
     --bg: var(--key-danger-bg);
     --bg-hover: var(--key-danger-bg-hover);
     --edge: var(--key-danger-border);
     --ink: var(--on-danger);
-    --lip: var(--key-danger-shadow);
-    --lip-pressed: var(--key-danger-shadow-pressed);
   }
   .selected {
     --bg: var(--key-selected-bg);
@@ -140,7 +123,6 @@
   .small {
     min-height: var(--touch-sm);
     padding: 4px 9px;
-    border-radius: 7px;
     font-size: var(--text-xs);
   }
   .icon {

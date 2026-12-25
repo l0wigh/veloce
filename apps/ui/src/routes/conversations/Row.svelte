@@ -3,7 +3,7 @@
   import type { Conversation } from "../../lib/proto/Conversation";
   import type { ConversationState } from "../../lib/proto/ConversationState";
   import { session } from "../../lib/stores";
-  import { BotFrame, Button, Chip, ListRow, PixelIcon } from "../../lib/ui";
+  import { BotFrame, Button, Chip, ListRow, Icon } from "../../lib/ui";
   import { folderName, relativeDate } from "./format";
   import { t } from "./messages";
 
@@ -86,12 +86,12 @@
       <span class="actions">
         {#if onrename}
           <Button icon onclick={onrename} aria-label={t("named", { action: t("rename"), title })} title={t("rename")}>
-            <PixelIcon name="edit" />
+            <Icon name="edit" />
           </Button>
         {/if}
         {#if ondelete}
           <Button icon onclick={ondelete} aria-label={t("named", { action: t("delete"), title })} title={t("delete")}>
-            <PixelIcon name="trash" />
+            <Icon name="trash" />
           </Button>
         {/if}
       </span>

@@ -2,7 +2,7 @@
   import { untrack } from "svelte";
   import { bots, ui } from "../../lib/stores";
   import { copyOf, type ToolBlock } from "../../lib/stores/transcript";
-  import { Avatar, Button, CopyButton, PixelIcon, ScrollX } from "../../lib/ui";
+  import { Avatar, Button, CopyButton, Icon, ScrollX } from "../../lib/ui";
   import { router } from "../../lib/router/router.svelte";
   import { parts } from "../permissions/input";
   import { keyOf } from "../permissions/queue";
@@ -91,7 +91,7 @@
     {#if bot}
       <Avatar {bot} size={12} />
     {:else}
-      <PixelIcon name={look.icon} />
+      <Icon name={look.icon} />
     {/if}
   {/snippet}
   {#snippet aside()}
@@ -99,7 +99,7 @@
     {#if block.judged}
       {@const mark = checkMark(block.judged.allowed, progress)}
       <span class="note {mark.name}" role="img" aria-label={t(mark.label)} title={t(mark.label)}>
-        <PixelIcon name={mark.name} />
+        <Icon name={mark.name} />
       </span>
     {/if}
     {#if progress === "waiting" || progress === "background" || progress === "stopped"}

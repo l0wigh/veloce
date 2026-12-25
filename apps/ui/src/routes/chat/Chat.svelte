@@ -11,7 +11,7 @@
     confirm,
     EmptyState,
     Modal,
-    PixelIcon,
+    Icon,
     PageHeader,
     showError,
     Spinner,
@@ -25,7 +25,6 @@
   import GoalBar from "./GoalBar.svelte";
   import { goalFree, waitsForAnswer } from "./goals";
   import Composer from "./Composer.svelte";
-  import { compaction } from "../../lib/ui/compact";
   import { carriesFiles } from "./files";
   import { floating } from "./floating.svelte";
   import InfoCard from "./InfoCard.svelte";
@@ -142,7 +141,6 @@
   const keep = (e: DragEvent) => carriesFiles(e.dataTransfer) && e.preventDefault();
 
   // The top bar shrinks once the thread is scrolled.
-  let compact = $state(false);
   let island = $state<HTMLElement>();
 
   // The info card: one floating card at a time, the others take its place.
@@ -219,14 +217,13 @@
   subtitle={bot ? `${bot} · ${folderName}` : undefined}
   back="/"
   backOnDesktop={false}
-  {compact}
   onInfo={bot ? () => showInfo(!info) : undefined}
   infoOpen={info}
   bind:element={island}
 >
   {#snippet leading()}
     {#if bot}
-      <BotFrame size={compact ? "xs" : "sm"} {bot}>
+      <BotFrame size="sm" {bot}>
         <Avatar
           {bot}
           size={12}
@@ -278,7 +275,6 @@
       const box = e.currentTarget;
       pinned = follows(pinned, lastTop, box);
       lastTop = box.scrollTop;
-      compact = compaction(compact, box.scrollTop);
     }}
     onclick={(e) => {
       // Opening details is reading: stay there.
@@ -315,7 +311,7 @@
   <div class="footer" {@attach clearance}>
     <div class="column">
       {#if !pinned}
-        <div class="latest"><Button small onclick={toLatest}><PixelIcon name="down" /> {t("latest")}</Button></div>
+        <div class="latest"><Button small onclick={toLatest}><Icon name="down" /> {t("latest")}</Button></div>
       {/if}
       <!-- The floating cards open above this stack. -->
       <div class="floats">
@@ -463,9 +459,6 @@
     right: 0;
     height: var(--touch-target);
     transform: translateY(-50%);
-  }
-  .approval:active {
-    transform: translateY(var(--press-depth, 1px));
   }
   .latest {
     display: flex;

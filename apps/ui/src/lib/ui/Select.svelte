@@ -30,8 +30,9 @@
     gap: var(--space-1);
   }
   span {
-    font-size: var(--text-sm);
-    font-weight: 600;
+    color: var(--text-2);
+    font-size: var(--text-xs);
+    font-weight: 500;
   }
   select:focus {
     border-color: var(--accent);
@@ -42,8 +43,7 @@
     padding: 0 var(--space-3);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
-    background: var(--recessed);
-    box-shadow: var(--recess-shadow);
+    background: var(--canvas);
     color: var(--text-1);
     font-size: var(--text-field);
   }

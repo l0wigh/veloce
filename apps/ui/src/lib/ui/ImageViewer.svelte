@@ -9,7 +9,7 @@
 <script lang="ts">
   import { attachmentUrl } from "../files/upload";
   import Button from "./Button.svelte";
-  import PixelIcon from "./PixelIcon.svelte";
+  import Icon from "./Icon.svelte";
   import { t } from "./messages";
   import { clampView, fitted, FIT, MIN_SCALE, pinch, toggle, wheelScale, zoomTo } from "./viewer";
   import type { Point, Size, View } from "./viewer";
@@ -240,7 +240,7 @@
     <span class="zoom" role="status" aria-label={t("viewer_zoom")}>{Math.round(view.scale * 100)} %</span>
     <Button small href={attachmentUrl(image.id, image.name)} download={image.name}>{t("viewer_download")}</Button>
     <Button icon aria-label={t("close")} title={t("close")} onclick={close}>
-      <PixelIcon name="close" />
+      <Icon name="close" />
     </Button>
   </header>
 
@@ -271,10 +271,10 @@
     {#if images.length > 1}
       <div class="steps">
         <Button icon aria-label={t("viewer_previous")} title={t("viewer_previous")} disabled={index === 0} onclick={() => go(-1)}>
-          <PixelIcon name="back" />
+          <Icon name="back" />
         </Button>
         <Button icon aria-label={t("viewer_next")} title={t("viewer_next")} disabled={index === images.length - 1} onclick={() => go(1)}>
-          <span class="flip"><PixelIcon name="back" /></span>
+          <span class="flip"><Icon name="back" /></span>
         </Button>
       </div>
     {/if}

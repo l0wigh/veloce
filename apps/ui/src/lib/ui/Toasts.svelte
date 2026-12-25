@@ -38,13 +38,15 @@
     padding: var(--space-3) var(--space-4);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-sm);
-    background: var(--surface-3);
+    background: var(--canvas);
+    color: var(--text-1);
+    font-size: var(--text-key);
     text-align: left;
     box-shadow: var(--float-shadow);
     cursor: pointer;
   }
   .ok {
-    border-color: var(--accent-text);
+    border-color: var(--success);
   }
   .danger {
     border-color: var(--danger);

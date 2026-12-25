@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Item } from "../../lib/stores/transcript";
-  import { Avatar, Button, PixelIcon } from "../../lib/ui";
+  import { Avatar, Button, Icon } from "../../lib/ui";
   import { copyOf } from "../../lib/stores/transcript";
   import { askedOf, delegatedTurns, type Call } from "./calls";
   import CallsList from "./CallsList.svelte";
@@ -78,7 +78,7 @@
   <div class="head">
     {#if shown && calls.length > 1}
       <Button icon aria-label={t("calls_back")} title={t("calls_back")} onclick={() => (chosen = null)}>
-        <PixelIcon name="back" />
+        <Icon name="back" />
       </Button>
     {/if}
     {#if shown}

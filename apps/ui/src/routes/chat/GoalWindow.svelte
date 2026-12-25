@@ -1,7 +1,7 @@
 <script lang="ts">
   import { conversations } from "../../lib/stores";
   import type { DraftFile } from "../../lib/stores/drafts.svelte";
-  import { Button, Icon, Modal, PixelIcon, showError } from "../../lib/ui";
+  import { Button, Modal, Icon, showError } from "../../lib/ui";
   import AttachmentList from "./AttachmentList.svelte";
   import { capText, defaults, MAX_OBJECTIVE, minutesText, PRESETS, read, request, type Problem, type Row } from "./goals";
   import { t } from "./messages";
@@ -120,7 +120,7 @@
     {#if onattach}
       <div class="files">
         {#if files.length}<AttachmentList {id} {files} sending={busy} />{/if}
-        <Button small disabled={busy} onclick={onattach}><PixelIcon name="clip" /> {t("attach")}</Button>
+        <Button small disabled={busy} onclick={onattach}><Icon name="clip" /> {t("attach")}</Button>
       </div>
     {/if}
 

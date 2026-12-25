@@ -1,6 +1,6 @@
 <script lang="ts">
   import { conversations, session } from "../../lib/stores";
-  import { Button, Card, Chip, Markdown, PixelIcon, showError } from "../../lib/ui";
+  import { Button, Card, Chip, Markdown, Icon, showError } from "../../lib/ui";
   import { visible } from "../permissions/visible";
   import Disclosure from "./Disclosure.svelte";
   import GoalWindow from "./GoalWindow.svelte";
@@ -87,7 +87,7 @@
         </Button>
         {#if canGoal}
           <Button small disabled={running} onclick={() => (goalWindow = true)}>
-            <span class="goal"><PixelIcon name="goal" /></span>{t("plan_approve_goal")}
+            <span class="goal"><Icon name="goal" /></span>{t("plan_approve_goal")}
           </Button>
         {/if}
       {:else if card.kind === "report" && card.closable}

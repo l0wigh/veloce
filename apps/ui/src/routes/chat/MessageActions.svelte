@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, PixelIcon, showError } from "../../lib/ui";
+  import { Button, Icon, showError } from "../../lib/ui";
   import { t } from "./messages";
 
   /** The keys under a reply. Only what exists today: copying its text. */
@@ -28,7 +28,7 @@
     title={copied ? t("copied") : t("copy")}
     onclick={copy}
   >
-    <PixelIcon name={copied ? "ok" : "copy"} />
+    <Icon name={copied ? "ok" : "copy"} />
   </Button>
 </div>
 

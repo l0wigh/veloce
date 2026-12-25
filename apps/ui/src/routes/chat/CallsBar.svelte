@@ -3,7 +3,7 @@
   import type { Item } from "../../lib/stores/transcript";
   import { prefs } from "../../lib/stores/prefs.svelte";
   import { copyOf } from "../../lib/stores/transcript";
-  import { Avatar, Button, Icon, PixelIcon } from "../../lib/ui";
+  import { Avatar, Button, Icon } from "../../lib/ui";
   import { activeCalls, approvals, barOf, barText, ended, lastAction, running, type Call } from "./calls";
   import BarFrame from "./BarFrame.svelte";
   import CallsPopup from "./CallsPopup.svelte";
@@ -113,7 +113,7 @@
           {/if}
           <span class="sep" aria-hidden="true">·</span>
           <span class="text">{bar.kind === "many" ? `${botLabel(bar.lead.bot)} · ` : ""}{lastAction(bar.lead.turn)}</span>
-          {#if bar.kind !== "waiting"}<span class="up" class:open aria-hidden="true"><PixelIcon name="down" /></span>{/if}
+          {#if bar.kind !== "waiting"}<span class="up" class:open aria-hidden="true"><Icon name="down" /></span>{/if}
         </button>
         {#if bar.kind === "waiting"}
           <Button small data-popup-key onclick={() => see(bar.lead.key)}>{t("calls_see")}</Button>

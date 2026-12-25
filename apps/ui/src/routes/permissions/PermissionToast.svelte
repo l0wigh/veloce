@@ -1,7 +1,7 @@
 <script lang="ts">
   // A waiting request, in short. It stays until answered or put away, never
   // takes the focus, and answers nothing: that is for the window.
-  import { Avatar, BotFrame, Button, PixelIcon } from "../../lib/ui";
+  import { Avatar, BotFrame, Button, Icon } from "../../lib/ui";
   import { copyOf } from "../../lib/stores/transcript";
   import type { Pending } from "../../lib/stores";
   import { botLabel, describe, title } from "../chat/tools";
@@ -54,8 +54,8 @@
       {#if target}<span class="target">{visible(target.slice(0, 200), true)}</span>{/if}
     </div>
   </div>
-  <Button icon aria-label={t("look")} title={t("look")} onclick={onlook}><PixelIcon name="eye" /></Button>
-  <Button icon aria-label={t("put_away")} title={t("put_away")} onclick={onclose}><PixelIcon name="close" /></Button>
+  <Button icon aria-label={t("look")} title={t("look")} onclick={onlook}><Icon name="eye" /></Button>
+  <Button icon aria-label={t("put_away")} title={t("put_away")} onclick={onclose}><Icon name="close" /></Button>
 </div>
 
 <style>

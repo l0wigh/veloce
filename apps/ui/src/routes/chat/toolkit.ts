@@ -1,6 +1,6 @@
 // The look of each tool in the thread: its family (a colour), its pixel icon,
 // and whether a call that went through is worth a small celebration live.
-import type { PixelIconName } from "../../lib/ui/PixelIcon.svelte";
+import type { IconName } from "../../lib/ui/Icon.svelte";
 
 export type Family = "files" | "exec" | "web" | "memory" | "skill" | "collab" | "bots" | "external" | "other";
 /** `danger`: forgetting, deleting (coral, never celebrated). `quiet`: `pass`, faded. */
@@ -9,12 +9,12 @@ export type Variant = "normal" | "danger" | "quiet";
 export interface ToolLook {
   family: Family;
   variant: Variant;
-  icon: PixelIconName;
+  icon: IconName;
   /** Played once, live only, when the call went through. */
   celebrate: boolean;
 }
 
-const look = (family: Family, icon: PixelIconName, variant: Variant = "normal", celebrate = false): ToolLook => ({
+const look = (family: Family, icon: IconName, variant: Variant = "normal", celebrate = false): ToolLook => ({
   family,
   variant,
   icon,

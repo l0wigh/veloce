@@ -3,7 +3,7 @@
   import type { McpAuthorize, McpEditable, McpServerInfo, McpState, McpTestResult } from "../../lib/rpc/mcp";
   import { client, session } from "../../lib/stores";
   import {
-    Button, Card, Checkbox, Chip, confirm, errorText, Input, Modal, Notice, Page, PixelIcon, showError,
+    Button, Card, Checkbox, Chip, confirm, errorText, Input, Modal, Notice, Page, Icon, showError,
     Spinner, toasts,
   } from "../../lib/ui";
   import McpForm from "./McpForm.svelte";
@@ -295,10 +295,10 @@
           <div class="row actions">
             <Button small onclick={() => test(server)}>{t("test")}</Button>
             <Button small onclick={() => edit(server)}>
-              <PixelIcon name="edit" /> {t("edit")}
+              <Icon name="edit" /> {t("edit")}
             </Button>
             <Button small variant="danger" busy={busy[server.name]} onclick={() => remove(server)}>
-              <PixelIcon name="trash" /> {t("remove")}
+              <Icon name="trash" /> {t("remove")}
             </Button>
           </div>
         </div>

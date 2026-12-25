@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { GoalState } from "../../lib/proto/GoalState";
   import { conversations } from "../../lib/stores";
-  import { BusyBars, Button, DiodeGauge, PixelIcon, showError } from "../../lib/ui";
+  import { BusyBars, Button, DiodeGauge, Icon, showError } from "../../lib/ui";
   import BarFrame from "./BarFrame.svelte";
   import { visible } from "../permissions/visible";
   import { capText, elapsedText, level, liveElapsed, minutesText, money, standing, subscription } from "./goals";
@@ -101,7 +101,7 @@
           <p class="full"><small>{t("goal_full")}</small>{visible(goal.objective)}</p>
           <div class="row">
             <span class="m">{t("goal_turn", { n: goal.turn, max: goal.max_turns })}</span>
-            <span class="m"><PixelIcon name="tool-recall" />{elapsedText(elapsed)}{goal.max_minutes !== undefined ? ` / ${minutesText(goal.max_minutes)}` : ""}</span>
+            <span class="m"><Icon name="tool-recall" />{elapsedText(elapsed)}{goal.max_minutes !== undefined ? ` / ${minutesText(goal.max_minutes)}` : ""}</span>
             <span class="chip" class:run={mode === "run"} class:pause={paused}>
               {#if mode === "run"}<BusyBars label={t("goal_state_run")} />{:else}{chipText}{/if}
             </span>
@@ -119,23 +119,23 @@
         <div class="acts">
           {#if paused}
             <Button small variant="primary" busy={busy === "resume"} disabled={busy !== null} onclick={() => act("resume")}>
-              <PixelIcon name="play" />{t("goal_resume")}
+              <Icon name="play" />{t("goal_resume")}
             </Button>
           {/if}
           <Button small busy={busy === "stop"} disabled={busy !== null} aria-label={t("goal_stop_label")} onclick={() => act("stop")}>
-            <PixelIcon name="stop" />{t("goal_stop")}
+            <Icon name="stop" />{t("goal_stop")}
           </Button>
         </div>
     {/snippet}
     <button type="button" class="pill line" aria-expanded={open} onclick={() => (open = !open)}>
-      <span class="gi"><PixelIcon name="tool-job" /></span>
+      <span class="gi"><Icon name="tool-job" /></span>
       <span class="lab">{t("goal_bar")}</span>
       <span class="sep">·</span>
       <span class="txt">
         {t("goal_turn", { n: goal.turn, max: goal.max_turns })}{#if mode !== "run"}<span class="sep"> · </span><span class="st">{stateText}</span>{/if}{#each limits as extra (extra)}<span class="sep"> · </span>{extra}{/each}
       </span>
       {#if mode === "run"}<BusyBars label={t("goal_state_run")} />{/if}
-      <span class="up" class:open aria-hidden="true"><PixelIcon name="down" /></span>
+      <span class="up" class:open aria-hidden="true"><Icon name="down" /></span>
     </button>
   </BarFrame>
 {/if}

@@ -6,7 +6,7 @@
   import UpdateButton from "../../lib/shell/UpdateButton.svelte";
   import { bots, chats, conversations, overview, session } from "../../lib/stores";
   import {
-    Avatar, BotFrame, Button, BusyBars, Card, Chip, EmptyState, Loading, Page, PixelIcon, Section,
+    Avatar, BotFrame, Button, BusyBars, Card, Chip, EmptyState, Loading, Page, Icon, Section,
     showError,
   } from "../../lib/ui";
   import { asks, canRestart, canStop, elapsed, taskDuration, taskResult, type Ask } from "./logic";
@@ -209,7 +209,7 @@
                     <ul>
                       {#each verdicts(p) as j (j.call_id + j.at)}
                         <li class:no={!j.allowed}>
-                          <span class="mark" aria-hidden="true"><PixelIcon name={j.allowed ? "check" : "cross"} /></span>
+                          <span class="mark" aria-hidden="true"><Icon name={j.allowed ? "check" : "cross"} /></span>
                           <span class="reason" title={j.reason}>
                             <b>{j.tool ?? ""}</b> {j.allowed ? t("allowed") : t("refused")} · {j.reason}
                           </span>

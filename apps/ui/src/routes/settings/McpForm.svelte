@@ -2,7 +2,7 @@
   import { untrack } from "svelte";
   import { client } from "../../lib/stores";
   import type { McpEditable, McpTestResult } from "../../lib/rpc/mcp";
-  import { Button, errorText, Input, Modal, Notice, PixelIcon, Select, toasts } from "../../lib/ui";
+  import { Button, errorText, Input, Modal, Notice, Icon, Select, toasts } from "../../lib/ui";
   import {
     bearerVariable, emptyForm, fromServer, missingSecrets, secretsOf, toDeclaration,
     toServerName, validate, wasChanged, type McpForm, type McpIssue, type SecretRow,
@@ -172,7 +172,7 @@
     />
     {#if remove}
       <Button small variant="danger" onclick={remove}>
-        <PixelIcon name="trash" /> {t("secret_remove")}
+        <Icon name="trash" /> {t("secret_remove")}
       </Button>
     {/if}
   </div>
@@ -244,7 +244,7 @@
             () => form.secrets.splice(i, 1),
           )}
         {/each}
-        <div><Button small onclick={addSecret}><PixelIcon name="plus" /> {t("secret_add")}</Button></div>
+        <div><Button small onclick={addSecret}><Icon name="plus" /> {t("secret_add")}</Button></div>
       </fieldset>
       <Select label={t("cwd")} options={places} bind:value={form.cwd} />
     {:else}

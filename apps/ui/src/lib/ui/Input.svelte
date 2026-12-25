@@ -52,8 +52,9 @@
     width: 100%;
   }
   .label {
-    font-size: var(--text-sm);
-    font-weight: 600;
+    color: var(--text-2);
+    font-size: var(--text-xs);
+    font-weight: 500;
   }
   input,
   textarea {
@@ -62,8 +63,7 @@
     padding: var(--space-2) var(--space-3);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
-    background: var(--recessed);
-    box-shadow: var(--recess-shadow);
+    background: var(--canvas);
     color: var(--text-1);
     /* Below 16px, iOS zooms into the field. */
     font-size: var(--text-field);
@@ -77,7 +77,7 @@
     outline: none;
   }
   [aria-invalid="true"] {
-    border-color: var(--danger);
+    border-color: var(--danger-text);
   }
   .mono {
     font-family: var(--font-mono);
@@ -88,6 +88,6 @@
   }
   .error {
     font-size: var(--text-xs);
-    color: var(--danger);
+    color: var(--danger-text);
   }
 </style>

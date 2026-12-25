@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { PixelIcon } from "../../lib/ui";
+  import { Icon } from "../../lib/ui";
   import { t } from "./messages";
   import PopupMenu from "./PopupMenu.svelte";
 
@@ -26,7 +26,7 @@
 <PopupMenu label={t("add_menu")} {onclose}>
   <div class="items">
     <button type="button" class="item" onclick={onattach}>
-      <PixelIcon name="clip" />
+      <Icon name="clip" />
       {t("attach")}
     </button>
     {#if plan !== undefined}
@@ -37,14 +37,14 @@
         aria-checked={plan}
         onclick={ontoggleplan}
       >
-        <span class="glyph"><PixelIcon name="plan" /></span>
+        <span class="glyph"><Icon name="plan" /></span>
         {t("plan_menu")}
-        {#if plan}<span class="tick" aria-hidden="true"><PixelIcon name="check" /></span>{/if}
+        {#if plan}<span class="tick" aria-hidden="true"><Icon name="check" /></span>{/if}
       </button>
     {/if}
     {#if goal !== undefined}
       <button type="button" class="item" disabled={!goal} onclick={ongoal}>
-        <span class="glyph"><PixelIcon name="goal" /></span>
+        <span class="glyph"><Icon name="goal" /></span>
         {t("goal_menu")}
       </button>
     {/if}

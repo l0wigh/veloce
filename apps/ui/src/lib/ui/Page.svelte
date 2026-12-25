@@ -1,6 +1,5 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { compaction } from "./compact";
   import PageHeader from "./PageHeader.svelte";
 
   let {
@@ -23,18 +22,16 @@
     /** Stays at the bottom, under the scrolling content. */
     footer?: Snippet;
   } = $props();
-
-  let compact = $state(false);
 </script>
 
-<PageHeader {title} {subtitle} {back} {backOnDesktop} {leading} {actions} {compact} />
-<div class="scroll" onscroll={(e) => (compact = compaction(compact, e.currentTarget.scrollTop))}>
+<PageHeader {title} {subtitle} {back} {backOnDesktop} {leading} {actions} />
+<div class="scroll">
   <div class="column">{@render children()}</div>
 </div>
 {#if footer}<div class="footer"><div class="column">{@render footer()}</div></div>{/if}
 
 <style>
-  /* The content starts under the floating island (PageHeader) and scrolls beneath it. */
+  /* The content scrolls below the bar (PageHeader). */
   .scroll {
     flex: 1;
     min-height: 0;

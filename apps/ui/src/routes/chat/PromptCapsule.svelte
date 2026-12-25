@@ -178,15 +178,10 @@
     border: 1px solid var(--key-border);
     border-radius: var(--radius-sm);
     background: var(--key-bg);
-    box-shadow: var(--key-shadow);
     transform: translateY(0);
     transition:
       transform var(--dur-press) ease-out,
       box-shadow var(--dur-press) ease-out;
-  }
-  .capsule:has(.half:active:not(:disabled)) {
-    transform: translateY(var(--press-depth));
-    box-shadow: var(--key-shadow-pressed);
   }
   .half {
     position: relative;

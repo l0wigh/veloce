@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Icon, ListRow, Page, PixelIcon } from "../../lib/ui";
+  import { Icon, ListRow, Page } from "../../lib/ui";
   import { t } from "./messages";
 
   // The order is the order of the settings, from how Veloce looks to the app itself.
@@ -19,7 +19,7 @@
     {#each categories as category (category.href)}
       <ListRow href={category.href}>
         {#snippet leading()}
-          <span class="icon"><PixelIcon name={category.icon} /></span>
+          <span class="icon"><Icon name={category.icon} /></span>
         {/snippet}
         <strong>{t(category.title)}</strong>
         <span class="description">{t(category.description)}</span>

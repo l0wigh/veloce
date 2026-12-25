@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { untrack } from "svelte";
-  import { BusyBars, PixelIcon } from "../../lib/ui";
+  import { BusyBars, Icon } from "../../lib/ui";
   import { t } from "./messages";
   import type { Family, Variant } from "./toolkit";
 
@@ -62,13 +62,13 @@
     <BusyBars />
   {:else if status === "error"}
     <span class="status icon" role="img" aria-label={t("cartouche_error")} title={t("cartouche_error")}
-      ><PixelIcon name="cross" /></span
+      ><Icon name="cross" /></span
     >
   {:else if status === "denied"}
     <span class="status">{t("cartouche_denied")}</span>
   {/if}
   {#if children}
-    <span class="chev" class:open><PixelIcon name="down" /></span>
+    <span class="chev" class:open><Icon name="down" /></span>
   {/if}
 {/snippet}
 
@@ -165,9 +165,6 @@
     cursor: pointer;
     transform: translateY(0);
     transition: transform var(--dur-press) ease-out;
-  }
-  button.row:active {
-    transform: translateY(var(--press-depth));
   }
   button.row:focus-visible {
     outline: var(--focus-width) solid var(--accent-focus);

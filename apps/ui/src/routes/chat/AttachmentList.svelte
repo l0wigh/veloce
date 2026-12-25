@@ -2,7 +2,7 @@
   import { attachmentUrl } from "../../lib/files/upload";
   import { drafts as draftFiles } from "../../lib/stores";
   import type { DraftFile } from "../../lib/stores/drafts.svelte";
-  import { Button, Icon, PixelIcon, Spinner } from "../../lib/ui";
+  import { Button, Icon, Spinner } from "../../lib/ui";
   import { fileSize } from "./format";
   import { t } from "./messages";
 
@@ -45,7 +45,7 @@
         disabled={sending}
         onclick={() => draftFiles.remove(id, [file.key])}
       >
-        <PixelIcon name="close" />
+        <Icon name="close" />
       </Button>
     </li>
   {/each}

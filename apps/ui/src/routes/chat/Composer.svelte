@@ -4,7 +4,7 @@
   import type { SkillInfo } from "../../lib/proto/SkillInfo";
   import { MAX_FILES } from "../../lib/files/upload";
   import { bots, chats, client, conversations, drafts as draftFiles, session } from "../../lib/stores";
-  import { PixelIcon, showError, Spinner, toasts, Button, type ModelChoice } from "../../lib/ui";
+  import { Icon, showError, Spinner, toasts, Button, type ModelChoice } from "../../lib/ui";
   import AddMenu from "./AddMenu.svelte";
   import AttachmentList from "./AttachmentList.svelte";
   import GoalWindow from "./GoalWindow.svelte";
@@ -354,7 +354,7 @@
         aria-expanded={menu === "add"}
         onclick={() => (menu = menu === "add" ? null : "add")}
       >
-        <PixelIcon name="plus" />
+        <Icon name="plus" />
       </Button>
       <PromptCapsule
         {id}
@@ -377,7 +377,7 @@
         aria-pressed={expanded}
         onclick={() => (expanded = !expanded)}
       >
-        <PixelIcon name={expanded ? "collapse" : "expand"} />
+        <Icon name={expanded ? "collapse" : "expand"} />
       </Button>
       <button
         class="action"
@@ -392,9 +392,9 @@
         {#if busy}
           <Spinner size={14} />
         {:else if stoppable}
-          <PixelIcon name="stop" />
+          <Icon name="stop" />
         {:else}
-          <PixelIcon name="send" />
+          <Icon name="send" />
         {/if}
       </button>
     </div>
@@ -524,7 +524,6 @@
     border: 1px solid var(--key-primary-border);
     border-radius: var(--radius-send);
     background: var(--key-primary-bg);
-    box-shadow: inset 0 1px 0 var(--key-primary-glint), 0 var(--lip) 0 var(--accent-deep);
     color: var(--on-accent);
     cursor: pointer;
     transform: translateY(0);
@@ -542,19 +541,11 @@
     height: var(--touch-target);
     transform: translateY(-50%);
   }
-  .action:active:not(:disabled) {
-    transform: translateY(var(--press-depth));
-    box-shadow: inset 0 1px 0 var(--key-primary-glint), 0 0.5px 0 var(--accent-deep);
-  }
   /* "Stop": a plain key. */
   .action.stoppable {
     border-color: var(--key-border);
     background: var(--key-bg);
-    box-shadow: var(--key-shadow);
     color: var(--key-text);
-  }
-  .action.stoppable:active:not(:disabled) {
-    box-shadow: var(--key-shadow-pressed);
   }
   .action:disabled {
     opacity: 0.5;

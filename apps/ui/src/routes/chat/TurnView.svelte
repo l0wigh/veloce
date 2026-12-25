@@ -2,7 +2,7 @@
   import type { AvatarState } from "../../lib/avatar/look";
   import { bots } from "../../lib/stores";
   import { copyOf, type Awaited, type ToolBlock, type Turn } from "../../lib/stores/transcript";
-  import { Avatar, BotFrame, Chip, CopyButton, Markdown, PixelIcon, ScrollX, Spinner } from "../../lib/ui";
+  import { Avatar, BotFrame, Chip, CopyButton, Markdown, Icon, ScrollX, Spinner } from "../../lib/ui";
   import { visible } from "../permissions/visible";
   import ArchivedCall from "./ArchivedCall.svelte";
   import { questionOf, type Asked } from "./calls";
@@ -151,7 +151,7 @@
           state="done"
           celebrate={!!block.live}
         >
-          {#snippet lcd()}<PixelIcon name={look.icon} />{/snippet}
+          {#snippet lcd()}<Icon name={look.icon} />{/snippet}
           <div class="learned">
             {#if learned.subject}<ScrollX><pre>{visible(learned.subject)}</pre></ScrollX>{/if}
             {#if learned.result}<p>{visible(learned.result)}</p>{/if}

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { router } from "../../lib/router/router.svelte";
-  import { PixelIcon } from "../../lib/ui";
+  import { Icon } from "../../lib/ui";
   import { visible } from "../permissions/visible";
   import { t } from "./messages";
   import type { McpNotice } from "./mcpNotice";
@@ -11,7 +11,7 @@
 </script>
 
 <p class="line" role="status" data-mcp-notice={notice.kind}>
-  <span class="plug"><PixelIcon name="tool-external" /></span>
+  <span class="plug"><Icon name="tool-external" /></span>
   <span class="text">
     {#if notice.kind === "login"}
       {t("mcp_login", { server })}
