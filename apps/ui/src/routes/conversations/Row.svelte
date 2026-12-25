@@ -173,7 +173,7 @@
     flex-direction: column;
     flex-shrink: 0;
     gap: 10px;
-    padding: 6px var(--space-1) 6px 0;
+    padding: 6px 6px;
   }
   @media (min-width: 800px) {
     .actions {

@@ -228,7 +228,7 @@
         <button type="button" class="ref" title={visible(file.path)} onclick={() => side("code", file.path)}>
           <Icon name="code" size={12} />
           <span class="file">{visible(file.path.split(/[\\/]/).pop() ?? file.path)}</span>
-          <span class="delta">+{file.added} \u2212{file.removed}</span>
+          <span class="delta">+{file.added} −{file.removed}</span>
         </button>
       {/each}
     </div>

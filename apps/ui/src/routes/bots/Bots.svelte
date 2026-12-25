@@ -145,7 +145,7 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    padding-right: var(--space-1);
+    padding-right: 6px;
     border-bottom: var(--hairline) solid var(--border);
   }
   .body {
