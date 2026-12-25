@@ -34,9 +34,9 @@
     border: 0;
   }
   legend {
-    margin-bottom: var(--space-2);
+    margin-bottom: var(--space-3);
     padding: 0;
-    font-size: var(--text-sm);
+    font-size: var(--text-md);
     font-weight: 600;
   }
   label {
@@ -47,9 +47,24 @@
     border-radius: var(--radius-sm);
     cursor: pointer;
   }
+  @media (hover: hover) and (pointer: fine) {
+    fieldset:enabled label:not(.chosen):hover {
+      background: var(--surface);
+    }
+  }
   .chosen {
     border-color: var(--accent);
     background: var(--accent-soft);
+  }
+  /* The risk is seen before it is chosen. */
+  .danger {
+    border-color: var(--danger-border);
+  }
+  .danger strong {
+    color: var(--danger-text);
+  }
+  .danger input {
+    accent-color: var(--danger);
   }
   .danger.chosen {
     border-color: var(--danger);
@@ -66,7 +81,12 @@
   small {
     display: block;
   }
+  strong {
+    font-size: var(--text-sm);
+    font-weight: 600;
+  }
   small {
     color: var(--text-2);
+    font-size: var(--text-xs);
   }
 </style>

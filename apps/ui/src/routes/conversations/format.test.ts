@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { prefs } from "../../lib/stores/prefs.svelte";
-import { botCounts, folderName, relativeDate } from "./format";
+import { botCounts, folderName, placeOf, relativeDate } from "./format";
 
 const now = new Date(2026, 5, 15, 12, 0).getTime();
 const ago = (seconds: number) => now / 1000 - seconds;
@@ -25,6 +25,12 @@ describe("folders and bots", () => {
     expect(folderName("/home/a/veloce-work/")).toBe("veloce-work");
     expect(folderName("C:\\Users\\a\\docs")).toBe("docs");
     expect(folderName("/")).toBe("/");
+  });
+
+  it("tells the default folder from the others", () => {
+    expect(placeOf("/srv/site", "/home/a")).toBe("/srv/site");
+    expect(placeOf("/home/a", "/home/a")).toBeUndefined();
+    expect(placeOf(null, "/home/a")).toBeUndefined();
   });
 
   it("counts the conversations of each bot", () => {

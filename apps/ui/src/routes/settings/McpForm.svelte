@@ -4,9 +4,10 @@
   import type { McpEditable, McpTestResult } from "../../lib/rpc/mcp";
   import { Button, errorText, Input, Modal, Notice, Icon, Select, toasts } from "../../lib/ui";
   import {
-    bearerVariable, emptyForm, fromServer, missingSecrets, secretsOf, toDeclaration,
-    toServerName, validate, wasChanged, type McpForm, type McpIssue, type SecretRow,
+    bearerVariable, emptyForm, fromServer, issueBlock, missingSecrets, secretsOf, toDeclaration,
+    toServerName, validate, wasChanged, type McpBlock, type McpForm, type McpIssue, type SecretRow,
   } from "./mcp";
+  import Fold from "./Fold.svelte";
   import McpTestView from "./McpTestView.svelte";
   import { t } from "./mcp-messages";
 
@@ -45,6 +46,19 @@
   /** An empty form is not shown as wrong before anything is typed. */
   const shown = (...own: McpIssue[]) => (touched ? fieldIssue(...own) : undefined);
   let touched = $state(false);
+  /** What is open. The limits have good defaults: they are opened on demand. */
+  const open = $state<Record<McpBlock | "test", boolean>>({
+    connection: true,
+    secrets: true,
+    limits: false,
+    test: true,
+  });
+  const badBlock = $derived(touched && issue ? issueBlock(issue) : null);
+  const bad = (block: McpBlock) => (badBlock === block ? t("block_bad") : "");
+  // A field to correct is never left in a folded block.
+  $effect(() => {
+    if (badBlock) open[badBlock] = true;
+  });
   const missing = $derived(missingSecrets(form));
 
   const kinds = $derived([
@@ -182,58 +196,79 @@
   <form
     id="mcp-form"
     class="stack"
+    novalidate
     onsubmit={(e) => {
       e.preventDefault();
       void save();
     }}
   >
-    <Input
-      label={t("name")}
-      autocapitalize="off"
-      autocomplete="off"
-      spellcheck={false}
-      value={form.name}
-      oninput={(e) => name(e.currentTarget.value)}
-      disabled={form.existing}
-      error={shown("name", "name_taken")}
-      hint={form.existing ? t("name_fixed") : t("name_rule")}
-    />
-    <Select label={t("transport")} options={kinds} bind:value={form.transport} disabled={form.existing} />
-
-    {#if form.transport === "stdio"}
+    <Fold title={t("block_connection")} bad={bad("connection")} bind:open={open.connection}>
       <Input
-        label={t("command")}
+        label={t("name")}
         autocapitalize="off"
         autocomplete="off"
         spellcheck={false}
-        mono
-        bind:value={form.command}
-        error={shown("command", "long")}
-        hint={t("command_hint")}
+        value={form.name}
+        oninput={(e) => name(e.currentTarget.value)}
+        disabled={form.existing}
+        error={shown("name", "name_taken")}
+        hint={form.existing ? t("name_fixed") : t("name_rule")}
       />
-      <Input
-        multiline
-        rows={3}
-        label={t("args")}
-        autocapitalize="off"
-        spellcheck={false}
-        mono
-        bind:value={form.args}
-        error={shown("args")}
-      />
-      <Input
-        multiline
-        rows={2}
-        label={t("env")}
-        autocapitalize="off"
-        spellcheck={false}
-        mono
-        bind:value={form.env}
-        error={shown("env")}
-        hint={t("env_hint")}
-      />
-      <fieldset class="stack">
-        <legend>{t("secrets")}</legend>
+      <Select label={t("transport")} options={kinds} bind:value={form.transport} disabled={form.existing} />
+      {#if form.transport === "stdio"}
+        <Input
+          label={t("command")}
+          autocapitalize="off"
+          autocomplete="off"
+          spellcheck={false}
+          mono
+          bind:value={form.command}
+          error={shown("command", "long")}
+          hint={t("command_hint")}
+        />
+        <Input
+          multiline
+          rows={3}
+          label={t("args")}
+          autocapitalize="off"
+          spellcheck={false}
+          mono
+          bind:value={form.args}
+          error={shown("args")}
+        />
+        <Input
+          multiline
+          rows={2}
+          label={t("env")}
+          autocapitalize="off"
+          spellcheck={false}
+          mono
+          bind:value={form.env}
+          error={shown("env")}
+          hint={t("env_hint")}
+        />
+        <Select label={t("cwd")} options={places} bind:value={form.cwd} />
+      {:else}
+        <Input
+          type="url"
+          label={t("url")}
+          autocapitalize="off"
+          autocomplete="off"
+          spellcheck={false}
+          mono
+          bind:value={form.url}
+          error={shown("url")}
+          hint={t("url_hint")}
+        />
+      {/if}
+    </Fold>
+
+    <Fold
+      title={t(form.transport === "stdio" ? "block_secrets" : "block_auth")}
+      bad={bad("secrets")}
+      bind:open={open.secrets}
+    >
+      {#if form.transport === "stdio"}
         <p class="muted small">{t("secrets_hint")}</p>
         {#each form.secrets as row, i (i)}
           {@render secret(
@@ -245,79 +280,64 @@
           )}
         {/each}
         <div><Button small onclick={addSecret}><Icon name="plus" /> {t("secret_add")}</Button></div>
-      </fieldset>
-      <Select label={t("cwd")} options={places} bind:value={form.cwd} />
-    {:else}
-      <Input
-        type="url"
-        label={t("url")}
-        autocapitalize="off"
-        autocomplete="off"
-        spellcheck={false}
-        mono
-        bind:value={form.url}
-        error={shown("url")}
-        hint={t("url_hint")}
-      />
-      <Select label={t("auth")} options={auths} bind:value={form.auth} onchange={chooseAuth} />
-      {#if form.auth === "bearer"}
-        {@render secret(form.bearer, t("bearer_value"), t("bearer_name"), shown("bearer_name"))}
-      {:else if form.auth === "oauth"}
-        <Input
-          label={t("client_id")}
-          autocapitalize="off"
-          autocomplete="off"
-          spellcheck={false}
-          mono
-          bind:value={form.clientId}
-        />
-        <Input
-          label={t("client_secret_name")}
-          autocapitalize="off"
-          autocomplete="off"
-          spellcheck={false}
-          mono
-          bind:value={form.clientSecret.name}
-          error={shown("client_secret_name")}
-        />
-        {#if form.clientSecret.name.trim()}
-          {@render secret(form.clientSecret, t("client_secret_value"), null, undefined)}
+      {:else}
+        <Select label={t("auth")} options={auths} bind:value={form.auth} onchange={chooseAuth} />
+        {#if form.auth === "bearer"}
+          {@render secret(form.bearer, t("bearer_value"), t("bearer_name"), shown("bearer_name"))}
+        {:else if form.auth === "oauth"}
+          <Input
+            label={t("client_id")}
+            autocapitalize="off"
+            autocomplete="off"
+            spellcheck={false}
+            mono
+            bind:value={form.clientId}
+          />
+          <Input
+            label={t("client_secret_name")}
+            autocapitalize="off"
+            autocomplete="off"
+            spellcheck={false}
+            mono
+            bind:value={form.clientSecret.name}
+            error={shown("client_secret_name")}
+          />
+          {#if form.clientSecret.name.trim()}
+            {@render secret(form.clientSecret, t("client_secret_value"), null, undefined)}
+          {/if}
+          <Input
+            multiline
+            rows={2}
+            label={t("scopes")}
+            autocapitalize="off"
+            spellcheck={false}
+            mono
+            bind:value={form.scopes}
+            hint={t("scopes_hint")}
+          />
+          <p class="muted small">{t("oauth_after")}</p>
         {/if}
-        <Input
-          multiline
-          rows={2}
-          label={t("scopes")}
-          autocapitalize="off"
-          spellcheck={false}
-          mono
-          bind:value={form.scopes}
-          hint={t("scopes_hint")}
-        />
-        <p class="muted small">{t("oauth_after")}</p>
       {/if}
-    {/if}
+    </Fold>
 
-    <details>
-      <summary>{t("limits")}</summary>
-      <div class="stack inner">
-        <Input
-          inputmode="numeric"
-          label={t("timeout")}
-          bind:value={form.timeout}
-          error={shown("timeout")}
-        />
-        <Input
-          inputmode="numeric"
-          label={t("max_output")}
-          bind:value={form.maxOutput}
-          error={shown("max_output")}
-        />
-        <Input multiline rows={2} label={t("allow")} spellcheck={false} mono bind:value={form.allow} />
-        <Input multiline rows={2} label={t("deny")} spellcheck={false} mono bind:value={form.deny} />
-      </div>
-    </details>
+    <Fold title={t("limits")} bad={bad("limits")} bind:open={open.limits}>
+      <Input
+        inputmode="numeric"
+        label={t("timeout")}
+        bind:value={form.timeout}
+        error={shown("timeout")}
+      />
+      <Input
+        inputmode="numeric"
+        label={t("max_output")}
+        bind:value={form.maxOutput}
+        error={shown("max_output")}
+      />
+      <Input multiline rows={2} label={t("allow")} spellcheck={false} mono bind:value={form.allow} />
+      <Input multiline rows={2} label={t("deny")} spellcheck={false} mono bind:value={form.deny} />
+    </Fold>
 
-    <div class="stack tester">
+    <Fold title={t("block_test")} bind:open={open.test}>
       <div class="row">
         <Button onclick={run} busy={testing} disabled={!!issue && issue !== "name_taken" && touched}>
           {t("test")}
@@ -325,7 +345,7 @@
         <span class="muted small">{form.transport === "stdio" ? t("test_stdio") : t("test_http")}</span>
       </div>
       {#if testing || result}<McpTestView {result} busy={testing} />{/if}
-    </div>
+    </Fold>
 
     {#if stale}
       <Notice tone="danger" role="alert">
@@ -346,18 +366,6 @@
 </Modal>
 
 <style>
-  fieldset {
-    margin: 0;
-    padding: var(--space-3);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    min-width: 0;
-  }
-  legend {
-    padding: 0 var(--space-2);
-    font-size: var(--text-sm);
-    font-weight: 600;
-  }
   .secret {
     display: flex;
     flex-direction: column;
@@ -368,20 +376,5 @@
   .small {
     font-size: var(--text-xs);
     margin: 0;
-  }
-  summary {
-    cursor: pointer;
-    font-size: var(--text-sm);
-    font-weight: 600;
-    min-height: var(--touch);
-    display: flex;
-    align-items: center;
-  }
-  .inner {
-    padding-top: var(--space-2);
-  }
-  .tester {
-    padding-top: var(--space-2);
-    border-top: 1px solid var(--border);
   }
 </style>

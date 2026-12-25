@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import type { GoalState } from "../../lib/proto/GoalState";
   import { conversations } from "../../lib/stores";
   import { BusyBars, Button, DiodeGauge, Icon, showError } from "../../lib/ui";
   import BarFrame from "./BarFrame.svelte";
+  import { floating } from "./floating.svelte";
   import { visible } from "../permissions/visible";
   import { capText, elapsedText, level, liveElapsed, minutesText, money, standing, subscription } from "./goals";
   import { t } from "./messages";
@@ -22,6 +24,18 @@
   const mode = $derived(standing(goal, awaiting));
   const paused = $derived(goal?.phase === "paused");
   let open = $state(false);
+  // One floating card at a time, as the calls and the prompt.
+  $effect(() => {
+    const shown = floating.open === "goal";
+    untrack(() => {
+      if (!shown) open = false;
+    });
+  });
+  const toggle = () => {
+    open = !open;
+    if (open) floating.open = "goal";
+    else if (floating.open === "goal") floating.open = null;
+  };
 
   // Working time, live: the server adds a turn only when it ends, so while the
   // loop runs the time since the state last received is added here. The start
@@ -117,17 +131,12 @@
           {#if goal.cost_partial}<p class="note cost">{t("goal_note_partial")}</p>{/if}
         </div>
         <div class="acts">
-          {#if paused}
-            <Button small variant="primary" busy={busy === "resume"} disabled={busy !== null} onclick={() => act("resume")}>
-              <Icon name="play" />{t("goal_resume")}
-            </Button>
-          {/if}
           <Button small busy={busy === "stop"} disabled={busy !== null} aria-label={t("goal_stop_label")} onclick={() => act("stop")}>
             <Icon name="stop" />{t("goal_stop")}
           </Button>
         </div>
     {/snippet}
-    <button type="button" class="pill line" aria-expanded={open} onclick={() => (open = !open)}>
+    <button type="button" class="pill line" aria-expanded={open} onclick={toggle}>
       <span class="gi"><Icon name="tool-job" /></span>
       <span class="lab">{t("goal_bar")}</span>
       <span class="sep">·</span>
@@ -137,11 +146,24 @@
       {#if mode === "run"}<BusyBars label={t("goal_state_run")} />{/if}
       <span class="up" class:open aria-hidden="true"><Icon name="down" /></span>
     </button>
+    {#if paused}
+      <span class="resume">
+        <Button small variant="primary" busy={busy === "resume"} disabled={busy !== null} onclick={() => act("resume")}>
+          {t("goal_resume")}
+        </Button>
+      </span>
+    {/if}
   </BarFrame>
 {/if}
 
 <style>
   /* The frame, the height and the hover of the line are BarFrame's. */
+  .resume {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    padding-right: var(--space-1);
+  }
   .pill {
     border: 0;
     background: none;

@@ -134,7 +134,7 @@
   form {
     display: flex;
     flex-direction: column;
-    gap: var(--space-6);
+    gap: var(--space-5);
   }
   fieldset {
     min-width: 0;
@@ -143,10 +143,10 @@
     border: 0;
   }
   legend {
-    margin-bottom: var(--space-3);
+    margin-bottom: var(--space-2);
     padding: 0;
-    font-size: var(--text-lg);
-    font-weight: 700;
+    font-size: var(--text-sm);
+    font-weight: 600;
   }
   .bots {
     display: grid;
@@ -157,14 +157,20 @@
     position: relative;
     display: flex;
     align-items: center;
-    gap: var(--space-2);
+    gap: 10px;
     min-height: var(--tile-height);
-    padding: var(--space-2) var(--space-3);
+    padding: var(--space-2) 10px;
     border: var(--hairline) solid var(--border);
-    border-radius: var(--radius-md);
-    background: var(--surface-1);
+    border-radius: var(--radius-sm);
+    background: var(--canvas);
+    font-size: var(--text-sm);
     font-weight: 600;
     cursor: pointer;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    label:not(.selected):hover {
+      background: var(--surface);
+    }
   }
   .who {
     display: flex;
@@ -175,17 +181,17 @@
   .who small {
     font-size: var(--text-xs);
     font-weight: 400;
-    line-height: 1.25;
+    line-height: 1.3;
   }
   label.selected {
     border-color: var(--accent);
     background: var(--accent-soft);
   }
-  label:focus-within {
+  label:has(input:focus-visible) {
     outline: var(--focus-width) solid var(--accent);
     outline-offset: var(--focus-offset);
   }
-  /* Kept for the keyboard and screen readers; the card shows the choice. */
+  /* Kept for the keyboard and screen readers; the tile shows the choice. */
   input {
     position: absolute;
     opacity: 0;

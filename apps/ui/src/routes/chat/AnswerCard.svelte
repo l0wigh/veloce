@@ -7,8 +7,8 @@
   import { labelOf, said, type Word } from "./questions";
 
   /**
-   * What the human answered to a series of `ask_user`: a compact bubble on the
-   * right, each question with its answer. Drawn from the replies, not from the
+   * What the human answered to a series of `ask_user`: compact, flat in
+   * the thread: each question with its answer. Drawn from the replies, not from the
    * text the model reads.
    */
   let { questions, replies, bot }: { questions: Question[]; replies: Reply[]; bot: string } = $props();
@@ -42,10 +42,6 @@
 
 <style>
   .user-row {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 5px;
     width: 100%;
     min-width: 0;
   }
@@ -53,11 +49,6 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    max-width: var(--message-max);
-    padding: 10px 13px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-md);
-    background: var(--card);
     font-size: var(--text-body);
     line-height: 1.52;
     min-width: 0;

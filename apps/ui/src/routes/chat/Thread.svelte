@@ -84,25 +84,28 @@
 {/if}
 {#if goal && cardIndex < 0}{@render end(goal)}{/if}
 {#each view.items as item, index (item.key)}
-  {#if item.kind === "user"}
-    {@const answers = item.replied ? view.questions?.[item.replied.callId] : undefined}
-    {#if item.replied && answers}
-      <AnswerCard questions={answers} replies={item.replied.replies} {bot} />
+  <!-- Messages are told apart by a filet; the line of a goal is one already. -->
+  <div class="message" class:bare={item.kind === "nudge"}>
+    {#if item.kind === "user"}
+      {@const answers = item.replied ? view.questions?.[item.replied.callId] : undefined}
+      {#if item.replied && answers}
+        <AnswerCard questions={answers} replies={item.replied.replies} {bot} />
+      {:else}
+        <UserMessage text={item.text} files={item.files} />
+      {/if}
+    {:else if item.kind === "nudge"}
+      <NudgeLine nudge={item.nudge} />
+    {:else if item.kind === "turn"}
+      <TurnView turn={item} awaited={item.status === "running" ? expected : []} plan={planned} {asked} artifacts={shownPages} />
+    {:else if item.kind === "warning" && mcpNotice(item.message)}
+      <McpLine notice={mcpNotice(item.message)!} />
     {:else}
-      <UserMessage text={item.text} files={item.files} />
+      <p class="notice" class:error={item.kind === "error"} role="status">
+        {item.kind === "error" ? t("failed_turn") : t("warning")} : {visible(item.message)}
+      </p>
     {/if}
-  {:else if item.kind === "nudge"}
-    <NudgeLine nudge={item.nudge} />
-  {:else if item.kind === "turn"}
-    <TurnView turn={item} awaited={item.status === "running" ? expected : []} plan={planned} {asked} artifacts={shownPages} />
-  {:else if item.kind === "warning" && mcpNotice(item.message)}
-    <McpLine notice={mcpNotice(item.message)!} />
-  {:else}
-    <p class="notice" class:error={item.kind === "error"} role="status">
-      {item.kind === "error" ? t("failed_turn") : t("warning")} : {visible(item.message)}
-    </p>
-  {/if}
-  {#if goal && index === cardIndex}{@render end(goal)}{/if}
+    {#if goal && index === cardIndex}{@render end(goal)}{/if}
+  </div>
 {:else}
   <EmptyState title={t("ready")} message={t("ready_folder", { bot, folder })}>
     <BotFrame size="xl" {bot}><Avatar {bot} size={36} /></BotFrame>
@@ -127,6 +130,16 @@
 {/if}
 
 <style>
+  .message {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+  }
+  .message:not(.bare) + :global(.message:not(.bare)) {
+    padding-top: 4px;
+    border-top: 1px solid var(--border);
+  }
   .summary summary {
     min-height: var(--touch);
     cursor: pointer;

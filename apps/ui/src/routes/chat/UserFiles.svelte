@@ -68,12 +68,8 @@
   ul {
     display: flex;
     flex-wrap: wrap;
-    justify-content: flex-end;
-    align-self: flex-end;
     gap: var(--space-2);
-    max-width: var(--message-max);
-    /* Stays with the text below. */
-    margin: 0 0 calc(-1 * var(--space-2));
+    margin: 0;
     padding: 0;
     list-style: none;
   }

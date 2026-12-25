@@ -2,14 +2,15 @@
   import type { CronJob } from "../../lib/proto/CronJob";
   import type { TaskInfo } from "../../lib/proto/TaskInfo";
   import { router } from "../../lib/router/router.svelte";
-  import { bots, conversations, cronjobs, overview, prefs, session } from "../../lib/stores";
+  import { bots, client, conversations, cronjobs, overview, prefs, session } from "../../lib/stores";
   import {
-    Avatar, BotFrame, Button, Card, Chip, confirm, EmptyState, errorText, Loading, Notice, Page,
+    Avatar, BotFrame, Button, Chip, confirm, EmptyState, errorText, Icon, Loading, Notice, Page,
     showError, toasts,
   } from "../../lib/ui";
   import { taskDuration, taskResult } from "../overview/logic";
   import CronForm from "./CronForm.svelte";
   import { t } from "./messages";
+  import { sayable } from "./words";
 
   const supported = $derived(session.can("cron.list"));
   let failed = $state("");
@@ -25,6 +26,16 @@
       failed = errorText(e);
     }
   }
+
+  /** The time zone of the server, such as `UTC+01:00`: the spending limits give it. */
+  let zone = $state("");
+  $effect(() => {
+    if (!supported || !session.can("spending.get")) return;
+    client.call("spending.get", {}).then(
+      (spending) => (zone = spending.timezone),
+      () => {}, // The words say "the server" without it.
+    );
+  });
 
   // No notification carries the jobs, but the pulses carry their tickets: a run
   // that starts or ends shows at once. The rest (a job made by a bot, the next
@@ -67,7 +78,7 @@
 
   const outcome = (run: TaskInfo) => (run.state === "done" && run.is_error ? "failed" : run.state);
   const tone = (run: TaskInfo) =>
-    ({ running: "ok", done: "neutral", failed: "danger", stopped: "accent", interrupted: "danger" } as const)[
+    ({ running: "accent", done: "ok", failed: "danger", stopped: "neutral", interrupted: "danger" } as const)[
       outcome(run)
     ];
 
@@ -120,25 +131,34 @@
       </Notice>
     {/if}
     {#if cronjobs.list.length > 0}
+      <p class="note">{zone ? t("zone_page_now", { zone }) : t("zone_page")}</p>
       <ul class="jobs">
         {#each cronjobs.list as job (job.id)}
           {@const runs = cronjobs.runs(job)}
           {@const running = live(runs).length > 0}
+          {@const said = sayable(job.schedule)}
           {@const last = runs.find((run) => run.id === job.last_ticket)}
           <li>
-            <Card class="job" data-job={job.id}>
+            <article class="job" data-job={job.id} aria-label={job.name}>
               <div class="head">
                 <BotFrame size="md" bot={job.bot}>
                   <Avatar bot={job.bot} size={24} state={running ? "stream" : "idle"} />
                 </BotFrame>
                 <div class="who">
-                  <h2>{job.name}</h2>
+                  <div class="name">
+                    <h2>{job.name}</h2>
+                    <Chip tone={running ? "accent" : job.enabled ? "ok" : "neutral"}>
+                      {t(running ? "running" : job.enabled ? "active" : "paused")}
+                    </Chip>
+                  </div>
                   <span class="muted">{job.bot}</span>
                 </div>
-                <Chip tone={running || job.enabled ? "ok" : "neutral"}>
-                  {t(running ? "running" : job.enabled ? "active" : "paused")}
-                </Chip>
               </div>
+              <p class="when">
+                <Icon name="clock" size={14} />
+                {#if said}<strong>{said}</strong>{/if}
+                <span class="mono" class:muted={said}>{job.schedule}</span>
+              </p>
               {#if job.missed_run}
                 <Notice tone="danger" role="alert">
                   <strong>{t("missed", { when: when(job.missed_run * 1000) })}</strong>
@@ -152,7 +172,6 @@
               {/if}
               <p class="prompt">{job.prompt}</p>
               <dl>
-                <div><dt>{t("schedule")}</dt><dd class="mono">{job.schedule}</dd></div>
                 <div>
                   <dt>{t("next")}</dt>
                   <dd>{job.enabled && job.next_run ? when(job.next_run * 1000) : "-"}</dd>
@@ -231,7 +250,7 @@
                   {t("remove")}
                 </Button>
               </div>
-            </Card>
+            </article>
           </li>
         {/each}
       </ul>
@@ -246,6 +265,7 @@
 {#if form}
   <CronForm
     job={form.job}
+    {zone}
     onclose={() => {
       form = null;
       void load();
@@ -262,11 +282,34 @@
     padding: 0;
     list-style: none;
   }
-  .jobs :global(.job) {
+  .jobs {
+    gap: 0;
+    border-top: 1px solid var(--border);
+  }
+  .job {
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
     min-width: 0;
+    padding: var(--space-4) 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .name,
+  .when {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+  }
+  .when {
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
+  }
+  .when strong {
+    font-weight: 600;
+  }
+  .when .mono {
+    font-size: var(--text-xs);
   }
   .head {
     display: flex;
@@ -374,7 +417,7 @@
     overflow-wrap: anywhere;
   }
   .result.error {
-    color: var(--danger);
+    color: var(--danger-text);
   }
   .actions {
     display: flex;

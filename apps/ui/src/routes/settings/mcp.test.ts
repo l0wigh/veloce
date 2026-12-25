@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { McpEditable, McpServerInfo, McpState } from "../../lib/rpc/mcp";
 import {
-  applyState, authorizeUrlAllowed, bearerVariable, emptyForm, fromServer, missingSecrets, parseEnv,
+  applyState, authorizeUrlAllowed, bearerVariable, emptyForm, fromServer, issueBlock, missingSecrets, parseEnv,
   projectBots, secretsOf, stateTone, toDeclaration, toServerName, validate, variableAllowed, wasChanged,
 } from "./mcp";
 
@@ -283,5 +283,23 @@ describe("a change made elsewhere", () => {
   });
   it("names the project bots a removal touches", () => {
     expect(projectBots([{ name: "a", project: false }, { name: "b", project: true }])).toEqual(["b"]);
+  });
+});
+
+describe("the block an issue opens", () => {
+  it("is the one of its field", () => {
+    const blockOf = (form: Parameters<typeof validate>[0]) => {
+      const issue = validate(form);
+      return issue && issueBlock(issue);
+    };
+    expect(blockOf(stdio())).toBeNull();
+    expect(blockOf({ ...stdio(), name: "" })).toBe("connection");
+    expect(blockOf({ ...stdio(), command: "" })).toBe("connection");
+    expect(blockOf({ ...stdio(), env: "nope" })).toBe("connection");
+    expect(blockOf({ ...http(), url: "nope" })).toBe("connection");
+    expect(blockOf({ ...stdio(), secrets: [{ name: "PATH", value: "", set: false }] })).toBe("secrets");
+    expect(blockOf({ ...http(), auth: "bearer" })).toBe("secrets");
+    expect(blockOf({ ...stdio(), timeout: "0" })).toBe("limits");
+    expect(blockOf({ ...stdio(), maxOutput: "lots" })).toBe("limits");
   });
 });

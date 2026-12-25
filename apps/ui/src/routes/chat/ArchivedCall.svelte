@@ -2,11 +2,12 @@
   import type { Snippet } from "svelte";
   import { bots } from "../../lib/stores";
   import { copyOf, type ToolBlock, type Turn } from "../../lib/stores/transcript";
-  import { Avatar } from "../../lib/ui";
+  import { Avatar, Button, Icon } from "../../lib/ui";
   import { asks, lastAction } from "./calls";
   import { lasted } from "./format";
   import Cartouche from "./Cartouche.svelte";
   import { t } from "./messages";
+  import { sideLink } from "./sideLink";
   import { botLabel, status } from "./tools";
 
   /**
@@ -17,6 +18,7 @@
    */
   let { turn, call, children }: { turn: Turn; call?: ToolBlock; children: Snippet } = $props();
 
+  const side = sideLink();
   const ticket = $derived(call?.background?.ticket);
   const away = $derived(call?.background !== undefined && status(call, false) === "background");
 
@@ -54,6 +56,9 @@
       <span>{took}</span>
     {/if}
   {/snippet}
+  {#if side}
+    <div><Button small onclick={() => side("calls", call?.callId)}><Icon name="panel" />{t("side_open")}</Button></div>
+  {/if}
   {@render children()}
 </Cartouche>
 

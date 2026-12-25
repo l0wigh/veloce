@@ -1,15 +1,18 @@
 <script lang="ts">
   import { installed } from "../../lib/pwa";
-  import { Button } from "../../lib/ui";
+  import { Button, Icon } from "../../lib/ui";
   import { t } from "./messages";
   import type { Artifact } from "./shown";
+  import { sideLink } from "./sideLink";
 
   /**
    * A page that a bot showed. It runs in a frame that has no origin of its own
    * to speak of: `allow-scripts` without `allow-same-origin`, so that it cannot
    * reach the interface, its cookie or its storage. `src`, not `srcdoc`.
    */
-  let { artifact }: { artifact: Artifact } = $props();
+  let { artifact, callId }: { artifact: Artifact; callId: string } = $props();
+
+  const side = sideLink();
 
   const url = $derived(`/api/artifacts/${artifact.id}`);
   const replaced = $derived(artifact.version < artifact.latest);
@@ -26,6 +29,9 @@
     <span class="version">{t("artifact_version", { n: artifact.version })}</span>
     {#if replaced}<span class="note">{t("artifact_replaced", { n: artifact.latest })}</span>{/if}
     <span class="keys">
+      {#if side}
+        <Button small onclick={() => side("artifact", callId)}><Icon name="panel" />{t("side_open")}</Button>
+      {/if}
       {#if replaced}
         <Button small onclick={() => (unfolded = !unfolded)}>
           {unfolded ? t("artifact_hide") : t("artifact_show")}
@@ -55,7 +61,7 @@
     min-width: 0;
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
-    background: var(--recessed);
+    background: var(--canvas);
     overflow: hidden;
   }
   header {

@@ -5,7 +5,7 @@
   import { t } from "./messages";
   import type { Family, Variant } from "./toolkit";
 
-  /** A Pixel cartridge: one tool call, bot call or learning in the thread, folded, its detail in a drawer. */
+  /** One tool call, bot call or learning in the thread: a flat line, its detail in a drawer. */
   let {
     family,
     variant = "normal",
@@ -100,16 +100,6 @@
     --tool-color: var(--tool-other);
     max-width: 100%;
     min-width: 0;
-    overflow: hidden;
-    border: 1px solid color-mix(in srgb, var(--tool-color) 20%, transparent);
-    border-bottom-width: 2px;
-    border-radius: 12px;
-    background:
-      linear-gradient(
-        color-mix(in srgb, var(--tool-color) 7%, transparent),
-        color-mix(in srgb, var(--tool-color) 7%, transparent)
-      ),
-      var(--island-bg);
   }
   .files {
     --tool-color: var(--tool-files);
@@ -140,7 +130,6 @@
   }
   .cartouche.quiet {
     --tool-color: var(--tool-other);
-    opacity: 0.75;
   }
   .cartouche.danger {
     --tool-color: var(--danger);
@@ -152,24 +141,27 @@
     gap: var(--space-2);
     width: 100%;
     min-width: 0;
-    min-height: 40px;
-    padding: 7px 10px;
+    min-height: var(--touch-sm);
+    padding: 2px 0;
     border: 0;
     background: none;
     color: var(--text-1);
     font: inherit;
-    font-size: var(--text-sm);
+    font-size: var(--text-xs);
     text-align: left;
   }
   button.row {
     cursor: pointer;
-    transform: translateY(0);
-    transition: transform var(--dur-press) ease-out;
+  }
+  @media (pointer: coarse) {
+    button.row {
+      min-height: var(--touch);
+    }
   }
   button.row:focus-visible {
     outline: var(--focus-width) solid var(--accent-focus);
     outline-offset: calc(-1 * var(--focus-width));
-    border-radius: 11px;
+    border-radius: var(--radius-xs);
   }
 
   .lcd {
@@ -178,11 +170,8 @@
     flex-shrink: 0;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
-    border: 1px solid color-mix(in srgb, var(--tool-color) 30%, transparent);
-    border-radius: 8px;
-    background: color-mix(in srgb, var(--tool-color) 15%, transparent);
+    width: 16px;
+    height: 16px;
     color: var(--tool-color);
   }
   .text {
@@ -193,8 +182,11 @@
     white-space: nowrap;
   }
   strong {
-    color: var(--tool-color);
-    font-weight: 600;
+    color: var(--text-1);
+    font-weight: 500;
+  }
+  .danger strong {
+    color: var(--danger-text);
   }
   .sep {
     color: var(--text-2);
@@ -228,7 +220,7 @@
     align-items: stretch;
     gap: var(--space-2);
     min-width: 0;
-    padding: 0 10px 10px;
+    padding: 0 0 var(--space-2) var(--space-5);
   }
   .drawer :global(.scroll-x) {
     width: 100%;

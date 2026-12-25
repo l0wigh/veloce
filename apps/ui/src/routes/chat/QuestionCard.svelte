@@ -577,7 +577,6 @@
   .opt.on {
     background: var(--accent-soft);
     border-color: var(--accent);
-    box-shadow: 0 0 0 1px var(--accent);
   }
   .opt-row {
     display: flex;

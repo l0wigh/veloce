@@ -98,7 +98,7 @@
     gap: var(--space-2);
     min-height: var(--row);
     padding: 0 var(--space-2);
-    border-radius: 7px;
+    border-radius: var(--radius-sm);
     color: var(--text-1);
     font-size: var(--text-ui);
     cursor: pointer;

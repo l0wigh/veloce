@@ -10,6 +10,7 @@
     model = $bindable(),
     models = $bindable([]),
     error,
+    providerError,
     disabled = false,
     onprovider,
   }: {
@@ -17,7 +18,9 @@
     model: string;
     /** What the provider lists, empty if it cannot. */
     models?: string[];
+    /** About the model. */
     error?: string;
+    providerError?: string;
     disabled?: boolean;
     /** The person picked another provider. */
     onprovider: (name: string) => void;
@@ -124,19 +127,22 @@
 </script>
 
 {#if session.can("provider.list")}
-  <div class="stack">
+  <div class="stack" data-invalid={providerError ? "" : undefined}>
     <Select
       label={t("provider")}
       {disabled}
       options={providerOptions}
       bind:value={() => provider, pick}
     />
+    {#if providerError}
+      <p class="bad" role="alert">{providerError}</p>
+    {/if}
     <small class="muted">
       {providers.length === 0 && !provider ? t("provider_none") : t("provider_hint")}
     </small>
   </div>
 {:else}
-  <Input label={t("provider")} bind:value={provider} {disabled} autocomplete="off" />
+  <Input label={t("provider")} bind:value={provider} {disabled} error={providerError} autocomplete="off" />
 {/if}
 
 {#if current && !disabled && (missing || replacing)}
@@ -174,18 +180,20 @@
 {#if loading}
   <p class="row muted"><Spinner size={14} />{t("model_loading")}</p>
 {:else if models.length > 0}
-  <Select
-    label={t("model")}
-    {disabled}
-    options={modelOptions}
-    bind:value={
-      () => (typing ? OTHER : model),
-      (v) => {
-        typing = v === OTHER;
-        model = typing ? "" : v;
+  <div data-invalid={error ? "" : undefined}>
+    <Select
+      label={t("model")}
+      {disabled}
+      options={modelOptions}
+      bind:value={
+        () => (typing ? OTHER : model),
+        (v) => {
+          typing = v === OTHER;
+          model = typing ? "" : v;
+        }
       }
-    }
-  />
+    />
+  </div>
 {/if}
 
 {#if !loading && (models.length === 0 || typing)}
@@ -220,11 +228,12 @@
   .key {
     gap: var(--space-3);
     padding: var(--space-3);
+    border: var(--hairline) solid var(--accent-border);
     border-radius: var(--radius-sm);
     background: var(--accent-soft);
   }
   .bad {
-    color: var(--danger);
-    font-size: var(--text-sm);
+    color: var(--danger-text);
+    font-size: var(--text-xs);
   }
 </style>

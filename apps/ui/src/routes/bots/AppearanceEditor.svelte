@@ -272,10 +272,18 @@
     justify-content: space-between;
     gap: var(--space-3);
   }
+  h3 {
+    font-size: var(--text-md);
+    letter-spacing: normal;
+  }
   .states {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
     gap: var(--space-2);
+    padding: var(--space-3) var(--space-2);
+    border: var(--hairline) solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
   }
   .mood {
     display: flex;
@@ -338,7 +346,7 @@
   }
   .lbl {
     font-size: var(--text-xs);
-    font-weight: 600;
+    font-weight: 500;
     color: var(--text-2);
   }
   .row {
@@ -357,7 +365,7 @@
     width: 24px;
     height: 24px;
     padding: 0;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     border: 2px solid transparent;
     cursor: pointer;
   }
@@ -378,7 +386,7 @@
   .swatch.free {
     box-sizing: border-box;
     display: inline-block;
-    background: conic-gradient(#f43f5e, #f59e0b, #10b981, #38bdf8, #a855f7, #f43f5e);
+    background: conic-gradient(var(--avatar-4), var(--avatar-3), var(--avatar-2), var(--avatar-1), var(--avatar-6), var(--avatar-4));
   }
   .swatch.free.disabled {
     cursor: default;

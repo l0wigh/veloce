@@ -4,13 +4,15 @@
   import type { PulseTool } from "../../lib/proto/PulseTool";
   import ProcessesButton from "../../lib/shell/ProcessesButton.svelte";
   import UpdateButton from "../../lib/shell/UpdateButton.svelte";
-  import { bots, chats, conversations, overview, session } from "../../lib/stores";
+  import { bots, conversations, overview, pendingRequests, session, ui } from "../../lib/stores";
   import {
-    Avatar, BotFrame, Button, BusyBars, Card, Chip, EmptyState, Loading, Page, Icon, Section,
+    Avatar, BotFrame, Button, BusyBars, EmptyState, Loading, Page, Icon, Section,
     showError,
   } from "../../lib/ui";
-  import { asks, canRestart, canStop, elapsed, taskDuration, taskResult, type Ask } from "./logic";
+  import { keyOf } from "../permissions/queue";
+  import { asks, canRestart, canStop, elapsed, taskDuration, taskResult, type Ask, type AskKind } from "./logic";
   import { t } from "./messages";
+  import Tag from "./Tag.svelte";
 
   const supported = $derived(session.can("overview.subscribe"));
   const items = $derived(asks(overview.waiting, conversations.list));
@@ -57,17 +59,23 @@
   const verdicts = (p: Pulse) => [...(p.judged ?? [])].reverse();
   const refused = (p: Pulse) => (p.judged ?? []).filter((j) => !j.allowed).length;
 
-  let answering = $state<string | null>(null);
-  async function answer(a: Ask, allow: boolean) {
+  /** The colour of what is asked: amber for a permission only. */
+  const askTone = (kind: AskKind) =>
+    kind === "permission" ? "warn"
+    : kind === "plan_proposed" || kind === "plan_reported" ? "plan"
+    : kind === "questions" || kind === "goal_reported" ? "work"
+    : "neutral";
+
+  /**
+   * Nothing is answered from this page, where the request is cut short: the
+   * window shows it whole. It would show another one if it did not know this
+   * one yet; the conversation has it then.
+   */
+  function examine(a: Ask) {
     if (!a.callId) return;
-    answering = a.key;
-    try {
-      await chats.answer(a.conversation, a.callId, allow);
-    } catch (e) {
-      showError(e);
-    } finally {
-      answering = null;
-    }
+    const key = keyOf({ conversation: a.conversation, callId: a.callId });
+    if (pendingRequests().some((p) => keyOf(p) === key)) ui.review(key);
+    else router.navigate(`/c/${a.conversation}`);
   }
 
   let taskBusy = $state<number | null>(null);
@@ -101,8 +109,8 @@
       default: return state;
     }
   };
-  const taskStateTone = (state: string): "neutral" | "accent" | "ok" | "danger" | "info" =>
-    state === "running" ? "ok" : state === "done" ? "neutral" : state === "stopped" ? "accent" : "danger";
+  const taskStateTone = (state: string): "neutral" | "work" | "ok" | "danger" =>
+    state === "running" ? "work" : state === "done" ? "ok" : state === "stopped" ? "neutral" : "danger";
   const taskKindLabel = (kind: string) =>
     kind === "ask" ? t("task_ask") : kind === "cron" ? t("task_cron") : t("task_subagent");
 </script>
@@ -113,7 +121,7 @@
     <span class="tool-name">{call.name}</span>
     {#if call.summary}<span class="tool-summary" title={call.summary}>{call.summary}</span>{/if}
     {#if call.status !== "running"}
-      <Chip tone={call.status === "ok" ? "ok" : "danger"}>{toolStatus(call)}</Chip>
+      <Tag tone={call.status === "ok" ? "ok" : "danger"}>{toolStatus(call)}</Tag>
     {/if}
   </span>
 {/snippet}
@@ -124,34 +132,36 @@
     <UpdateButton place="topbar" />
   {/snippet}
 
-
   {#if !supported}
     {#if session.info}<EmptyState title={t("title")} message={t("old_server")} />{:else}<Loading />{/if}
   {:else if !overview.loaded}
     <Loading />
   {:else}
     {#if items.length > 0}
-      <Section title={t("waiting")}>
-        <ul class="asks">
+      <Section title="{t("waiting")} ({items.length})">
+        <ul>
           {#each items as a (a.key)}
-            <li class="ask" class:urgent={a.kind === "permission"} data-kind={a.kind}>
+            <li class="ask" data-kind={a.kind}>
               <a href="/c/{a.conversation}" onclick={router.follow} aria-label="{t("open")}: {title(a.conversation)}">
-                <BotFrame size="sm" bot={a.bot}><Avatar bot={a.bot} size={16} /></BotFrame>
+                <BotFrame size="md" bot={a.bot}>
+                  <Avatar bot={a.bot} size={24} state={a.kind === "permission" ? "permission" : "idle"} />
+                </BotFrame>
                 <span class="text">
-                  <span class="line"><b>{a.bot}</b> <span class="muted">{title(a.conversation)}</span></span>
+                  <span class="line"><b>{a.bot}</b><Tag tone={askTone(a.kind)}>{label(a)}</Tag></span>
+                  <span class="sub">{title(a.conversation)}</span>
                   {#if a.detail}<span class="detail" title={a.detail}>{a.detail}</span>{/if}
                 </span>
-                <Chip tone={a.kind === "permission" ? "accent" : a.kind === "unread" ? "neutral" : "ok"}>{label(a)}</Chip>
+                {#if !a.callId}<span class="go"><Icon name="chevron" size={16} /></span>{/if}
               </a>
               {#if a.kind === "permission" && a.callId}
-                <span class="answers">
-                  <Button small variant="success" disabled={answering === a.key} onclick={() => answer(a, true)}>
-                    {t("allow")}
-                  </Button>
-                  <Button small variant="danger" disabled={answering === a.key} onclick={() => answer(a, false)}>
-                    {t("deny")}
-                  </Button>
-                </span>
+                <Button
+                  small
+                  variant="primary"
+                  aria-label={t("examine_of", { bot: a.bot, title: title(a.conversation) })}
+                  onclick={() => examine(a)}
+                >
+                  {t("examine")}
+                </Button>
               {/if}
             </li>
           {/each}
@@ -160,65 +170,63 @@
     {/if}
 
     {#if active.length > 0}
-      <Section title={t("active")}>
-        <ul class="cards">
+      <Section title="{t("active")} ({active.length})">
+        <ul>
           {#each active as p (p.conversation)}
-            <li>
-              <Card class="work" data-conversation={p.conversation}>
-                <div class="head">
-                  <BotFrame size="md" bot={p.bot}><Avatar bot={p.bot} size={24} state={avatarState(p)} /></BotFrame>
-                  <a class="who" href="/c/{p.conversation}" onclick={router.follow}>
-                    <b>{p.bot}{#if bots.roles[p.bot]}<span class="role muted"> · {bots.roles[p.bot]}</span>{/if}</b>
-                    <span class="muted">{title(p.conversation)}</span>
-                  </a>
-                </div>
-                <div class="chips">
-                  {#if blocked(p) || p.state === "running"}
-                    <Chip tone={blocked(p) ? "accent" : "ok"}>
-                      {blocked(p) ? t("needs_ok") : t("running")}
-                    </Chip>
-                  {/if}
-                  {#if p.turn_started_at !== undefined}
-                    <span class="timer">{since(p.turn_started_at)}</span>
-                  {/if}
-                  {#if p.goal}<Chip>{t("goal", { phase: goalPhase(p.goal) })}</Chip>{/if}
-                  {#if p.plan}<Chip>{t("plan", { phase: planPhase(p.plan) })}</Chip>{/if}
-                </div>
-                {#if p.last_tool}{@render tool(p.last_tool)}{/if}
-                {#if p.calls?.length}
-                  <ul class="calls" aria-label={t("calls")}>
-                    {#each p.calls as call (call.call_id ?? call.ticket ?? call.started_at)}
-                      <li class="call">
-                        <span class="call-head">
-                          <BotFrame size="xs" bot={call.bot}><Avatar bot={call.bot} size={14} state="stream" /></BotFrame>
-                          <b>{call.bot}</b>
-                          {#if call.background}<Chip>{t("background")}</Chip>{/if}
-                          <span class="timer">{since(call.started_at)}</span>
+            <li class="work" data-conversation={p.conversation}>
+              <div class="head">
+                <BotFrame size="md" bot={p.bot}><Avatar bot={p.bot} size={24} state={avatarState(p)} /></BotFrame>
+                <a class="who" href="/c/{p.conversation}" onclick={router.follow}>
+                  <b>{p.bot}{#if bots.roles[p.bot]}<span class="role muted"> · {bots.roles[p.bot]}</span>{/if}</b>
+                  <span class="muted">{title(p.conversation)}</span>
+                </a>
+              </div>
+              <div class="chips">
+                {#if blocked(p) || p.state === "running"}
+                  <Tag tone={blocked(p) ? "warn" : "work"}>
+                    {blocked(p) ? t("needs_ok") : t("running")}
+                  </Tag>
+                {/if}
+                {#if p.turn_started_at !== undefined}
+                  <span class="timer">{since(p.turn_started_at)}</span>
+                {/if}
+                {#if p.goal}<Tag>{t("goal", { phase: goalPhase(p.goal) })}</Tag>{/if}
+                {#if p.plan}<Tag tone="plan">{t("plan", { phase: planPhase(p.plan) })}</Tag>{/if}
+              </div>
+              {#if p.last_tool}{@render tool(p.last_tool)}{/if}
+              {#if p.calls?.length}
+                <ul class="calls" aria-label={t("calls")}>
+                  {#each p.calls as call (call.call_id ?? call.ticket ?? call.started_at)}
+                    <li class="call">
+                      <span class="call-head">
+                        <BotFrame size="xs" bot={call.bot}><Avatar bot={call.bot} size={14} state="stream" /></BotFrame>
+                        <b>{call.bot}</b>
+                        {#if call.background}<Tag>{t("background")}</Tag>{/if}
+                        <span class="timer">{since(call.started_at)}</span>
+                      </span>
+                      {#if call.last_tool}{@render tool(call.last_tool)}{/if}
+                    </li>
+                  {/each}
+                </ul>
+              {/if}
+              {#if p.judged?.length}
+                <details class="judge" open={refused(p) > 0}>
+                  <summary>
+                    {t("judge_n", { n: p.judged.length })}
+                    {#if refused(p) > 0}<Tag tone="danger">{t("judge_refused", { n: refused(p) })}</Tag>{/if}
+                  </summary>
+                  <ul>
+                    {#each verdicts(p) as j (j.call_id + j.at)}
+                      <li class:no={!j.allowed}>
+                        <span class="mark" aria-hidden="true"><Icon name={j.allowed ? "check" : "cross"} /></span>
+                        <span class="reason" title={j.reason}>
+                          <b>{j.tool ?? ""}</b> {j.allowed ? t("allowed") : t("refused")} · {j.reason}
                         </span>
-                        {#if call.last_tool}{@render tool(call.last_tool)}{/if}
                       </li>
                     {/each}
                   </ul>
-                {/if}
-                {#if p.judged?.length}
-                  <details class="judge" open={refused(p) > 0}>
-                    <summary>
-                      {t("judge_n", { n: p.judged.length })}
-                      {#if refused(p) > 0}<Chip tone="danger">{t("judge_refused", { n: refused(p) })}</Chip>{/if}
-                    </summary>
-                    <ul>
-                      {#each verdicts(p) as j (j.call_id + j.at)}
-                        <li class:no={!j.allowed}>
-                          <span class="mark" aria-hidden="true"><Icon name={j.allowed ? "check" : "cross"} /></span>
-                          <span class="reason" title={j.reason}>
-                            <b>{j.tool ?? ""}</b> {j.allowed ? t("allowed") : t("refused")} · {j.reason}
-                          </span>
-                        </li>
-                      {/each}
-                    </ul>
-                  </details>
-                {/if}
-              </Card>
+                </details>
+              {/if}
             </li>
           {/each}
         </ul>
@@ -226,15 +234,15 @@
     {/if}
 
     {#if tasks.length > 0}
-      <Section title={t("tasks")}>
-        <ul class="tasks">
+      <Section title="{t("tasks")} ({tasks.length})">
+        <ul>
           {#each tasks as task (task.id)}
             <li class="task" data-state={task.state}>
               <div class="task-head">
                 <span class="task-id">#{task.id}</span>
                 <b>{task.target}</b>
-                <Chip tone={taskStateTone(task.state)}>{taskStateLabel(task.state)}</Chip>
-                {#if task.is_error}<Chip tone="danger">{t("task_error")}</Chip>{/if}
+                <Tag tone={taskStateTone(task.state)}>{taskStateLabel(task.state)}</Tag>
+                {#if task.is_error}<Tag tone="danger">{t("task_error")}</Tag>{/if}
                 <span class="timer">{taskDuration(task, now)}</span>
               </div>
               <div class="task-detail">
@@ -253,7 +261,7 @@
               {/if}
               <div class="task-actions">
                 {#if canStop(task)}
-                  <Button small variant="danger" busy={taskBusy === task.id} onclick={() => stopTask(task.conversation, task.id)}>
+                  <Button small class="stop" busy={taskBusy === task.id} onclick={() => stopTask(task.conversation, task.id)}>
                     {t("task_stop")}
                   </Button>
                 {/if}
@@ -276,13 +284,13 @@
     {#if resting.length > 0}
       <details class="rest">
         <summary>{t("resting")} ({resting.length})</summary>
-        <ul class="asks">
+        <ul>
           {#each resting as p (p.conversation)}
             <li class="ask">
               <a href="/c/{p.conversation}" onclick={router.follow}>
                 <BotFrame size="sm" bot={p.bot}><Avatar bot={p.bot} size={16} /></BotFrame>
                 <span class="text">
-                  <span class="line"><b>{p.bot}</b> <span class="muted">{title(p.conversation)}</span></span>
+                  <span class="line"><b>{p.bot}</b><span class="sub">{title(p.conversation)}</span></span>
                   {#if p.last_tool}<span class="detail">{p.last_tool.name} · {p.last_tool.summary}</span>{/if}
                 </span>
               </a>
@@ -295,86 +303,104 @@
 </Page>
 
 <style>
+  /* Flat lists: a filet above, one between two rows. */
   ul {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
     margin: 0;
     padding: 0;
+    border-top: var(--hairline) solid var(--border);
     list-style: none;
   }
-  .cards {
-    gap: var(--space-3);
+  .ask,
+  .work,
+  .task {
+    min-width: 0;
+    padding: 10px 0;
+    border-bottom: var(--hairline) solid var(--border);
   }
   .muted {
     color: var(--text-2);
   }
   b {
-    font-weight: 650;
+    font-weight: 600;
   }
   .ask {
     display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-    min-width: 0;
-    padding: var(--space-2) var(--space-3);
-    border: var(--hairline) solid var(--border);
-    border-radius: var(--radius-md);
-    background: var(--surface-1);
-  }
-  .ask.urgent {
-    border-color: color-mix(in srgb, var(--accent-warn) 45%, transparent);
+    align-items: center;
+    gap: var(--space-3);
   }
   .ask a {
     display: flex;
+    flex: 1;
     align-items: center;
-    gap: var(--space-3);
+    gap: 10px;
     min-width: 0;
-    min-height: var(--touch-sm);
+    min-height: var(--touch-target);
     color: inherit;
     text-decoration: none;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .ask a:hover b,
+    .who:hover b {
+      color: var(--accent-text);
+    }
   }
   .text {
     display: flex;
     flex: 1;
     flex-direction: column;
+    gap: 1px;
     min-width: 0;
   }
-  .line,
+  .line {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+    font-size: var(--text-md);
+  }
+  .line b,
+  .sub,
   .detail,
   .tool-summary,
   .tool-name,
   .reason {
+    min-width: 0;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+  }
+  .sub {
+    color: var(--text-2);
+    font-size: var(--text-sm);
   }
   .detail {
     color: var(--text-2);
     font-family: var(--font-mono);
     font-size: var(--text-xs);
   }
-  .answers {
+  .go {
     display: flex;
-    gap: var(--space-2);
+    flex-shrink: 0;
+    color: var(--text-3);
   }
-  :global(.work) {
+  .work {
     display: flex;
     flex-direction: column;
-    gap: var(--space-3);
-    min-width: 0;
-    overflow: hidden;
+    gap: var(--space-2);
   }
   .head {
     display: flex;
     align-items: center;
-    gap: var(--space-3);
+    gap: 10px;
     min-width: 0;
   }
   .who {
     display: flex;
+    flex: 1;
     flex-direction: column;
+    justify-content: center;
     min-width: 0;
+    min-height: var(--touch-target);
     color: inherit;
     text-decoration: none;
   }
@@ -387,11 +413,14 @@
     white-space: nowrap;
     text-overflow: ellipsis;
   }
+  .who > span {
+    font-size: var(--text-sm);
+  }
   .chips {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-2);
+    gap: 6px;
   }
   .timer {
     color: var(--text-2);
@@ -403,7 +432,7 @@
     align-items: center;
     gap: var(--space-2);
     min-width: 0;
-    font-size: var(--text-sm);
+    font-size: var(--text-xs);
   }
   .tool-name {
     flex-shrink: 0;
@@ -413,14 +442,15 @@
   }
   .tool-summary {
     flex: 1;
-    min-width: 0;
     color: var(--text-2);
     font-family: var(--font-mono);
-    font-size: var(--text-xs);
   }
   /* The calls, stacked and spaced, with no rail (as in the chat since 0.9.1). */
   .calls {
+    display: flex;
+    flex-direction: column;
     gap: var(--space-2);
+    border-top: 0;
   }
   .call {
     display: flex;
@@ -437,15 +467,27 @@
   }
   .judge summary,
   .rest summary {
-    min-height: var(--touch-sm);
     color: var(--text-2);
     font-size: var(--text-sm);
     font-weight: 600;
+    line-height: var(--touch-target);
     cursor: pointer;
   }
+  .judge summary {
+    font-weight: 500;
+    line-height: var(--touch-sm);
+  }
+  @media (max-width: 799px) {
+    .judge summary {
+      line-height: var(--touch-target);
+    }
+  }
   .judge ul {
+    display: flex;
+    flex-direction: column;
     gap: var(--space-1);
-    margin-top: var(--space-2);
+    margin-top: var(--space-1);
+    border-top: 0;
   }
   .judge li {
     display: flex;
@@ -456,9 +498,9 @@
   }
   .judge li.no {
     padding: var(--space-1) var(--space-2);
-    border-radius: var(--radius-sm, 6px);
+    border-radius: var(--radius-xs);
     background: var(--danger-soft);
-    color: var(--danger);
+    color: var(--danger-text);
   }
   .mark {
     display: inline-flex;
@@ -466,23 +508,17 @@
   }
   .reason {
     flex: 1;
-    min-width: 0;
   }
-  .rest ul {
-    margin-top: var(--space-2);
-  }
-  .tasks {
-    gap: var(--space-2);
-  }
+  /* The key on the right of its task. */
   .task {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-    min-width: 0;
-    padding: var(--space-2) var(--space-3);
-    border: var(--hairline) solid var(--border);
-    border-radius: var(--radius-md);
-    background: var(--surface-1);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 2px var(--space-3);
+    min-height: 56px;
+  }
+  .task > * {
+    grid-column: 1;
   }
   .task-head {
     display: flex;
@@ -495,13 +531,14 @@
     color: var(--text-2);
     font-family: var(--font-mono);
     font-size: var(--text-xs);
-    font-weight: 600;
   }
   .task-detail {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: var(--space-1);
+    min-width: 0;
+    overflow-wrap: anywhere;
     font-size: var(--text-xs);
   }
   .task-result {
@@ -514,11 +551,14 @@
     text-overflow: ellipsis;
   }
   .task-result.error {
-    color: var(--danger);
+    color: var(--danger-text);
   }
   .task-actions {
     display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2);
+    grid-row: 1 / span 3;
+    grid-column: 2;
+  }
+  .task-actions :global(.key.stop) {
+    color: var(--danger-text);
   }
 </style>

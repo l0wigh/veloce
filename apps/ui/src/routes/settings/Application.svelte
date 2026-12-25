@@ -1,7 +1,8 @@
 <script lang="ts">
   import { session, updates } from "../../lib/stores";
-  import { Button, Card, Page, Section, showError } from "../../lib/ui";
+  import { Button, Card, Section, showError } from "../../lib/ui";
   import { install } from "./install.svelte";
+  import SettingsPage from "./SettingsPage.svelte";
   import { t } from "./messages";
 
   let looking = $state(false);
@@ -22,7 +23,7 @@
   }
 </script>
 
-<Page title={t("application")} back="/settings">
+<SettingsPage title={t("application")}>
   <Section title={t("install")}>
     <Card>
       <div class="stack">
@@ -57,7 +58,7 @@
       {#if verdict}<span class="muted" role="status">{verdict}</span>{/if}
     </div>
   {/if}
-</Page>
+</SettingsPage>
 
 <style>
   .check {

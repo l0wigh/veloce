@@ -1,10 +1,13 @@
 <script lang="ts">
   import { prefs, client, session } from "../../lib/stores";
   import {
-    Button, Card, errorText, Notice, Page, Select, Spinner,
+    Button, Card, errorText, Notice, Select, Spinner,
   } from "../../lib/ui";
   import type { UsageSummary, UsageTotals } from "../../lib/rpc/methods";
+  import { dailyCosts, type Day } from "./daily";
+  import DailyCost from "./DailyCost.svelte";
   import { count, money, usageGroupLabel, type UsageGroupBy } from "./helpers";
+  import SettingsPage from "./SettingsPage.svelte";
   import { t } from "./messages";
 
   const PERIODS = ["7d", "30d", "90d", "365d"] as const;
@@ -17,6 +20,10 @@
   let summary = $state.raw<UsageSummary | null>(null);
   let failed = $state("");
   let asked = 0;
+  /** The cost of each day of the period, whatever the grouping below. */
+  let days = $state.raw<Day[] | null>(null);
+  let daysFailed = $state("");
+  let daysAsked = 0;
 
   const periods = $derived(PERIODS.map((p) => ({ value: p, label: t(`period_${p}`) })));
   const groups = $derived(GROUPS.map((g) => ({ value: g, label: t(`group_${g}`) })));
@@ -37,6 +44,21 @@
   }
   $effect(() => {
     if (session.can("usage.summary")) void load(period, by);
+  });
+
+  async function loadDays(since: string) {
+    const request = ++daysAsked;
+    days = null;
+    daysFailed = "";
+    try {
+      const result = await client.call("usage.summary", { since, by: "day" });
+      if (request === daysAsked) days = dailyCosts(result, Date.now() / 1000);
+    } catch (e) {
+      if (request === daysAsked) daysFailed = errorText(e);
+    }
+  }
+  $effect(() => {
+    if (session.can("usage.summary")) void loadDays(period);
   });
 
   function cost(totals: UsageTotals): string {
@@ -67,10 +89,12 @@
   </dl>
 {/snippet}
 
-<Page title={t("usage")} back="/settings">
+<SettingsPage title={t("usage")}>
   {#if session.can("usage.summary")}
-    <Select label={t("period")} options={periods} bind:value={period} />
-    <Select label={t("group_by")} options={groups} bind:value={by} />
+    <div class="choices">
+      <Select label={t("period")} options={periods} bind:value={period} />
+      <Select label={t("group_by")} options={groups} bind:value={by} />
+    </div>
     {#if failed}
       <Notice tone="danger" role="alert">
         {failed}
@@ -81,13 +105,29 @@
     {:else if !summary.total.calls}
       <p class="muted">{t("no_usage")}</p>
     {:else}
-      <Card>{@render figures(summary.total)}</Card>
-      {#each summary.groups as group, i (i)}
-        <Card>
-          <p class="name"><strong>{usageGroupLabel(group, by, t("group_none"))}</strong></p>
-          {@render figures(group)}
-        </Card>
-      {/each}
+      <Card>
+        <div class="total">
+          {#if days}
+            <DailyCost {days} />
+          {:else if daysFailed}
+            <Notice tone="danger" role="alert">
+              {daysFailed}
+              {#snippet action()}<Button small onclick={() => loadDays(period)}>{t("retry")}</Button>{/snippet}
+            </Notice>
+          {:else}
+            <Spinner />
+          {/if}
+          {@render figures(summary.total)}
+        </div>
+      </Card>
+      <ul class="groups">
+        {#each summary.groups as group, i (i)}
+          <li>
+            <p class="name"><strong>{usageGroupLabel(group, by, t("group_none"))}</strong></p>
+            {@render figures(group)}
+          </li>
+        {/each}
+      </ul>
       {#if summary.total.partial || summary.total.cost_usd === null}
         <p class="muted">{t("partial_note")}</p>
       {/if}
@@ -96,9 +136,37 @@
   {:else if session.info}
     <p class="muted">{t("unsupported")}</p>
   {/if}
-</Page>
+</SettingsPage>
 
 <style>
+  .choices {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+    gap: var(--space-3);
+  }
+  .choices :global(select) {
+    width: 100%;
+    min-width: 0;
+  }
+  .total {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+  }
+  .total > dl {
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--border);
+  }
+  .groups {
+    margin: 0;
+    padding: 0;
+    border-top: 1px solid var(--border);
+    list-style: none;
+  }
+  .groups li {
+    padding: var(--space-3) 0;
+    border-bottom: 1px solid var(--border);
+  }
   dl {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(var(--tile-xs), 1fr));
@@ -111,10 +179,11 @@
   }
   dd {
     margin: 0;
-    font-weight: 650;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
   }
   .name {
-    margin-bottom: var(--space-3);
+    margin-bottom: var(--space-2);
     overflow-wrap: anywhere;
   }
 </style>

@@ -87,7 +87,7 @@
   legend {
     margin-bottom: var(--space-2);
     padding: 0;
-    font-size: var(--text-sm);
+    font-size: var(--text-md);
     font-weight: 600;
   }
   .hint {
@@ -107,13 +107,14 @@
     justify-content: space-between;
     gap: var(--space-2);
     min-width: 0;
+    border-bottom: var(--hairline) solid var(--border);
   }
   .manage {
     display: inline-flex;
     align-items: center;
     min-height: var(--touch-target);
     color: var(--accent-text);
-    font-weight: 600;
+    font-weight: 500;
     text-decoration: none;
   }
   @media (hover: hover) {

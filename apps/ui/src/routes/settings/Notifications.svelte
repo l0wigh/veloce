@@ -75,6 +75,3 @@
     <p class="muted">{t("unsupported")}</p>
   </Section>
 {/if}
-
-<style>
-</style>

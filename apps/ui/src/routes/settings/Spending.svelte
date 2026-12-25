@@ -2,9 +2,11 @@
   import { prefs, client, session } from "../../lib/stores";
   import type { Spending } from "../../lib/rpc/methods";
   import {
-    Button, Card, errorText, Input, Notice, Page, showError, Spinner, toasts,
+    Button, Card, errorText, Input, Notice, showError, Spinner, toasts,
   } from "../../lib/ui";
   import { money, parseAmount, parseRoomCaps, parseSteps } from "./helpers";
+  import Fold from "./Fold.svelte";
+  import SettingsPage from "./SettingsPage.svelte";
   import { t } from "./messages";
 
   let spending = $state.raw<Spending | null>(null);
@@ -71,7 +73,7 @@
   }
 </script>
 
-<Page title={t("limits")} back="/settings">
+<SettingsPage title={t("limits")}>
   {#if session.can("spending.get")}
     {#if failed}
       <Notice tone="danger" role="alert">
@@ -81,67 +83,62 @@
     {:else if !spending}
       <Spinner />
     {:else}
-      <Card>
-        <form class="stack" onsubmit={save}>
-          {#if spending.error}
-            <Notice tone="danger" role="alert">{spending.error}</Notice>
-          {/if}
-          <Input
-            label={t("limit_turn")}
-            inputmode="decimal"
-            autocomplete="off"
-            bind:value={turn}
-            hint={t("limit_turn_help")}
-            error={turnAmount === undefined ? t("limit_invalid") : undefined}
-          />
-          <Input
-            label={t("limit_day")}
-            inputmode="decimal"
-            autocomplete="off"
-            bind:value={day}
-            hint={t("limit_day_help", { zone: spending.timezone })}
-            error={dayAmount === undefined ? t("limit_invalid") : undefined}
-          />
-          <p>
-            {t("spent_today", {
-              date: spending.date,
-              amount: money(spending.today_usd, prefs.locale),
-            })}
-          </p>
-          <p class="muted">{t("limit_values")}</p>
-          <p class="muted"><strong>{t("limit_not_covered")}</strong></p>
-          {#if spending.uncovered.length}
-            <p class="muted">{t("limit_bots", { bots: spending.uncovered.join(", ") })}</p>
-          {/if}
-          <p class="muted">{t("limit_how")}</p>
-          <p class="muted">{t("limit_unpriced")}</p>
-          <Input
-            label={t("limit_steps")}
-            inputmode="numeric"
-            autocomplete="off"
-            bind:value={steps}
-            hint={t("limit_steps_help")}
-            error={stepCount === undefined ? t("limit_steps_invalid") : undefined}
-          />
-          <div>
-            <p><strong>{t("limit_rooms")}</strong></p>
-            <p class="muted">{t("limit_rooms_help")}</p>
+      <form class="stack" onsubmit={save}>
+        {#if spending.error}
+          <Notice tone="danger" role="alert">{spending.error}</Notice>
+        {/if}
+        <Card>
+          <div class="stack">
+            <p class="today">
+              {t("spent_today", {
+                date: spending.date,
+                amount: money(spending.today_usd, prefs.locale),
+              })}
+            </p>
+            <div class="amounts">
+              <Input
+                label={t("limit_turn")}
+                inputmode="decimal"
+                autocomplete="off"
+                bind:value={turn}
+                hint={t("limit_turn_help")}
+                error={turnAmount === undefined ? t("limit_invalid") : undefined}
+              />
+              <Input
+                label={t("limit_day")}
+                inputmode="decimal"
+                autocomplete="off"
+                bind:value={day}
+                hint={t("limit_day_help", { zone: spending.timezone })}
+                error={dayAmount === undefined ? t("limit_invalid") : undefined}
+              />
+            </div>
+            <p class="muted small">{t("limit_values")}</p>
+            <Input
+              label={t("limit_steps")}
+              inputmode="numeric"
+              autocomplete="off"
+              bind:value={steps}
+              hint={t("limit_steps_help")}
+              error={stepCount === undefined ? t("limit_steps_invalid") : undefined}
+            />
+          </div>
+        </Card>
+
+        <Card>
+          <div class="stack">
+            <h2>{t("limit_rooms")}</h2>
+            <p class="muted small">{t("limit_rooms_help")}</p>
             {#each rooms as room, i (i)}
               <div class="room">
-                <Input
-                  label={t("limit_room_name")}
-                  autocomplete="off"
-                  bind:value={room.name}
-                />
+                <Input label={t("limit_room_name")} autocomplete="off" bind:value={room.name} />
                 <Input
                   label={t("limit_room_amount")}
                   inputmode="decimal"
                   autocomplete="off"
                   bind:value={room.amount}
                 />
-                <Button small onclick={() => rooms.splice(i, 1)}>
-                  {t("limit_room_remove")}
-                </Button>
+                <Button onclick={() => rooms.splice(i, 1)}>{t("limit_room_remove")}</Button>
               </div>
             {/each}
             {#if roomCaps === undefined}
@@ -153,31 +150,59 @@
               </Button>
             </div>
           </div>
-          <div>
-            <Button
-              type="submit"
-              variant="primary"
-              busy={saving}
-              disabled={turnAmount === undefined ||
-                dayAmount === undefined ||
-                stepCount === undefined ||
-                roomCaps === undefined}
-            >
-              {t("limits_save")}
-            </Button>
-          </div>
-        </form>
-      </Card>
+        </Card>
+
+        <!-- What no limit protects stays in sight; the rest is there for whoever wonders. -->
+        <p class="muted small">{t("limit_not_covered")}</p>
+        {#if spending.uncovered.length}
+          <p class="muted small">{t("limit_bots", { bots: spending.uncovered.join(", ") })}</p>
+        {/if}
+        <Fold title={t("limit_more")}>
+          <p class="muted small">{t("limit_how")}</p>
+          <p class="muted small">{t("limit_unpriced")}</p>
+        </Fold>
+
+        <div>
+          <Button
+            type="submit"
+            variant="primary"
+            busy={saving}
+            disabled={turnAmount === undefined ||
+              dayAmount === undefined ||
+              stepCount === undefined ||
+              roomCaps === undefined}
+          >
+            {t("limits_save")}
+          </Button>
+        </div>
+      </form>
     {/if}
   {:else if session.info}
     <p class="muted">{t("unsupported")}</p>
   {/if}
-</Page>
+</SettingsPage>
 
 <style>
+  h2 {
+    font-size: var(--text-sm);
+    font-weight: 600;
+  }
+  .today {
+    font-size: var(--text-sm);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .small {
+    font-size: var(--text-xs);
+  }
+  .amounts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+    gap: var(--space-3);
+  }
   .room {
     display: grid;
-    grid-template-columns: 1fr 1fr auto;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
     gap: var(--space-3);
     align-items: end;
   }

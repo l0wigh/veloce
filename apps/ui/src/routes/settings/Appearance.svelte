@@ -1,7 +1,8 @@
 <script lang="ts">
   import { prefs } from "../../lib/stores";
   import type { Locale, Theme } from "../../lib/stores/prefs.svelte";
-  import { Avatar, BotFrame, Card, Checkbox, Logo, Page, Select } from "../../lib/ui";
+  import { Avatar, BotFrame, Card, Checkbox, Logo, Select } from "../../lib/ui";
+  import SettingsPage from "./SettingsPage.svelte";
   import { t } from "./messages";
 
   // Each language under its own name.
@@ -14,7 +15,7 @@
   );
 </script>
 
-<Page title={t("appearance")} back="/settings">
+<SettingsPage title={t("appearance")}>
   <Card>
     <div class="stack">
       <Select label={t("language")} options={locales} bind:value={prefs.locale} />
@@ -35,7 +36,7 @@
       </div>
     </div>
   </Card>
-</Page>
+</SettingsPage>
 
 <style>
   .previews {

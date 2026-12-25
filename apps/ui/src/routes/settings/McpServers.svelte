@@ -3,12 +3,13 @@
   import type { McpAuthorize, McpEditable, McpServerInfo, McpState, McpTestResult } from "../../lib/rpc/mcp";
   import { client, session } from "../../lib/stores";
   import {
-    Button, Card, Checkbox, Chip, confirm, errorText, Input, Modal, Notice, Page, Icon, showError,
+    Button, Card, Checkbox, Chip, confirm, errorText, Input, Modal, Notice, Icon, showError,
     Spinner, toasts,
   } from "../../lib/ui";
   import McpForm from "./McpForm.svelte";
   import McpTestView from "./McpTestView.svelte";
   import { applyState, authorizeUrlAllowed, isUnknown, projectBots, stateTone } from "./mcp";
+  import SettingsPage from "./SettingsPage.svelte";
   import { t } from "./mcp-messages";
 
   let servers = $state.raw<McpServerInfo[] | null>(null);
@@ -212,7 +213,7 @@
   }
 </script>
 
-<Page title={t("title")} back="/settings">
+<SettingsPage title={t("title")}>
   <p class="muted">{t("help")}</p>
   {#if !session.can("mcp.list")}
     {#if session.info}<p>{t("unsupported")}</p>{/if}
@@ -308,7 +309,7 @@
       <div><Button onclick={() => edit(null)}>{t("add")}</Button></div>
     {/if}
   {/if}
-</Page>
+</SettingsPage>
 
 {#if form}
   <McpForm server={form.server} {taken} onclose={() => (form = null)} onsaved={saved} />
@@ -341,7 +342,7 @@
     font-size: var(--text-sm);
   }
   .bad {
-    color: var(--danger);
+    color: var(--danger-text);
   }
   .actions {
     flex-wrap: wrap;

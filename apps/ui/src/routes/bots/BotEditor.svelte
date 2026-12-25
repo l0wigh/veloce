@@ -1,15 +1,16 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import type { BotDetails } from "../../lib/proto/BotDetails";
   import { router } from "../../lib/router/router.svelte";
   import { bots, session } from "../../lib/stores";
   import {
     Avatar, BotFrame, Button, Card, Checkbox, confirm, EffortSelect, EmptyState, errorText, Input, Loading, Notice, Page, showError, toasts,
   } from "../../lib/ui";
-  import {
-    blankSpec, isCount, nameProblem, TOOLS, toForm, toSpec, type Form, type Tool,
-  } from "./form";
+  import { blankSpec, TOOLS, toForm, toSpec, type Form, type Tool } from "./form";
   import { t } from "./messages";
+  import { countByTab, problems, tabToFix, type TabId } from "./tabs";
   import AppearanceEditor from "./AppearanceEditor.svelte";
+  import EditorTabs from "./EditorTabs.svelte";
   import McpChoice from "./McpChoice.svelte";
   import ModelPicker from "./ModelPicker.svelte";
   import PolicyPicker from "./PolicyPicker.svelte";
@@ -27,7 +28,8 @@
   let models = $state.raw<string[]>([]);
   let tried = $state(false);
   let busy = $state(false);
-  let advanced = $state(false);
+  let tab = $state<TabId>("identity");
+  let element = $state<HTMLFormElement>();
   let asked = false;
 
   // Once: a reconnection must not undo what is being typed.
@@ -58,19 +60,43 @@
     (original?.spec.tools ?? []).filter((tool) => !(TOOLS as readonly string[]).includes(tool)),
   );
 
-  const problem = $derived(form && !editing ? nameProblem(form.name, bots.names) : null);
+  const wrong = $derived(
+    form && !readonly
+      ? // While it is saved, a new bot enters the list: its name is not taken.
+        problems(form, { editing: !!editing, names: busy ? [] : bots.names, tried })
+      : [],
+  );
+  const issues = $derived(countByTab(wrong));
+  const why = (field: keyof Form) => wrong.find((p) => p.field === field)?.why;
   const nameError = $derived.by(() => {
-    if (!problem || (problem === "empty" && !tried)) return undefined;
+    const problem = why("name");
+    if (!problem || problem === "number") return undefined;
     return problem === "empty" ? t("name_hint") : t(`name_${problem}`);
   });
-  const modelError = $derived(tried && form && !form.model.trim() ? t("model_missing") : undefined);
-  const badNumber = (value: string, min = 1) => (isCount(value, min) ? undefined : t("number_bad"));
-  const numbersOk = $derived(
-    !!form &&
-      isCount(form.maxTokens) &&
-      isCount(form.contextWindow) &&
-      isCount(form.reflectEvery, 0),
-  );
+  const badNumber = (field: keyof Form) => (why(field) ? t("number_bad") : undefined);
+
+  /** The panels stay in the page, hidden: nothing typed is lost. */
+  async function select(next: TabId) {
+    tab = next;
+    await tick();
+    // From far down a long tab, the next one is read from its top.
+    const bar = element?.querySelector("[role=tablist]");
+    const panel = element?.querySelector(`#panel-${next}`);
+    if (bar && panel && panel.getBoundingClientRect().top < bar.getBoundingClientRect().bottom) {
+      panel.scrollIntoView({ block: "start" });
+    }
+  }
+
+  /** The first field to correct, in its tab. */
+  async function showProblem() {
+    tab = tabToFix(wrong, tab);
+    await tick();
+    const field = element
+      ?.querySelector(`#panel-${tab}`)
+      ?.querySelector<HTMLElement>('[aria-invalid="true"], [data-invalid] select');
+    field?.focus({ preventScroll: true });
+    field?.scrollIntoView({ block: "center" });
+  }
 
   /** Models of one provider mean nothing to another. */
   function setProvider(name: string) {
@@ -93,9 +119,9 @@
     event.preventDefault();
     if (!form || !original || readonly || busy) return;
     tried = true;
-    if (!numbersOk) advanced = true;
-    if (problem || !form.model.trim() || !form.provider || !numbersOk) {
+    if (wrong.length) {
       toasts.show(t("fix"), "danger");
+      void showProblem();
       return;
     }
     if (form.policy === "yolo" && !(editing && original.spec.policy === "yolo")) {
@@ -127,7 +153,15 @@
   }
 </script>
 
-<Page {title} back="/bots">
+<Page {title} subtitle={editing} back="/bots" backOnDesktop>
+  {#snippet actions()}
+    {#if form && !readonly && !failure}
+      <Button variant="primary" type="submit" form="bot" {busy}>
+        {t(editing ? "save" : "create")}
+      </Button>
+    {/if}
+  {/snippet}
+
   {#if failure}
     <EmptyState title={failure}>
       <a class="back" href="/bots" onclick={router.follow}>{t("back_to_list")}</a>
@@ -135,149 +169,146 @@
   {:else if !form}
     <Loading />
   {:else}
-    <form id="bot" class="stack" novalidate onsubmit={save}>
-      {#if original?.project}<Notice>{t("project_note")}</Notice>{/if}
+    {#if original?.project}<Notice>{t("project_note")}</Notice>{/if}
 
-      <Card>
-        <div class="stack">
-          <div class="who">
-            <BotFrame size="lg" bot={form.name.trim() || "?"} look={form.appearance}><Avatar bot={form.name.trim() || "?"} look={form.appearance} size={28} /></BotFrame>
-            {#if editing}
-              <h2>{editing}</h2>
-            {:else}
-              <Input
-                label={t("name")}
-                hint={t("name_hint")}
-                error={nameError}
-                bind:value={form.name}
-                maxlength={40}
-                autocomplete="off"
-                autocapitalize="off"
-                spellcheck={false}
-              />
-            {/if}
-          </div>
-          <Input
-            label={t("role")}
-            hint={t("role_hint")}
-            placeholder={t("role_example")}
-            bind:value={form.role}
-            maxlength={40}
-            disabled={readonly}
-          />
-        </div>
-      </Card>
+    <form id="bot" novalidate onsubmit={save} bind:this={element}>
+      <EditorTabs active={tab} {issues} onselect={select} />
 
-      <AppearanceEditor name={form.name.trim() || editing || ""} bind:look={form.appearance} disabled={readonly} />
-
-      <Card>
-        <div class="stack">
-          <h3>{t("brain")}</h3>
-          <ModelPicker
-            bind:provider={form.provider}
-            bind:model={form.model}
-            bind:models
-            error={modelError}
-            disabled={readonly}
-            onprovider={setProvider}
-          />
-          <EffortSelect bind:value={form.reasoning} disabled={readonly} />
-          <small class="muted">{t("effort_hint")}</small>
-        </div>
-      </Card>
-
-      <Card>
-        <Input
-          label={t("persona")}
-          hint={t("persona_hint")}
-          placeholder={t("persona_example")}
-          multiline
-          rows={6}
-          bind:value={form.persona}
-          disabled={readonly}
-        />
-      </Card>
-
-      <Card>
-        <fieldset class="tools" disabled={readonly}>
-          <legend>{t("tools")}</legend>
-          {#each TOOLS as tool (tool)}
-            <Checkbox
-              label={t(`tool_${tool}`)}
-              bind:checked={() => form!.tools.includes(tool), (on) => setTool(tool, on)}
+      <div class="panel" role="tabpanel" id="panel-identity" aria-labelledby="tab-identity" hidden={tab !== "identity"}>
+        <Card>
+          <div class="stack">
+            <div class="who">
+              <BotFrame size="lg" bot={form.name.trim() || "?"} look={form.appearance}><Avatar bot={form.name.trim() || "?"} look={form.appearance} size={36} /></BotFrame>
+              {#if editing}
+                <h2>{editing}</h2>
+              {:else}
+                <Input
+                  label={t("name")}
+                  hint={t("name_hint")}
+                  error={nameError}
+                  bind:value={form.name}
+                  maxlength={40}
+                  autocomplete="off"
+                  autocapitalize="off"
+                  spellcheck={false}
+                />
+              {/if}
+            </div>
+            <Input
+              label={t("role")}
+              hint={t("role_hint")}
+              placeholder={t("role_example")}
+              bind:value={form.role}
+              maxlength={40}
+              disabled={readonly}
             />
-          {/each}
-          {#each otherTools as tool (tool)}
-            <Checkbox label={tool} checked disabled />
-          {/each}
-        </fieldset>
-      </Card>
+            <Input
+              label={t("persona")}
+              hint={t("persona_hint")}
+              placeholder={t("persona_example")}
+              multiline
+              rows={6}
+              bind:value={form.persona}
+              disabled={readonly}
+            />
+          </div>
+        </Card>
+        <AppearanceEditor name={form.name.trim() || editing || ""} bind:look={form.appearance} disabled={readonly} />
+      </div>
 
-      <Card>
-        <McpChoice bind:chosen={form.mcp} disabled={readonly} />
-      </Card>
+      <div class="panel" role="tabpanel" id="panel-ai" aria-labelledby="tab-ai" hidden={tab !== "ai"}>
+        <Card>
+          <div class="stack">
+            <h3>{t("brain")}</h3>
+            <ModelPicker
+              bind:provider={form.provider}
+              bind:model={form.model}
+              bind:models
+              providerError={why("provider") && t("provider_missing")}
+              error={why("model") && t("model_missing")}
+              disabled={readonly}
+              onprovider={setProvider}
+            />
+            <EffortSelect bind:value={form.reasoning} disabled={readonly} />
+            <small class="muted">{t("effort_hint")}</small>
+          </div>
+        </Card>
+      </div>
 
-      <Card>
-        <PolicyPicker bind:value={form.policy} disabled={readonly} />
-      </Card>
+      <div class="panel" role="tabpanel" id="panel-rights" aria-labelledby="tab-rights" hidden={tab !== "rights"}>
+        <Card>
+          <fieldset class="tools" disabled={readonly}>
+            <legend>{t("tools")}</legend>
+            {#each TOOLS as tool (tool)}
+              <Checkbox
+                label={t(`tool_${tool}`)}
+                bind:checked={() => form!.tools.includes(tool), (on) => setTool(tool, on)}
+              />
+            {/each}
+            {#each otherTools as tool (tool)}
+              <Checkbox label={tool} checked disabled />
+            {/each}
+          </fieldset>
+        </Card>
+        <Card>
+          <McpChoice bind:chosen={form.mcp} disabled={readonly} />
+        </Card>
+      </div>
 
-      <Card>
-        <details bind:open={advanced}>
-          <summary>{t("advanced")}</summary>
-          <fieldset class="stack" disabled={readonly}>
+      <div class="panel" role="tabpanel" id="panel-caution" aria-labelledby="tab-caution" hidden={tab !== "caution"}>
+        <Card>
+          <PolicyPicker bind:value={form.policy} disabled={readonly} />
+        </Card>
+        <Card>
+          <fieldset disabled={readonly}>
+            <legend>{t("advanced")}</legend>
             <p class="muted">{t("advanced_hint")}</p>
             <Checkbox label={t("can_create_bots")} bind:checked={form.canCreateBots} />
             <datalist id="bot-models">
               {#each models as name (name)}<option value={name}></option>{/each}
             </datalist>
-            <Input
-              label={t("light_model")}
-              hint={t("same_provider")}
-              list="bot-models"
-              mono
-              autocomplete="off"
-              bind:value={form.lightModel}
-            />
-            <Input
-              label={t("judge_model")}
-              hint={t("judge_hint")}
-              list="bot-models"
-              mono
-              autocomplete="off"
-              bind:value={form.judgeModel}
-            />
-            <Input
-              label={t("max_tokens")}
-              inputmode="numeric"
-              error={badNumber(form.maxTokens)}
-              bind:value={form.maxTokens}
-            />
-            <Input
-              label={t("context_window")}
-              inputmode="numeric"
-              error={badNumber(form.contextWindow)}
-              bind:value={form.contextWindow}
-            />
-            <Input
-              label={t("reflect_every")}
-              hint={t("reflect_hint")}
-              inputmode="numeric"
-              error={badNumber(form.reflectEvery, 0)}
-              bind:value={form.reflectEvery}
-            />
+            <div class="fields">
+              <Input
+                label={t("light_model")}
+                hint={t("same_provider")}
+                list="bot-models"
+                mono
+                autocomplete="off"
+                bind:value={form.lightModel}
+              />
+              <Input
+                label={t("judge_model")}
+                hint={t("judge_hint")}
+                list="bot-models"
+                mono
+                autocomplete="off"
+                bind:value={form.judgeModel}
+              />
+              <Input
+                label={t("max_tokens")}
+                inputmode="numeric"
+                error={badNumber("maxTokens")}
+                bind:value={form.maxTokens}
+              />
+              <Input
+                label={t("context_window")}
+                inputmode="numeric"
+                error={badNumber("contextWindow")}
+                bind:value={form.contextWindow}
+              />
+              <Input
+                label={t("reflect_every")}
+                hint={t("reflect_hint")}
+                inputmode="numeric"
+                error={badNumber("reflectEvery")}
+                bind:value={form.reflectEvery}
+              />
+            </div>
           </fieldset>
-        </details>
-      </Card>
+        </Card>
+      </div>
     </form>
   {/if}
-
-  {#snippet footer()}
-    {#if form && !readonly && !failure}
-      <Button variant="primary" type="submit" form="bot" block {busy}>
-        {t(editing ? "save" : "create")}
-      </Button>
-    {/if}
-  {/snippet}
 </Page>
 
 <style>
@@ -286,8 +317,19 @@
     align-items: center;
     min-height: var(--touch-target);
   }
-  form {
+  form,
+  .panel {
+    display: flex;
+    flex-direction: column;
     gap: var(--space-4);
+    min-width: 0;
+  }
+  .panel {
+    /* Below the tabs, which stay in view. */
+    scroll-margin-top: 64px;
+  }
+  .panel[hidden] {
+    display: none;
   }
   .who {
     display: flex;
@@ -304,18 +346,23 @@
   legend {
     margin-bottom: var(--space-2);
     padding: 0;
-    font-size: var(--text-sm);
+    font-size: var(--text-md);
     font-weight: 600;
+  }
+  h3 {
+    font-size: var(--text-md);
+    letter-spacing: normal;
   }
   .tools {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(var(--tile-md), 1fr));
     column-gap: var(--space-3);
   }
-  summary {
-    min-height: var(--touch);
-    align-content: center;
-    font-weight: 600;
-    cursor: pointer;
+  .fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(var(--tile-md), 1fr));
+    gap: var(--space-3);
+    align-items: start;
+    margin-top: var(--space-2);
   }
 </style>

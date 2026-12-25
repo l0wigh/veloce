@@ -64,7 +64,7 @@
     min-height: var(--disc-height);
     padding: 6px var(--space-2);
     border: 0;
-    border-radius: 7px;
+    border-radius: var(--radius-sm);
     background: none;
     color: var(--text-1);
     font-size: var(--text-ui);

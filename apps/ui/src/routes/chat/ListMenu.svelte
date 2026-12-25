@@ -189,7 +189,7 @@
     gap: var(--space-2);
     min-height: var(--disc-height);
     padding: 5px var(--space-2);
-    border-radius: 7px;
+    border-radius: var(--radius-sm);
     line-height: 1.1;
     color: var(--text-1);
     font-size: var(--text-ui);

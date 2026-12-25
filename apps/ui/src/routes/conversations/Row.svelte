@@ -2,9 +2,11 @@
   import Avatar from "../../lib/avatar/Avatar.svelte";
   import type { Conversation } from "../../lib/proto/Conversation";
   import type { ConversationState } from "../../lib/proto/ConversationState";
+  import { router } from "../../lib/router/router.svelte";
   import { session } from "../../lib/stores";
-  import { BotFrame, Button, Chip, ListRow, Icon } from "../../lib/ui";
-  import { folderName, relativeDate } from "./format";
+  import { BotFrame, Button, Icon } from "../../lib/ui";
+  import Tag from "../overview/Tag.svelte";
+  import { folderName, placeOf, relativeDate } from "./format";
   import { t } from "./messages";
 
   let {
@@ -38,90 +40,114 @@
   const paused = $derived(goal?.phase === "paused");
   /** Why it is paused; the reason may come after the phase, with the next list. */
   const why = $derived(paused ? WHY[goal?.reason ?? ""] : undefined);
-  const folder = $derived(
-    c.folder && c.folder !== session.info?.default_folder
-      ? folderName(c.folder)
-      : t("default_folder"),
-  );
+  const place = $derived(placeOf(c.folder, session.info?.default_folder));
+  const folder = $derived(place ? folderName(place) : t("default_folder"));
 </script>
 
-<ListRow href="/c/{c.id}" accent={awaiting || running}>
-  {#snippet leading()}
-    <BotFrame size="lg" bot={c.bot}>
+<li>
+  <a href="/c/{c.id}" onclick={router.follow}>
+    <BotFrame size="md" bot={c.bot}>
       <Avatar
         bot={c.bot}
-        size={28}
+        size={24}
         state={state === "permission" ? "permission" : state === "running" ? "stream" : "idle"}
       />
     </BotFrame>
-  {/snippet}
-  <span class="line">
-    {#if c.unread}<i class="unread" role="img" aria-label={t("unread")} title={t("unread")}></i>{/if}
-    <span class="title">{title}</span>
-    {#if c.updated_at}<span class="date">{relativeDate(c.updated_at, now)}</span>{/if}
-  </span>
-  <span class="meta" title={c.folder}>{c.bot} · {folder}</span>
-  {#if awaiting}
-    <span class="preview asking">{t("asks", { bot: c.bot })}</span>
-  {:else if goal && running}
-    <span class="preview">{t("goal_turn", { n: goal.turn, max: goal.max_turns })}{c.preview ? ` · ${c.preview}` : ""}</span>
-  {:else if why}
-    <span class="preview">{t("goal_paused_why", { why: t(why) })}</span>
-  {:else if c.preview}
-    <span class="preview">{c.preview}</span>
-  {/if}
-  {#if awaiting}
-    <span class="state"><Chip tone="ok">{t("awaiting")}</Chip></span>
-  {:else if running}
-    <span class="state"><Chip tone="ok">{t("goal_running")}</Chip></span>
-  {:else if paused}
-    <span class="state"><Chip>{t("goal_paused")}</Chip></span>
-  {:else if state !== "idle"}
-    <span class="state">
-      <Chip tone={state === "permission" ? "accent" : "ok"}>{t(state)}</Chip>
-    </span>
-  {/if}
-  {#snippet trailing()}
-    {#if onrename || ondelete}
-      <span class="actions">
-        {#if onrename}
-          <Button icon onclick={onrename} aria-label={t("named", { action: t("rename"), title })} title={t("rename")}>
-            <Icon name="edit" />
-          </Button>
-        {/if}
-        {#if ondelete}
-          <Button icon onclick={ondelete} aria-label={t("named", { action: t("delete"), title })} title={t("delete")}>
-            <Icon name="trash" />
-          </Button>
+    <span class="text">
+      <span class="line">
+        {#if c.unread}<i class="unread" role="img" aria-label={t("unread")} title={t("unread")}></i>{/if}
+        <span class="title">{title}</span>
+        {#if c.updated_at}<span class="date">{relativeDate(c.updated_at, now)}</span>{/if}
+      </span>
+      <span class="under">
+        <span class="meta" title={c.folder}>{c.bot} · {folder}</span>
+        {#if awaiting}
+          <Tag tone="work">{t("awaiting")}</Tag>
+        {:else if running}
+          <Tag tone="work">{t("goal_running")}</Tag>
+        {:else if paused}
+          <Tag>{t("goal_paused")}</Tag>
+        {:else if state !== "idle"}
+          <Tag tone={state === "permission" ? "warn" : "work"}>{t(state)}</Tag>
         {/if}
       </span>
-    {/if}
-  {/snippet}
-</ListRow>
+      {#if awaiting}
+        <span class="preview asking">{t("asks", { bot: c.bot })}</span>
+      {:else if goal && running}
+        <span class="preview">{t("goal_turn", { n: goal.turn, max: goal.max_turns })}{c.preview ? ` · ${c.preview}` : ""}</span>
+      {:else if why}
+        <span class="preview">{t("goal_paused_why", { why: t(why) })}</span>
+      {:else if c.preview}
+        <span class="preview">{c.preview}</span>
+      {/if}
+    </span>
+  </a>
+  {#if onrename || ondelete}
+    <span class="actions">
+      {#if onrename}
+        <Button icon onclick={onrename} aria-label={t("named", { action: t("rename"), title })} title={t("rename")}>
+          <Icon name="edit" />
+        </Button>
+      {/if}
+      {#if ondelete}
+        <Button icon onclick={ondelete} aria-label={t("named", { action: t("delete"), title })} title={t("delete")}>
+          <Icon name="trash" />
+        </Button>
+      {/if}
+    </span>
+  {/if}
+</li>
 
 <style>
-  .line {
+  li {
     display: flex;
-    align-items: baseline;
+    align-items: center;
+    gap: var(--space-3);
+    border-bottom: var(--hairline) solid var(--border);
+  }
+  a {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    min-height: 56px;
+    padding: 10px 0;
+    color: inherit;
+    text-decoration: none;
+  }
+  .text {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+  }
+  .line,
+  .under {
+    display: flex;
+    align-items: center;
     gap: var(--space-2);
+    min-width: 0;
   }
   .title,
   .meta,
   .preview {
+    min-width: 0;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
   }
   .title {
     flex: 1;
-    font-weight: 650;
+    font-size: var(--text-md);
+    font-weight: 600;
   }
-  /* A small square-ish dot, as the marks of the sidebar: unread, not urgent. */
+  /* Unread, not urgent. */
   .unread {
-    align-self: center;
     flex-shrink: 0;
-    width: 8px;
-    height: 8px;
+    width: 7px;
+    height: 7px;
     border-radius: 50%;
     background: var(--accent);
   }
@@ -141,20 +167,31 @@
   .asking {
     color: var(--text-1);
   }
-  .state {
-    margin-top: var(--space-1);
-  }
+  /* Apart enough for the invisible 40px tap areas not to overlap. */
   .actions {
     display: flex;
     flex-direction: column;
-    justify-content: center;
-    padding-right: var(--space-1);
-    gap: var(--space-hair);
+    flex-shrink: 0;
+    gap: 10px;
+    padding: 6px var(--space-1) 6px 0;
   }
   @media (min-width: 800px) {
     .actions {
       flex-direction: row;
-      align-items: center;
+    }
+  }
+  /* With a mouse they show on the row pointed at, or reached with the keyboard. */
+  @media (hover: hover) and (pointer: fine) {
+    li:hover .title {
+      color: var(--accent-text);
+    }
+    .actions {
+      opacity: 0;
+      transition: opacity var(--dur-fast) ease;
+    }
+    li:hover .actions,
+    li:focus-within .actions {
+      opacity: 1;
     }
   }
 </style>

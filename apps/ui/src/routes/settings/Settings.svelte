@@ -1,17 +1,16 @@
 <script lang="ts">
+  import { MediaQuery } from "svelte/reactivity";
+  import { router } from "../../lib/router/router.svelte";
   import { Icon, ListRow, Page } from "../../lib/ui";
+  import { categories } from "./categories";
   import { t } from "./messages";
 
-  // The order is the order of the settings, from how Veloce looks to the app itself.
-  const categories = [
-    { href: "/settings/appearance", title: "appearance", description: "appearance_help", icon: "skill" },
-    { href: "/settings/providers", title: "providers", description: "providers_help", icon: "bots" },
-    { href: "/settings/mcp", title: "mcp", description: "mcp_help", icon: "tool-external" },
-    { href: "/settings/usage", title: "usage", description: "usage_help", icon: "overview" },
-    { href: "/settings/limits", title: "limits", description: "limits_help", icon: "goal" },
-    { href: "/settings/devices", title: "devices", description: "devices_help", icon: "memory" },
-    { href: "/settings/application", title: "application", description: "application_help", icon: "upgrade" },
-  ] as const;
+  // A wide screen has the categories beside each of them (SettingsNav): it
+  // opens the first one. This list is for phones.
+  const wide = new MediaQuery("min-width: 800px");
+  $effect(() => {
+    if (wide.current) router.navigate(categories[0].href, { replace: true });
+  });
 </script>
 
 <Page title={t("title")}>
@@ -33,15 +32,10 @@
   .categories {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-3);
+    gap: var(--space-2);
     margin: 0;
     padding: 0;
     list-style: none;
-  }
-  @media (min-width: 800px) {
-    .categories {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
   }
   .icon {
     display: inline-flex;
@@ -50,17 +44,15 @@
     justify-content: center;
     width: var(--frame-md);
     height: var(--frame-md);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--surface-2);
-    color: var(--accent-text);
+    color: var(--text-2);
   }
   strong {
     font-size: var(--text-md);
+    font-weight: 600;
   }
   .description {
     color: var(--text-2);
-    font-size: var(--text-sm);
+    font-size: var(--text-xs);
     line-height: 1.4;
   }
 </style>

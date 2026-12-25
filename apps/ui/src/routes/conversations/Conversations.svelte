@@ -4,15 +4,18 @@
   import UpdateButton from "../../lib/shell/UpdateButton.svelte";
   import { bots, conversations, session } from "../../lib/stores";
   import {
-    Button, confirm, EmptyState, Loading, Page, showError, } from "../../lib/ui";
+    Button, confirm, EmptyState, Icon, Loading, Page, Section, showError,
+  } from "../../lib/ui";
   import Picker from "../../lib/ui/Picker.svelte";
   import type { Conversation } from "../../lib/proto/Conversation";
-  import { botCounts } from "./format";
+  import { botCounts, placeOf } from "./format";
   import { t } from "./messages";
   import Row from "./Row.svelte";
   import RenameModal from "./RenameModal.svelte";
+  import { byDate, matches } from "./search";
 
   let filter = $state<string | null>(null);
+  let query = $state("");
   let renaming = $state.raw<Conversation | null>(null);
   let now = $state(Date.now());
 
@@ -20,8 +23,18 @@
   // The filtered bot may lose its last conversation.
   const active = $derived(counts.some(([bot]) => bot === filter) ? filter : null);
   const shown = $derived(
-    active === null ? conversations.list : conversations.list.filter((c) => c.bot === active),
+    conversations.list.filter(
+      (c) =>
+        (active === null || c.bot === active) &&
+        matches(query, [
+          c.title || t("untitled"),
+          c.bot,
+          placeOf(c.folder, session.info?.default_folder) ?? t("default_folder"),
+          c.preview,
+        ]),
+    ),
   );
+  const groups = $derived(byDate(shown, now));
   // "" stands for every bot.
   const choices = $derived([
     {
@@ -77,8 +90,20 @@
       </EmptyState>
     {/if}
   {:else}
-    {#if counts.length > 1}
-      <div class="filters">
+    <div class="tools">
+      <label class="search">
+        <Icon name="search" size={16} />
+        <input
+          type="search"
+          bind:value={query}
+          aria-label={t("search")}
+          placeholder={t("search")}
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+        />
+      </label>
+      {#if counts.length > 1}
         <Picker
           label={t("filter")}
           icon="bot"
@@ -86,19 +111,38 @@
           value={active ?? ""}
           onchange={(v) => (filter = v || null)}
         />
-      </div>
-    {/if}
-    <ul>
-      {#each shown as c (c.id)}
-        <Row
-          conversation={c}
-          state={conversations.state(c.id)}
-          {now}
-          onrename={session.can("conversation.rename") ? () => (renaming = c) : undefined}
-          ondelete={session.can("conversation.delete") ? () => void remove(c) : undefined}
-        />
-      {/each}
-    </ul>
+      {/if}
+    </div>
+    {#each groups as { group, items } (group)}
+      <Section title={t(group)}>
+        <ul>
+          {#each items as c (c.id)}
+            <Row
+              conversation={c}
+              state={conversations.state(c.id)}
+              {now}
+              onrename={session.can("conversation.rename") ? () => (renaming = c) : undefined}
+              ondelete={session.can("conversation.delete") ? () => void remove(c) : undefined}
+            />
+          {/each}
+        </ul>
+      </Section>
+    {/each}
+    <!-- Always there, so that a screen reader hears it fill. -->
+    <div role="status">
+      {#if shown.length === 0}
+        <EmptyState title={t("none_title")} message={t("none_message")}>
+          <Button
+            onclick={() => {
+              query = "";
+              filter = null;
+            }}
+          >
+            {t("show_all")}
+          </Button>
+        </EmptyState>
+      {/if}
+    </div>
   {/if}
 </Page>
 
@@ -107,15 +151,47 @@
 {/if}
 
 <style>
-  .filters {
+  .tools {
     display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: var(--space-3);
+  }
+  .search {
+    position: relative;
+    display: flex;
+    flex: 1 1 240px;
+    align-items: center;
+    color: var(--text-3);
+  }
+  .search > :global(svg) {
+    position: absolute;
+    left: 11px;
+    pointer-events: none;
+  }
+  input {
+    width: 100%;
+    min-height: var(--touch);
+    padding: 0 var(--space-3) 0 34px;
+    border: var(--hairline) solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--canvas);
+    color: var(--text-1);
+    font-size: var(--text-field);
+  }
+  input::placeholder {
+    color: var(--text-3);
+    opacity: 1;
+  }
+  input:focus {
+    border-color: var(--accent);
+    outline: var(--hairline) solid var(--accent);
+    outline-offset: 0;
   }
   ul {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
     margin: 0;
     padding: 0;
+    border-top: var(--hairline) solid var(--border);
     list-style: none;
   }
 </style>

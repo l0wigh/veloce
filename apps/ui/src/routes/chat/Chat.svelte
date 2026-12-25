@@ -2,6 +2,7 @@
   import { untrack } from "svelte";
   import { isOne } from "../../lib/i18n";
   import { chats, conversations, overview, pendingRequests, session, ui } from "../../lib/stores";
+  import { sidePanel } from "../../lib/stores/sidePanel.svelte";
   import { awaited, lastReply } from "../../lib/stores/transcript";
   import {
     Avatar,
@@ -30,6 +31,9 @@
   import InfoCard from "./InfoCard.svelte";
   import { t } from "./messages";
   import { follows } from "./scroll";
+  import { sideCount } from "./side/derive";
+  import SidePanel from "./side/SidePanel.svelte";
+  import { provideSide } from "./sideLink";
   import { lastChange } from "./tools";
   import Thread from "./Thread.svelte";
   import { undone } from "./undone.svelte";
@@ -38,6 +42,7 @@
   const id = $derived(Number(params.id));
 
   $effect(() => void chats.open(id));
+  provideSide((tab, target) => sidePanel.open(params.id, tab, target));
   // Again once read and at the end of a turn, which closes what it left open.
   $effect(() => {
     void [chats.views[id]?.loading, chats.views[id]?.running];
@@ -77,6 +82,8 @@
   /** The last segment of the folder: the whole path is in the info card. */
   const folderName = $derived(folder.replace(/\/+$/, "").split("/").pop() || folder);
   const expected = $derived(view ? awaited(view) : []);
+  const sideItems = $derived(view && !view.error ? sideCount(view.items) : 0);
+  const sideLabel = $derived(t(isOne(sideItems) ? "panel_one" : "panel_other", { n: sideItems }));
 
   // Only the last reply can be undone, and only if it changed files.
   const change = $derived.by(() => {
@@ -246,103 +253,128 @@
     {:else if running}
       <Chip tone="accent">{t("working")}</Chip>
     {/if}
+    {#if sideItems > 0}
+      <Button
+        small
+        aria-label={sideLabel}
+        title={sideLabel}
+        aria-expanded={sidePanel.view(params.id).open}
+        onclick={() => sidePanel.toggle(params.id)}
+      >
+        <Icon name="panel" />
+        <span class="wide">{sideLabel}</span>
+        <span class="narrow">{sideItems}</span>
+      </Button>
+    {/if}
   {/snippet}
 </PageHeader>
 
 <svelte:window ondragover={keep} ondrop={keep} ondragend={() => (dragging = false)} />
 
-<!-- The button of the composer does the same without a pointer. -->
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div
-  class="zone"
-  ondragover={over}
-  ondragleave={(e) => {
-    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) dragging = false;
-  }}
-  ondrop={drop}
->
-  {#if info && bot}
-    <InfoCard {bot} {folder} model={conversation?.model ?? undefined} {island} onclose={() => showInfo(false)} />
-  {/if}
-  {#if dragging}
-    <div class="drop" role="status">{t("drop_here")}</div>
-  {/if}
-  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+<div class="split">
+  <!-- The button of the composer does the same without a pointer. -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
-    class="scroll"
-    {@attach autoscroll}
-    onscroll={(e) => {
-      const box = e.currentTarget;
-      pinned = follows(pinned, lastTop, box);
-      lastTop = box.scrollTop;
+    class="zone"
+    ondragover={over}
+    ondragleave={(e) => {
+      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) dragging = false;
     }}
-    onclick={(e) => {
-      // Opening details is reading: stay there.
-      if ((e.target as Element).closest("summary")) pinned = false;
-    }}
+    ondrop={drop}
   >
-    <div class="column">
-      {#if !view || (view.loading && view.items.length === 0)}
-        <div class="center"><Spinner size={28} /></div>
-      {:else if view.error}
-        <EmptyState title={t("load_failed")} message={view.error}>
-          <Button variant="primary" onclick={() => chats.open(id)}>{t("retry")}</Button>
-          <!-- A provider removed since it was chosen must not lock the conversation. -->
-          {#if conversations.get(id)?.model && session.can("conversation.set_model")}
-            <Button onclick={useBotModel}>{t("use_bot_model")}</Button>
-          {/if}
-          <a href="/" onclick={router.follow}>{t("back_list")}</a>
-        </EmptyState>
-      {:else}
-        <Thread
-          {view}
-          {bot}
-          {folder}
-          {running}
-          expected={expected}
-          {undoable}
-          {undoing}
-          onundo={undo}
-        />
-      {/if}
-    </div>
-  </div>
-
-  <div class="footer" {@attach clearance}>
-    <div class="column">
-      {#if !pinned}
-        <div class="latest"><Button small onclick={toLatest}><Icon name="down" /> {t("latest")}</Button></div>
-      {/if}
-      <!-- The floating cards open above this stack. -->
-      <div class="floats">
-        {#if view && !view.error}
-          {#key id}<CallsBar items={view.items} />{/key}
-        {/if}
-        {#if conversation && view && !view.error}
-          <GoalBar
-            {id}
+    {#if info && bot}
+      <InfoCard {bot} {folder} model={conversation?.model ?? undefined} {island} onclose={() => showInfo(false)} />
+    {/if}
+    {#if dragging}
+      <div class="drop" role="status">{t("drop_here")}</div>
+    {/if}
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+    <div
+      class="scroll"
+      {@attach autoscroll}
+      onscroll={(e) => {
+        const box = e.currentTarget;
+        pinned = follows(pinned, lastTop, box);
+        lastTop = box.scrollTop;
+      }}
+      onclick={(e) => {
+        // Opening details is reading: stay there.
+        const target = e.target as Element;
+      const box = e.currentTarget;
+      // A line that unfolds counts too, once there is something to scroll.
+      const unfolds = target.closest('button[aria-expanded="false"]') && box.scrollHeight > box.clientHeight;
+      if (target.closest("summary") || unfolds) pinned = false;
+      }}
+    >
+      <div class="column">
+        {#if !view || (view.loading && view.items.length === 0)}
+          <div class="center"><Spinner size={28} /></div>
+        {:else if view.error}
+          <EmptyState title={t("load_failed")} message={view.error}>
+            <Button variant="primary" onclick={() => chats.open(id)}>{t("retry")}</Button>
+            <!-- A provider removed since it was chosen must not lock the conversation. -->
+            {#if conversations.get(id)?.model && session.can("conversation.set_model")}
+              <Button onclick={useBotModel}>{t("use_bot_model")}</Button>
+            {/if}
+            <a href="/" onclick={router.follow}>{t("back_list")}</a>
+          </EmptyState>
+        {:else}
+          <Thread
+            {view}
             {bot}
-            goal={conversation.goal_state}
-            awaiting={waitsForAnswer(conversation.awaiting_answer, running)}
-          />
-        {/if}
-        {#if conversation && !view.error && session.can("message.send")}
-          <Composer
-            bind:this={composer}
-            {id}
-            {bot}
+            {folder}
             {running}
-            reasoning={conversation.reasoning}
-            model={chosen(conversation)}
-            plan={conversation.plan ?? false}
-            goal={!goalFree(conversation.goal_state)}
-            onsent={toLatest}
+            expected={expected}
+            {undoable}
+            {undoing}
+            onundo={undo}
           />
         {/if}
       </div>
     </div>
-  </div>
 
+    <div class="footer" {@attach clearance}>
+      <div class="column">
+        {#if !pinned}
+          <div class="latest"><Button small onclick={toLatest}><Icon name="down" /> {t("latest")}</Button></div>
+        {/if}
+        <!-- The floating cards open above this stack. -->
+        <div class="floats">
+          <!-- One strip for the goal and the calls; absent while there is neither. -->
+          <div class="strip">
+            {#if conversation && view && !view.error}
+              <GoalBar
+                {id}
+                {bot}
+                goal={conversation.goal_state}
+                awaiting={waitsForAnswer(conversation.awaiting_answer, running)}
+              />
+            {/if}
+            {#if view && !view.error}
+              {#key id}<CallsBar items={view.items} />{/key}
+            {/if}
+          </div>
+          {#if conversation && !view.error && session.can("message.send")}
+            <Composer
+              bind:this={composer}
+              {id}
+              {bot}
+              {running}
+              reasoning={conversation.reasoning}
+              model={chosen(conversation)}
+              plan={conversation.plan ?? false}
+              goal={!goalFree(conversation.goal_state)}
+              onsent={toLatest}
+            />
+          {/if}
+        </div>
+      </div>
+    </div>
+
+  </div>
+  {#if sidePanel.view(params.id).open && view && !view.error}
+    <SidePanel id={params.id} items={view.items} />
+  {/if}
 </div>
 
 {#if report}
@@ -365,7 +397,37 @@
 
 
 <style>
+  /* Positioned: below 1024px the side view lies over the thread. */
+  .split {
+    position: relative;
+    display: flex;
+    flex: 1;
+    min-height: 0;
+  }
+  .narrow {
+    display: none;
+  }
+  @media (max-width: 799px) {
+    .wide {
+      display: none;
+    }
+    .narrow {
+      display: inline;
+    }
+  }
+  .strip {
+    position: relative;
+    display: flex;
+    min-width: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--canvas);
+  }
+  .strip:not(:has(> :global(.frame))) {
+    display: none;
+  }
   .zone {
+    min-width: 0;
     position: relative;
     display: flex;
     flex-direction: column;
@@ -403,31 +465,30 @@
   .column {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 18px;
     width: 100%;
     max-width: var(--column-width);
     margin: 0 auto;
   }
-  /* The prompt floats over the thread, on its fade: the fade hides what scrolls under it. */
+  /* The prompt sits over the bottom of the thread, under a filet. */
   .footer {
     position: absolute;
     right: 0;
     bottom: 0;
     left: 0;
     z-index: 2;
-    padding: var(--fade-height) var(--space-5) var(--space-3);
-    background: var(--fade-bottom);
-    pointer-events: none;
+    padding: var(--space-2) var(--space-5) var(--space-4);
+    border-top: 1px solid var(--border);
+    background: var(--canvas);
   }
   @media (max-width: 799px) {
     .footer {
-      padding: 22px var(--space-4) max(var(--space-3), env(safe-area-inset-bottom));
+      padding: var(--space-2) var(--space-3) max(var(--space-3), env(safe-area-inset-bottom));
     }
   }
   .footer .column {
+    position: relative;
     gap: var(--space-2);
-    max-width: 760px;
-    pointer-events: auto;
   }
   .floats {
     position: relative;
@@ -460,9 +521,11 @@
     height: var(--touch-target);
     transform: translateY(-50%);
   }
+  /* Above the footer, in the bottom right corner of the thread. */
   .latest {
-    display: flex;
-    justify-content: center;
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + var(--space-4));
   }
   .center {
     display: flex;

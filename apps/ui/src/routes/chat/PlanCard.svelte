@@ -7,6 +7,7 @@
   import { goalFree } from "./goals";
   import MessageActions from "./MessageActions.svelte";
   import { t } from "./messages";
+  import { sideLink } from "./sideLink";
   import type { Card as PlanCardData } from "./plans";
 
   /**
@@ -14,7 +15,9 @@
    * text goes through `Markdown` (sanitized), the keys sit below the card.
    * `running`: a turn is under way, nothing can be decided.
    */
-  let { card, id, running }: { card: PlanCardData; id: number; running: boolean } = $props();
+  let { card, id, running, callId }: { card: PlanCardData; id: number; running: boolean; callId: string } =
+    $props();
+  const side = sideLink();
 
   let busy = $state(false);
   async function decide(call: () => Promise<void>) {
@@ -95,6 +98,9 @@
           {t("plan_finish")}
         </Button>
       {/if}
+      {#if side && card.kind === "plan"}
+        <Button small onclick={() => side("plan", callId)}><Icon name="panel" />{t("side_open")}</Button>
+      {/if}
       <MessageActions text={card.text} />
     </div>
   </section>
@@ -116,6 +122,9 @@
     flex-direction: column;
     gap: var(--space-2);
     min-width: 0;
+  }
+  .plan[data-plan="plan"] > :global(.card) {
+    border-color: var(--plan-border);
   }
   .inner {
     display: flex;

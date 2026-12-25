@@ -21,6 +21,11 @@ export function folderName(path: string): string {
   return path.split(/[/\\]/).filter(Boolean).pop() ?? path;
 }
 
+/** The folder of a conversation; `undefined` for the default one, which goes by that name. */
+export function placeOf(folder: string | null, fallback?: string): string | undefined {
+  return folder && folder !== fallback ? folder : undefined;
+}
+
 /** The bots that have conversations, with how many each has, by name. */
 export function botCounts(list: { bot: string }[]): [string, number][] {
   const counts = new Map<string, number>();

@@ -187,6 +187,25 @@ export type McpIssue =
   | "max_output"
   | "long";
 
+/** The folding blocks of the form that hold fields. */
+export type McpBlock = "connection" | "secrets" | "limits";
+
+/** The block where the field of an issue is: it opens to show it. */
+export function issueBlock(issue: McpIssue): McpBlock {
+  switch (issue) {
+    case "secret_name":
+    case "secret_twice":
+    case "bearer_name":
+    case "client_secret_name":
+      return "secrets";
+    case "timeout":
+    case "max_output":
+      return "limits";
+    default:
+      return "connection";
+  }
+}
+
 /** The first thing wrong with a form, or `null`. The server checks all again. */
 export function validate(form: McpForm, taken: readonly string[] = []): McpIssue | null {
   if (!NAME.test(form.name) || form.name.length > NAME_MAX) return "name";

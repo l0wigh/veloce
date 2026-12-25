@@ -440,25 +440,22 @@
 {/if}
 
 <style>
-  /* The island of the mock-up: radius 16, a strong filet, the floating shadow. The
-     focus is one filet of the accent, at half strength, all around: no line, no
-     glow at the bottom. */
+  /* A sober box: one filet, violet all along in plan mode. */
   form {
     display: flex;
     flex-direction: column;
-    border: 1px solid var(--line-strong);
-    border-radius: var(--radius-lg);
-    background: var(--card);
-    box-shadow: var(--float-shadow);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
+    background: var(--canvas);
     transition: border-color var(--dur-fast) ease;
   }
   /* A floating list that holds the focus is not the field: the filet stays. */
   form:focus-within:not(:has(:global(.popup):focus-within)) {
     border-color: var(--accent-focus);
   }
-  /* Plan mode: only the focus filet changes, to the soft violet. */
-  form.plan:focus-within:not(:has(:global(.popup):focus-within)) {
-    border-color: var(--plan-focus);
+  form.plan,
+  form.plan:focus-within {
+    border-color: var(--plan);
   }
   .files {
     padding: var(--space-2) var(--space-3) 0;
@@ -495,7 +492,8 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-2);
-    padding: 6px 10px 10px;
+    padding: 6px var(--space-2);
+    border-top: 1px solid var(--border);
     min-width: 0;
   }
   .left,
@@ -512,7 +510,7 @@
     flex-shrink: 0;
     gap: var(--space-2);
   }
-  /* The send key: a PBT key of the accent, 42×34. Nothing at hover; it sinks when pressed. */
+  /* The send key. */
   .action {
     position: relative;
     display: grid;
@@ -526,10 +524,6 @@
     background: var(--key-primary-bg);
     color: var(--on-accent);
     cursor: pointer;
-    transform: translateY(0);
-    transition:
-      transform var(--dur-press) ease-out,
-      box-shadow var(--dur-press) ease-out;
   }
   /* Invisible: the tap area reaches 40px without making the key bigger. */
   .action::after {

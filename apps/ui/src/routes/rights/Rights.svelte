@@ -85,7 +85,7 @@
   {/each}
 {/snippet}
 
-<Page title={t("title")} back="/bots">
+<Page title={t("title")} back="/bots" backOnDesktop>
   {#if session.info && !allowed}
     <EmptyState title={t("unsupported")} />
   {:else if !bots.loaded || !session.info}
@@ -107,7 +107,7 @@
         <thead>
           <tr>
             <th scope="col">{t("tool")}</th>
-            <th scope="col">{t("all")}</th>
+            <th scope="col" class="all">{t("all")}</th>
             {#each sorted as bot (bot)}
               {@const details = rights.details[bot]}
               <th scope="col">
@@ -116,7 +116,7 @@
                   <span>{bot}</span>
                 </a>
                 {#if details}
-                  <small class="muted" title={botText(`policy_${details.spec.policy}`)}>
+                  <small class:risky={details.spec.policy === "yolo"} title={botText(`policy_${details.spec.policy}`)}>
                     {t(`profile_${details.spec.policy}`)}
                   </small>
                   {#if details.project}<Chip tone="info">{botText("project")}</Chip>{/if}
@@ -132,7 +132,7 @@
             {@const state = rights.all(sorted, tool)}
             <tr>
               <th scope="row">{label(tool)}</th>
-              <td>
+              <td class="all">
                 <label>
                   <input
                     type="checkbox"
@@ -151,15 +151,15 @@
         <tbody class="apart">
           <tr>
             <th scope="row">{label("create_bots")}</th>
-            <td></td>
+            <td class="all"></td>
             {@render boxes("create_bots")}
           </tr>
         </tbody>
       </table>
     </ScrollX></div>
 
-    <p class="muted">{t("note_new")}</p>
-    <p class="muted">{t("note_call")}</p>
+    <p class="note">{t("note_new")}</p>
+    <p class="note">{t("note_call")}</p>
   {/if}
 </Page>
 
@@ -169,12 +169,13 @@
     min-width: 0;
     overflow: hidden;
     border: var(--hairline) solid var(--border);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-md);
   }
   table {
     width: 100%;
     border-collapse: separate;
     border-spacing: 0;
+    font-size: var(--text-sm);
   }
   th,
   td {
@@ -191,17 +192,46 @@
     min-width: var(--table-label-width);
     max-width: var(--table-label-width);
     border-right: var(--hairline) solid var(--border);
-    background: var(--surface-1);
+    background: var(--canvas);
     text-align: left;
-    font-weight: 400;
+    font-weight: 500;
+    line-height: 1.3;
   }
-  thead th {
+  @media (min-width: 800px) {
+    tr > th:first-child {
+      width: var(--tile-md);
+      min-width: var(--tile-md);
+      max-width: var(--tile-md);
+      padding-left: var(--space-3);
+    }
+  }
+  thead th,
+  thead tr > th:first-child {
+    padding-block: var(--space-2);
+    background: var(--surface);
+    color: var(--text-2);
+    font-size: var(--text-xs);
+    font-weight: 600;
     vertical-align: bottom;
-    font-size: var(--text-sm);
+  }
+  /* Acts on every bot: set apart from the bots' own columns. */
+  tbody .all {
+    background: var(--surface);
+  }
+  .all {
+    border-right: var(--hairline) solid var(--border);
+  }
+  tbody:not(.apart) tr:last-child > * {
+    border-bottom: 0;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    tbody tr:hover > * {
+      background: var(--surface-hover);
+    }
   }
   .apart th,
   .apart td {
-    border-top: var(--rule-thick) solid var(--border);
+    border-top: var(--hairline) solid var(--border-strong);
     border-bottom: 0;
   }
   a {
@@ -212,13 +242,22 @@
     max-width: var(--table-column-max);
     min-height: var(--touch);
     margin: 0 auto;
-    color: inherit;
+    gap: var(--space-1);
+    color: var(--text-1);
     overflow-wrap: anywhere;
     text-decoration: none;
   }
   small {
     display: block;
+    color: var(--text-2);
     font-weight: 400;
+  }
+  .risky {
+    color: var(--danger-text);
+  }
+  .note {
+    color: var(--text-2);
+    font-size: var(--text-xs);
   }
   label {
     display: grid;
@@ -227,10 +266,15 @@
     min-height: var(--touch);
     cursor: pointer;
   }
+  label:has(input:disabled) {
+    cursor: not-allowed;
+  }
   input {
     width: var(--check-size);
     height: var(--check-size);
     margin: 0;
+    /* Reached with the keyboard, a box is not left under the fixed column. */
+    scroll-margin-left: calc(var(--tile-md) + var(--space-3));
     accent-color: var(--accent);
   }
 </style>

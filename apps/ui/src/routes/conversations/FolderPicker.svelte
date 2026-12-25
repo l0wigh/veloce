@@ -115,13 +115,23 @@
 </section>
 
 <style>
-  .small {
+  h2 {
     font-size: var(--text-sm);
+    font-weight: 600;
+    letter-spacing: normal;
+  }
+  .small {
+    font-size: var(--text-xs);
   }
   .current {
     display: flex;
     align-items: center;
     gap: var(--space-2);
+    min-height: var(--touch);
+    padding: 0 6px 0 var(--space-3);
+    border: var(--hairline) solid var(--border);
+    border-radius: var(--radius-sm);
+    font-size: var(--text-sm);
   }
   .name {
     flex: 1;
@@ -135,17 +145,24 @@
     align-items: flex-end;
     gap: var(--space-2);
   }
+  /* As high as the field beside it. */
+  .path > :global(.key) {
+    min-height: var(--touch);
+  }
   .where {
     overflow-wrap: anywhere;
   }
   ul {
     max-height: var(--list-max-height);
     margin: 0;
-    padding: var(--space-1);
+    padding: 0;
     overflow-y: auto;
     border: var(--hairline) solid var(--border);
     border-radius: var(--radius-sm);
     list-style: none;
+  }
+  li + li {
+    border-top: var(--hairline) solid var(--border);
   }
   li button {
     display: flex;
@@ -153,20 +170,25 @@
     gap: var(--space-2);
     width: 100%;
     min-height: var(--touch);
-    padding: 0 var(--space-2);
+    padding: 0 var(--space-3);
     border: 0;
-    border-radius: var(--radius-xs);
     background: none;
+    font-size: var(--text-sm);
     text-align: left;
     cursor: pointer;
     overflow-wrap: anywhere;
   }
+  /* Inside: the list clips what goes past its edge. */
+  li button:focus-visible {
+    outline-offset: calc(-1 * var(--focus-width));
+  }
   @media (hover: hover) and (pointer: fine) {
     li button:hover {
-      background: var(--surface-2);
+      background: var(--surface-hover);
     }
   }
   .none {
-    padding: var(--space-2);
+    padding: 10px var(--space-3);
+    font-size: var(--text-sm);
   }
 </style>

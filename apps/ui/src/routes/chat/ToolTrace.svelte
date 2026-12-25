@@ -10,6 +10,7 @@
   import { visible } from "../permissions/visible";
   import Cartouche from "./Cartouche.svelte";
   import { t } from "./messages";
+  import { sideLink } from "./sideLink";
   import { baseName, cleanText, lookOf } from "./toolkit";
   import { describe, status, title, type ToolStatus } from "./tools";
 
@@ -26,6 +27,13 @@
 
   let open = $state(false);
   const described = $derived(describe(block.name, block.args));
+  const side = sideLink();
+  /** The file of a write or an edit: the side view has its changes. */
+  const changedPath = $derived(
+    (described.tool === "write" || described.tool === "edit") && block.result?.isError === false
+      ? described.target
+      : "",
+  );
   const progress = $derived(status(block, running));
   /** The request of this call, in the conversation on screen (`/c/<id>`). */
   const review = () =>
@@ -117,6 +125,9 @@
         <CopyButton text={copyable.text} />
       </div>
     {/if}
+    {#if changedPath && side}
+      <div><Button small onclick={() => side("code", changedPath)}><Icon name="panel" />{t("side_open")}</Button></div>
+    {/if}
     <ScrollX><ToolInput name={block.name} args={block.args} /></ScrollX>
     {#if result}
       <div>
@@ -167,8 +178,7 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
-    padding: var(--space-2) 10px;
-    border-top: 0;
+    padding: var(--space-1) 0;
     color: var(--text-1);
   }
   .head {

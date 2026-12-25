@@ -4,6 +4,9 @@
   import { installPlatform } from "./logic";
   import { t } from "./messages";
 
+  /** Without a card of its own, at the bottom of another one. */
+  let { plain = false }: { plain?: boolean } = $props();
+
   const platform = installPlatform(
     navigator.userAgent,
     navigator.maxTouchPoints,
@@ -11,22 +14,34 @@
   );
 </script>
 
-{#if platform}
-  <Card>
-    <div class="row hint">
-      <Icon name="phone" />
-      <div>
-        <strong>{t("install_title")}</strong>
-        <p class="muted">{t(platform === "ios" ? "install_ios" : "install_android")}</p>
-      </div>
+{#snippet hint()}
+  <div class="hint">
+    <Icon name="phone" />
+    <div>
+      <strong>{t("install_title")}</strong>
+      <p class="muted">{t(platform === "ios" ? "install_ios" : "install_android")}</p>
     </div>
-  </Card>
+  </div>
+{/snippet}
+
+{#if platform && plain}
+  <div class="plain">{@render hint()}</div>
+{:else if platform}
+  <Card>{@render hint()}</Card>
 {/if}
 
 <style>
   .hint {
-    flex-wrap: nowrap;
+    display: flex;
     align-items: flex-start;
     gap: var(--space-3);
+    font-size: var(--text-sm);
+  }
+  .plain {
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--border);
+  }
+  strong {
+    font-weight: 600;
   }
 </style>

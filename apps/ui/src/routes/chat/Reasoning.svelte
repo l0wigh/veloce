@@ -37,7 +37,6 @@
 <style>
   .thought {
     min-width: 0;
-    padding: var(--space-2) 10px 0;
     color: var(--text-2);
     font-size: var(--text-xs);
   }
