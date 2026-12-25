@@ -33,6 +33,11 @@ describe("placeOf", () => {
     expect(placeOf(tool({ result: ok }), false, () => true)).toBe("shown");
   });
 
+  it("keeps the work in the background in sight, even before its bot says anything", () => {
+    const background = { ticket: 1, over: false } as ToolBlock["background"];
+    expect(placeOf(tool({ name: "ask", result: ok, background }), true, none)).toBe("shown");
+  });
+
   it("keeps a call to another bot out of the group", () => {
     const delegated = { kind: "turn" as const, key: "t", bot: "b", status: "done" as const, blocks: [] };
     expect(placeOf(tool({ name: "ask", result: ok, delegated }), false, none)).toBe("shown");

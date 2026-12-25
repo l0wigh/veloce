@@ -4,6 +4,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { newConversation, say } from "./helpers";
+import { tappable, token } from "./mockup";
 import { bot, DESKTOP, expect, PHONE, test } from "./veloce";
 
 const SHOTS = "/var/tmp/orion-shot";
@@ -132,12 +133,16 @@ for (const [device, options] of [
     await noOverflow(page, width);
 
     // Measures: the selected key, the keys under the card.
+    const radius = await token(page, "var(--radius-sm)", "border-top-left-radius");
     const button = await size(approve(page));
-    expect(button.height).toBeGreaterThanOrEqual(30);
-    expect(button.radius).toBe("7px");
+    expect(button.height).toBeGreaterThanOrEqual(28);
+    expect(button.radius).toBe(radius);
+    expect(await tappable(approve(page))).toBe(true);
     const copy = await size(card(page, "plan").locator("..").getByRole("button", { name: "Copy" }).last());
-    expect(copy.width).toBe(34);
-    expect(copy.height).toBe(34);
+    const key = await token(page, "var(--key-icon)", "width");
+    expect(`${copy.width}px`).toBe(key);
+    expect(`${copy.height}px`).toBe(key);
+    expect(await tappable(card(page, "plan").locator("..").getByRole("button", { name: "Copy" }).last())).toBe(true);
     for (const [name, value] of THEMES) {
       await theme(page, value);
       await approve(page).scrollIntoViewIfNeeded();
@@ -186,8 +191,9 @@ for (const [device, options] of [
     await expect(finish(page)).toBeVisible();
     await idle(page);
     const done = await size(finish(page));
-    expect(done.height).toBeGreaterThanOrEqual(30);
-    expect(done.radius).toBe("7px");
+    expect(done.height).toBeGreaterThanOrEqual(28);
+    expect(done.radius).toBe(radius);
+    expect(await tappable(finish(page))).toBe(true);
     await noOverflow(page, width);
     await page.reload();
     await expect(finish(page)).toBeVisible();

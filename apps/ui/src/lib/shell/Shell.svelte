@@ -40,22 +40,6 @@
     ui.islandExtra = (asked || requests) && pillHeight ? pillHeight + 8 : 0;
   });
 
-  const drawer = (dialog: HTMLDialogElement) => {
-    dialog.showModal();
-    return () => dialog.close();
-  };
-  // Gone with a change of screen, or when the window becomes wide.
-  $effect(() => {
-    void router.path;
-    ui.drawerOpen = false;
-  });
-  $effect(() => {
-    const wide = matchMedia("(min-width: 800px)");
-    const close = () => (ui.drawerOpen = false);
-    wide.addEventListener("change", close);
-    return () => wide.removeEventListener("change", close);
-  });
-
   // A server without any bot yet: the first-run assistant, once.
   let welcomed = false;
   $effect(() => {
@@ -79,34 +63,6 @@
     }),
   );
 </script>
-
-{#snippet recents()}
-  {#each conversations.list.slice(0, 15) as c (c.id)}
-    {@const state = conversations.state(c.id)}
-    {@const title = c.title || t("untitled")}
-    <a
-      href="/c/{c.id}"
-      onclick={router.follow}
-      aria-current={router.path === `/c/${c.id}`}
-      title={bots.roles[c.bot] ? `${title} — ${c.bot}, ${bots.roles[c.bot]}` : `${title} — ${c.bot}`}
-      aria-label={title}
-    >
-      <span class="lcd" style:--tint={(bots.looks[c.bot] ?? defaultLook(c.bot)).body}>
-        <Avatar
-          bot={c.bot}
-          size={24}
-          state={state === "permission" ? "permission" : state === "running" ? "stream" : "idle"}
-        />
-      </span>
-      <span class="title">{title}</span>
-      {#if state === "permission"}
-        <i class="mark warn" aria-hidden="true"></i>
-      {:else if state === "running"}
-        <i class="mark work" aria-hidden="true"></i>
-      {/if}
-    </a>
-  {/each}
-{/snippet}
 
 <div class="shell" class:collapsed={prefs.sidebarCollapsed} class:dock={root} class:full={found?.route.full}>
   <nav aria-label={t("nav")}>
@@ -149,7 +105,31 @@
     <div class="island bottom">
       <h2 class="recent-title">{t("recent")}</h2>
       <div class="recent">
-        {@render recents()}
+        {#each conversations.list.slice(0, 15) as c (c.id)}
+          {@const state = conversations.state(c.id)}
+          {@const title = c.title || t("untitled")}
+          <a
+            href="/c/{c.id}"
+            onclick={router.follow}
+            aria-current={router.path === `/c/${c.id}`}
+            title={bots.roles[c.bot] ? `${title} — ${c.bot}, ${bots.roles[c.bot]}` : `${title} — ${c.bot}`}
+            aria-label={title}
+          >
+            <span class="lcd" style:--tint={(bots.looks[c.bot] ?? defaultLook(c.bot)).body}>
+              <Avatar
+                bot={c.bot}
+                size={24}
+                state={state === "permission" ? "permission" : state === "running" ? "stream" : "idle"}
+              />
+            </span>
+            <span class="title">{title}</span>
+            {#if state === "permission"}
+              <i class="mark warn" aria-hidden="true"></i>
+            {:else if state === "running"}
+              <i class="mark work" aria-hidden="true"></i>
+            {/if}
+          </a>
+        {/each}
       </div>
       <div class="tools">
         <QuotasHud place="sidebar" />
@@ -194,36 +174,6 @@
     {/if}
   </main>
 </div>
-
-{#if ui.drawerOpen}
-  <dialog
-    class="drawer"
-    aria-label={t("nav")}
-    {@attach drawer}
-    oncancel={(e) => {
-      e.preventDefault();
-      ui.drawerOpen = false;
-    }}
-    onclick={(e) => e.target === e.currentTarget && (ui.drawerOpen = false)}
-  >
-    <div class="drawer-body">
-      <div class="head">
-        <div class="brand"><Logo size={22} /><span>veloce</span></div>
-        <Button icon aria-label={t("menu_close")} title={t("menu_close")} onclick={() => (ui.drawerOpen = false)}>
-          <Icon name="close" />
-        </Button>
-      </div>
-      <Button variant="primary" block href="/new" onclick={router.follow}><Icon name="plus" />{t("new_chat")}</Button>
-      <h2 class="recent-title">{t("recent")}</h2>
-      <div class="recent">{@render recents()}</div>
-      <div class="tools">
-        <QuotasHud place="drawer" />
-        <ProcessesButton place="drawer" />
-        <UpdateButton place="drawer" />
-      </div>
-    </div>
-  </dialog>
-{/if}
 
 <PermissionsModal />
 
@@ -524,32 +474,6 @@
   .label.short {
     display: none;
   }
-  .drawer {
-    width: 280px;
-    max-width: calc(100% - 48px);
-    height: 100dvh;
-    max-height: none;
-    margin: 0;
-    padding: 0;
-    border: 0;
-    border-right: 1px solid var(--border);
-    background: var(--surface);
-    color: var(--text-1);
-  }
-  .drawer::backdrop {
-    background: var(--overlay);
-  }
-  .drawer-body {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    height: 100%;
-    padding: calc(10px + env(safe-area-inset-top, 0px)) var(--space-2) calc(10px + env(safe-area-inset-bottom, 0px));
-  }
-  .drawer .recent a {
-    min-height: var(--touch);
-  }
-
   @media (max-width: 799px) {
     .shell {
       flex-direction: column-reverse;
@@ -563,7 +487,7 @@
     .full nav,
     .shell:not(.dock) nav,
     .island.bottom,
-    nav .head,
+    .head,
     .new {
       display: none;
     }

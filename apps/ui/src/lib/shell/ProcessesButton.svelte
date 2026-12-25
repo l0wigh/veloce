@@ -7,7 +7,7 @@
   import { t } from "./messages";
 
   /** The sidebar of a wide screen, or the top bar of a narrow one. */
-  let { place }: { place: "sidebar" | "topbar" | "drawer" } = $props();
+  let { place }: { place: "sidebar" | "topbar" } = $props();
 
   let open = $state(false);
   /** Whose last lines are shown. */
@@ -67,7 +67,7 @@
 
 {#if processes.list.length > 0}
   <div class={place}>
-    <Button block={place !== "topbar"} onclick={() => (open = true)}>
+    <Button block={place === "sidebar"} onclick={() => (open = true)}>
       {t(place === "topbar" ? "processes_short" : "processes")}
       <span class="count">{processes.list.length}</span>
     </Button>

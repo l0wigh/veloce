@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { newConversation, say } from "./helpers";
+import { tappable } from "./mockup";
 import { bot, DESKTOP, expect, PHONE, test } from "./veloce";
 
 for (const [device, options] of [["phone", PHONE], ["desktop", DESKTOP]] as const) {
@@ -21,7 +22,8 @@ for (const [device, options] of [["phone", PHONE], ["desktop", DESKTOP]] as cons
     const key = card.getByRole("link", { name: `Download ${name}` });
     await expect(key).toHaveAttribute("download", name);
     // A key a finger can hit, and no sideways scroll.
-    expect((await key.boundingBox())!.height).toBeGreaterThanOrEqual(34);
+    expect((await key.boundingBox())!.height).toBeGreaterThanOrEqual(32);
+    expect(await tappable(key)).toBe(true);
     const box = (await card.boundingBox())!;
     expect(box.x + box.width).toBeLessThanOrEqual(options.viewport!.width);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

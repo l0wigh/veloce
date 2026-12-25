@@ -130,7 +130,7 @@ test("a file sent while the bot works", async ({ browsers }) => {
   const page = await browsers.paired(PHONE);
   await newConversation(page, "runner");
   await say(page, "runner", '!call shell {"command":"sleep 4"}');
-  await expect(page.locator(".cartouche[aria-busy='true']")).toBeVisible();
+  await expect(page.locator(".steps[aria-busy='true']")).toBeVisible();
   await bring(page, "paste", "image.png");
   await expect(chips(page).locator("img")).toBeVisible();
   // On a phone, a long name stays inside the card and the buttons on one line.

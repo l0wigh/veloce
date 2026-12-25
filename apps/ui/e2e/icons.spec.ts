@@ -1,23 +1,18 @@
-// The sidebar (open and folded) draws the same 16×16 pixel icons as the mobile dock;
-// the prompt's expand key is ⤢ then ⤡. Crisp, whole pixels, the colour of the text.
+// The sidebar (open and folded) draws the same 16×16 line icons as the mobile dock;
+// the prompt's expand key is ⤢ then ⤡. One path each, the colour of the text.
 import type { Page } from "@playwright/test";
 import { newConversation } from "./helpers";
+import { openSteps, tappable, token } from "./mockup";
 import { bot, DESKTOP, expect, PHONE, test } from "./veloce";
 
 const THEMES = ["nocturne", "daylight"] as const;
 const theme = (page: Page, name: (typeof THEMES)[number]) =>
   page.evaluate((t) => (document.documentElement.dataset.theme = t), name);
 
-type Rects = string[][];
-/** The rects of every icon under `selector`, as "x,y,w,h". */
-const rects = (page: Page, selector: string): Promise<Rects> =>
+/** The drawing of every icon under `selector`: its paths. */
+const drawings = (page: Page, selector: string): Promise<string[]> =>
   page.evaluate(
-    (s) =>
-      [...document.querySelectorAll(s)].map((svg) =>
-        [...svg.querySelectorAll("rect")].map((r) =>
-          ["x", "y", "width", "height"].map((a) => r.getAttribute(a)).join(","),
-        ),
-      ),
+    (s) => [...document.querySelectorAll(s)].map((svg) => [...svg.querySelectorAll("path")].map((p) => p.getAttribute("d")).join(" ")),
     selector,
   );
 
@@ -33,9 +28,10 @@ const tabs = (page: Page) =>
         svg: { x: sr.x, y: sr.y, w: sr.width, h: sr.height, cx: sr.x + sr.width / 2, cy: sr.y + sr.height / 2 },
         link: { cx: ar.x + ar.width / 2, cy: ar.y + ar.height / 2 },
         label: { cy: lr.y + lr.height / 2, visible: lr.width > 0 && getComputedStyle(label).display !== "none" },
-        shape: getComputedStyle(svg).shapeRendering,
+        box: svg.getAttribute("viewBox"),
         paths: svg.querySelectorAll("path").length,
-        fills: [...svg.querySelectorAll("rect")].map((x) => getComputedStyle(x).fill),
+        stroke: getComputedStyle(svg).stroke,
+        fill: getComputedStyle(svg).fill,
         iconColor: getComputedStyle(svg).color,
         linkColor: getComputedStyle(a).color,
       };
@@ -44,17 +40,17 @@ const tabs = (page: Page) =>
 
 const SIDEBAR = "nav ul li svg";
 
-async function phoneRects(browsers: { paired: (o: typeof PHONE) => Promise<Page> }) {
+async function phoneIcons(browsers: { paired: (o: typeof PHONE) => Promise<Page> }) {
   const phone = await browsers.paired(PHONE);
   await phone.goto("/");
   await expect(phone.locator(SIDEBAR)).toHaveCount(5);
-  return rects(phone, SIDEBAR);
+  return drawings(phone, SIDEBAR);
 }
 
 for (const name of THEMES) {
-  test(`${name}: the sidebar and the rail draw the dock's crisp pixel icons`, async ({ veloce, browsers }) => {
+  test(`${name}: the sidebar and the rail draw the dock's line icons`, async ({ veloce, browsers }) => {
     await veloce.install({ atlas: bot("atlas") });
-    const dock = await phoneRects(browsers);
+    const dock = await phoneIcons(browsers);
     expect(dock.every((r) => r.length > 0)).toBe(true);
 
     const page = await browsers.paired(DESKTOP);
@@ -66,15 +62,14 @@ for (const name of THEMES) {
         await expect(page.getByRole("button", { name: "Show the sidebar" })).toBeVisible();
       }
       await expect(page.locator(SIDEBAR)).toHaveCount(5);
-      expect(await page.locator("nav li path").count()).toBe(0);
-      expect(await rects(page, SIDEBAR)).toEqual(dock);
+      expect(await drawings(page, SIDEBAR)).toEqual(dock);
       const all = await tabs(page);
       for (const [i, tab] of all.entries()) {
         const where = `${folded ? "rail" : "open"} #${i}`;
         expect([tab.svg.w, tab.svg.h], where).toEqual([16, 16]);
-        expect(Number.isInteger(tab.svg.x) && Number.isInteger(tab.svg.y), `${where} at ${tab.svg.x},${tab.svg.y}`).toBe(true);
-        expect(tab.shape, where).toBe("crispedges");
-        expect(tab.paths, where).toBe(0);
+        expect(tab.box, where).toBe("0 0 24 24");
+        expect(tab.paths, where).toBe(1);
+        expect(tab.fill, where).toBe("none");
         if (folded) {
           expect(Math.abs(tab.svg.cx - tab.link.cx), where).toBeLessThanOrEqual(0.5);
           expect(Math.abs(tab.svg.cy - tab.link.cy), where).toBeLessThanOrEqual(0.5);
@@ -84,24 +79,24 @@ for (const name of THEMES) {
           expect(Math.abs(tab.svg.cy - tab.label.cy), where).toBeLessThanOrEqual(1);
         }
       }
-      // fill = currentColor: idle (Bots), hovered (Bots), current (Chats). Overview comes first.
+      // stroke = currentColor: idle (Bots), hovered (Bots), current (Chats). Overview comes first.
       const bots = page.locator("nav ul li a").nth(2);
       const state = async (i: number) => (await tabs(page))[i];
       let tab = await state(2);
       expect(tab.iconColor).toBe(tab.linkColor);
-      expect(tab.fills.every((f) => f === tab.linkColor)).toBe(true);
+      expect(tab.stroke).toBe(tab.linkColor);
       const idle = tab.linkColor;
       await bots.hover();
       await expect.poll(async () => (await state(2)).linkColor).not.toBe(idle);
       tab = await state(2);
       expect(tab.iconColor).toBe(tab.linkColor);
-      expect(tab.fills.every((f) => f === tab.linkColor)).toBe(true);
+      expect(tab.stroke).toBe(tab.linkColor);
       await page.mouse.move(700, 400);
       await expect.poll(async () => (await state(2)).linkColor).toBe(idle);
       await expect(page.locator("nav ul li a").nth(1)).toHaveAttribute("aria-current", "true");
       tab = await state(1);
       expect(tab.iconColor).toBe(tab.linkColor);
-      expect(tab.fills.every((f) => f === tab.linkColor)).toBe(true);
+      expect(tab.stroke).toBe(tab.linkColor);
     }
   });
 
@@ -113,19 +108,21 @@ for (const name of THEMES) {
       await theme(page, name);
       const key = page.getByRole("button", { name: "Enlarge the message field" });
       const svg = key.locator("svg");
-      const read = () => rects(page, `button[aria-pressed] svg`).then((r) => r[0]);
-      await expect(svg.locator("rect")).toHaveCount(8);
+      const read = () => drawings(page, "button[aria-pressed] svg").then((d) => d[0]);
+      await expect(svg.locator("path")).toHaveCount(1);
+      await expect(svg).toHaveAttribute("width", "16");
+      await expect(svg).toHaveAttribute("height", "16");
+      expect(await tappable(key)).toBe(true);
       const out = await read();
-      const send = (await rects(page, `button[aria-label="Send"] svg`))[0];
+      const send = (await drawings(page, `button[aria-label="Send"] svg`))[0];
       expect(out).not.toEqual(send);
       await key.click();
       const back = page.getByRole("button", { name: "Shrink the message field" });
       await expect(back).toHaveAttribute("aria-pressed", "true");
-      await expect(back.locator("svg rect")).toHaveCount(8);
+      await expect(back.locator("svg path")).toHaveCount(1);
       const inward = await read();
       expect(inward).not.toEqual(out);
       expect(inward).not.toEqual(send);
-      expect(new Set(inward).size).toBe(8);
       await back.click();
       await expect(page.getByRole("button", { name: "Enlarge the message field" })).toBeVisible();
       expect(await read()).toEqual(out);
@@ -136,9 +133,9 @@ for (const name of THEMES) {
 // ---------------------------------------------------------------- the judge's mark
 type Verdict = "sure" | "unsure" | "refused";
 const MARKS = {
-  sure: { rects: "check", label: "Checked automatically", color: "--accent-text" },
-  unsure: { rects: "question", label: "Automatic check: not sure", color: "--accent-warn" },
-  refused: { rects: "cross", label: "Automatic check: not sure, then refused", color: "--danger" },
+  sure: { label: "Checked automatically", color: "--accent-text" },
+  unsure: { label: "Automatic check: not sure", color: "--accent-warn" },
+  refused: { label: "Automatic check: not sure, then refused", color: "--danger" },
 } as const;
 
 /** A page whose first tool call is told judged as `verdict` (the judge is not run here). */
@@ -167,10 +164,9 @@ async function judged(page: Page, verdict: Verdict) {
   });
 }
 
-const ICONS: Record<string, string[]> = {};
 for (const name of THEMES) {
   for (const [verdict, mark] of Object.entries(MARKS) as [Verdict, (typeof MARKS)[Verdict]][]) {
-    test(`${name}: the judge's ${verdict} mark is a pixel icon that never covers the title`, async ({ veloce, browsers }) => {
+    test(`${name}: the judge's ${verdict} mark is a line icon that never covers the title`, async ({ veloce, browsers }) => {
       await veloce.install({ atlas: bot("atlas", "yolo") });
       for (const device of [DESKTOP, PHONE]) {
         const page = await browsers.paired(device);
@@ -180,24 +176,24 @@ for (const name of THEMES) {
         await page.getByRole("textbox", { name: "Message atlas" }).fill(`!call write ${JSON.stringify({ path: "a-rather-long-name-of-a-file-in-some/deep/folder/for-the-title.txt", content: "a" })}`);
         await page.getByRole("button", { name: "Send" }).click();
         const icon = page.getByRole("img", { name: mark.label });
+        // A call let through or waiting is folded with the steps; a refused one stays in sight.
+        if (verdict !== "refused") {
+          await expect(page.locator(".steps > button.summary")).toHaveCount(1);
+          await openSteps(page);
+        }
         await expect(icon).toHaveCount(1);
         await expect(page.getByText("Checked automatically")).toHaveCount(0);
         await expect(icon).toHaveAttribute("title", mark.label);
-        const got = await icon.evaluate((el, token) => {
+        const got = await icon.evaluate((el) => {
           const svg = el.querySelector("svg")!;
-          const probe = document.createElement("i");
-          probe.style.color = `var(${token})`;
-          document.body.append(probe);
-          const want = getComputedStyle(probe).color;
-          probe.remove();
-          return { n: svg.querySelectorAll("rect").length, paths: svg.querySelectorAll("path").length, w: svg.getBoundingClientRect().width, color: getComputedStyle(svg).color, want, fill: getComputedStyle(svg.querySelector("rect")!).fill };
-        }, mark.color);
-        expect(got.paths).toBe(0);
-        expect(got.n).toBeGreaterThan(4);
-        expect(got.w).toBe(16);
-        expect(got.color).toBe(got.want);
-        expect(got.fill).toBe(got.want);
-        ICONS[`${verdict}`] = [String(got.n)];
+          const r = svg.getBoundingClientRect();
+          return { paths: svg.querySelectorAll("path").length, w: r.width, h: r.height, color: getComputedStyle(svg).color, stroke: getComputedStyle(svg).stroke };
+        });
+        const want = await token(page, `var(${mark.color})`);
+        expect(got.paths).toBe(1);
+        expect([got.w, got.h]).toEqual([16, 16]);
+        expect(got.color).toBe(want);
+        expect(got.stroke).toBe(want);
         // Title, mark and state never overlap, and nothing overflows the line.
         const line = icon.locator("xpath=ancestor::div[contains(@class,'cartouche')]");
         await expect(line).toHaveCount(1);

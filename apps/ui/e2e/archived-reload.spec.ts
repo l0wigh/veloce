@@ -118,8 +118,10 @@ for (const [device, options] of [["desktop", DESKTOP], ["phone", PHONE]] as cons
       await expect(page.getByText("lead is finished.")).toBeVisible({ timeout: 30_000 });
       await expect(page.locator(BAR)).toBeHidden({ timeout: 10_000 });
 
+      // A flat line: 28px with a mouse, 40px under a finger.
+      const least = device === "phone" ? 40 : 28;
       const before = await folded(page);
-      expect(before.height).toBeGreaterThanOrEqual(40);
+      expect(before.height).toBeGreaterThanOrEqual(least);
       expect(before.height).toBeLessThanOrEqual(48);
       expect(before.name).toBe("x was consulted");
       expect(before.state).toMatch(/^\d+ s$/);
@@ -130,7 +132,7 @@ for (const [device, options] of [["desktop", DESKTOP], ["phone", PHONE]] as cons
       await page.reload();
       await expect(page.getByText("lead is finished.")).toBeVisible();
       const after = await folded(page);
-      expect(after.height).toBeGreaterThanOrEqual(40);
+      expect(after.height).toBeGreaterThanOrEqual(least);
       expect(after.height).toBeLessThanOrEqual(48);
       expect({ ...after, state: "" }).toEqual({ ...before, state: "" });
       expect(after.state).toMatch(/^\d+ s$/);
@@ -186,7 +188,7 @@ test("a conversation kept before traces existed still shows its exchange", async
     expect(line.name).toBe("x was consulted");
     expect(line.state).toBe("");
     expect(line.avatar).toBe(1);
-    expect(line.height).toBeGreaterThanOrEqual(40);
+    expect(line.height).toBeGreaterThanOrEqual(28);
     expect(line.height).toBeLessThanOrEqual(48);
     await expect(page.getByText("Ask x")).toHaveCount(0);
     await page.locator(FOLDED).locator(":scope > button.row").click();

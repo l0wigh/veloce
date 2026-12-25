@@ -1,4 +1,4 @@
-// The overview page: bots at work and the one they consult, a permission answered
+// The overview page: bots at work and the one they consult, a permission opened
 // from the page, a question, and a conversation that turns unread then read.
 // Screenshots of the page go to /var/tmp/overview-shots/.
 import { mkdirSync } from "node:fs";
@@ -102,7 +102,7 @@ async function shoot(page: Page, name: string) {
   await page.setViewportSize(DESKTOP.viewport!);
 }
 
-test("a bot and the two it consults, a permission answered from the page", async ({
+test("a bot and the two it consults, a permission reviewed from the page", async ({
   veloce,
   browsers,
 }) => {
@@ -141,9 +141,15 @@ test("a bot and the two it consults, a permission answered from the page", async
   await expect(waiting).toContainText("left.txt");
   await expect(card).toContainText("Needs your OK");
   await shoot(page, "permission");
-  await waiting.getByRole("button", { name: "Allow" }).click();
+  // It is not answered blind: the window shows what is asked.
+  await expect(waiting.getByRole("button", { name: /Allow|Deny/ })).toHaveCount(0);
+  await waiting.getByRole("button", { name: /^Review/ }).click();
+  const request = page.getByRole("dialog", { name: "Your permission is needed" });
+  await expect(request).toContainText("left.txt");
+  await request.getByRole("button", { name: "Allow", exact: true }).click();
   await expect(waiting).toHaveCount(0);
   await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page).toHaveURL(/\/overview$/);
 
   await model.release("left");
   await model.release("right");
@@ -166,18 +172,49 @@ test("a bot and the two it consults, a permission answered from the page", async
   model.close();
 });
 
-test("a refused permission is refused from the page too", async ({ veloce, browsers }) => {
+test("« Review » opens the request of its row, and a refusal leaves the other one waiting", async ({
+  veloce,
+  browsers,
+}) => {
   await veloce.install({ careful: bot("careful", "strict") });
   const page = await browsers.paired(PHONE);
-  await newConversation(page, "careful");
-  await say(page, "careful", `!call write ${JSON.stringify({ path: "no.txt", content: "no" })}`);
-  await expect(page.getByRole("button", { name: "Look at the request" })).toBeVisible();
   await page.goto("/overview");
   const waiting = page.locator('li.ask[data-kind="permission"]');
-  await expect(waiting).toContainText("no.txt");
-  await waiting.getByRole("button", { name: "Deny" }).click();
+  // One after the other: the first is the one the window shows when none is chosen.
+  for (const [i, path] of ["first.txt", "second.txt"].entries()) {
+    const { id } = await veloce.rpc<{ id: number }>("conversation.create", { bot: "careful" });
+    await veloce.rpc("message.send", {
+      conversation: id,
+      text: `!call write ${JSON.stringify({ path, content: "no" })}`,
+    });
+    await expect(waiting).toHaveCount(i + 1);
+  }
+  const row = (path: string) => waiting.filter({ hasText: path });
+  const request = page.getByRole("dialog", { name: "Your permission is needed" });
+  for (const path of ["first.txt", "second.txt"]) {
+    await row(path).getByRole("button", { name: /^Review/ }).click();
+    await expect(request.locator("pre").first()).toContainText(path);
+    await page.keyboard.press("Escape");
+    await expect(request).toHaveCount(0);
+    await expect(waiting).toHaveCount(2);
+  }
+
+  await row("second.txt").getByRole("button", { name: /^Review/ }).click();
+  await expect(request.locator("pre").first()).toContainText("second.txt");
+  await request.getByRole("button", { name: "Deny" }).click();
+  await expect(row("second.txt")).toHaveCount(0);
+  // The window goes on to the one that is left; hidden, it still waits.
+  await expect(request.locator("pre").first()).toContainText("first.txt");
+  await page.keyboard.press("Escape");
+  await expect(request).toHaveCount(0);
+  await expect(row("first.txt")).toHaveCount(1);
+  await expect(page.locator("[data-conversation]")).toHaveCount(1);
+
+  await row("first.txt").getByRole("button", { name: /^Review/ }).click();
+  await request.getByRole("button", { name: "Deny" }).click();
   await expect(waiting).toHaveCount(0);
-  await expect(page.locator('[data-conversation]')).toHaveCount(0);
+  await expect(request).toHaveCount(0);
+  await expect(page.locator("[data-conversation]")).toHaveCount(0);
 });
 
 test("a question waits under « Waiting for you » and opens its conversation", async ({

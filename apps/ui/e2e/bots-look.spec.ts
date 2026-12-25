@@ -1,5 +1,5 @@
-// Step 8: pixel companions and the "Appearance" section of the bot editor.
-// The numbers are those of the mock-up (measured in /var/tmp/step8-spec/ref8.json).
+// Pixel companions and the "Appearance" section of the bot editor. The corners
+// are those of the tokens (src/lib/theme/tokens.css).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
@@ -23,6 +23,10 @@ async function drag(page: Page, from: [number, number], to: [number, number]) {
   await page.mouse.up();
 }
 
+/** A length of the tokens, as written there. */
+const token = (page: Page, name: string) =>
+  page.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name);
+
 const rows = (page: Page) =>
   page.evaluate(() => {
     const out: string[] = [];
@@ -40,7 +44,7 @@ const drawing = (page: Page) =>
     ps.map((p) => p.getAttribute("d")),
   );
 
-test("the default companion comes from the name; the editor measures as the mock-up", async ({ veloce, browsers }) => {
+test("the default companion comes from the name; the editor measures as the tokens", async ({ veloce, browsers }) => {
   await veloce.install({ atlas: bot("atlas"), coder: bot("coder") });
   const page = await browsers.paired(DESKTOP);
   await page.goto("/bots/atlas");
@@ -52,20 +56,20 @@ test("the default companion comes from the name; the editor measures as the mock
   // Asked 28, drawn 24: two whole pixels per cell at this screen ratio of 1.
   expect(svg!.w).toBe(24);
   const frame = await box(page, '[data-testid="appearance"] .mood .bot-frame');
-  expect([frame!.w, frame!.h, frame!.css.borderTopLeftRadius, frame!.css.borderTopWidth]).toEqual([44, 44, "10px", "1px"]);
-  // The frame is tinted with the bot's color: not the plain surface of the mock-up.
+  expect([frame!.w, frame!.h, frame!.css.borderTopLeftRadius, frame!.css.borderTopWidth]).toEqual([44, 44, await token(page, "--frame-radius-lg"), "1px"]);
+  // The frame is tinted with the bot's color: not the plain surface.
   expect(frame!.css.backgroundColor).not.toBe((await box(page, '[data-testid="appearance"]'))!.css.backgroundColor);
   // The grid: 12×12, padding 6, gap 2, cells with a 1.5px radius.
   const grid = await box(page, ".grid");
   expect(grid!.css.paddingTop).toBe("6px");
-  expect(grid!.css.borderTopLeftRadius).toBe("9px");
+  expect(grid!.css.borderTopLeftRadius).toBe(await token(page, "--frame-radius-grid"));
   expect(await page.locator(".cell").count()).toBe(144);
   expect((await box(page, ".cell"))!.css.borderTopLeftRadius).toBe("1.5px");
   const c0 = (await box(page, ".cell", 0))!;
   const c1 = (await box(page, ".cell", 1))!;
   expect(+(c1.x - c0.x - c0.w).toFixed(1)).toBe(2);
   const sw = (await box(page, ".swatch"))!;
-  expect([sw.w, sw.h, sw.css.borderTopLeftRadius]).toEqual([24, 24, "6px"]);
+  expect([sw.w, sw.h, sw.css.borderTopLeftRadius]).toEqual([24, 24, await token(page, "--radius-sm")]);
   // Four states, in this order.
   await expect(page.locator(".mood > span:last-child")).toHaveText(["At rest", "Working", "Waiting for approval", "Error"]);
   // The same name gives the same companion, another name another one.

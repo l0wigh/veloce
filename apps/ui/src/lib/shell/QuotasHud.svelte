@@ -10,7 +10,7 @@
   import QuotaGauge from "./QuotaGauge.svelte";
   import { t } from "./messages";
 
-  let { place }: { place: "sidebar" | "mobile" | "drawer" } = $props();
+  let { place }: { place: "sidebar" | "mobile" } = $props();
   let open = $state(false);
 
   const providerName = (q: QuotaStatus) => {
@@ -66,7 +66,7 @@
       onclick={() => (open = true)}
     >
       <span class="pixel-mark" aria-hidden="true"><i></i><i></i><i></i></span>
-      {#if place !== "mobile" && used !== null}
+      {#if place === "sidebar" && used !== null}
         {@const window = {
           kind: "five_hour" as const,
           used_percent: used,
@@ -179,12 +179,9 @@
   .pixel-mark i:nth-child(3) { height: 13px; }
   /* The gauge says it all; without a reading, the words stay. */
   .sidebar .label,
-  .drawer .label,
-  .drawer .quota-button:not([data-tone="unavailable"]) .summary,
   .sidebar .quota-button:not([data-tone="unavailable"]) .summary {
     display: none;
   }
-  .drawer .quota-button,
   .sidebar .quota-button {
     justify-content: space-between;
   }

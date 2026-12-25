@@ -2,10 +2,10 @@
   import type { Snippet } from "svelte";
   import { router } from "../router/router.svelte";
   import QuotasHud from "../shell/QuotasHud.svelte";
-  import { t as shell } from "../shell/messages";
-  import { session, ui } from "../stores";
+  import { session } from "../stores";
   import Button from "./Button.svelte";
   import Icon from "./Icon.svelte";
+  import Logo from "./Logo.svelte";
   import { t } from "./messages";
 
   let {
@@ -46,18 +46,13 @@
 {#snippet head()}
   {#if leading}
     <span class="lead">{@render leading()}</span>
+  {:else if !back}
+    <!-- On a phone the root screens carry the logo; on a desktop the sidebar has it. -->
+    <span class="brand"><Logo size={20} /></span>
   {/if}
   <span class="titles">
     <h1>{title}</h1>
     {#if subtitle}<span class="sub">{subtitle}</span>{/if}
-  </span>
-{/snippet}
-
-{#snippet menu()}
-  <span class="menu">
-    <Button icon aria-label={shell("menu_open")} title={shell("menu_open")} aria-haspopup="dialog" onclick={() => (ui.drawerOpen = true)}>
-      <Icon name="menu" />
-    </Button>
   </span>
 {/snippet}
 
@@ -70,7 +65,6 @@
         </Button>
       </span>
     {/if}
-    {#if !back}{@render menu()}{/if}
     {#if onInfo}
       <button type="button" class="head info" aria-expanded={infoOpen} onclick={onInfo}>{@render head()}</button>
     {:else}
@@ -105,7 +99,7 @@
     border-bottom: var(--hairline) solid var(--border);
     background: var(--canvas);
   }
-  .menu,
+  .brand,
   .back {
     display: flex;
     flex: none;
@@ -115,7 +109,7 @@
       padding: 0 16px;
     }
     .back.phone,
-    .menu {
+    .brand {
       display: none;
     }
   }

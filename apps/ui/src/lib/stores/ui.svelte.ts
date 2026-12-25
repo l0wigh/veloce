@@ -7,9 +7,6 @@ class Ui {
   /** The requests whose toast was closed without an answer. */
   permissionsAway = $state<string[]>([]);
 
-  /** The drawer of a phone: recent conversations, limits, processes, update. */
-  drawerOpen = $state(false);
-
   /** The height the toast or the pill takes under the top bar, set by the shell. */
   islandExtra = $state(0);
 

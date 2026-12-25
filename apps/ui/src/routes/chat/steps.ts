@@ -31,6 +31,8 @@ export function placeOf(block: Block, running: boolean, card: (block: ToolBlock)
   // A call to another bot is an exchange of its own.
   if (block.delegated) return "shown";
   const progress = status(block, running);
+  // Work in the background goes on after its step: its line stays in sight.
+  if (progress === "background") return "shown";
   return progress === "waiting" || progress === "failed" || progress === "refused" ? "shown" : "step";
 }
 

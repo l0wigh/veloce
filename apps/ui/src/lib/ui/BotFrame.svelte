@@ -3,6 +3,7 @@
   import type { Appearance } from "../proto/Appearance";
   import { defaultLook } from "../avatar/look";
   import { bots } from "../stores";
+  import { copyOf } from "../stores/transcript";
 
   // The mini-LCD around a bot's companion: tinted with the bot's color.
   let {
@@ -18,7 +19,9 @@
     children: Snippet;
   } = $props();
 
-  const tint = $derived(look?.body ?? (bot ? (bots.looks[bot] ?? defaultLook(bot)).body : undefined));
+  /** A subagent has the look of its bot. */
+  const name = $derived(bot && (copyOf(bot)?.bot ?? bot));
+  const tint = $derived(look?.body ?? (name ? (bots.looks[name] ?? defaultLook(name)).body : undefined));
 </script>
 
 <span class="bot-frame {size}" style:--tint={tint}>{@render children()}</span>

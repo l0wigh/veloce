@@ -1,4 +1,4 @@
-// The Cron page: add, change, pause and remove a job; run it, stop it, read its
+// The page of the scheduled jobs: add, change, pause and remove a job; run it, stop it, read its
 // past runs; and the ticket of a run in the overview.
 import { mkdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -36,20 +36,25 @@ async function toast(page: Page, text: string | RegExp) {
   await expect(note).toHaveCount(0);
 }
 
+/** The form opens on plain choices; the expression is one tick away. */
+const ADVANCED = "Use a cron expression (advanced)";
+
 test("a job added from the menu, a schedule refused first", async ({ veloce, browsers }) => {
   await veloce.install({ atlas: bot("atlas") });
   const page = await browsers.paired(DESKTOP);
-  await page.getByRole("link", { name: "Cron", exact: true }).click();
+  await page.getByRole("link", { name: "Scheduled jobs", exact: true }).click();
   await expect(page).toHaveURL(/\/cron$/);
-  await expect(page.getByText("No cron job yet")).toBeVisible();
+  await expect(page.getByText("No scheduled job yet")).toBeVisible();
 
   await page.getByRole("button", { name: "+ New" }).click();
-  const form = page.getByRole("dialog", { name: "New cron job" });
+  const form = page.getByRole("dialog", { name: "New scheduled job" });
   // A label begins with the name of its field; the help of a field may name another.
   const field = (label: string) => form.getByLabel(new RegExp(`^${label}`));
   const add = form.getByRole("button", { name: "Add the job" });
   await field("Bot").selectOption("atlas");
   await field("Name").fill("daily");
+  await expect(field("Schedule")).toHaveCount(0);
+  await form.getByRole("checkbox", { name: ADVANCED }).check();
   await field("Schedule").fill("every morning");
   await expect(add).toBeDisabled();
   await field("What the bot is asked").fill("say hello");
@@ -61,13 +66,87 @@ test("a job added from the menu, a schedule refused first", async ({ veloce, bro
   await field("Schedule").fill("*/5 * * * *");
   await add.click();
   await expect(form).toHaveCount(0);
-  await toast(page, "Cron job added.");
+  await toast(page, "Scheduled job added.");
   const daily = card(page, "atlas/daily");
   await expect(daily).toContainText("*/5 * * * *");
   await expect(daily).toContainText("say hello");
   await expect(daily).toContainText("active");
   await expect(daily).toContainText("Its own, made at the first run");
   expect(file(veloce)).toContain('name = "daily"');
+});
+
+test("a schedule in plain choices: every day at a time, then some days of the week", async ({ veloce, browsers }) => {
+  await veloce.install({ atlas: bot("atlas") });
+  const page = await browsers.paired(DESKTOP);
+  await page.goto("/cron");
+  await page.getByRole("button", { name: "+ New" }).click();
+  const added = page.getByRole("dialog", { name: "New scheduled job" });
+  await added.getByLabel(/^Name/).fill("news");
+  await added.getByLabel("Frequency").selectOption({ label: "Every day" });
+  await added.getByLabel(/^What the bot is asked/).fill("read the news");
+  // No time, no job.
+  await added.getByLabel("Time", { exact: true }).fill("");
+  await expect(added.getByRole("button", { name: "Add the job" })).toBeDisabled();
+  await added.getByLabel("Time", { exact: true }).fill("07:45");
+  await added.getByRole("button", { name: "Add the job" }).click();
+  await toast(page, "Scheduled job added.");
+  expect((await jobs(veloce)).map((j) => [j.id, j.schedule])).toEqual([["atlas/news", "45 7 * * *"]]);
+  expect(file(veloce)).toContain('schedule = "45 7 * * *"');
+  const news = card(page, "atlas/news");
+  await expect(news).toContainText(/Every day at 7:45\sAM/);
+  await expect(news).toContainText("45 7 * * *");
+
+  // Opened again: the same choices; another frequency keeps the time.
+  await news.getByRole("button", { name: "Change" }).click();
+  const form = page.getByRole("dialog", { name: "Change news" });
+  await expect(form.getByRole("checkbox", { name: ADVANCED })).not.toBeChecked();
+  await expect(form.getByLabel("Frequency")).toHaveValue("day");
+  await expect(form.getByLabel("Time", { exact: true })).toHaveValue("07:45");
+  await form.getByLabel("Frequency").selectOption({ label: "Every week" });
+  const day = (name: string) => form.getByRole("group", { name: "Days of the week" }).getByRole("button", { name });
+  await expect(day("Monday")).toHaveAttribute("aria-pressed", "true");
+  await day("Monday").click();
+  await expect(form.getByRole("alert")).toHaveText("Choose at least one day.");
+  await expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
+  await day("Sunday").click();
+  await day("Wednesday").click();
+  await form.getByRole("button", { name: "Save" }).click();
+  await toast(page, "Scheduled job saved.");
+  expect((await jobs(veloce))[0].schedule).toBe("45 7 * * 3,0");
+});
+
+test("a schedule the plain choices cannot say opens as it is, and is kept as it is", async ({ veloce, browsers }) => {
+  const odd = "*/20 9-17 * * 1-5";
+  // Another way to write a plain choice: only a new choice rewrites it.
+  const named = "00 09 * * MON-FRI";
+  await veloce.install({ atlas: bot("atlas") + job("odd", odd, "look") + job("named", named, "look") });
+  const page = await browsers.paired(DESKTOP);
+  await page.goto("/cron");
+
+  await card(page, "atlas/odd").getByRole("button", { name: "Change" }).click();
+  let form = page.getByRole("dialog", { name: "Change odd" });
+  const advanced = form.getByRole("checkbox", { name: ADVANCED });
+  await expect(advanced).toBeChecked();
+  // Going back to the choices would lose it.
+  await expect(advanced).toBeDisabled();
+  await expect(form).toContainText("This expression has no equivalent in plain choices");
+  await expect(form.getByLabel(/^Schedule/)).toHaveValue(odd);
+  await expect(form.getByLabel("Frequency")).toHaveCount(0);
+  await form.getByLabel(/^What the bot is asked/).fill("look closer");
+  await form.getByRole("button", { name: "Save" }).click();
+  await toast(page, "Scheduled job saved.");
+
+  await card(page, "atlas/named").getByRole("button", { name: "Change" }).click();
+  form = page.getByRole("dialog", { name: "Change named" });
+  await expect(form.getByLabel("Frequency")).toHaveValue("weekday");
+  await form.getByLabel(/^What the bot is asked/).fill("look closer");
+  await form.getByRole("button", { name: "Save" }).click();
+  await toast(page, "Scheduled job saved.");
+
+  const kept = Object.fromEntries((await jobs(veloce)).map((j) => [j.id, [j.schedule, j.prompt]]));
+  expect(kept).toEqual({ "atlas/odd": [odd, "look closer"], "atlas/named": [named, "look closer"] });
+  expect(file(veloce)).toContain(`schedule = "${odd}"`);
+  expect(file(veloce)).toContain(`schedule = "${named}"`);
 });
 
 test("a job changed, paused, resumed, then removed", async ({ veloce, browsers }) => {
@@ -82,13 +161,16 @@ test("a job changed, paused, resumed, then removed", async ({ veloce, browsers }
 
   await daily.getByRole("button", { name: "Change" }).click();
   const form = page.getByRole("dialog", { name: "Change daily" });
+  await expect(form.getByLabel("Frequency")).toHaveValue("day");
+  await expect(form.getByLabel("Time", { exact: true })).toHaveValue("09:00");
+  await form.getByRole("checkbox", { name: ADVANCED }).check();
   await expect(form.getByLabel(/^Schedule/)).toHaveValue("0 9 * * *");
   await form.getByLabel(/^Schedule/).fill("30 7 * * *");
   await form.getByLabel(/^What the bot is asked/).fill("say good morning");
   await form.getByLabel(/^Conversation/).selectOption(String(id));
   await form.getByRole("checkbox", { name: /Catch up/ }).check();
   await form.getByRole("button", { name: "Save" }).click();
-  await toast(page, "Cron job saved.");
+  await toast(page, "Scheduled job saved.");
   await expect(daily).toContainText("30 7 * * *");
   await expect(daily).toContainText("say good morning");
   await expect(daily.getByRole("link", { name: "Reports" })).toBeVisible();
@@ -118,7 +200,7 @@ test("a job changed, paused, resumed, then removed", async ({ veloce, browsers }
   const weekly = card(page, "atlas/weekly");
   await weekly.getByRole("button", { name: "Remove" }).click();
   await page.getByRole("dialog", { name: "Remove weekly?" }).getByRole("button", { name: "Remove" }).click();
-  await toast(page, "Cron job weekly removed.");
+  await toast(page, "Scheduled job weekly removed.");
   await expect(weekly).toHaveCount(0);
   expect((await jobs(veloce)).map((j) => j.id)).toEqual(["atlas/daily"]);
   expect(file(veloce)).not.toContain('name = "weekly"');
@@ -128,7 +210,7 @@ test("the page loads the jobs again when it is opened", async ({ veloce, browser
   await veloce.install({ atlas: bot("atlas") });
   const page = await browsers.paired(DESKTOP);
   await page.goto("/cron");
-  await expect(page.getByText("No cron job yet")).toBeVisible();
+  await expect(page.getByText("No scheduled job yet")).toBeVisible();
   // Away inside the application, a job comes from elsewhere (a bot, the command line).
   await page.getByRole("link", { name: "Bots", exact: true }).click();
   await expect(page).toHaveURL(/\/bots$/);
@@ -198,7 +280,7 @@ test("« Run now » writes in the conversation of the job; the overview shows a 
   await expect(ticket.locator(".task-detail")).not.toContainText("subagent");
 });
 
-test("on phones: five tabs, the tint follows the current one, nothing is cut", async ({ veloce, browsers }) => {
+test("on phones: five tabs, the current one is marked and named, nothing is cut", async ({ veloce, browsers }) => {
   mkdirSync(SHOTS, { recursive: true });
   await veloce.install({
     atlas: bot("atlas") + job("daily", "0 9 * * 1-5", "Read the news of the day and sum them up in ten lines."),
@@ -211,27 +293,18 @@ test("on phones: five tabs, the tint follows the current one, nothing is cut", a
   const bar = page.locator("nav ul");
   for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 700 });
-    for (const [name, path] of [
+    for (const [name, path, label] of [
       ["Activité", "/overview"],
       ["Discussions", "/"],
       ["Bots", "/bots"],
       ["Réglages", "/settings"],
-      ["Cron", "/cron"],
+      // A short label: the whole name does not fit beside four icons.
+      ["Tâches planifiées", "/cron", "Planifié"],
     ]) {
       await bar.getByRole("link", { name, exact: true }).click();
       await expect(page).toHaveURL(new RegExp(`${path}$`));
-      await expect(bar.locator(".label:visible")).toHaveText([name]);
-      // Once the slide is over, the tint is right under the tab.
-      await expect
-        .poll(() =>
-          bar.evaluate((el) => {
-            const tint = getComputedStyle(el, "::before");
-            const tab = el.querySelector<HTMLElement>('a[aria-current="true"]')!;
-            const off = Math.abs(new DOMMatrix(tint.transform).m41 - tab.offsetLeft);
-            return off <= 1 && Math.abs(parseFloat(tint.width) - tab.offsetWidth) <= 1;
-          }),
-        )
-        .toBe(true);
+      await expect(bar.locator(".label:visible")).toHaveText([label ?? name]);
+      await expect(bar.locator('a[aria-current="true"]')).toHaveAccessibleName(name);
       expect(await bar.evaluate((el) => el.scrollWidth - el.clientWidth), `${name} at ${width}`).toBe(0);
       expect((await bar.boundingBox())!.height, `${name} at ${width}`).toBeLessThan(65);
       const cut = await bar.locator("a").evaluateAll((all) => all.filter((a) => a.scrollWidth > a.clientWidth).length);
@@ -255,7 +328,7 @@ test("a job opens a new dated conversation at each run", async ({ veloce, browse
   await expect(form.getByLabel(/^Title of the conversations/)).toHaveValue("audit ({date})");
   await form.getByLabel(/^Title of the conversations/).fill("Audit ({date})");
   await form.getByRole("button", { name: "Save" }).click();
-  await toast(page, "Cron job saved.");
+  await toast(page, "Scheduled job saved.");
   await expect(audit).toContainText("New at each run: Audit ({date})");
   expect(file(veloce)).toContain('title = "Audit ({date})"');
 

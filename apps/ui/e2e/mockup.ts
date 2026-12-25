@@ -1,5 +1,5 @@
 // Measures of the chat screen, read in the page: what the tests compare with the mock-up.
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 export interface Box {
   x: number;
@@ -65,3 +65,31 @@ export function rgba(color: string): [number, number, number, number] {
 }
 
 export const px = (v: string) => parseFloat(v);
+
+/** What a token gives once computed, as `property` of an element. */
+export const token = (page: Page, value: string, property = "color") =>
+  page.evaluate(
+    ([value, property]) => {
+      const probe = document.createElement("i");
+      probe.style.setProperty(property, value);
+      document.body.append(probe);
+      const found = getComputedStyle(probe).getPropertyValue(property);
+      probe.remove();
+      return found;
+    },
+    [value, property],
+  );
+
+/** The key answers over 40px of height, its invisible tap area included. */
+export const tappable = (key: Locator) =>
+  key.evaluate((el) => {
+    el.scrollIntoView({ block: "center" });
+    const r = el.getBoundingClientRect();
+    return [-19.5, 0, 19.5].every((d) => el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2 + d)));
+  });
+
+/** Opens every folded "N actions" line of the thread. */
+export async function openSteps(page: Page) {
+  const closed = page.locator(".steps > button.summary[aria-expanded='false']");
+  while (await closed.count()) await closed.first().click();
+}

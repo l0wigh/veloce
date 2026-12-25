@@ -1,6 +1,7 @@
 // The MCP servers in the bot editor and in the thread: the tool line, the
 // request for permission, "Always allow", and the lines about a server that
 // could not be used.
+import type { Page } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -23,10 +24,14 @@ const config = `${MOCK}\n[mcp.demo]\ncommand = "${SERVER}"\n`;
 /** A bot that asks before every action, with the server. */
 const careful = `${bot("careful", "strict")}mcp = ["demo"]\n`;
 
+/** The servers are in the third tab of the bot editor. */
+const openRights = (page: Page) => page.getByRole("tab", { name: "Rights & MCP" }).click();
+
 test("the editor of a bot offers the servers", async ({ veloce, browsers }) => {
   await veloce.install({ atlas: bot("atlas") }, config);
   const page = await browsers.paired(PHONE);
   await page.goto("/bots/atlas");
+  await openRights(page);
   const choice = page.locator("[data-mcp-choice]");
   await expect(choice.getByRole("checkbox", { name: "demo" })).not.toBeChecked();
   await expect(choice.getByText("Not started")).toBeVisible();
@@ -37,6 +42,7 @@ test("the editor of a bot offers the servers", async ({ veloce, browsers }) => {
 
   // A server added from elsewhere appears, and one removed leaves the bot's list.
   await page.goto("/bots/atlas");
+  await openRights(page);
   await expect(choice.getByRole("checkbox", { name: "demo" })).toBeChecked();
   await veloce.rpc("mcp.save", { name: "extra", config: { command: SERVER } });
   await expect(choice.getByRole("checkbox", { name: "extra" })).not.toBeChecked();
@@ -69,7 +75,12 @@ test("a tool of a server asks with its server, and Always allow writes one rule"
   await expect(request).toBeHidden();
   expect(read(join(veloce.data, "policy.toml"))).toBe("");
 
-  // The line of the thread: server, tool, and what the server answered.
+  // The line of the thread, folded once done: server, tool, and what the server answered.
+  const steps = page.getByRole("button", { name: /^\d+ actions?$/ });
+  await expect(steps).toHaveText("1 action");
+  await expect(steps).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("button", { name: /demo \u203a echo/ })).toHaveCount(0);
+  await steps.click();
   const line = page.getByRole("button", { name: /demo \u203a echo/ }).first();
   await expect(line).toBeVisible();
   await line.click();
@@ -90,7 +101,7 @@ test("a tool of a server asks with its server, and Always allow writes one rule"
 
   // The next turn does not ask for it, and still asks for the other tools.
   await say(page, "careful", call("echo", { text: "third" }));
-  await expect(page.getByText("third").first()).toBeVisible();
+  await expect(steps).toHaveCount(3);
   await expect(request).toBeHidden();
   await say(page, "careful", call("pid"));
   await look(page);
@@ -149,6 +160,7 @@ for (const [label, options] of [
 
     // The editor, with three servers ticked.
     await page.goto("/bots/careful");
+    await openRights(page);
     const choice = page.locator("[data-mcp-choice]");
     await expect(choice.getByRole("checkbox", { name })).toBeChecked();
     await choice.scrollIntoViewIfNeeded();
@@ -177,6 +189,7 @@ for (const [label, options] of [
     await line.scrollIntoViewIfNeeded();
     fits(await measure('[data-mcp-notice="unavailable"]'), "notice");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(view.width);
+    // Refused: its line stays in view, without unfolding anything.
     await page.getByRole("button", { name: new RegExp(`${name} \u203a`) }).first().scrollIntoViewIfNeeded();
     const tool = await page.evaluate(() => {
       const e = [...document.querySelectorAll("button")].find((b) => /\u203a/.test(b.textContent ?? ""))!;

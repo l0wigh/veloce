@@ -2,7 +2,15 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeOpenAI } from "./fake-openai";
 import { newConversation, say } from "./helpers";
+import type { Page } from "@playwright/test";
 import { bot, DESKTOP, expect, MOCK, PHONE, test } from "./veloce";
+
+/** The editor has four tabs; only the panel of the current one is shown. */
+const openTab = async (page: Page, name: string | RegExp) => {
+  const tab = page.getByRole("tab", { name });
+  await tab.click();
+  await expect(tab).toHaveAttribute("aria-selected", "true");
+};
 
 for (const [name, device] of [["phone", PHONE], ["desktop", DESKTOP]] as const) {
   test(`create, edit and delete a bot (${name})`, async ({ veloce, browsers }) => {
@@ -16,6 +24,8 @@ for (const [name, device] of [["phone", PHONE], ["desktop", DESKTOP]] as const) 
     await page.goto("/bots");
     await page.getByRole("button", { name: "New bot" }).click();
     await page.getByLabel(/^Name/).fill("chef");
+    await expect(page.getByRole("tab")).toHaveText(["Identity & Appearance", "AI & Model", "Rights & MCP", "Caution & Advanced"]);
+    await openTab(page, "AI & Model");
     await page.getByRole("combobox", { name: "Provider" }).selectOption("local");
     // Without its key, the provider lists nothing.
     await page.getByLabel(/^API key/).fill("sk-test");
@@ -23,6 +33,9 @@ for (const [name, device] of [["phone", PHONE], ["desktop", DESKTOP]] as const) 
     await page.getByRole("combobox", { name: "Model", exact: true }).selectOption("tiny-model");
     await page.getByRole("button", { name: /^Thinking:/ }).click();
     await page.getByRole("option", { name: "Light" }).click();
+    await openTab(page, /^Identity/);
+    // What was typed before going to another tab is still there.
+    await expect(page.getByLabel(/^Name/)).toHaveValue("chef");
     await page.getByLabel(/^Personality/).fill("A patient cook.");
     await page.getByLabel(/^Role/).fill("  Head cook ");
     await page.getByRole("button", { name: "Create the bot" }).click();
@@ -35,8 +48,10 @@ for (const [name, device] of [["phone", PHONE], ["desktop", DESKTOP]] as const) 
 
     await page.getByRole("link", { name: /chef/ }).click();
     await expect(page.getByLabel(/^Personality/)).toHaveValue(/A patient cook\./);
-    await expect(page.getByRole("button", { name: "Thinking: Light" })).toBeVisible();
     await page.getByLabel(/^Personality/).fill("A hurried cook.");
+    await openTab(page, "AI & Model");
+    await expect(page.getByRole("button", { name: "Thinking: Light" })).toBeVisible();
+    await openTab(page, /^Caution/);
     await page.getByRole("radio", { name: /Almost always/ }).check();
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page).toHaveURL(/\/bots$/);

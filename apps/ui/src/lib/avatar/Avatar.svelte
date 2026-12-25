@@ -1,5 +1,6 @@
 <script lang="ts">
   import { bots } from "../stores";
+  import { copyOf } from "../stores/transcript";
   import { defaultLook, moodOf, paths, type AvatarState } from "./look";
   import type { Appearance } from "../proto/Appearance";
   import { crisp, screen, snap } from "../ui/pixels.svelte";
@@ -13,7 +14,9 @@
     look,
   }: { bot: string; state?: AvatarState; size?: number; look?: Appearance } = $props();
 
-  const shown = $derived(look ?? bots.looks[bot] ?? defaultLook(bot));
+  // A subagent ("athena#1") is a copy of its bot: it has its look.
+  const name = $derived(copyOf(bot)?.bot ?? bot);
+  const shown = $derived(look ?? bots.looks[name] ?? defaultLook(name));
   const d = $derived(paths(shown));
   const mood = $derived(moodOf(state));
   // Whole device pixels per cell, at this zoom and on this screen.

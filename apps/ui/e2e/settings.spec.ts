@@ -12,7 +12,7 @@ test("language, theme, usage and provider key", async ({ veloce, browsers }) => 
 
   await page.goto("/settings/usage");
   await expect(page.getByText("atlas mock")).toBeVisible();
-  await page.getByLabel("Period").selectOption("7d");
+  await page.getByRole("combobox", { name: "Period" }).selectOption("7d");
   await expect(page.getByText("atlas mock")).toBeVisible();
 
   await page.goto("/settings/providers");

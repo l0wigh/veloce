@@ -346,7 +346,15 @@ for (const [device, options] of [
           .filter((e) => (e as HTMLElement).offsetParent !== null)
           .map((e) => {
             const r = e.getBoundingClientRect();
-            return { name: (e.textContent || e.getAttribute("aria-label") || "").trim().slice(0, 20), h: r.height, tag: e.tagName };
+            // A small key answers over 40px around its middle (its invisible ::after).
+            let tap = r.height;
+            if (e.tagName === "BUTTON" && r.height < 40) {
+              e.scrollIntoView({ block: "center" });
+              const q = e.getBoundingClientRect();
+              const hit = (d: number) => e.contains(document.elementFromPoint(q.x + q.width / 2, q.y + q.height / 2 + d));
+              if (hit(-19.5) && hit(19.5)) tap = 40;
+            }
+            return { name: (e.textContent || e.getAttribute("aria-label") || "").trim().slice(0, 20), h: tap, tag: e.tagName };
           })
           // A checkbox is the visible part of its row, which is the target.
           .filter((x) => x.tag !== "INPUT" && x.h < 30);
