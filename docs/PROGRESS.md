@@ -903,3 +903,6 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 - **Fixed:** a message whose turn failed before any answer is read by the next turn, in a conversation as in a room, even with another model.
 - **Fixed:** the plan mode note was missing from a turn that starts with an answer from the background. `mistral-vibe` got an empty line instead of the one of a goal, and a program that died while it was set up stopped the server. A deleted conversation no longer asks anything.
 - **Limit:** a message left this way is in memory only: a restart of the server before the next turn loses it for the bot, and a page reloaded meanwhile does not show it. Three failures that may come from the message itself drop it. An older Veloce does not read a goal paused for the reason `plan`.
+
+## 2026-12-25 — 0.14.1: version
+- Version 0.14.1, fixes only: spending cap, plan mode and Stop of a goal, messages of a failed turn kept, Mistral Vibe, plan mode note, deleted conversations, answers cut by mistake.
