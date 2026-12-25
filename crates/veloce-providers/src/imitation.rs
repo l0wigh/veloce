@@ -106,7 +106,9 @@ fn find(text: &str, end: bool, first: bool) -> Found {
             None if end => Found::Skip(breaks),
             None | Some(Found::More) => Found::More,
             Some(Found::Cut { call }) => Found::Cut { call },
-            Some(Found::Keep(_) | Found::Skip(_)) => Found::Keep(breaks),
+            // The answer itself starts after them.
+            Some(Found::Skip(bytes)) => Found::Skip(breaks + bytes),
+            Some(Found::Keep(_)) => Found::Keep(breaks),
         };
     }
     let starts = |whole: &str| !end && whole.starts_with(text);
@@ -197,7 +199,8 @@ impl Code {
         if c == '\n' {
             (self.blank, self.opening, self.inline) = (true, false, None);
         } else {
-            self.blank &= c.is_whitespace() || matches!(c, '>' | '-' | '*' | '+');
+            self.blank &=
+                c.is_whitespace() || matches!(c, '>' | '-' | '*' | '+' | '.' | ')' | '0'..='9');
         }
     }
 
@@ -317,6 +320,21 @@ mod tests {
         assert_eq!(kept("<veloce_:tool_call id=\"e\">{}"), cut(""));
         assert_eq!(kept("Sure.\n<br>"), ("Sure.\n".into(), false));
         assert_eq!(kept("Sure.<br/>\n<br />\n"), ("Sure.".into(), false));
+    }
+
+    #[test]
+    fn a_block_of_code_in_a_numbered_list_is_kept() {
+        whole("1. ```xml\n   <veloce:tool_call id=\"a\">\n   ```\nDone");
+        whole("2) ~~~\n   <veloce:tool_call id=\"a\">\n   ~~~\nDone");
+        whole("3 ```a``` b\nDone");
+    }
+
+    #[test]
+    fn an_answer_in_its_element_after_a_line_break_is_kept() {
+        assert_eq!(
+            kept("<br>\n<veloce:assistant>\nHello"),
+            ("Hello".into(), false)
+        );
     }
 
     #[test]
