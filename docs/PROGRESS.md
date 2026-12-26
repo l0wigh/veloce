@@ -926,3 +926,6 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 
 ## 2026-12-26 — 0.14.3: version
 - Version 0.14.3: fixes of the night audit, answers of background bots kept across a restart, incomplete searches said to the bot, Activity in plain words.
+
+## 2026-12-26 — 0.14.4: mobile navigation and prompt
+- Version 0.14.4: floating icon-only mobile navigation capsule; unified floating prompt surface on desktop and mobile, without a horizontal separator or a plan-mode badge.
