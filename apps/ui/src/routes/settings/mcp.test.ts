@@ -303,3 +303,22 @@ describe("the block an issue opens", () => {
     expect(blockOf({ ...stdio(), maxOutput: "lots" })).toBe("limits");
   });
 });
+
+describe("a server written by hand in the file", () => {
+  const config = {
+    command: "sh",
+    args: ["-c", "set -e\nexec server", "", " spaced "],
+    env: { GREETING: " hello ", TEXT: "one\nB=two" },
+  };
+  const editable = { name: "hand", transport: "stdio", config, secrets: [], revision: "r" } as unknown as McpEditable;
+
+  it("keeps the arguments and variables that nobody touched", () => {
+    const form = { ...fromServer(editable), timeout: "30" };
+    expect(validate(form)).toBeNull();
+    expect(toDeclaration(form)).toEqual({ ...config, timeout_s: 30 });
+  });
+  it("reads what was typed instead", () => {
+    const form = { ...fromServer(editable), args: "-v", env: "A=1" };
+    expect(toDeclaration(form)).toEqual({ command: "sh", args: ["-v"], env: { A: "1" } });
+  });
+});

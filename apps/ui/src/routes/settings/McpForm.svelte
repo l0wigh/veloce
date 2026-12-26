@@ -300,6 +300,7 @@
             spellcheck={false}
             mono
             bind:value={form.clientSecret.name}
+            oninput={() => (form.clientSecret.set = holds(form.clientSecret.name.trim()))}
             error={shown("client_secret_name")}
           />
           {#if form.clientSecret.name.trim()}
