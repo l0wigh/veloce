@@ -436,3 +436,25 @@ async fn a_folder_deleted_since_is_not_created_again() {
     assert!(hub.open(id).is_err());
     assert!(!wanted.exists());
 }
+
+#[tokio::test]
+async fn what_was_said_out_loud_is_shown_without_the_instruction() {
+    let (hub, _, _) = hub("spoken");
+    let id = hub.create("a", None).unwrap().id;
+    let mut events = hub.open(id).unwrap().events;
+    hub.say(id, "Ça va ?".into(), None, Vec::new())
+        .await
+        .unwrap();
+    hub.send(id, "typed".into(), None).await.unwrap();
+    let mut seen = Vec::new();
+    while seen.len() < 2 {
+        let event = tokio::time::timeout(Duration::from_secs(5), events.recv());
+        if let Event::UserMessage { text, spoken, .. } = event.await.unwrap().unwrap() {
+            seen.push((text, spoken));
+        }
+    }
+    assert_eq!(
+        seen,
+        [("Ça va ?".into(), true), ("typed".to_owned(), false)]
+    );
+}

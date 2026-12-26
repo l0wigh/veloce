@@ -3,7 +3,7 @@
 mod script;
 
 use script::*;
-use veloce_proto::{Command, ContentPart, Event, Message};
+use veloce_proto::{Command, ContentPart, Message};
 
 fn spoken(messages: &[Message]) -> Vec<bool> {
     let users = messages
@@ -26,20 +26,9 @@ async fn a_spoken_message_asks_for_a_spoken_reply() {
         attachments: Vec::new(),
     };
     send(&mut handle, say).await;
-    let events = finish(&mut handle).await;
-    let heard = events.iter().find_map(|e| match e {
-        Event::UserMessage { text, spoken, .. } => Some((text.clone(), *spoken)),
-        _ => None,
-    });
-    // What the human reads does not hold the instruction.
-    assert_eq!(heard, Some(("Ça va ?".to_owned(), true)));
+    finish(&mut handle).await;
     send(&mut handle, message("and now?")).await;
-    let events = finish(&mut handle).await;
-    assert!(
-        events
-            .iter()
-            .any(|e| matches!(e, Event::UserMessage { spoken: false, .. }))
-    );
+    finish(&mut handle).await;
     let requests = f.script.requests("lead");
     assert_eq!(spoken(&requests[0].messages), [true]);
     assert_eq!(spoken(&requests[1].messages), [true, false]);

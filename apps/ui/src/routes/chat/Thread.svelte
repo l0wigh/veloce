@@ -91,7 +91,7 @@
       {#if item.replied && answers}
         <AnswerCard questions={answers} replies={item.replied.replies} {bot} />
       {:else}
-        <UserMessage text={item.text} files={item.files} />
+        <UserMessage text={item.text} files={item.files} spoken={item.spoken} />
       {/if}
     {:else if item.kind === "nudge"}
       <NudgeLine nudge={item.nudge} />

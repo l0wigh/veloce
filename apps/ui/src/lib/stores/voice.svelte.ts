@@ -5,6 +5,7 @@ import type { VoiceStatus } from "../proto/VoiceStatus";
 import type { RpcClient } from "../rpc/client";
 import { VoiceCall } from "../voice/call.svelte";
 import { keepAwake, openEars, openMouth } from "../voice/open";
+import { seen } from "../voice/seen";
 import { CallError, type CallProblem, type VoiceControl } from "../voice/types";
 import type { ChatStore } from "./chats.svelte";
 
@@ -93,6 +94,8 @@ export class VoiceStore implements VoiceControl {
       this.refused = { conversation, problem: e instanceof CallError ? e.problem : "engine_broken" };
       return;
     }
+    // What is written already is not to be said.
+    call.follow(seen(this.chats.views[conversation], true));
     this.call = call;
     this.awake = keepAwake();
     // Without it, the first sentence only waits a little longer.

@@ -180,6 +180,7 @@ impl Engines {
         );
     }
 
+    #[cfg(test)]
     pub async fn running(&self, package: VoicePackage) -> bool {
         self.slot(package)
             .lock()
