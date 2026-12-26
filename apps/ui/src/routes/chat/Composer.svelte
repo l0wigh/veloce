@@ -453,9 +453,10 @@
   form:focus-within:not(:has(:global(.popup):focus-within)) {
     border-color: var(--accent-focus);
   }
+  /* As specific as the rule above, or the blue wins while typing. */
   form.plan,
-  form.plan:focus-within {
-    border-color: var(--plan);
+  form.plan:focus-within:not(:has(:global(.popup):focus-within)) {
+    border-color: var(--plan-focus);
   }
   .files {
     padding: var(--space-2) var(--space-3) 0;
@@ -524,6 +525,10 @@
     background: var(--key-primary-bg);
     color: var(--on-accent);
     cursor: pointer;
+  }
+  /* Not "Stop", which stays a plain key. */
+  form.plan .action:not(.stoppable) {
+    background: var(--plan-fill);
   }
   /* Invisible: the tap area reaches 40px without making the key bigger. */
   .action::after {
