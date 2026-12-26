@@ -6,7 +6,7 @@
 
 use std::ffi::OsString;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use veloce_proto::VoicePackage;
 
@@ -40,13 +40,18 @@ impl Package {
     }
 }
 
-pub const ALL: [VoicePackage; 2] = [VoicePackage::Whisper, VoicePackage::Pocket];
+pub const ALL: [VoicePackage; 3] = [
+    VoicePackage::Whisper,
+    VoicePackage::Pocket,
+    VoicePackage::PocketEnglish,
+];
 
 /// For a human.
 pub fn name(id: VoicePackage) -> &'static str {
     match id {
         VoicePackage::Whisper => "Whisper base",
         VoicePackage::Pocket => "Pocket TTS",
+        VoicePackage::PocketEnglish => "Pocket TTS English",
     }
 }
 
@@ -55,10 +60,11 @@ pub fn slug(id: VoicePackage) -> &'static str {
     match id {
         VoicePackage::Whisper => "whisper",
         VoicePackage::Pocket => "pocket",
+        VoicePackage::PocketEnglish => "pocket-english",
     }
 }
 
-/// `whisper` or `pocket`.
+/// `whisper`, `pocket` or `pocket-english`.
 pub fn from_slug(text: &str) -> Option<VoicePackage> {
     ALL.into_iter().find(|id| slug(*id) == text)
 }
@@ -71,49 +77,100 @@ pub fn supported() -> bool {
     false
 }
 
-/// Name, size and SHA-256 of the voices of Pocket TTS, the default one first.
-const VOICES: &[(&str, u64, &str)] = &[
+/// Name, size, then SHA-256 in French and in English of the voices of Pocket
+/// TTS, the default one first. Both languages have the same size.
+const VOICES: &[(&str, u64, &str, &str)] = &[
     (
         "estelle",
         7_571_256,
         "d9efd55657f74ba9483caec23f9fd1d155e121b058feef86af3760d54ea8aa15",
+        "20c008682e0ffff57fc642fa8c61f711b1789bd0f42c50d0d0c5e55ae09fbc67",
     ),
     (
         "jean",
         6_096_696,
         "698dd19a1a4e0ab59f7a82d245caa3130390d1d1d09d49d134c036069b2aceef",
+        "61a8e5b72bdffc69d58b6dc070e0b2e46ad9fc70c420916ab19f40fe111287ec",
     ),
     (
         "cosette",
         6_244_152,
         "e3c3d60c8c494592f03b2e9b1e963a90b6953229b78d6f6889898066129ebc89",
+        "5f0a7ce2562a9320f026bd0694c8cc18f14e8140795f46e08eddb4f1fd410aed",
     ),
     (
         "marius",
         6_244_152,
         "f2b741148f2bc01f617e0aedfc5767f477b150b36f98490fa49f8ed0a39556fd",
+        "05621a1fa88bfe110063dd6fd206d0262891e374a36a04edc309317e961f14c9",
     ),
     (
         "eponine",
         6_932_280,
         "8e216220a7e8a69f7aa01ec85db2e63a445f9af6b907c43640a53a1889e6125b",
+        "ea923ff050147966af1c7ebd0978fd16f099ead813dfcd1fd2f927d709307f50",
     ),
     (
         "javert",
         6_145_848,
         "de53da3263a749289bfed884faab4aba87541133828af506412f88becd3adbc1",
+        "2bfe465c053195e9650cbdee889de3c941971ced3f2c69f71ad3e91cde202948",
     ),
     (
         "fantine",
         6_440_760,
         "2ebba7baef8586851c589226e58414b21386a20dbac4c45746cd4317e51ff57b",
+        "2c3cde0d2324a9bf4d77dc28f9bfb9fe78e8e1f8c29a412f035fb4855b09fda3",
     ),
     (
         "charles",
         6_195_000,
         "956942f32745023f512ca99a45514648c8bbf4a4edc5bb5fdcb7c1a5dd5fbf97",
+        "007c66f069aa3a564139974e5d4e1e1902ae95d91e76963bee64f4309a75cf8f",
     ),
 ];
+
+/// The voice of that name, if Veloce has it.
+pub fn voice(name: &str) -> Option<&'static str> {
+    VOICES.iter().map(|v| v.0).find(|known| *known == name)
+}
+
+/// The voice an engine is started with.
+pub fn default_voice() -> &'static str {
+    VOICES[0].0
+}
+
+/// Where a voice is in the folder of a package of Pocket TTS.
+pub fn voice_file(name: &str) -> String {
+    format!("voices/{name}.safetensors")
+}
+
+/// Home of Pocket TTS, in the folder of its package: only its cache is there.
+pub const CACHE_HOME: &str = "cache";
+
+const HUB: &str = "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve";
+/// Commit, then size and SHA-256 of a file of a language.
+type Frozen = (&'static str, u64, &'static str);
+
+/// Model, tokenizer and voices of a language of Pocket TTS.
+fn language(
+    language: &str,
+    model: Frozen,
+    tokenizer: Frozen,
+    voices: &str,
+    sha256: impl Fn(&(&str, u64, &'static str, &'static str)) -> &'static str,
+) -> Vec<Piece> {
+    let url = |commit: &str, file: &str| format!("{HUB}/{commit}/languages/{language}/{file}");
+    let mut pieces: Vec<Piece> = [("model.safetensors", model), ("tokenizer.json", tokenizer)]
+        .into_iter()
+        .map(|(file, (commit, size, sum))| piece(file, &url(commit, file), size, sum))
+        .collect();
+    pieces.extend(VOICES.iter().map(|v| {
+        let file = format!("embeddings/{}.safetensors", v.0);
+        piece(&voice_file(v.0), &url(voices, &file), v.1, sha256(v))
+    }));
+    pieces
+}
 
 pub fn voices() -> Vec<String> {
     VOICES.iter().map(|(name, ..)| (*name).to_owned()).collect()
@@ -159,57 +216,62 @@ pub fn package(id: VoicePackage) -> Package {
             ],
         },
         VoicePackage::Pocket => {
-            const HUB: &str =
-                "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve";
-            let mut pieces = vec![
-                Piece {
-                    unpack: keep(&["*/LICENSE", "*/pocket-tts"]),
-                    ..piece(
-                        "program.tar.gz",
-                        "https://github.com/kyutai-labs/pocket-tts/releases/download/v4.0.1/pocket-tts-3.3.0-x86_64-unknown-linux-gnu.tar.gz",
-                        8_641_335,
-                        "9abff0aa138a804e44052952d8c3bdaae247fb267ca8f4b83fe178897d1a0559",
-                    )
-                },
-                piece(
-                    "model.safetensors",
-                    &format!(
-                        "{HUB}/1e08e6a23401048648a9fdcfde2f89348215c2a7/languages/french/model.safetensors"
-                    ),
+            let mut pieces = vec![Piece {
+                unpack: keep(&["*/LICENSE", "*/pocket-tts"]),
+                ..piece(
+                    "program.tar.gz",
+                    "https://github.com/kyutai-labs/pocket-tts/releases/download/v4.0.1/pocket-tts-3.3.0-x86_64-unknown-linux-gnu.tar.gz",
+                    8_641_335,
+                    "9abff0aa138a804e44052952d8c3bdaae247fb267ca8f4b83fe178897d1a0559",
+                )
+            }];
+            pieces.extend(language(
+                "french",
+                (
+                    "1e08e6a23401048648a9fdcfde2f89348215c2a7",
                     219_029_196,
                     "56366cfed6c25bfcd3bf4c61e66e06efaf52e78a5d06e1dcade1c588495bc699",
                 ),
-                piece(
-                    "tokenizer.json",
-                    &format!(
-                        "{HUB}/8843db76457a91db32077edf8dfcd1c0e3e755fd/languages/french/tokenizer.json"
-                    ),
+                (
+                    "8843db76457a91db32077edf8dfcd1c0e3e755fd",
                     246_403,
                     "6211acffe9cb95172f71f0051f18e26ea305b2b32ea00b331ee976551c70887f",
                 ),
-            ];
-            pieces.extend(VOICES.iter().map(|(name, size, sha256)| {
-                piece(
-                    &format!("voices/{name}.safetensors"),
-                    &format!(
-                        "{HUB}/a3055dcb533cf2ec90458008a01e7cef550bae2a/languages/french/embeddings/{name}.safetensors"
-                    ),
-                    *size,
-                    sha256,
-                )
-            }));
+                "a3055dcb533cf2ec90458008a01e7cef550bae2a",
+                |v| v.2,
+            ));
             Package {
                 id,
                 version: "pocket-tts-4.0.1/french".into(),
                 pieces,
             }
         }
+        VoicePackage::PocketEnglish => Package {
+            id,
+            version: "pocket-tts-4.0.1/english".into(),
+            pieces: language(
+                "english",
+                (
+                    "a7056f505a4a8ca72d8b5fb1440071d6f1a35739",
+                    219_029_196,
+                    "4c56cbd171c63e8a26ea61f5d48b8a0cd8f3c51f4652c0ab9a19bfcced8c931d",
+                ),
+                (
+                    "00eac05ed3d16bdc3f6b5d598874019c34a89214",
+                    245_020,
+                    "f498428e1eafee50492f7be13dc9bfafcfc12e508cd0eb1b01c92ecd5d8c6687",
+                ),
+                "a7056f505a4a8ca72d8b5fb1440071d6f1a35739",
+                |v| v.3,
+            ),
+        },
     }
 }
 
-/// How to run a package installed in `dir`. `voice`: of Pocket TTS, the
-/// default one if it is unknown. Whisper is told the language by each request.
-pub fn launch(id: VoicePackage, dir: &Path, voice: Option<&str>) -> io::Result<Launch> {
+/// How to run a package installed in `dir`. Neither the language of Whisper
+/// nor the voice of Pocket TTS is set here: each request tells them, so that
+/// another one does not restart the engine.
+pub fn launch(id: VoicePackage, dir: &Path) -> io::Result<Launch> {
     let arg = |text: &str| OsString::from(text);
     match id {
         VoicePackage::Whisper => Ok(Launch {
@@ -229,39 +291,51 @@ pub fn launch(id: VoicePackage, dir: &Path, voice: Option<&str>) -> io::Result<L
             env: vec![(arg("LD_LIBRARY_PATH"), dir.into())],
             ready: "/".into(),
         }),
-        VoicePackage::Pocket => {
-            let voice = VOICES
-                .iter()
-                .map(|(name, ..)| *name)
-                .find(|name| Some(*name) == voice)
-                .unwrap_or(VOICES[0].0);
-            // The paths are those of today: the folder may have moved.
-            let config = dir.join("french.yaml");
-            let text = include_str!("pocket-french.yaml")
-                .replace("{dir}", &dir.display().to_string().replace('"', "\\\""));
-            if std::fs::read_to_string(&config).ok().as_deref() != Some(text.as_str()) {
-                std::fs::write(&config, text)?;
-            }
-            Ok(Launch {
-                program: dir.join("pocket-tts"),
-                args: vec![
-                    arg("serve"),
-                    arg("--host"),
-                    arg("127.0.0.1"),
-                    arg("--port"),
-                    arg("{port}"),
-                    arg("--quantize"),
-                    arg("--config"),
-                    config.into(),
-                    arg("--default-voice"),
-                    dir.join(format!("voices/{voice}.safetensors")).into(),
-                ],
-                env: vec![
-                    (arg("RAYON_NUM_THREADS"), arg("2")),
-                    (arg("HF_HUB_OFFLINE"), arg("1")),
-                ],
-                ready: "/health".into(),
-            })
-        }
+        VoicePackage::Pocket => pocket(
+            dir.join("pocket-tts"),
+            dir,
+            "french.yaml",
+            include_str!("pocket-french.yaml"),
+        ),
+        // The program is that of the French package, installed beside.
+        VoicePackage::PocketEnglish => pocket(
+            dir.with_file_name(slug(VoicePackage::Pocket))
+                .join("pocket-tts"),
+            dir,
+            "english.yaml",
+            include_str!("pocket-english.yaml"),
+        ),
     }
+}
+
+fn pocket(program: PathBuf, dir: &Path, file: &str, template: &str) -> io::Result<Launch> {
+    let arg = |text: &str| OsString::from(text);
+    // The paths are those of today: the folder may have moved.
+    let config = dir.join(file);
+    let text = template.replace("{dir}", &dir.display().to_string().replace('"', "\\\""));
+    if std::fs::read_to_string(&config).ok().as_deref() != Some(text.as_str()) {
+        std::fs::write(&config, text)?;
+    }
+    Ok(Launch {
+        program,
+        args: vec![
+            arg("serve"),
+            arg("--host"),
+            arg("127.0.0.1"),
+            arg("--port"),
+            arg("{port}"),
+            arg("--quantize"),
+            arg("--config"),
+            config.into(),
+            arg("--default-voice"),
+            dir.join(voice_file(default_voice())).into(),
+        ],
+        env: vec![
+            // It keeps each voice got by URL under its home, for ever.
+            (arg("HOME"), dir.join(CACHE_HOME).into()),
+            (arg("RAYON_NUM_THREADS"), arg("2")),
+            (arg("HF_HUB_OFFLINE"), arg("1")),
+        ],
+        ready: "/health".into(),
+    })
 }

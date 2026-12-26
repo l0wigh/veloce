@@ -35,9 +35,16 @@ export async function transcribe(wav: ArrayBuffer, language: string, signal: Abo
   return answer.text;
 }
 
+/** Whose voice: that of the bot of the call, or one to try. */
+export interface Speaking {
+  bot?: string;
+  voice?: string;
+}
+
 /** `POST /api/voice/speak`, `{"text": "…"}`: PCM as it is made, its rate in `X-Sample-Rate`. */
-export async function speak(text: string, signal: AbortSignal): Promise<Sound> {
-  const response = await post("/api/voice/speak", "application/json", JSON.stringify({ text }), signal);
+export async function speak(text: string, signal: AbortSignal, who: Speaking = {}): Promise<Sound> {
+  const body = JSON.stringify({ text, ...who });
+  const response = await post("/api/voice/speak", "application/json", body, signal);
   const rate = Number(response.headers.get("X-Sample-Rate"));
   if (!response.body || !(rate > 0)) throw new CallError("engine_broken", "no sound in the answer");
   return { rate, stream: response.body };

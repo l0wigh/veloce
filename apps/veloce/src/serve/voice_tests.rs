@@ -6,9 +6,11 @@ use futures::SinkExt;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_tungstenite::tungstenite::Message as Frame;
+use veloce_proto::VoicePackage;
 
 use super::tests::{Running, TOKEN, json_of, start_with, status};
 use super::*;
+use crate::voice::catalog;
 use crate::voice::fake::{self, Fake, wav_header};
 
 /// A server whose config holds `[voice]`, and the headers of a paired device.
@@ -192,6 +194,7 @@ async fn settings_are_kept_and_told_to_everyone() {
     assert_eq!(now["input"], json!({"engine": "local"}));
     assert_eq!(now["packages"][0]["package"], "whisper");
     assert_eq!(now["packages"][1]["package"], "pocket");
+    assert_eq!(now["packages"][2]["package"], "pocket_english");
     let side = json!({"engine": "openai", "url": " https://a.example/v1 ", "model": ""});
     one.send(ask(2, "voice.set", json!({"input": side})))
         .await
@@ -243,4 +246,131 @@ async fn a_call_that_begins_is_told_to_everyone() {
         panic!("another notice");
     };
     assert_eq!(call, "one", "the name too long was refused");
+}
+
+/// Installs, as far as the server can tell, a Pocket TTS played by this test
+/// program: each package says which model was asked.
+fn install_pocket(server: &Running, ids: &[VoicePackage]) {
+    use std::os::unix::fs::PermissionsExt;
+    let root = server.folder.join("voice");
+    for id in ids {
+        let dir = root.join(catalog::slug(*id));
+        std::fs::create_dir_all(dir.join("voices")).unwrap();
+        std::fs::write(dir.join("version"), catalog::package(*id).version).unwrap();
+    }
+    let script = root.join("pocket/pocket-tts");
+    let test = std::env::current_exe().unwrap();
+    let text = format!(
+        "#!/bin/sh\n\
+         while [ $# -gt 0 ]; do case $1 in --port) port=$2;; --config) config=$2;; esac; shift; done\n\
+         VELOCE_FAKE_ENGINE=speak FAKE_PORT=$port FAKE_CONFIG=${{config##*/}} \
+         exec '{}' --ignored --nocapture --exact voice::engine::tests::fake_engine\n",
+        test.display()
+    );
+    std::fs::write(&script, text).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// What the fake engines were asked, in the order of the sound.
+async fn said(server: &Running, headers: &str, asked: Value) -> Vec<(String, String)> {
+    let body = asked.to_string();
+    let (code, _, sound) = post(server, SAY, headers, body.as_bytes()).await;
+    assert_eq!(code, 200, "{}", String::from_utf8_lossy(&sound));
+    String::from_utf8(sound)
+        .unwrap()
+        .split(';')
+        .filter_map(|part| part.split_once('|'))
+        .map(|(config, form)| (config.to_owned(), form.to_owned()))
+        .collect()
+}
+
+/// The voice a form asks for: none is the default one of the engine.
+fn voice_of(form: &str) -> Option<&str> {
+    let url = form.split_once("&voice_url=")?.1;
+    url.rsplit("%2F").next()?.strip_suffix(".safetensors")
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn each_bot_speaks_with_its_voice() {
+    let (server, both) = with_config("voice-bots", "").await;
+    install_pocket(&server, &[VoicePackage::Pocket]);
+    let bots = server.folder.join("bots");
+    std::fs::create_dir_all(&bots).unwrap();
+    for (name, voice) in [
+        ("jo", "voice = \"jean\""),
+        ("typo", "voice = \"jaen\""),
+        ("mute", ""),
+    ] {
+        let text = format!("name = \"{name}\"\nprovider = \"anthropic\"\nmodel = \"m\"\n{voice}\n");
+        std::fs::write(bots.join(format!("{name}.toml")), text).unwrap();
+    }
+    let of = async |asked: Value| {
+        let parts = said(&server, &both, asked).await;
+        assert_eq!(parts.len(), 1);
+        voice_of(&parts[0].1).map(str::to_owned)
+    };
+    assert_eq!(
+        of(json!({"text": "a", "bot": "jo"})).await.as_deref(),
+        Some("jean")
+    );
+    // A name unknown in a file, a bot without voice, an unknown one, none.
+    for bot in ["typo", "mute", "nobody"] {
+        assert_eq!(of(json!({"text": "a", "bot": bot})).await, None, "{bot}");
+    }
+    assert_eq!(of(json!({"text": "a"})).await, None);
+    // The general voice, for who has none; the one asked wins over all.
+    std::fs::write(
+        server.folder.join("config.toml"),
+        "[voice.output]\nvoice = \"marius\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        of(json!({"text": "a", "bot": "typo"})).await.as_deref(),
+        Some("marius")
+    );
+    assert_eq!(
+        of(json!({"text": "a", "bot": "jo"})).await.as_deref(),
+        Some("jean")
+    );
+    let asked = json!({"text": "a", "bot": "jo", "voice": "cosette"});
+    assert_eq!(of(asked).await.as_deref(), Some("cosette"));
+    // The default voice asked for is the default one.
+    assert_eq!(of(json!({"text": "a", "voice": "estelle"})).await, None);
+    for voice in [json!("../estelle"), json!("jaen"), json!(3)] {
+        let body = json!({"text": "a", "voice": voice}).to_string();
+        assert_eq!(post(&server, SAY, &both, body.as_bytes()).await.0, 400);
+    }
+    server.server.voice.shutdown().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn english_is_said_by_its_own_engine_if_installed() {
+    let (server, both) = with_config("voice-english", "").await;
+    install_pocket(&server, &[VoicePackage::Pocket]);
+    let text = "Il a dit « the file is not here » hier.";
+    let engines = &server.server.voice.engines;
+    // Not installed: the French engine says it all.
+    let parts = said(&server, &both, json!({"text": text})).await;
+    assert_eq!(parts.len(), 1, "{parts:?}");
+    assert_eq!(parts[0].0, "french.yaml");
+    install_pocket(
+        &server,
+        &[VoicePackage::Pocket, VoicePackage::PocketEnglish],
+    );
+    said(&server, &both, json!({"text": "Bonjour."})).await;
+    assert!(!engines.running(VoicePackage::PocketEnglish).await);
+    let parts = said(&server, &both, json!({"text": text, "voice": "jean"})).await;
+    let configs: Vec<&str> = parts.iter().map(|p| p.0.as_str()).collect();
+    assert_eq!(configs, ["french.yaml", "english.yaml", "french.yaml"]);
+    assert!(
+        parts.iter().all(|p| voice_of(&p.1) == Some("jean")),
+        "{parts:?}"
+    );
+    assert!(parts[0].1.contains("voice_url=") && parts[0].1.contains("%2Fpocket%2F"));
+    assert!(parts[1].1.contains("%2Fpocket-english%2F"), "{parts:?}");
+    assert!(engines.running(VoicePackage::PocketEnglish).await);
+    server.server.voice.shutdown().await;
+    assert!(!engines.running(VoicePackage::PocketEnglish).await);
 }

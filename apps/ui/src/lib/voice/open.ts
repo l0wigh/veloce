@@ -2,7 +2,7 @@
 import type { VoiceSide } from "../proto/VoiceSide";
 import type { VoiceStatus } from "../proto/VoiceStatus";
 import { prefs } from "../stores/prefs.svelte";
-import { speak, transcribe } from "./api";
+import { speak, type Speaking, transcribe } from "./api";
 import { BrowserEars, BrowserMouth, canListen, canSpeak } from "./browser";
 import { ServerEars } from "./ears";
 import { openMic } from "./mic";
@@ -39,14 +39,14 @@ export function openEars(status: VoiceStatus): Ears {
   );
 }
 
-/** Likewise. */
-export function openMouth(status: VoiceStatus): Mouth {
+/** Likewise. `who`: only the engines of the server have the voices of the bots. */
+export function openMouth(status: VoiceStatus, who: Speaking = {}): Mouth {
   if (status.output.engine === "browser") {
     if (!canSpeak()) throw new CallError("no_engine");
     return new BrowserMouth(tag(status.output), status.output.voice);
   }
   if (status.output.engine === "local") installed(status, "pocket");
-  return new ServerMouth({ player: openPlayer, speak });
+  return new ServerMouth({ player: openPlayer, speak: (text, signal) => speak(text, signal, who) });
 }
 
 /**

@@ -14,6 +14,7 @@ fn samples(values: &[i16]) -> Vec<u8> {
 fn pocket(fake: &Fake) -> Speaker {
     Speaker::Pocket {
         url: fake.url.clone(),
+        voice_url: None,
     }
 }
 
@@ -156,4 +157,53 @@ async fn failures_are_told() {
         let fake = serve(WAV, vec![body], Duration::from_millis(1)).await;
         assert!(speak(&http, &pocket(&fake), "a").await.is_err());
     }
+}
+
+#[tokio::test]
+async fn a_voice_is_told_by_its_address() {
+    let mut wav = wav_header(24_000, 1, 16);
+    wav.extend_from_slice(&samples(&[1]));
+    let fake = serve(WAV, vec![wav], Duration::from_millis(1)).await;
+    let by = Speaker::Pocket {
+        url: fake.url.clone(),
+        voice_url: Some("http://127.0.0.1:1/pocket/jean.safetensors".into()),
+    };
+    let speech = speak(&reqwest::Client::new(), &by, "a").await.unwrap();
+    all(speech).await;
+    let body = String::from_utf8(fake.asked.lock().unwrap()[0].body.clone()).unwrap();
+    assert_eq!(
+        body,
+        "text=a&voice_url=http%3A%2F%2F127.0.0.1%3A1%2Fpocket%2Fjean.safetensors"
+    );
+}
+
+#[tokio::test]
+async fn parts_follow_each_other_in_one_sound() {
+    let mut parts = Vec::new();
+    let mut fakes = Vec::new();
+    for value in [1i16, 2, 3] {
+        // The header comes alone: what follows is still awaited.
+        let pieces = vec![wav_header(24_000, 1, 16), samples(&[value, value])];
+        let fake = serve(WAV, pieces, Duration::from_millis(20)).await;
+        parts.push((pocket(&fake), format!("part {value}")));
+        fakes.push(fake);
+    }
+    let speech = speak_all(&reqwest::Client::new(), parts).await.unwrap();
+    assert_eq!(speech.rate, 24_000);
+    assert_eq!(all(speech).await, samples(&[1, 1, 2, 2, 3, 3]));
+}
+
+#[tokio::test]
+async fn a_later_part_that_fails_ends_the_sound_with_an_error() {
+    let mut wav = wav_header(24_000, 1, 16);
+    wav.extend_from_slice(&samples(&[1]));
+    let good = serve(WAV, vec![wav], Duration::from_millis(1)).await;
+    let mut other = wav_header(16_000, 1, 16);
+    other.extend_from_slice(&samples(&[2]));
+    let other = serve(WAV, vec![other], Duration::from_millis(1)).await;
+    let parts = vec![(pocket(&good), "a".into()), (pocket(&other), "b".into())];
+    let mut pcm = speak_all(&reqwest::Client::new(), parts).await.unwrap().pcm;
+    assert_eq!(pcm.next().await.unwrap().unwrap(), samples(&[1]));
+    assert!(pcm.next().await.unwrap().is_err(), "another rate");
+    assert!(pcm.next().await.is_none());
 }

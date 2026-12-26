@@ -8,6 +8,7 @@ export type TabId = (typeof TABS)[number];
 export const TAB_OF: Record<keyof Form, TabId> = {
   name: "identity",
   role: "identity",
+  voice: "identity",
   persona: "identity",
   appearance: "identity",
   provider: "ai",

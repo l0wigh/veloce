@@ -22,7 +22,9 @@ use veloce_proto::{
 use super::rpc::{Client, Outcome, Params, reply, unknown};
 use super::{Notice, Server};
 use crate::voice::engine::{Engines, IDLE, Lease};
+use crate::voice::files::VoiceFiles;
 use crate::voice::output::{Speaker, Speech};
+use crate::voice::tongue::{self, Tongue};
 use crate::voice::{Remote, catalog, input, install, output, settings};
 
 /// Implemented methods of this module, announced by `server.hello`.
@@ -52,6 +54,8 @@ pub struct Voice {
     installs: Mutex<HashMap<VoicePackage, VoiceInstall>>,
     /// Held while the settings are written.
     saving: Mutex<()>,
+    /// The voice files for Pocket TTS, served once another voice is asked.
+    files: tokio::sync::Mutex<Option<VoiceFiles>>,
 }
 
 impl Voice {
@@ -65,7 +69,14 @@ impl Voice {
                 .build()?,
             installs: Mutex::default(),
             saving: Mutex::default(),
+            files: tokio::sync::Mutex::default(),
         })
+    }
+
+    /// Stops the engines, then what served their voices.
+    pub async fn shutdown(&self) {
+        self.engines.shutdown().await;
+        self.files.lock().await.take();
     }
 
     fn installs(&self) -> MutexGuard<'_, HashMap<VoicePackage, VoiceInstall>> {
@@ -157,6 +168,11 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
                 return Err(anyhow!(t!("voice.busy")).into());
             }
             server.voice.engines.stop(id).await;
+            // English runs the program of the French package.
+            if id == VoicePackage::Pocket {
+                let english = VoicePackage::PocketEnglish;
+                server.voice.engines.stop(english).await;
+            }
             let root = root(server);
             tokio::task::spawn_blocking(move || install::remove(&root, id)).await??;
             server.voice.installs().remove(&id);
@@ -278,20 +294,25 @@ fn warm(server: &Arc<Server>) -> Result<()> {
     ] {
         if side.engine == VoiceEngine::Local {
             let server = server.clone();
-            tokio::spawn(async move { local(&server, id, &side).await.map(drop) });
+            tokio::spawn(async move { local(&server, id).await.map(drop) });
         }
     }
     Ok(())
 }
 
-/// The local engine of a side, running.
-async fn local(server: &Server, id: VoicePackage, side: &VoiceSide) -> Result<Lease, Refused> {
+/// Whether a local engine may be run now.
+fn ready(server: &Server, id: VoicePackage) -> bool {
+    !server.voice.installing(id) && install::installed(&root(server), &catalog::package(id))
+}
+
+/// A local engine, running.
+async fn local(server: &Server, id: VoicePackage) -> Result<Lease, Refused> {
     let root = root(server);
-    if server.voice.installing(id) || !install::installed(&root, &catalog::package(id)) {
+    if !ready(server, id) {
         let name = catalog::name(id);
         return Err(Refused::Unusable(t!("voice.not_installed", name = name)));
     }
-    let launch = catalog::launch(id, &install::folder(&root, id), side.voice.as_deref())
+    let launch = catalog::launch(id, &install::folder(&root, id))
         .map_err(|e| Refused::Broken(t!("voice.start_failed", error = e)))?;
     server
         .voice
@@ -331,7 +352,7 @@ pub async fn hear(
         VoiceEngine::Browser => return Err(Refused::Unusable(t!("voice.in_browser"))),
         VoiceEngine::Openai => (remote(&side)?, None),
         VoiceEngine::Local => {
-            let lease = local(server, VoicePackage::Whisper, &side).await?;
+            let lease = local(server, VoicePackage::Whisper).await?;
             let to = Remote {
                 url: format!("{}/v1", lease.url),
                 key: None,
@@ -350,33 +371,111 @@ pub async fn hear(
         .map_err(|e| Refused::Broken(format!("{e:#}")))
 }
 
-/// The sound of a text. The engine is held until the sound is dropped.
-pub async fn say(server: &Server, text: &str) -> Result<Speech, Refused> {
+/// Who a text is said for.
+#[derive(Debug, Default)]
+pub struct Said<'a> {
+    /// The bot of the call.
+    pub bot: Option<&'a str>,
+    /// A voice to try, of the catalog: it wins over that of the bot.
+    pub voice: Option<&'static str>,
+}
+
+/// The voice of the local engine: the one tried, that of the bot, the general
+/// one. An unknown name, in a file written by hand, is passed over.
+fn chosen_voice(server: &Server, said: &Said, general: Option<&str>) -> &'static str {
+    let bot = said.bot.and_then(|name| {
+        let config = server.hub.team().config().ok()?;
+        catalog::voice(config.bots.get(name)?.voice.as_deref()?)
+    });
+    said.voice
+        .or(bot)
+        .or_else(|| general.and_then(catalog::voice))
+        .unwrap_or_else(catalog::default_voice)
+}
+
+/// The address the engine of `id` gets `voice` from; none for its own.
+async fn voice_url(
+    server: &Server,
+    id: VoicePackage,
+    voice: &str,
+) -> Result<Option<String>, Refused> {
+    if voice == catalog::default_voice() {
+        return Ok(None);
+    }
+    let mut held = server.voice.files.lock().await;
+    let files = match held.take() {
+        Some(files) => files,
+        None => VoiceFiles::start(root(server))
+            .await
+            .map_err(|e| Refused::Broken(t!("voice.start_failed", error = e)))?,
+    };
+    Ok(Some(held.insert(files).url_of(id, voice)))
+}
+
+/// What says each part of a text with the local engines, and what holds them.
+/// Without the English package, French says it all.
+async fn local_parts(
+    server: &Server,
+    text: &str,
+    voice: &str,
+) -> Result<(Vec<(Speaker, String)>, Vec<Lease>), Refused> {
+    let english = ready(server, VoicePackage::PocketEnglish);
+    let texts = if english {
+        tongue::split(text)
+    } else {
+        vec![(Tongue::French, text.to_owned())]
+    };
+    // The French package holds the program of both: nothing without it.
+    if !ready(server, VoicePackage::Pocket) {
+        let name = catalog::name(VoicePackage::Pocket);
+        return Err(Refused::Unusable(t!("voice.not_installed", name = name)));
+    }
+    let mut leases = Vec::new();
+    let mut parts = Vec::new();
+    for (tongue, text) in texts {
+        let id = match tongue {
+            Tongue::French => VoicePackage::Pocket,
+            Tongue::English => VoicePackage::PocketEnglish,
+        };
+        let lease = local(server, id).await?;
+        let by = Speaker::Pocket {
+            url: lease.url.clone(),
+            voice_url: voice_url(server, id, voice).await?,
+        };
+        leases.push(lease);
+        parts.push((by, text));
+    }
+    Ok((parts, leases))
+}
+
+/// The sound of a text. The engines are held until the sound is dropped.
+pub async fn say(server: &Server, text: &str, said: Said<'_>) -> Result<Speech, Refused> {
     if text.chars().count() > MAX_TEXT {
         return Err(Refused::TooLong(t!("voice.too_long")));
     }
     let side = config(server)
         .map_err(|e| Refused::Unusable(format!("{e:#}")))?
         .output;
-    let (by, lease) = match side.engine {
+    let (parts, leases) = match side.engine {
         VoiceEngine::Browser => return Err(Refused::Unusable(t!("voice.in_browser"))),
         VoiceEngine::Openai => {
+            // Another server has its own voices: not those of the bots.
             let to = remote(&side)?;
             let voice = side.voice;
-            (Speaker::Openai { to, voice }, None)
+            let by = Speaker::Openai { to, voice };
+            (vec![(by, text.to_owned())], Vec::new())
         }
         VoiceEngine::Local => {
-            let lease = local(server, VoicePackage::Pocket, &side).await?;
-            let url = lease.url.clone();
-            (Speaker::Pocket { url }, Some(lease))
+            let voice = chosen_voice(server, &said, side.voice.as_deref());
+            local_parts(server, text, voice).await?
         }
     };
-    let Speech { rate, pcm } = output::speak(&server.voice.http, &by, text)
+    let Speech { rate, pcm } = output::speak_all(&server.voice.http, parts)
         .await
         .map_err(|e| Refused::Broken(format!("{e:#}")))?;
     let pcm = pcm
         .map(move |chunk| {
-            let _held = &lease;
+            let _held = &leases;
             chunk
         })
         .boxed();

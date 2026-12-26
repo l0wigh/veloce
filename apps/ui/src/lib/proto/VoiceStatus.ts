@@ -7,7 +7,7 @@ import type { VoiceSide } from "./VoiceSide";
  */
 export type VoiceStatus = { input: VoiceSide, output: VoiceSide, 
 /**
- * Whisper, then Pocket TTS.
+ * Whisper, Pocket TTS, then its English.
  */
 packages: Array<VoicePackageStatus>, 
 /**

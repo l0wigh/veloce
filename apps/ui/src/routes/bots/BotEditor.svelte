@@ -2,7 +2,7 @@
   import { tick } from "svelte";
   import type { BotDetails } from "../../lib/proto/BotDetails";
   import { router } from "../../lib/router/router.svelte";
-  import { bots, session } from "../../lib/stores";
+  import { bots, session, voice } from "../../lib/stores";
   import {
     Avatar, BotFrame, Button, Card, Checkbox, confirm, EffortSelect, EmptyState, errorText, Input, Loading, Notice, Page, showError, toasts,
   } from "../../lib/ui";
@@ -14,6 +14,7 @@
   import McpChoice from "./McpChoice.svelte";
   import ModelPicker from "./ModelPicker.svelte";
   import PolicyPicker from "./PolicyPicker.svelte";
+  import VoiceChoice from "./VoiceChoice.svelte";
 
   /** No name: a new bot. */
   let { params }: { params: { name?: string } } = $props();
@@ -211,6 +212,9 @@
               bind:value={form.persona}
               disabled={readonly}
             />
+            {#if session.can("voice.status")}
+              <VoiceChoice bind:value={form.voice} disabled={readonly} {voice} />
+            {/if}
           </div>
         </Card>
         <AppearanceEditor name={form.name.trim() || editing || ""} bind:look={form.appearance} disabled={readonly} />

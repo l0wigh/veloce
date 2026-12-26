@@ -138,6 +138,6 @@ export interface VoiceControl {
   set(change: { input?: VoiceSide; output?: VoiceSide }): Promise<void>;
   install(id: VoicePackage): Promise<void>;
   remove(id: VoicePackage): Promise<void>;
-  /** Says a sentence with the voice chosen; done once it was heard. */
-  sample(sentence: string): Promise<void>;
+  /** Says a sentence with `voice`, or the one chosen; done once it was heard. */
+  sample(sentence: string, voice?: string): Promise<void>;
 }

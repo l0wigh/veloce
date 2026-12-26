@@ -20,9 +20,12 @@ const HEADER: usize = 64 * 1024;
 /// Who speaks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Speaker {
-    /// Pocket TTS: `POST <url>/tts`, a form with `text`. Its voice was chosen
-    /// when it was started.
-    Pocket { url: String },
+    /// Pocket TTS: `POST <url>/tts`, a form with `text`, and `voice_url` for
+    /// another voice than the one it was started with.
+    Pocket {
+        url: String,
+        voice_url: Option<String>,
+    },
     /// `POST <url>/audio/speech` as OpenAI does, asked for WAV.
     Openai { to: Remote, voice: Option<String> },
 }
@@ -38,11 +41,11 @@ pub struct Speech {
 /// Returns once the header of the sound has arrived.
 pub async fn speak(http: &reqwest::Client, by: &Speaker, text: &str) -> Result<Speech> {
     let (request, key) = match by {
-        Speaker::Pocket { url } => {
+        Speaker::Pocket { url, voice_url } => {
             let request = http
                 .post(format!("{url}/tts"))
                 .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(form(text)?);
+                .body(form(text, voice_url.as_deref())?);
             (request, None)
         }
         Speaker::Openai { to, voice } => {
@@ -103,10 +106,49 @@ pub async fn speak(http: &reqwest::Client, by: &Speaker, text: &str) -> Result<S
     })
 }
 
-/// `text=…`, encoded as a form. Written as a query, which has the same form.
-fn form(text: &str) -> Result<String> {
+/// The sounds of several texts, one after the other. Each is asked once the
+/// one before has been read; they must have the same rate. Returns once the
+/// header of the first one has arrived.
+pub async fn speak_all(http: &reqwest::Client, parts: Vec<(Speaker, String)>) -> Result<Speech> {
+    let mut parts = parts.into_iter();
+    let (by, text) = parts.next().ok_or_else(bad_sound)?;
+    let Speech { rate, pcm } = speak(http, &by, &text).await?;
+    let http = http.clone();
+    let rest = stream::iter(parts)
+        .then(move |(by, text)| {
+            let http = http.clone();
+            async move {
+                match speak(&http, &by, &text).await {
+                    Ok(next) if next.rate == rate => next.pcm,
+                    Ok(_) => failed(bad_sound()),
+                    Err(error) => failed(error),
+                }
+            }
+        })
+        .flatten();
+    // Nothing follows an error.
+    let pcm = stream::unfold(Some(pcm.chain(rest).boxed()), |sound| async {
+        let mut sound = sound?;
+        let piece = sound.next().await?;
+        let more = piece.is_ok().then_some(sound);
+        Some((piece, more))
+    })
+    .boxed();
+    Ok(Speech { rate, pcm })
+}
+
+fn failed(error: anyhow::Error) -> BoxStream<'static, Result<Bytes>> {
+    stream::iter([Err(error)]).boxed()
+}
+
+/// `text=…&voice_url=…`, encoded as a form. Written as a query, which has the
+/// same form.
+fn form(text: &str, voice_url: Option<&str>) -> Result<String> {
     let mut url = reqwest::Url::parse("http://localhost/")?;
     url.query_pairs_mut().append_pair("text", text);
+    if let Some(voice) = voice_url {
+        url.query_pairs_mut().append_pair("voice_url", voice);
+    }
     Ok(url.query().unwrap_or_default().to_owned())
 }
 

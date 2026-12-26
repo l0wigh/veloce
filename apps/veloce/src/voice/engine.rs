@@ -49,6 +49,7 @@ pub struct Engines {
     /// One lock per engine: the start of one does not hold back the other.
     whisper: Slot,
     pocket: Slot,
+    pocket_english: Slot,
 }
 
 type Slot = Arc<tokio::sync::Mutex<Option<Running>>>;
@@ -128,6 +129,7 @@ impl Engines {
             idle,
             whisper: Slot::default(),
             pocket: Slot::default(),
+            pocket_english: Slot::default(),
         })
     }
 
@@ -135,6 +137,7 @@ impl Engines {
         match package {
             VoicePackage::Whisper => &self.whisper,
             VoicePackage::Pocket => &self.pocket,
+            VoicePackage::PocketEnglish => &self.pocket_english,
         }
     }
 
@@ -176,7 +179,8 @@ impl Engines {
     pub async fn shutdown(&self) {
         tokio::join!(
             self.stop(VoicePackage::Whisper),
-            self.stop(VoicePackage::Pocket)
+            self.stop(VoicePackage::Pocket),
+            self.stop(VoicePackage::PocketEnglish)
         );
     }
 
