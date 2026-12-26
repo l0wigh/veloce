@@ -36,6 +36,8 @@ For the terminal only, leave `--service` out: you get two example bots and `velo
 - Reasoning level (off to max) per bot, per conversation or per message.
 - Each browser or phone is paired once, and can be revoked.
 
+Local voice engines: Whisper (whisper.cpp, MIT) and Pocket TTS and its voices by Kyutai (CC BY 4.0).
+
 Reference (commands, files, security): [docs/llm/veloce.md](docs/llm/veloce.md). Protocol:
 [docs/PROTOCOL.md](docs/PROTOCOL.md).
 

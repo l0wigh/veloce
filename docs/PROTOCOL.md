@@ -23,6 +23,9 @@ The same port serves the web interface.
 | `POST /api/attachments?name=<percent-encoded>` | body: the file itself, at most 100 MiB. Device cookie and allowed `Origin` required (no token). `200 Attachment` `{id, name, media_type, size}`; `401`, `403`, `408`, `413` |
 | `GET /api/attachments/<id>?name=<percent-encoded>` | device cookie. `name` (optional) is the file name of the answer, cleaned as at upload, in `filename*`. Images (`inline`) with their type, anything else as `application/octet-stream` and `attachment`; `404` if gone |
 
+| `POST /api/voice/transcribe?language=fr` | body: a WAV file (16 kHz, mono, 16 bits), at most 4 MiB; `language` (optional) is the language of the speech. Device cookie and allowed `Origin` required. `200 {"text": "…"}`; `401`, `403`, `409` (engine absent, or it runs in the browser), `413` body too large, `502` the engine failed |
+| `POST /api/voice/speak` | body `{"text": "…"}`, at most 2000 characters. Device cookie and allowed `Origin` required. `200` PCM 16 bits mono, streamed, its frequency in `X-Sample-Rate`; `401`, `403`, `409` (engine absent, or it runs in the browser), `413` text too long, `502` the engine failed |
+
 Every request and every upgrade is checked against the allowed hosts: `127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>` and the host of `public_url`. A `Host` or `Origin` outside this list gives `403`. A WebSocket upgrade or a `POST` without `Origin` is not trusted as a browser: an upgrade needs the token (the cookie is ignored), `POST /api/pair` is refused. A `GET` needs no `Origin` (browsers send none on same-origin reads). Being on the loopback interface grants nothing.
 
 The cookie is `veloce_device`: `HttpOnly; SameSite=Strict; Path=/; Max-Age` (400 days, renewed by `/api/session`), plus `Secure` when `public_url` is `https`. A device unused for 90 days expires. The secret of a pairing link is in the fragment (`<base>/pair#c=<secret>`), so that it reaches no log.
@@ -74,7 +77,7 @@ Errors: `-32601` unknown method (also a method of this document that this versio
 | `goal.close` | `conversation` | `Conversation`. The human confirms the reported goal (`done`), and with it the plan it came from; nothing is sent to the bot. Refused unless the phase is `reported` |
 | `activity.subscribe` | | `[Activity]` `{conversation, state, awaiting_answer, goal}` of the conversations open on the server, then `activity` notifications |
 | `overview.subscribe` | | `[Pulse]` of the conversations open on the server, then `pulse` notifications. See **Overview** |
-| `message.send` | `conversation`, `text`, `reasoning?` (this turn only), `attachments?` (at most 20 ids) | `null`; accepted during a turn, see below |
+| `message.send` | `conversation`, `text`, `reasoning?` (this turn only), `attachments?` (at most 20 ids), `spoken?` (boolean: the model is told to answer for speaking aloud) | `null`; accepted during a turn, see below |
 | `turn.cancel` | `conversation` | `null` |
 | `turn.undo` | `conversation` | `Undone` `{restored, skipped}`: reverts `write`/`edit` of the last turn of this conversation that wrote (files changed since are skipped); refused while a turn runs in its folder |
 | `task.list` | `conversation`, `state?` (`running`, `done`, `stopped`, `interrupted`) | `[TaskInfo]`, the durable tickets of the conversation, the oldest first (see *Durable tickets*) |
@@ -82,6 +85,11 @@ Errors: `-32601` unknown method (also a method of this document that this versio
 | `task.restart` | `conversation`, `id` | a **new** `TaskInfo` (`running`), which replays the input kept in the registry, run server side — never any text from the interface; refused as `task.stop`. A ticket of kind `cron` runs its job again, as `cron.run`: the job is found by its last ticket, and the restart is refused if the job no longer exists or is disabled |
 | `permission.answer` | `conversation`, `call_id`, `allow`, `always?` (boolean, default false) | `false` if the request is no longer waiting. `always: true` with `allow: true`, for the request of a tool of an MCP server only, first adds an `allow` rule for exactly that tool to the user's `policy.toml` (`tool = "mcp__<server>__<tool>"`, `pattern = "*"`; nothing if the same rule is there), then answers. The tool is the one the server announced for this `call_id`, never one the caller names. Refused (the request stays pending) if the request is not waiting, if the tool is not `mcp__<server>__<tool>` (the Claude Code bridge `mcp__veloce__…` included), or if the file cannot be written. The rule applies from the next turn. `always` is ignored when `allow` is false |
 | `question.answer` | `conversation`, `id` (the `call_id` of the `ask_user` call), `replies` (`Reply[]`, one per question, in order), `reasoning` (optional, as `message.send`) | `null`. Answers a series of questions of the bot (see **Questions**): sent as a message of the human holding `{"type":"replies"}`, by the same path and with the same rules as `message.send`. Refused with the reason if `id` is unknown, if the series is no longer waiting (already answered, or a message of the human came after it), if a turn is running, or if a reply does not fit its question |
+| `voice.status` | | `VoiceStatus` `{input, output, packages, voices}`: the two sides of the voice (listening and speaking) and, for each local engine, its slug, name, size and state (`unsupported`, `absent`, `installing`, `installed` or `failed`) |
+| `voice.set` | `input?`, `output?`, each a `VoiceSide` `{engine, language?, voice?, url?, api_key_env?, model?}` (`engine`: `local`, `openai` or `browser`) | `VoiceStatus`; a side given replaces the one of `[voice]` in the global `config.toml`; never one engine instead of another |
+| `voice.install` | `package`: `whisper` or `pocket` | `VoiceStatus` at once; the download goes on in the server, its progress in `voice` notifications. One installation at a time: a second call fails with "already in progress". Refused if this machine cannot run it |
+| `voice.remove` | `package`: `whisper` or `pocket` | `VoiceStatus`; the engine of that package is stopped first |
+| `voice.warm` | | `null`; starts the local engines chosen by `input` and `output` now, instead of at the first request |
 | `update.status` | | `UpdateStatus` `{state, current, offered, error, how}` |
 | `update.check` | `quiet?` | `UpdateStatus`, after asking the release source now. With `quiet: true` (the interface loading), the source is asked at most once every 10 minutes (else the known status is returned) and a `failed` status is kept; without it, the limit is ignored and a failure is forgotten |
 | `update.install` | `when`: `"now"` or `"idle"` | `{status, busy}`, see below; refused when `how` is `manual` |
@@ -224,6 +232,8 @@ In the history, an answer is a part `{"type": "answer", "call_id", "ticket", "bo
 - `questions`: number of questions of the series that waits for the human (with `awaiting_answer`). It is absent after a restart of the server, while `awaiting_answer` is still true.
 
 A conversation is sent at most twice a second, but for a change of state, of permission, of questions, of goal or of plan, which is sent at once. The last change is never held back for good: it is sent when the delay is over. A client too slow to read loses nothing for good: the server then sends the current `Pulse` of every open conversation, and an idle one (`state` `idle`, no `calls`, no `permission`) for those closed meanwhile.
+
+`{"method":"voice","params":VoiceStatus}`: sent to every WebSocket connection at each change of the voice (a side changed, a package installed, removed or its installation progressed or failed).
 
 `{"method":"update","params":UpdateStatus}`: sent to every connection at each change.
 

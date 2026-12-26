@@ -48,6 +48,9 @@ Part of the Veloce reference (`veloce.md` lists the others).
 | `veloce install claude [--force]` | human only: installs Claude Code with the official installer (`https://claude.ai/install.sh`, HTTPS only, into `~/.local/bin`, never `sudo`), then checks `claude --version`; does nothing if `claude` is found, unless `--force` |
 | `veloce install vibe [--force]` | human only: installs Mistral Vibe with the official installer (`https://mistral.ai/vibe/install.sh`, HTTPS only: `uv`, then `vibe` and `vibe-acp` into `~/.local/bin`, never `sudo`); does nothing if both are found, unless `--force` |
 | `veloce lang list`, `veloce lang template <code>` | translations of the interface (human) |
+| `veloce voice status` | what listens and speaks, and the local engines of the voice |
+| `veloce voice install <package>` | downloads and installs a local engine: `whisper` or `pocket` (human) |
+| `veloce voice remove <package>` | removes a local engine and its files (human) |
 
 ## Driving Veloce from a program
 - One-shot: `echo "question" | veloce chat <bot> --new --json --folder <dir>`. Each input line
