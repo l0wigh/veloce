@@ -66,6 +66,11 @@ describe("changes", () => {
     });
   });
 
+  it("takes two ways to write a path for one file", () => {
+    const other = edit({ callId: "c2", args: { path: "./a.ts", old: "x", new: "y" } });
+    expect(changes([edit(), other]).files).toEqual([{ path: "a.ts", added: 3, removed: 2 }]);
+  });
+
   it("goes by what the server saw, never twice, consulted bots included", () => {
     const file = { path: "b.ts", kind: "modified" as const, added: 7, removed: 1 };
     const changed = { files: [file], more: 2, shared: false };
