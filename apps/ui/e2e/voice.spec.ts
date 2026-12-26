@@ -126,6 +126,57 @@ test("one call at a time, whatever the device", async ({ veloce, browsers }) => 
   voice.close();
 });
 
+test("hold to talk, on a phone, kept for the next call", async ({ veloce, browsers }) => {
+  const voice = await fakeVoice();
+  await veloce.install({ atlas: bot("atlas") }, MOCK + voice.config);
+  const page = await browsers.paired(PHONE);
+  await newConversation(page, "atlas");
+  await talk(page);
+  await expect(call(page)).toBeVisible();
+  await page.getByRole("button", { name: "Hold to talk" }).click();
+  await expect(call(page)).toContainText("Hold the button to talk");
+  // The microphone speaks every seven seconds: nothing of it leaves.
+  await page.waitForTimeout(1500);
+  const before = voice.sounds.length;
+  await page.waitForTimeout(8000);
+  expect(voice.sounds.length).toBe(before);
+  const button = page.locator("[data-ptt]");
+  await button.hover();
+  await page.mouse.down();
+  await expect(call(page)).toHaveAttribute("data-voice", "user_speaking");
+  await page.waitForTimeout(8000);
+  await page.mouse.up();
+  await expect.poll(() => voice.sounds.length).toBe(before + 1);
+  await expect(call(page)).toHaveAttribute("data-voice", "listening");
+  await page.getByRole("button", { name: "Leave the call" }).click();
+  await expect(call(page)).toBeHidden();
+  await talk(page);
+  await expect(button).toBeVisible();
+  voice.close();
+});
+
+test("the settings of the microphone, on a small phone", async ({ veloce, browsers }) => {
+  const voice = await fakeVoice();
+  await veloce.install({ atlas: bot("atlas") }, MOCK + voice.config);
+  const page = await browsers.paired(PHONE);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto("/settings/voice");
+  const sliders = page.getByRole("slider");
+  await expect(sliders).toHaveCount(2);
+  for (const slider of await sliders.all()) {
+    const old = await slider.inputValue();
+    await slider.press("ArrowRight");
+    await expect(slider).not.toHaveValue(old);
+  }
+  const values = await sliders.evaluateAll((all) => all.map((s) => (s as HTMLInputElement).value));
+  await page.reload();
+  await expect(sliders).toHaveCount(2);
+  expect(await sliders.evaluateAll((all) => all.map((s) => (s as HTMLInputElement).value))).toEqual(values);
+  const width = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  expect(width).toBeLessThanOrEqual(0);
+  voice.close();
+});
+
 test("a permission during a call, on a phone", async ({ veloce, browsers }) => {
   const voice = await fakeVoice();
   voice.heard.push(write("spoken.txt", "x"));

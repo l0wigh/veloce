@@ -1,4 +1,5 @@
 // The voice of this server, and the call under way.
+import { prefs } from "./prefs.svelte";
 import type { VoicePackage } from "../proto/VoicePackage";
 import type { VoiceSide } from "../proto/VoiceSide";
 import type { VoiceStatus } from "../proto/VoiceStatus";
@@ -97,6 +98,8 @@ export class VoiceStore implements VoiceControl {
         cancel: () => this.chats.cancel(conversation),
         failed: this.say.failed,
         words: this.say.words(),
+        ptt: prefs.voicePtt,
+        pttChanged: (on) => void (prefs.voicePtt = on),
         ended: () => this.over(call),
       });
     } catch (e) {
