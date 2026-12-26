@@ -401,6 +401,41 @@ describe("background asks", () => {
     expect(t.items.map((i) => i.kind)).toEqual(["user", "turn"]);
   });
 
+  it("shows the exchange with a bot that had said nothing when the turn ended", () => {
+    const history: Message[] = [
+      { role: "user", content: [{ type: "text", text: "go" }] },
+      {
+        role: "assistant",
+        content: [
+          { type: "tool_call", id: "a", name: "ask", arguments: { bot: "x", question: "look", wait: false } },
+        ],
+      },
+      {
+        role: "tool",
+        content: [
+          { type: "tool_result", call_id: "a", content: "#1 sent to x; its answer will come", is_error: false },
+        ],
+      },
+      { role: "assistant", content: [{ type: "text", text: "on it" }] },
+    ];
+    const task = (more: Partial<TaskInfo>): TaskInfo[] => [
+      { id: 1, conversation: 1, caller: "lead", target: "x", kind: "ask", state: "running", created: 1, ...more },
+    ];
+    const read = () => fromHistory("lead", history);
+    // Reopened while it works, then over.
+    const t = read();
+    follow(t, task({}));
+    expect(tool(t, 1).delegated).toMatchObject({ bot: "x", status: "running", blocks: [] });
+    const done = task({ state: "done", result: "found", is_error: false, ended: 5 });
+    follow(t, done);
+    const child = { bot: "x", status: "done", blocks: [{ kind: "text", text: "found" }] };
+    expect(tool(t, 1).delegated).toMatchObject(child);
+    // Reopened once it is over.
+    const late = read();
+    follow(late, done);
+    expect(tool(late, 1).delegated).toMatchObject(child);
+  });
+
   it("follows a ticket once its turn is over", () => {
     const task = (state: TaskInfo["state"], more: Partial<TaskInfo> = {}): TaskInfo[] => [
       { id: 1, conversation: 1, caller: "lead", target: "x", kind: "ask", state, created: 1, ...more },

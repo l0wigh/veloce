@@ -346,20 +346,24 @@ function fabricate(t: Transcript, turn: Turn) {
       conclude(block);
       continue;
     }
-    if (block.name !== "ask" && block.name !== "subagent") continue;
+    if (!consults(block)) continue;
     const answer = block.background ? block.background.answer : block.result;
     // A call that was refused never reached the bot.
     if (!answer || (!block.background && answer.isError && REFUSED.test(answer.content))) continue;
-    const named = String(argument(block, "bot") ?? "");
-    const bot =
-      block.name === "ask" && named
-        ? named
-        : (SENT_TO.exec(block.result?.content ?? "")?.[1] ?? turn.bot);
-    const child = newTurn(t, bot);
+    const child = newTurn(t, consulted(turn, block));
     child.status = answer.isError ? "error" : "done";
     if (answer.content) child.blocks.push({ kind: "text", text: answer.content });
     block.delegated = child;
   }
+}
+
+const consults = (block: ToolBlock) => block.name === "ask" || block.name === "subagent";
+
+/** The bot that a call of `turn` was made to. */
+function consulted(turn: Turn, block: ToolBlock): string {
+  const named = String(argument(block, "bot") ?? "");
+  if (block.name === "ask" && named) return named;
+  return SENT_TO.exec(block.result?.content ?? "")?.[1] ?? turn.bot;
 }
 
 // The results of a background `ask` and `shell` (crates/veloce-core/src/agent.rs).
@@ -759,6 +763,10 @@ export function follow(t: Transcript, tasks: TaskInfo[]) {
       if (!task) continue;
       if (task.state === "running") {
         block.background.over = false;
+        // It had said nothing yet when the turn ended: no trace of it.
+        if (!block.delegated && consults(block)) {
+          block.delegated = { ...newTurn(t, consulted(item, block)), startedAt: task.created };
+        }
         if (block.delegated) {
           block.delegated.status = "running";
           block.delegated.endedAt = undefined;
@@ -767,7 +775,8 @@ export function follow(t: Transcript, tasks: TaskInfo[]) {
       }
       if (task.state === "done") {
         block.background.answer = { content: task.result ?? "", isError: !!task.is_error };
-        conclude(block);
+        // Makes the exchange of a call without a trace, else completes it.
+        fabricate(t, item);
       }
       block.background.over = true;
       if (block.delegated?.status === "running") {
