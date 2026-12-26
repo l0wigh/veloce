@@ -8,6 +8,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use futures::future::{BoxFuture, FutureExt};
+use htmd::options::{NestingDepthLimit, Options};
 use regex::Regex;
 use reqwest::Url;
 use serde_json::{Value, json};
@@ -26,6 +27,9 @@ const MAX_CHARS: usize = 100_000;
 /// Bytes of a page returned at most: the agent cuts a result at 16 000 bytes
 /// and that would drop the middle, where the page is.
 const PAGE_BYTES: usize = 13_000;
+/// Elements inside one another, past which the rest is left out: the conversion
+/// goes one call deeper for each, and a stack overflow ends the whole server.
+const MAX_NESTING: usize = 256;
 const CACHE_TTL: Duration = Duration::from_secs(15 * 60);
 const CACHE_ENTRIES: usize = 32;
 const CACHE_BYTES: usize = 20 * 1024 * 1024;
@@ -493,6 +497,10 @@ fn is_html(page: &Page) -> bool {
 
 fn markdown(html: &str) -> String {
     let converter = htmd::HtmlToMarkdown::builder()
+        .options(Options {
+            nesting_depth_limit: NestingDepthLimit::Omit(MAX_NESTING),
+            ..Options::default()
+        })
         .skip_tags(vec![
             "script", "style", "noscript", "template", "nav", "footer", "aside", "svg", "iframe",
         ])
