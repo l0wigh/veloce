@@ -93,18 +93,11 @@
   const provider = $derived(
     model?.provider ?? listed.find((p) => botModel && p.models.includes(botModel))?.provider,
   );
-  const tone = (name: string | undefined) => {
-    if (!name) return "var(--text-3)";
-    let h = 0;
-    for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-    return `var(--avatar-${(h % 6) + 1})`;
-  };
-
   const toggle = (name: string) => onmenu(menu === name ? null : name);
 </script>
 
 {#if canModel || canEffort}
-  <div class="capsule">
+  <div class="capsule model-trigger">
     {#if canModel}
       <button
         type="button"
@@ -117,11 +110,11 @@
         disabled={!connected || running}
         onclick={() => toggle("model")}
       >
-        <span class="provider" style:background={tone(provider)} aria-hidden="true"></span>
-        <span class="name">{modelName}</span>
+        <span class="provider model-dot" data-provider={provider || "default"} aria-hidden="true"></span>
+        <span class="name truncate">{modelName}</span>
       </button>
     {/if}
-    {#if canModel && canEffort}<span class="div" aria-hidden="true"></span>{/if}
+    {#if canModel && canEffort}<span class="prompt-mid-dot" aria-hidden="true">·</span>{/if}
     {#if canEffort}
       <button
         type="button"
@@ -135,7 +128,7 @@
         onclick={() => toggle("effort")}
       >
         <DiodeGauge level={lights(reasoning)} />
-        <span class="name long">{effortName}</span>
+        <span class="name long effort-label">{effortName}</span>
         <span class="name short">{current?.short}</span>
       </button>
     {/if}
@@ -167,21 +160,15 @@
 {/if}
 
 <style>
-  /* The split capsule of the mock-up: a 34px key, two halves and a fine filet between. */
   .capsule {
-    position: relative;
     display: inline-flex;
     align-items: center;
     flex: 0 1 auto;
     min-width: 0;
-    height: var(--key-icon);
-    border: 1px solid var(--key-border);
-    border-radius: var(--radius-sm);
-    background: var(--key-bg);
-    transform: translateY(0);
-    transition:
-      transform var(--dur-press) ease-out,
-      box-shadow var(--dur-press) ease-out;
+    height: var(--key-height);
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
   }
   .half {
     position: relative;
@@ -190,26 +177,18 @@
     align-self: stretch;
     gap: 5px;
     min-width: 0;
+    height: var(--key-height);
     padding: 0 9px;
     border: 0;
-    background: none;
-    color: var(--key-text);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-2);
     font-size: var(--text-xs);
     font-weight: 500;
     white-space: nowrap;
     cursor: pointer;
-    transition: background-color var(--dur-fast) ease;
+    transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
   }
-  .half:first-child {
-    border-radius: 7px 0 0 7px;
-  }
-  .half:last-child {
-    border-radius: 0 7px 7px 0;
-  }
-  .half:only-child {
-    border-radius: 7px;
-  }
-  /* Invisible: the tap area reaches 40px without making the capsule bigger. */
   .half::after {
     content: "";
     position: absolute;
@@ -221,22 +200,21 @@
   }
   @media (hover: hover) and (pointer: fine) {
     .half:hover:not(:disabled) {
-      background: var(--key-bg-hover);
+      background: var(--surface-hover);
+      color: var(--text-1);
     }
   }
   .half[aria-expanded="true"] {
-    background: var(--key-selected-bg);
-    color: var(--key-selected-text);
+    background: var(--surface-hover);
+    color: var(--text-1);
   }
   .half:disabled {
     opacity: 0.45;
     cursor: not-allowed;
   }
-  .div {
+  .prompt-mid-dot {
     flex-shrink: 0;
-    width: 1px;
-    height: 16px;
-    background: var(--line-strong);
+    color: var(--text-3);
   }
   .model {
     flex: 0 1 auto;
@@ -249,6 +227,25 @@
     width: var(--pill-dot);
     height: var(--pill-dot);
     border-radius: var(--radius-pill);
+    background: var(--text-3);
+  }
+  .provider[data-provider="anthropic"],
+  .provider[data-provider="claude-code"] {
+    background: var(--avatar-4);
+  }
+  .provider[data-provider="openai"],
+  .provider[data-provider="gemini"] {
+    background: var(--avatar-1);
+  }
+  .provider[data-provider="openrouter"] {
+    background: var(--avatar-6);
+  }
+  .provider[data-provider="mistral"] {
+    background: var(--avatar-3);
+  }
+  .provider[data-provider="deepseek"],
+  .provider[data-provider="opencode-go"] {
+    background: var(--avatar-2);
   }
   .name {
     overflow: hidden;
@@ -258,13 +255,16 @@
   .short {
     display: none;
   }
-  /* On a phone the level has its short word. */
-  @media (max-width: 559px) {
-    .long {
-      display: none;
+  @media (max-width: 799px) {
+    .capsule,
+    .half {
+      height: 34px;
     }
-    .short {
-      display: inline;
+    .model .name {
+      max-width: 110px;
+    }
+    .effort .name {
+      display: none;
     }
   }
 </style>

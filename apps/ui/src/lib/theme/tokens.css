@@ -87,10 +87,15 @@
   --fade-height: 24px;
   --popup-width: 340px;
   --popup-max-height: 60dvh;
-  --expanded-height: 40dvh;
   --message-max: 86%;
-  --prompt-min: 56px;
-  --prompt-max: 120px;
+  --prompt-radius: 20px;
+  --prompt-max-w: 720px;
+  --prompt-min-h: 44px;
+  --prompt-max-h: 120px;
+  --prompt-expanded-h: 40dvh;
+  --prompt-safe-bottom: calc(env(safe-area-inset-bottom, 0px) + 10px);
+  --prompt-clearance: 156px;
+  --prompt-clearance-phone: calc(env(safe-area-inset-bottom, 0px) + 164px);
   --modal-width: 520px;
   --modal-width-wide: 1100px;
   --touch-target: 40px;
@@ -260,6 +265,20 @@
     rgb(14 16 19 / 0) 100%
   );
 
+  --prompt-bg: var(--mnav-bg);
+  --prompt-border: var(--mnav-border);
+  --prompt-border-focus: #4b5568;
+  --prompt-shadow: var(--mnav-shadow);
+  --prompt-fade: linear-gradient(
+    to top,
+    var(--canvas) 42%,
+    rgb(14 16 19 / 0.90) 72%,
+    rgb(14 16 19 / 0) 100%
+  );
+  --inv-bg: var(--mnav-thumb-bg);
+  --inv-bg-hover: #ffffff;
+  --inv-ink: var(--mnav-active-ink);
+
   /* Blue: actions and work in progress. The fill carries white text (AA). */
   --accent: #3b82f6;
   --accent-strong: #1d4ed8;
@@ -288,7 +307,8 @@
   --plan: #a78bfa;
   --plan-text: #c4b5fd;
   --plan-soft: rgb(167 139 250 / 0.13);
-  --plan-border: rgb(167 139 250 / 0.35);
+  --plan-border: rgb(167 139 250 / 0.45);
+  --plan-border-focus: var(--plan);
   /* As vivid as the blue: filet of the prompt, fill of the send key. */
   --plan-focus: #8b5cf6;
   --plan-fill: #7c3aed;
@@ -335,6 +355,20 @@
     rgb(255 255 255 / 0) 100%
   );
 
+  --prompt-bg: var(--mnav-bg);
+  --prompt-border: var(--mnav-border);
+  --prompt-border-focus: #8b95a5;
+  --prompt-shadow: var(--mnav-shadow);
+  --prompt-fade: linear-gradient(
+    to top,
+    var(--canvas) 42%,
+    rgb(255 255 255 / 0.92) 72%,
+    rgb(255 255 255 / 0) 100%
+  );
+  --inv-bg: var(--mnav-thumb-bg);
+  --inv-bg-hover: #242830;
+  --inv-ink: var(--mnav-active-ink);
+
   /* Blue: actions and work in progress. The fill carries white text (AA). */
   --accent: #0e56d8;
   --accent-strong: #0b47b5;
@@ -363,7 +397,8 @@
   --plan: #6d28d9;
   --plan-text: #6d28d9;
   --plan-soft: #f5f3ff;
-  --plan-border: #ddd6fe;
+  --plan-border: #c4b5fd;
+  --plan-border-focus: var(--plan);
   /* As vivid as the blue: filet of the prompt, fill of the send key. */
   --plan-focus: #6d28d9;
   --plan-fill: #6d28d9;

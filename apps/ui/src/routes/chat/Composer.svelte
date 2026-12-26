@@ -4,7 +4,7 @@
   import type { SkillInfo } from "../../lib/proto/SkillInfo";
   import { MAX_FILES } from "../../lib/files/upload";
   import { bots, chats, client, conversations, drafts as draftFiles, session } from "../../lib/stores";
-  import { Icon, showError, Spinner, toasts, Button, type ModelChoice } from "../../lib/ui";
+  import { Icon, showError, Spinner, toasts, type ModelChoice } from "../../lib/ui";
   import AddMenu from "./AddMenu.svelte";
   import AttachmentList from "./AttachmentList.svelte";
   import GoalWindow from "./GoalWindow.svelte";
@@ -220,13 +220,6 @@
     return true;
   }
 
-  /** As tall as its text, up to the CSS limit. */
-  const grow = (area: HTMLTextAreaElement) => {
-    void text;
-    area.style.height = "auto";
-    area.style.height = `${area.scrollHeight + 2}px`;
-  };
-
   async function send() {
     if (!ready) return;
     sending = true;
@@ -297,56 +290,71 @@
 <svelte:window onpaste={paste} />
 
 <form
-  class:expanded
-  class:plan={canPlan && plan}
+  class="prompt-shell"
+  class:is-expanded={expanded}
+  class:is-plan={plan}
   onsubmit={(e) => {
     e.preventDefault();
     void send();
   }}
 >
   {#if files.length}
-    <div class="files"><AttachmentList {id} {files} {sending} /></div>
+    <div class="prompt-attachments files"><AttachmentList {id} {files} {sending} /></div>
   {/if}
-  <textarea
-    bind:this={area}
-    data-composer
-    bind:value={() => text, (v) => draftFiles.setText(id, v)}
-    {@attach grow}
-    rows="1"
-    readonly={sending}
-    aria-label={t("reply", { bot })}
-    aria-controls={open ? listId : undefined}
-    aria-activedescendant={open ? `${listId}-${current}` : undefined}
-    placeholder={canPlan && plan ? t("plan_hint") : t("reply_hint")}
-    enterkeyhint={touch ? "enter" : "send"}
-    oninput={track}
-    onkeyup={track}
-    onclick={track}
-    onblur={() => {
-      if (menu === "mention") menu = null;
-    }}
-    onkeydown={(e) => {
-      // The open list takes Enter: it does not send.
-      if (onlist(e)) return;
-      if (!sends(e, touch)) return;
-      e.preventDefault();
-      void send();
-    }}></textarea>
-  <div class="foot">
-    <input
-      bind:this={picker}
-      type="file"
-      multiple
-      hidden
-      onchange={(e) => {
-        add(e.currentTarget.files ?? []);
-        // The same file may be chosen again.
-        e.currentTarget.value = "";
+  <div class="prompt-ta-wrap">
+    <textarea
+      class="prompt-ta"
+      bind:this={area}
+      data-composer
+      bind:value={() => text, (v) => draftFiles.setText(id, v)}
+      rows="1"
+      readonly={sending}
+      aria-label={t("reply", { bot })}
+      aria-controls={open ? listId : undefined}
+      aria-activedescendant={open ? `${listId}-${current}` : undefined}
+      placeholder={t("reply_hint")}
+      enterkeyhint={touch ? "enter" : "send"}
+      oninput={track}
+      onkeyup={track}
+      onclick={track}
+      onblur={() => {
+        if (menu === "mention") menu = null;
       }}
-    />
-    <div class="left">
-      <Button
-        icon
+      onkeydown={(e) => {
+        // The open list takes Enter: it does not send.
+        if (onlist(e)) return;
+        if (!sends(e, touch)) return;
+        e.preventDefault();
+        void send();
+      }}></textarea>
+    <button
+      type="button"
+      class="ghost-tool prompt-expand"
+      aria-label={expanded ? t("collapse") : t("expand")}
+      title={expanded ? t("collapse") : t("expand")}
+      aria-pressed={expanded}
+      onclick={() => (expanded = !expanded)}
+    >
+      <Icon name={expanded ? "collapse" : "expand"} size={14} />
+    </button>
+  </div>
+  <input
+    bind:this={picker}
+    type="file"
+    multiple
+    hidden
+    onchange={(e) => {
+      add(e.currentTarget.files ?? []);
+      // The same file may be chosen again.
+      e.currentTarget.value = "";
+    }}
+  />
+  <div class="prompt-bar">
+    <div class="prompt-left">
+      <button
+        type="button"
+        class="ghost-tool sq"
+        class:is-open={menu === "add"}
         aria-label={t("add")}
         title={t("add")}
         data-popup-key
@@ -354,8 +362,9 @@
         aria-expanded={menu === "add"}
         onclick={() => (menu = menu === "add" ? null : "add")}
       >
-        <Icon name="plus" />
-      </Button>
+        <Icon name="plus" size={16} />
+      </button>
+      <span class="prompt-sep" aria-hidden="true"></span>
       <PromptCapsule
         {id}
         {model}
@@ -368,36 +377,27 @@
         onmenu={(m) => (menu = m)}
       />
     </div>
-    <div class="right">
-      <Button
-        icon
-       
-        aria-label={expanded ? t("collapse") : t("expand")}
-        title={expanded ? t("collapse") : t("expand")}
-        aria-pressed={expanded}
-        onclick={() => (expanded = !expanded)}
-      >
-        <Icon name={expanded ? "collapse" : "expand"} />
-      </Button>
-      <button
-        class="action"
-        class:stoppable
-        type={stoppable ? "button" : "submit"}
-        aria-label={stoppable ? t("stop") : t("send")}
-        title={stoppable ? t("stop") : t("send")}
-        aria-busy={busy}
-        disabled={busy || (stoppable ? !connected : !ready)}
-        onclick={stoppable ? stop : undefined}
-      >
-        {#if busy}
-          <Spinner size={14} />
-        {:else if stoppable}
-          <Icon name="stop" />
-        {:else}
-          <Icon name="send" />
-        {/if}
-      </button>
-    </div>
+    <button
+      class="send-pill"
+      class:stoppable
+      class:is-stop={stoppable}
+      class:is-ready={!stoppable && ready}
+      class:is-empty={!stoppable && !ready}
+      type={stoppable ? "button" : "submit"}
+      aria-label={stoppable ? t("stop") : t("send")}
+      title={stoppable ? t("stop") : t("send")}
+      aria-busy={busy}
+      disabled={busy || (stoppable ? !connected : !ready)}
+      onclick={stoppable ? stop : undefined}
+    >
+      {#if busy}
+        <Spinner size={14} />
+      {:else if stoppable}
+        <Icon name="stop" size={12} />
+      {:else}
+        <Icon name="arrow-up" size={16} />
+      {/if}
+    </button>
   </div>
   {#if open}
     <MentionList id={listId} {entries} active={current} onpick={(e) => void pick(e)} />
@@ -440,114 +440,200 @@
 {/if}
 
 <style>
-  /* A sober box: one filet, violet all along in plan mode. */
-  form {
+  .prompt-shell {
+    position: relative;
     display: flex;
     flex-direction: column;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-md);
-    background: var(--canvas);
+    width: 100%;
+    margin: 0;
+    border: 1px solid var(--prompt-border);
+    border-radius: var(--prompt-radius);
+    background: var(--prompt-bg);
+    box-shadow: var(--prompt-shadow);
     transition: border-color var(--dur-fast) ease;
   }
-  /* A floating list that holds the focus is not the field: the filet stays. */
-  form:focus-within:not(:has(:global(.popup):focus-within)) {
-    border-color: var(--accent-focus);
+  .prompt-shell:focus-within {
+    border-color: var(--prompt-border-focus);
   }
-  /* As specific as the rule above, or the blue wins while typing. */
-  form.plan,
-  form.plan:focus-within:not(:has(:global(.popup):focus-within)) {
-    border-color: var(--plan-focus);
+  .prompt-shell.is-plan,
+  .prompt-shell.is-plan:focus-within {
+    border-color: var(--plan-border);
   }
-  .files {
-    padding: var(--space-2) var(--space-3) 0;
+  .prompt-shell.is-plan:focus-within {
+    border-color: var(--plan-border-focus);
   }
-  textarea {
+  .prompt-attachments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 10px 14px 0;
+  }
+  .prompt-ta-wrap {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+  }
+  .prompt-ta {
+    field-sizing: content;
     width: 100%;
-    min-height: var(--prompt-min);
-    max-height: var(--prompt-max);
-    padding: 11px var(--space-3) 6px 14px;
+    min-height: var(--prompt-min-h);
+    max-height: var(--prompt-max-h);
+    padding: 12px 42px 6px 15px;
     border: 0;
-    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    border-radius: 0;
     outline: none;
-    background: none;
+    background: transparent;
     color: var(--text-1);
     resize: none;
-    font-size: var(--text-md);
-    line-height: 1.45;
+    font-size: 14px;
+    line-height: 1.5;
+    overflow-y: auto;
   }
-  textarea::placeholder {
+  .prompt-ta::placeholder {
     color: var(--text-3);
   }
-  /* Below 16px, iOS zooms into the field. */
+  .prompt-shell.is-expanded .prompt-ta {
+    min-height: 30dvh;
+    max-height: var(--prompt-expanded-h);
+  }
   @media (pointer: coarse), (max-width: 799px) {
-    textarea {
+    .prompt-ta {
       font-size: var(--text-field);
     }
   }
-  .expanded textarea {
-    min-height: var(--expanded-height);
-    max-height: var(--popup-max-height);
-  }
-  .foot {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
-    padding: 6px var(--space-2);
-    border-top: 1px solid var(--border);
-    min-width: 0;
-  }
-  .left,
-  .right {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-  }
-  .left {
-    flex: 1;
-  }
-  .right {
-    flex-shrink: 0;
-    gap: var(--space-2);
-  }
-  /* The send key. */
-  .action {
-    position: relative;
+  .prompt-expand {
+    position: absolute;
+    top: 9px;
+    right: 10px;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: 7px;
     display: grid;
     place-items: center;
-    flex-shrink: 0;
-    width: var(--key-send-width);
-    height: var(--key-icon);
-    padding: 0;
-    border: 1px solid var(--key-primary-border);
-    border-radius: var(--radius-send);
-    background: var(--key-primary-bg);
-    color: var(--on-accent);
-    cursor: pointer;
+    background: transparent;
+    color: var(--text-3);
+    transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
   }
-  /* Not "Stop", which stays a plain key. */
-  form.plan .action:not(.stoppable) {
-    background: var(--plan-fill);
-  }
-  /* Invisible: the tap area reaches 40px without making the key bigger. */
-  .action::after {
+  .prompt-expand::after {
     content: "";
     position: absolute;
     top: 50%;
-    left: 0;
-    right: 0;
-    height: var(--touch-target);
-    transform: translateY(-50%);
+    left: 50%;
+    width: 36px;
+    height: 36px;
+    transform: translate(-50%, -50%);
   }
-  /* "Stop": a plain key. */
-  .action.stoppable {
-    border-color: var(--key-border);
-    background: var(--key-bg);
-    color: var(--key-text);
+  .prompt-expand:hover,
+  .prompt-expand:focus-visible {
+    background: var(--surface-hover);
+    color: var(--text-1);
   }
-  .action:disabled {
-    opacity: 0.5;
+  .prompt-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    min-width: 0;
+    padding: 4px 10px 9px;
+    border: 0;
+  }
+  .prompt-left {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+    flex: 1;
+  }
+  .prompt-sep {
+    flex-shrink: 0;
+    width: 1px;
+    height: 14px;
+    margin: 0 3px;
+    background: var(--border);
+  }
+  .ghost-tool {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    height: 32px;
+    padding: 0 9px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-2);
+    font-size: 12.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
+  }
+  .ghost-tool.sq {
+    justify-content: center;
+    flex-shrink: 0;
+    width: 32px;
+    padding: 0;
+  }
+  .ghost-tool:hover,
+  .ghost-tool.is-open,
+  .ghost-tool[aria-expanded="true"] {
+    background: var(--surface-hover);
+    color: var(--text-1);
+  }
+  .ghost-tool:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .send-pill {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
+  }
+  .send-pill::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 40px;
+    height: 40px;
+    transform: translate(-50%, -50%);
+  }
+  .send-pill.is-ready,
+  .send-pill.is-stop {
+    background: var(--inv-bg);
+    color: var(--inv-ink);
+  }
+  .send-pill.is-ready:hover,
+  .send-pill.is-stop:hover {
+    background: var(--inv-bg-hover);
+  }
+  .send-pill.is-empty {
+    background: var(--surface-hover);
+    color: var(--text-3);
     cursor: default;
+  }
+  .send-pill:disabled {
+    cursor: default;
+  }
+  @media (max-width: 799px) {
+    .ghost-tool.sq {
+      width: 34px;
+      height: 34px;
+    }
+    .send-pill {
+      width: 36px;
+      height: 36px;
+    }
   }
 </style>

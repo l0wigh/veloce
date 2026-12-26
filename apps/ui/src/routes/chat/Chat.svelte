@@ -333,15 +333,15 @@
       </div>
     </div>
 
-    <div class="footer" {@attach clearance}>
-      <div class="column">
+    <div class="footer prompt-dock" {@attach clearance}>
+      <div class="column prompt-col">
         {#if !pinned}
-          <div class="latest"><Button small onclick={toLatest}><Icon name="down" /> {t("latest")}</Button></div>
+          <div class="latest"><Button small class="scroll-end-btn" onclick={toLatest}><Icon name="down" size={14} /> {t("latest")}</Button></div>
         {/if}
         <!-- The floating cards open above this stack. -->
         <div class="floats">
           <!-- One strip for the goal and the calls; absent while there is neither. -->
-          <div class="strip">
+          <div class="strip status-pill-above">
             {#if conversation && view && !view.error}
               <GoalBar
                 {id}
@@ -420,8 +420,9 @@
     display: flex;
     min-width: 0;
     border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--canvas);
+    border-radius: 11px;
+    background: var(--prompt-bg);
+    box-shadow: var(--float-shadow);
   }
   .strip:not(:has(> :global(.frame))) {
     display: none;
@@ -454,12 +455,12 @@
     overscroll-behavior: contain;
     /* The top bar floats over the thread: the first message starts under it. */
     padding: var(--island-clear, var(--space-4)) var(--space-4)
-      calc(var(--footer-height, 0px) + var(--space-3));
+      max(var(--prompt-clearance-phone), calc(var(--footer-height, 0px) + var(--space-3)));
   }
   @media (min-width: 800px) {
     .scroll {
       padding: var(--island-clear, 18px) var(--space-5)
-        calc(var(--footer-height, 0px) + var(--space-3));
+        max(var(--prompt-clearance), calc(var(--footer-height, 0px) + var(--space-3)));
     }
   }
   .column {
@@ -470,31 +471,33 @@
     max-width: var(--column-width);
     margin: 0 auto;
   }
-  /* The prompt sits over the bottom of the thread, under a filet. */
+  /* Floating prompt dock: a fade, never a horizontal separator. */
   .footer {
     position: absolute;
     right: 0;
     bottom: 0;
     left: 0;
-    z-index: 2;
-    padding: var(--space-2) var(--space-5) var(--space-4);
-    border-top: 1px solid var(--border);
-    background: var(--canvas);
+    z-index: 25;
+    padding: 28px 20px 14px;
+    background: var(--prompt-fade);
+    pointer-events: none;
   }
   @media (max-width: 799px) {
     .footer {
-      padding: var(--space-2) var(--space-3) max(var(--space-3), env(safe-area-inset-bottom));
+      padding: 22px 12px var(--prompt-safe-bottom);
     }
   }
   .footer .column {
     position: relative;
-    gap: var(--space-2);
+    gap: 6px;
+    max-width: var(--prompt-max-w);
+    pointer-events: auto;
   }
   .floats {
     position: relative;
     display: flex;
     flex-direction: column;
-    gap: var(--space-2);
+    gap: 6px;
   }
   /* Approvals wait: an amber key, its tap area at 40px. */
   .approval {
@@ -521,11 +524,21 @@
     height: var(--touch-target);
     transform: translateY(-50%);
   }
-  /* Above the footer, in the bottom right corner of the thread. */
+  /* The scroll-end key floats above the prompt, without covering the thread. */
   .latest {
-    position: absolute;
-    right: 0;
-    bottom: calc(100% + var(--space-4));
+    display: flex;
+    justify-content: center;
+  }
+  .latest :global(.scroll-end-btn) {
+    height: 30px;
+    padding: 0 11px;
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    background: var(--prompt-bg);
+    box-shadow: var(--float-shadow);
+    color: var(--text-1);
+    font-size: 12px;
+    font-weight: 500;
   }
   .center {
     display: flex;
