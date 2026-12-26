@@ -67,3 +67,22 @@ test("spending limits", async ({ veloce, browsers }) => {
   await say(page, "atlas", "count me");
   await expect(page.getByText("Daily spending limit reached")).toBeVisible();
 });
+
+test("a spending limit being typed outlives a reconnection", async ({ veloce, browsers }) => {
+  await veloce.install({ atlas: bot("atlas") });
+  const page = await browsers.paired(PHONE);
+  await page.goto("/settings/limits");
+  const day = page.getByLabel("Per day, in US dollars");
+  await day.fill("5");
+  await veloce.stop();
+  await expect(page.getByText("Offline", { exact: true })).toBeAttached();
+  await veloce.start();
+  await expect(page.getByText("Offline", { exact: true })).toBeHidden({ timeout: 20_000 });
+  // The time the limits would take to be read again.
+  await page.waitForTimeout(500);
+  await expect(day).toHaveValue("5");
+  await page.getByRole("button", { name: "Save limits" }).click();
+  await expect(page.getByText("Limits saved.")).toBeVisible();
+  await page.reload();
+  await expect(day).toHaveValue("5");
+});

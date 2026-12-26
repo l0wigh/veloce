@@ -41,8 +41,9 @@
       failed = errorText(e);
     }
   }
+  // Once read: a reconnection must not undo what is being typed.
   $effect(() => {
-    if (session.can("spending.get")) void load();
+    if (!spending && session.can("spending.get")) void load();
   });
 
   async function save(event: SubmitEvent) {
