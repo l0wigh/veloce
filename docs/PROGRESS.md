@@ -923,3 +923,6 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 - **Done:** the answer of a ticket is written in the database (`tasks.answer`, a new column) until the turn that reads it is stored: a restart of the server no longer loses it.
 - **Done:** `grep` and `glob` say when they stopped before the end.
 - **Limit:** a ticket still at work when the server stops is interrupted as before, and the bot is not told. A backup made by `veloce export` does not hold the answers not read yet; `job(ticket)` still gives them. `grep` does not say that it skips files over 2 MB or that are not text.
+
+## 2026-12-26 — 0.14.3: version
+- Version 0.14.3: fixes of the night audit, answers of background bots kept across a restart, incomplete searches said to the bot, Activity in plain words.
