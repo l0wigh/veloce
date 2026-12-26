@@ -60,6 +60,9 @@ export class RpcClient {
   private queue: Call[] = [];
   private attempts = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private helloTimer: ReturnType<typeof setTimeout> | undefined;
+  private probeTimer: ReturnType<typeof setTimeout> | undefined;
+  private connectingSince = 0;
   private notifications: Listeners<Notification> = new Set();
   private statuses: Listeners<Status> = new Set();
   private ready: Listeners<ServerInfo> = new Set();
@@ -93,6 +96,10 @@ export class RpcClient {
 
   stop() {
     clearTimeout(this.timer);
+    clearTimeout(this.helloTimer);
+    clearTimeout(this.probeTimer);
+    this.helloTimer = undefined;
+    this.probeTimer = undefined;
     const socket = this.socket;
     this.socket = null;
     socket?.close();
@@ -111,12 +118,27 @@ export class RpcClient {
       this.connect();
     } else if (this.status === "open") {
       // A socket that slept may be dead without knowing it.
+      if (this.probeTimer !== undefined) return;
       const socket = this.socket;
-      const probe = setTimeout(() => this.socket === socket && this.lost(socket), 5000);
-      this.call("server.hello").then(
-        () => clearTimeout(probe),
-        () => clearTimeout(probe),
-      );
+      this.probeTimer = setTimeout(() => {
+        this.probeTimer = undefined;
+        if (this.socket !== socket) return;
+        // A dead open socket counts as a failed attempt: retry after the first delay.
+        this.attempts = Math.max(1, this.attempts);
+        this.lost(socket);
+      }, 2000);
+      const done = () => {
+        clearTimeout(this.probeTimer);
+        this.probeTimer = undefined;
+      };
+      this.call("server.hello").then(done, done);
+    } else if (this.status === "connecting" && Date.now() - this.connectingSince > 2000) {
+      // A connection started before sleep is hung: start over at once.
+      const socket = this.socket;
+      if (!socket) return;
+      this.lost(socket);
+      clearTimeout(this.timer);
+      this.connect();
     }
   }
 
@@ -162,9 +184,11 @@ export class RpcClient {
 
   private connect() {
     this.setStatus("connecting");
+    this.connectingSince = Date.now();
     const make = this.options.socket ?? ((url) => new WebSocket(url) as unknown as SocketLike);
     const socket = make(this.options.url());
     this.socket = socket;
+    this.helloTimer = setTimeout(() => this.lost(socket), 10_000);
     socket.onopen = () => this.hello(socket);
     socket.onmessage = (e) => this.socket === socket && this.receive(String(e.data));
     socket.onclose = () => this.lost(socket);
@@ -178,6 +202,8 @@ export class RpcClient {
       method: "server.hello",
       params: {},
       resolve: (result) => {
+        clearTimeout(this.helloTimer);
+        this.helloTimer = undefined;
         this.info = result as ServerInfo;
         this.attempts = 0;
         this.setStatus("open");
@@ -191,6 +217,10 @@ export class RpcClient {
   private lost(socket: SocketLike | null) {
     // Stopped, or already replaced.
     if (!socket || this.socket !== socket) return;
+    clearTimeout(this.helloTimer);
+    clearTimeout(this.probeTimer);
+    this.helloTimer = undefined;
+    this.probeTimer = undefined;
     const wasOpen = this.status === "open";
     this.socket = null;
     socket.close();
