@@ -4,6 +4,7 @@ import { bot, DESKTOP, expect, PHONE, test } from "./veloce";
 const CATEGORIES = [
   ["Appearance", "/settings/appearance"],
   ["AI providers", "/settings/providers"],
+  ["Voice", "/settings/voice"],
   ["MCP servers", "/settings/mcp"],
   ["Usage and cost", "/settings/usage"],
   ["Spending limits", "/settings/limits"],
