@@ -29,11 +29,47 @@ fn fake_engine() {
     for stream in listener.incoming() {
         let mut stream = stream.unwrap();
         let mut buffer = [0u8; 2048];
-        let n = stream.read(&mut buffer).unwrap_or(0);
-        let request = String::from_utf8_lossy(&buffer[..n]).into_owned();
+        let mut request = String::new();
+        // To the end of the headers, then of the body they announce.
+        loop {
+            let n = stream.read(&mut buffer).unwrap_or(0);
+            request.push_str(&String::from_utf8_lossy(&buffer[..n]));
+            let whole = request.split_once("\r\n\r\n").is_some_and(|(head, body)| {
+                let length = head
+                    .lines()
+                    .filter_map(|l| l.split_once(':'))
+                    .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                    .and_then(|(_, n)| n.trim().parse::<usize>().ok());
+                body.len() >= length.unwrap_or(0)
+            });
+            if n == 0 || whole {
+                break;
+            }
+        }
         let path = request.split(' ').nth(1).unwrap_or("/").to_owned();
         if path == "/die" {
             std::process::exit(1);
+        }
+        // Pocket TTS: its "sound" spells the model it was run with and what it
+        // was asked.
+        if mode == "speak" && path == "/tts" {
+            let asked = request.split_once("\r\n\r\n").map_or("", |(_, body)| body);
+            let mut said = format!("{}|{asked};", std::env::var("FAKE_CONFIG").unwrap());
+            if said.len() % 2 == 1 {
+                said.push(';');
+            }
+            let wav = [
+                crate::voice::fake::wav_header(24_000, 1, 16),
+                said.into_bytes(),
+            ]
+            .concat();
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                wav.len()
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(&wav);
+            continue;
         }
         let body = match path.as_str() {
             "/pid" => std::process::id().to_string(),

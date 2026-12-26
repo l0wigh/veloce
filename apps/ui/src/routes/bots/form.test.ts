@@ -26,6 +26,13 @@ describe("bot form", () => {
     expect(toSpec(toForm(spec), spec)).toEqual(spec);
   });
 
+  it("keeps the voice chosen, and the general one is no voice", () => {
+    const spoken = { ...full, voice: "jean" };
+    expect(toForm(spoken).voice).toBe("jean");
+    expect(toSpec(toForm(spoken), spoken).voice).toBe("jean");
+    expect("voice" in toSpec({ ...toForm(spoken), voice: "" }, spoken)).toBe(false);
+  });
+
   it("trims the role, and an empty one is no role", () => {
     expect(toSpec({ ...toForm(full), role: " Lead Dev " }, full).role).toBe("Lead Dev");
     const had = { ...full, role: "Cook" };

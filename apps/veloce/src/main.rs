@@ -280,14 +280,14 @@ enum ProviderCmd {
 enum VoiceCmd {
     /// Shows what listens and speaks, and the local engines.
     Status,
-    /// Downloads and installs a local engine: `whisper` or `pocket`.
+    /// Downloads and installs a local engine: `whisper`, `pocket` or `pocket-english`.
     Install {
-        /// `whisper` (listens) or `pocket` (speaks).
+        /// `whisper` (listens), `pocket` (speaks) or `pocket-english`.
         package: String,
     },
-    /// Removes a local engine: `whisper` or `pocket`.
+    /// Removes a local engine: `whisper`, `pocket` or `pocket-english`.
     Remove {
-        /// `whisper` (listens) or `pocket` (speaks).
+        /// `whisper` (listens), `pocket` (speaks) or `pocket-english`.
         package: String,
     },
 }

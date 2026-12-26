@@ -303,6 +303,7 @@ pub fn new_bot(team: &Team, new: New) -> Result<()> {
         mcp: Vec::new(),
         reasoning: None,
         role: None,
+        voice: None,
         cron: Vec::new(),
         appearance: None,
         can_create_bots: false,

@@ -5,6 +5,7 @@ import { fakeClient, settle } from "./fake";
 import { VoiceStore } from "./voice.svelte";
 
 const ears = vi.hoisted(() => [] as { listening: boolean; muted: boolean }[]);
+const mouths = vi.hoisted(() => [] as unknown[]);
 vi.mock("../voice/open", async (real) => ({
   ...(await real<typeof import("../voice/open")>()),
   keepAwake: () => () => {},
@@ -19,7 +20,10 @@ vi.mock("../voice/open", async (real) => ({
       setPtt() {},
     };
   },
-  openMouth: () => ({ start() {}, stop() {}, close() {}, pause() {}, resume() {}, say() {} }),
+  openMouth: (_: unknown, who?: unknown) => {
+    mouths.push(who);
+    return { start() {}, stop() {}, close() {}, pause() {}, resume() {}, say() {} };
+  },
 }));
 
 const status = { input: { engine: "browser" }, output: { engine: "browser" }, packages: [], voices: [] };
@@ -43,6 +47,21 @@ beforeEach(() => void (ears.length = 0));
 afterEach(() => vi.unstubAllGlobals());
 
 describe("VoiceStore", () => {
+  it("speaks with the bot of the conversation", async () => {
+    const { client } = fakeClient();
+    const chats = { views: { 7: { conversation: { bot: "jo" } } } } as unknown as ChatStore;
+    const store = new VoiceStore(client, chats, {
+      failed: () => {},
+      words: () => ({ permission: "", question: "" }),
+    });
+    store.status = status as never;
+    mouths.length = 0;
+    // The rest of the call needs a whole conversation.
+    await store.begin(7).catch(() => {});
+    expect(mouths).toEqual([{ bot: "jo" }]);
+    store.end();
+  });
+
   it("opens one microphone when asked twice before the status is known", async () => {
     const { client, socket, store } = setup();
     void store.begin(1);

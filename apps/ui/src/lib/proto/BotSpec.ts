@@ -53,6 +53,11 @@ reasoning?: Effort,
  */
 role?: string, 
 /**
+ * Voice of the bot during a call, with the local engine; absent, the
+ * general one.
+ */
+voice?: string, 
+/**
  * Cron jobs of the bot file, declared as `[[cron]]` tables.
  */
 cron?: Array<CronSpec>, 

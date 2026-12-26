@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use crate::voice::catalog;
 use anyhow::{Context as _, Result, bail, ensure};
 use serde_json::Value;
 use veloce_core::config::{self, built_in_providers};
@@ -155,6 +156,13 @@ fn check(config: &Config, mut spec: BotSpec) -> Result<BotSpec> {
         spec.context_window != Some(0),
         t!("setup.web.bad_number", field = "context_window")
     );
+    spec.voice = spec.voice.filter(|voice| !voice.is_empty());
+    if let Some(voice) = &spec.voice {
+        ensure!(
+            catalog::voice(voice).is_some(),
+            t!("voice.unknown_voice", name = voice)
+        );
+    }
     spec.role = spec
         .role
         .map(|role| role.trim().to_owned())
@@ -462,6 +470,27 @@ mod tests {
         }
         spec["role"] = json!("é".repeat(40));
         assert!(ask(c, "bot.update", json!({"spec": spec})).await.is_ok());
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[tokio::test]
+    async fn a_voice_of_the_catalog_only_is_saved() {
+        let (mut client, home) = client("voice");
+        let c = &mut client;
+        let mut spec = bot("a");
+        spec["voice"] = json!("jean");
+        let made = ask(c, "bot.create", json!({"spec": spec})).await.unwrap();
+        assert_eq!(made["spec"]["voice"], "jean");
+        let file = std::fs::read_to_string(home.join("bots/a.toml")).unwrap();
+        assert!(file.contains("voice = \"jean\""), "{file}");
+        for bad in ["nobody", "../estelle", "Jean"] {
+            spec["voice"] = json!(bad);
+            let refused = ask(c, "bot.update", json!({"spec": spec})).await;
+            assert!(refused.unwrap_err().contains(bad), "{bad}");
+        }
+        spec["voice"] = json!("");
+        let made = ask(c, "bot.update", json!({"spec": spec})).await.unwrap();
+        assert!(made["spec"].get("voice").is_none(), "{made}");
         let _ = std::fs::remove_dir_all(home);
     }
 

@@ -183,7 +183,7 @@ async fn close(server: &Server) {
     };
     // One that is starting is waited for: not longer than this. It dies with
     // the server anyway.
-    let engines = tokio::time::timeout(ENGINES_STOP, server.voice.engines.shutdown());
+    let engines = tokio::time::timeout(ENGINES_STOP, server.voice.shutdown());
     let _ = tokio::join!(processes, engines);
 }
 

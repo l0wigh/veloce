@@ -14,7 +14,7 @@ describe("tabs of the bot editor", () => {
 
   it("puts each field where a person looks for it", () => {
     const of = (tab: string) => Object.entries(TAB_OF).filter(([, t]) => t === tab).map(([f]) => f);
-    expect(of("identity")).toEqual(["name", "role", "persona", "appearance"]);
+    expect(of("identity")).toEqual(["name", "role", "voice", "persona", "appearance"]);
     expect(of("ai")).toEqual(["provider", "model", "reasoning"]);
     expect(of("rights")).toEqual(["tools", "mcp"]);
     expect(of("caution")).toContain("policy");

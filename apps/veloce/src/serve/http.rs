@@ -41,6 +41,7 @@ use veloce_proto::Device;
 use super::rpc::{Client, Heard};
 use super::voice::{self, Refused};
 use super::{MAX_REQUEST, Notice, Server};
+use crate::voice::catalog;
 
 /// The built interface, or the placeholder of `build.rs`.
 static UI: Dir<'_> = include_dir!("$VELOCE_UI_DIR");
@@ -738,7 +739,7 @@ where
 }
 
 /// `POST /api/voice/transcribe?language=…`, the body being a WAV, and `POST
-/// /api/voice/speak`, `{"text": …}`; the caller has checked the `Origin`.
+/// /api/voice/speak`, `{"text": …, "bot"?: …, "voice"?: …}`; the caller has checked the `Origin`.
 async fn speech<B>(context: &Context, request: Request<B>, long: &AtomicBool) -> Answer
 where
     B: Body<Data = Bytes> + Send + Sync,
@@ -778,7 +779,18 @@ where
     let Some(text) = asked["text"].as_str().filter(|t| !t.trim().is_empty()) else {
         return refusal(StatusCode::BAD_REQUEST, "`text` is required");
     };
-    match voice::say(server, text).await {
+    let voice = match &asked["voice"] {
+        Value::Null => None,
+        name => match name.as_str().and_then(catalog::voice) {
+            Some(voice) => Some(voice),
+            None => return refusal(StatusCode::BAD_REQUEST, "unknown `voice`"),
+        },
+    };
+    let said = voice::Said {
+        bot: asked["bot"].as_str(),
+        voice,
+    };
+    match voice::say(server, text, said).await {
         Ok(speech) => {
             let frames = speech
                 .pcm

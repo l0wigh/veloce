@@ -68,6 +68,11 @@ export const t = messages(
     key_command: "{name} needs a key. On the computer running Veloce, run: veloce provider key {id}",
 
     role: "Role",
+    voice: "Voice",
+    voice_general: "General voice",
+    voice_listen: "Listen",
+    voice_sample: "Hello, this is the voice you will hear during our calls.",
+    voice_elsewhere: "Used with the engine of this server only: the chosen one has its own voices.",
     role_hint: "Optional. A few words shown after its name, and to the other bots.",
     role_example: "Lead Dev",
     persona: "Personality",
@@ -240,6 +245,11 @@ export const t = messages(
       "{name} a besoin d'une clé. Sur l'ordinateur où tourne Veloce, lancez : veloce provider key {id}",
 
     role: "Rôle",
+    voice: "Voix",
+    voice_general: "Voix générale",
+    voice_listen: "Écouter",
+    voice_sample: "Bonjour, voici la voix que tu entendras pendant nos appels.",
+    voice_elsewhere: "Utilisée avec le moteur de ce serveur seulement : celui choisi a ses propres voix.",
     role_hint: "Facultatif. Quelques mots affichés après son nom, et donnés aux autres bots.",
     role_example: "Lead Dev",
     persona: "Personnalité",

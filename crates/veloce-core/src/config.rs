@@ -1357,6 +1357,25 @@ mod tests {
         assert_eq!(back, bot);
     }
 
+    #[test]
+    fn a_voice_is_written_before_the_tables_of_a_bot_file() {
+        let path = Path::new("bots/a.toml");
+        let plain = "name = \"a\"\nprovider = \"p\"\nmodel = \"m\"\n";
+        let mut bot = parse_bot(path, plain).unwrap();
+        assert!(!bot_text(&bot).unwrap().contains("voice"));
+        // Any name is read: an unknown one is ignored when speaking.
+        bot.voice = Some("nobody".into());
+        bot.appearance = Some(veloce_proto::Appearance {
+            body: "#000000".into(),
+            accent: "#000000".into(),
+            eyes: "#000000".into(),
+            grid: vec!["............".into(); 12],
+        });
+        let text = bot_text(&bot).unwrap();
+        assert!(text.find("voice =") < text.find("[appearance]"), "{text}");
+        assert_eq!(parse_bot(path, &text).unwrap(), bot);
+    }
+
     fn names(tools: &[&str]) -> Vec<String> {
         tools.iter().map(|t| (*t).to_owned()).collect()
     }

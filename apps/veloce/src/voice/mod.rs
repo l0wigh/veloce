@@ -12,10 +12,12 @@ pub mod cli;
 pub mod engine;
 #[cfg(test)]
 pub mod fake;
+pub mod files;
 pub mod input;
 pub mod install;
 pub mod output;
 pub mod settings;
+pub mod tongue;
 
 /// A server that speaks the audio API of OpenAI: a local engine or another.
 #[derive(Clone, PartialEq, Eq)]

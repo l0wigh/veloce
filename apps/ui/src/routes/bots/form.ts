@@ -21,6 +21,8 @@ export interface Form {
   persona: string;
   /** What the bot is for, shown after its name; empty for none. */
   role: string;
+  /** Voice of the bot during a call; empty for the general one. */
+  voice: string;
   reasoning: Effort | undefined;
   tools: string[];
   /** The MCP servers of `config.toml` the bot may use. */
@@ -64,6 +66,7 @@ export function toForm(spec: BotSpec, persona = ""): Form {
     model: spec.model,
     persona,
     role: spec.role ?? "",
+    voice: spec.voice ?? "",
     reasoning: spec.reasoning,
     tools: [...spec.tools],
     mcp: [...(spec.mcp ?? [])],
@@ -83,11 +86,12 @@ const number = (value: string) => (value.trim() === "" ? null : Number(value.tri
 /** The definition to send: what the form does not show comes from `base`. */
 export function toSpec(form: Form, base: BotSpec): BotSpec {
   // Not kept from `base`: a reset must reach the server.
-  const { appearance: _, role: __, ...kept } = base;
+  const { appearance: _, role: __, voice: ___, ...kept } = base;
   const role = form.role.trim();
   return {
     ...kept,
     ...(role ? { role } : {}),
+    ...(form.voice ? { voice: form.voice } : {}),
     ...(form.appearance ? { appearance: form.appearance } : {}),
     name: form.name.trim(),
     provider: form.provider,

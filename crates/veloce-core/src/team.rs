@@ -1137,6 +1137,7 @@ fn create(team: &Team, config: &Config, parent: &BotSpec, args: &Value) -> Resul
         mcp: parent.mcp.clone(),
         reasoning: None,
         role: None,
+        voice: None,
         cron: Vec::new(),
         appearance: None,
     };

@@ -148,6 +148,19 @@ describe("the routes", () => {
     expect(url).toBe("/api/voice/speak");
     expect(JSON.parse(String(init.body))).toEqual({ text: "Ça va ?" });
   });
+  it("tells whose voice it is to be", async () => {
+    const bodies: unknown[] = [];
+    vi.stubGlobal("fetch", async (_: string, init: RequestInit) => {
+      bodies.push(JSON.parse(init.body as string));
+      return new Response(new Uint8Array(2), { headers: { "X-Sample-Rate": "24000" } });
+    });
+    const signal = new AbortController().signal;
+    await speak("a", signal, { bot: "jo" });
+    await speak("a", signal, { voice: "jean" });
+    await speak("a", signal);
+    expect(bodies).toEqual([{ text: "a", bot: "jo" }, { text: "a", voice: "jean" }, { text: "a" }]);
+  });
+
   it("tells what is missing from what is broken", async () => {
     const answers = (s: number) => async () => Response.json({ error: "parce que" }, { status: s });
     for (const [code, expected] of [[409, "no_engine"], [502, "engine_broken"], [500, "engine_broken"]] as const) {

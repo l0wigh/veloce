@@ -55,9 +55,9 @@ export class VoiceStore implements VoiceControl {
     this.status = await this.client.call("voice.remove", { package: id });
   }
 
-  async sample(sentence: string) {
+  async sample(sentence: string, voice?: string) {
     if (!this.status) return;
-    const mouth = openMouth(this.status);
+    const mouth = openMouth(this.status, { voice });
     try {
       await new Promise<void>((done, failed) => {
         mouth.start({
@@ -88,7 +88,7 @@ export class VoiceStore implements VoiceControl {
       if (turn !== this.turn) return;
       if (!this.status) throw new CallError("disconnected");
       const ears = openEars(this.status);
-      const mouth = openMouth(this.status);
+      const mouth = openMouth(this.status, { bot: this.chats.views[conversation]?.conversation?.bot });
       call = new VoiceCall({
         conversation,
         ears,

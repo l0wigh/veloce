@@ -488,6 +488,11 @@ pub struct BotSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub role: Option<String>,
+    /// Voice of the bot during a call, with the local engine; absent, the
+    /// general one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub voice: Option<String>,
     /// Cron jobs of the bot file, declared as `[[cron]]` tables.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(test, ts(optional, as = "Option<Vec<CronSpec>>"))]
@@ -1650,6 +1655,8 @@ pub enum VoicePackage {
     Whisper,
     /// Speaks: Pocket TTS of Kyutai, in French.
     Pocket,
+    /// Speaks English, with the program of `Pocket`.
+    PocketEnglish,
 }
 
 /// Where a local engine stands on this server.
@@ -1690,7 +1697,7 @@ pub struct VoicePackageStatus {
 pub struct VoiceStatus {
     pub input: VoiceSide,
     pub output: VoiceSide,
-    /// Whisper, then Pocket TTS.
+    /// Whisper, Pocket TTS, then its English.
     pub packages: Vec<VoicePackageStatus>,
     /// The voices of Pocket TTS, the default one first.
     pub voices: Vec<String>,

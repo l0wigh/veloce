@@ -51,6 +51,15 @@ function change(name: string, value: string) {
 }
 
 describe("VoicePanel", () => {
+  it("shows the English package as the others", () => {
+    const of = status({ state: "installed" }, { state: "installed" });
+    of.packages.push({ package: "pocket_english", name: "Pocket TTS English", size: 271_000_000, install: { state: "absent" } });
+    const voice = panel(of);
+    expect(card("pocket_english").textContent).toContain("Parle anglais");
+    button(card("pocket_english"), "Installer")!.click();
+    expect(voice.install.mock.calls).toEqual([["pocket_english"]]);
+  });
+
   it("installs nothing by itself, and says what each engine weighs", async () => {
     const voice = panel(status({ state: "absent" }, { state: "absent" }));
     expect(voice.load).toHaveBeenCalledTimes(1);
