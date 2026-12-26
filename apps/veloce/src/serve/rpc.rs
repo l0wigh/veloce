@@ -11,7 +11,7 @@ use veloce_proto::{Envelope, Event};
 
 use super::{
     Notice, Server, bots, connections, conv, cron, devices, mcp, processes, push, quotas, system,
-    updates,
+    updates, voice,
 };
 
 /// The first words of the methods that `conv::call` answers.
@@ -282,6 +282,7 @@ impl Client {
             Notice::Quotas(quotas) => {
                 Heard::Send(notification("quotas", json!({ "quotas": quotas })))
             }
+            Notice::Voice(status) => Heard::Send(notification("voice", json!(status))),
         }
     }
 
@@ -295,6 +296,7 @@ impl Client {
             Some("device" | "pairing") => devices::call(self, method, p).await,
             Some("update") => updates::call(self, method, p).await,
             Some("process") => processes::call(self, method, p).await,
+            Some("voice") => voice::call(self, method, p).await,
             Some("push") => push::call(self, method, p).await,
             Some("mcp") => mcp::call(self, method, p).await,
             Some(CRON_DOMAIN) => cron::call(self, method, p).await,

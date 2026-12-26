@@ -171,8 +171,12 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
             let reasoning: Option<Effort> = p.parsed("reasoning")?;
             let attachments = attachments(&p)?;
             let text = p.text("text")?.to_owned();
-            hub.send_with(p.conversation()?, text, reasoning, attachments)
-                .await?;
+            let id = p.conversation()?;
+            if p.optional_flag("spoken")? {
+                hub.say(id, text, reasoning, attachments).await?;
+            } else {
+                hub.send_with(id, text, reasoning, attachments).await?;
+            }
             reply(Value::Null)
         }
         "question.answer" => {
@@ -464,6 +468,7 @@ mod tests {
             installs: Default::default(),
             allowances: Default::default(),
             quotas: Default::default(),
+            voice: crate::serve::voice::Voice::new().unwrap(),
             updates: super::super::updates::Updates::new(None, broadcast::channel(1).0),
         };
         let mut client = Client::new(Arc::new(server), mpsc::channel(1).0, None);
@@ -602,6 +607,7 @@ mod tests {
             installs: Default::default(),
             allowances: Default::default(),
             quotas: Default::default(),
+            voice: crate::serve::voice::Voice::new().unwrap(),
             updates: super::super::updates::Updates::new(None, broadcast::channel(1).0),
         };
         let mut client = Client::new(Arc::new(server), mpsc::channel(1).0, None);
@@ -691,6 +697,7 @@ mod tests {
             installs: Default::default(),
             allowances: Default::default(),
             quotas: Default::default(),
+            voice: crate::serve::voice::Voice::new().unwrap(),
             updates: super::super::updates::Updates::new(None, broadcast::channel(1).0),
         };
         let mut client = Client::new(Arc::new(server), mpsc::channel(1).0, None);
@@ -791,6 +798,7 @@ mod tests {
             installs: Default::default(),
             allowances: Default::default(),
             quotas: Default::default(),
+            voice: crate::serve::voice::Voice::new().unwrap(),
             updates: super::super::updates::Updates::new(None, broadcast::channel(1).0),
         };
         let mut client = Client::new(Arc::new(server), mpsc::channel(1).0, None);
@@ -921,6 +929,7 @@ mod tests {
             installs: Default::default(),
             allowances: Default::default(),
             quotas: Default::default(),
+            voice: crate::serve::voice::Voice::new().unwrap(),
             updates: super::super::updates::Updates::new(None, broadcast::channel(1).0),
         };
         let mut client = Client::new(Arc::new(server), mpsc::channel(1).0, None);
@@ -1038,6 +1047,7 @@ mod tests {
             installs: Default::default(),
             allowances: Default::default(),
             quotas: Default::default(),
+            voice: crate::serve::voice::Voice::new().unwrap(),
             updates: super::super::updates::Updates::new(None, broadcast::channel(1).0),
         };
         let mut client = Client::new(Arc::new(server), mpsc::channel(1).0, None);

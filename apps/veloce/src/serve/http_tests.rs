@@ -49,6 +49,7 @@ pub(super) async fn start_with(name: &str, public_url: Option<&str>) -> Running 
         installs: Default::default(),
         allowances: Default::default(),
         quotas: Default::default(),
+        voice: super::super::voice::Voice::new().unwrap(),
         updates: super::super::updates::Updates::new(None, broadcast::channel(16).0),
     });
     tokio::spawn(accept(listener, server.clone()));

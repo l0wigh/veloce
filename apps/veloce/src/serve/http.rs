@@ -39,6 +39,7 @@ use veloce_memory::{PairError, Store};
 use veloce_proto::Device;
 
 use super::rpc::{Client, Heard};
+use super::voice::{self, Refused};
 use super::{MAX_REQUEST, Notice, Server};
 
 /// The built interface, or the placeholder of `build.rs`.
@@ -83,6 +84,10 @@ const PING_EVERY: Duration = Duration::from_secs(30);
 const RECHECK_EVERY: Duration = Duration::from_secs(10);
 /// Bytes of a pairing request.
 const MAX_PAIR: usize = 4096;
+/// Bytes of a WAV to transcribe: two minutes of speech.
+const MAX_WAV: usize = 4_000_000;
+/// Bytes of a text to say, as JSON.
+const MAX_SAY: usize = 16 * 1024;
 /// Bytes of a file read at once when it is sent.
 const CHUNK: u64 = 64 * 1024;
 
@@ -673,9 +678,13 @@ fn percent_encode(text: &str) -> String {
 
 /// The `name` of a query, decoded.
 fn query_name(query: Option<&str>) -> Option<String> {
+    query_value(query, "name")
+}
+
+fn query_value(query: Option<&str>, key: &str) -> Option<String> {
     query?
         .split('&')
-        .find_map(|pair| pair.strip_prefix("name="))
+        .find_map(|pair| pair.strip_prefix(key)?.strip_prefix('='))
         .map(percent_decode)
 }
 
@@ -725,6 +734,64 @@ where
     match file.finish(&name) {
         Ok(attachment) => data(StatusCode::OK, json!(attachment)),
         Err(e) => failed(e),
+    }
+}
+
+/// `POST /api/voice/transcribe?language=…`, the body being a WAV, and `POST
+/// /api/voice/speak`, `{"text": …}`; the caller has checked the `Origin`.
+async fn speech<B>(context: &Context, request: Request<B>, long: &AtomicBool) -> Answer
+where
+    B: Body<Data = Bytes> + Send + Sync,
+    B::Error: std::error::Error + Send + Sync + 'static,
+{
+    if context.device(request.headers()).is_none() {
+        return refusal(StatusCode::UNAUTHORIZED, "not paired");
+    }
+    let listens = request.uri().path().ends_with("/transcribe");
+    let language = query_value(request.uri().query(), "language");
+    let max = if listens { MAX_WAV } else { MAX_SAY };
+    let too_large = || refusal(StatusCode::PAYLOAD_TOO_LARGE, "body too large");
+    // Said before anything is read, when the length is announced.
+    if request.body().size_hint().lower() > max as u64 {
+        return too_large();
+    }
+    long.store(true, Ordering::Relaxed);
+    let body = match timeout(UPLOAD_IDLE, Limited::new(request, max).collect()).await {
+        Err(_) => return refusal(StatusCode::REQUEST_TIMEOUT, "body too slow"),
+        Ok(Err(e)) if e.is::<http_body_util::LengthLimitError>() => return too_large(),
+        Ok(Err(_)) => return refusal(StatusCode::BAD_REQUEST, "body interrupted"),
+        Ok(Ok(body)) => body.to_bytes(),
+    };
+    let server = &context.server;
+    let refused = |e: Refused| match e {
+        Refused::Unusable(reason) => refusal(StatusCode::CONFLICT, &reason),
+        Refused::Broken(reason) => refusal(StatusCode::BAD_GATEWAY, &reason),
+        Refused::TooLong(reason) => refusal(StatusCode::PAYLOAD_TOO_LARGE, &reason),
+    };
+    if listens {
+        return match voice::hear(server, body.into(), language).await {
+            Ok(text) => data(StatusCode::OK, json!({"text": text})),
+            Err(e) => refused(e),
+        };
+    }
+    let asked: Value = serde_json::from_slice(&body).unwrap_or_default();
+    let Some(text) = asked["text"].as_str().filter(|t| !t.trim().is_empty()) else {
+        return refusal(StatusCode::BAD_REQUEST, "`text` is required");
+    };
+    match voice::say(server, text).await {
+        Ok(speech) => {
+            let frames = speech
+                .pcm
+                .map(|chunk| chunk.map(BodyFrame::data).map_err(io::Error::other));
+            let body = StreamBody::new(frames).boxed_unsync();
+            let mut response = typed(StatusCode::OK, "application/octet-stream", body);
+            let headers = response.headers_mut();
+            headers.insert("x-sample-rate", HeaderValue::from(speech.rate));
+            let no_store = HeaderValue::from_static("no-store");
+            headers.insert(header::CACHE_CONTROL, no_store);
+            response
+        }
+        Err(e) => refused(e),
     }
 }
 
@@ -904,6 +971,16 @@ where
                 refusal(StatusCode::FORBIDDEN, "an Origin is required")
             }
         }
+        "/api/voice/transcribe" | "/api/voice/speak" if request.method() == Method::POST => {
+            if origin {
+                speech(context, request, long).await
+            } else {
+                refusal(StatusCode::FORBIDDEN, "an Origin is required")
+            }
+        }
+        "/api/voice/transcribe" | "/api/voice/speak" => {
+            refusal(StatusCode::METHOD_NOT_ALLOWED, "method not allowed")
+        }
         "/api/attachments" => refusal(StatusCode::METHOD_NOT_ALLOWED, "method not allowed"),
         super::mcp::CALLBACK if request.method() == Method::GET => {
             callback(context, request.uri().query()).await
@@ -992,3 +1069,7 @@ mod tests;
 #[cfg(test)]
 #[path = "mcp_tests.rs"]
 mod mcp_tests;
+
+#[cfg(test)]
+#[path = "voice_tests.rs"]
+mod voice_tests;

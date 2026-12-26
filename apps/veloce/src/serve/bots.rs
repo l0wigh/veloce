@@ -419,6 +419,7 @@ mod tests {
             installs: Default::default(),
             allowances: Default::default(),
             quotas: Default::default(),
+            voice: crate::serve::voice::Voice::new().unwrap(),
             updates: super::super::updates::Updates::new(
                 None,
                 tokio::sync::broadcast::channel(1).0,

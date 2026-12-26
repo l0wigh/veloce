@@ -69,6 +69,7 @@ impl Fixture {
             installs: Default::default(),
             allowances: Default::default(),
             quotas: Default::default(),
+            voice: crate::serve::voice::Voice::new().unwrap(),
             updates: super::updates::Updates::new(None, broadcast::channel(1).0),
         };
         let out = tokio::sync::mpsc::channel(1).0;

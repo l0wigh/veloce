@@ -1,0 +1,141 @@
+// A call: the microphone hears a file, the engines are played by the test.
+import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Page } from "@playwright/test";
+import { fakeVoice, writeMicrophone } from "./fake-voice";
+import { newConversation, write } from "./helpers";
+import { bot, DESKTOP, expect, MOCK, PHONE, test } from "./veloce";
+
+const microphone = join(tmpdir(), `veloce-e2e-mic-${process.pid}.wav`);
+writeMicrophone(microphone);
+test.use({
+  launchOptions: {
+    args: [
+      "--use-fake-ui-for-media-stream",
+      "--use-fake-device-for-media-stream",
+      `--use-file-for-fake-audio-capture=${microphone}`,
+      "--autoplay-policy=user-gesture-required",
+    ],
+  },
+});
+
+const call = (page: Page) => page.getByRole("region", { name: "Voice call" });
+const talk = (page: Page) => page.getByRole("button", { name: "Talk", exact: true }).click();
+
+test("a conversation out loud, then back to the keyboard", async ({ veloce, browsers }) => {
+  const voice = await fakeVoice();
+  voice.heard.push("Bonjour Atlas.");
+  await veloce.install({ atlas: bot("atlas") }, MOCK + voice.config);
+  const page = await browsers.paired(DESKTOP);
+  await newConversation(page, "atlas");
+  const text = page.getByRole("textbox", { name: "Message atlas" });
+  await text.fill("a draft");
+  await talk(page);
+  await expect(call(page)).toBeVisible();
+  await expect(text).toBeHidden();
+  // Heard, sent, answered, said.
+  await expect(page.getByText("(mock) Bonjour Atlas.")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("Voice", { exact: true })).toBeVisible();
+  await expect.poll(() => voice.spoken.join(" ")).toContain("Bonjour Atlas.");
+  await expect(call(page)).toHaveAttribute("data-voice", "bot_speaking");
+  await expect(call(page)).toHaveAttribute("data-voice", "listening");
+  expect(voice.sounds[0].includes("WAVE")).toBe(true);
+  // The keyboard is there meanwhile, with what was typed.
+  await page.getByRole("button", { name: "Keyboard" }).click();
+  await expect(text).toHaveValue("a draft");
+  await page.getByRole("button", { name: "Mute the microphone" }).click();
+  await expect(call(page)).toHaveAttribute("data-voice", "muted");
+  await page.getByRole("button", { name: "Leave the call" }).click();
+  await expect(call(page)).toBeHidden();
+  await expect(text).toHaveValue("a draft");
+  voice.close();
+});
+
+test("the microphone does not outlive the page of the conversation", async ({ veloce, browsers }) => {
+  const voice = await fakeVoice();
+  await veloce.install({ atlas: bot("atlas") }, MOCK + voice.config);
+  const page = await browsers.open(DESKTOP);
+  await page.addInitScript(() => {
+    const tracks: MediaStreamTrack[] = [];
+    Object.assign(window, { tracks });
+    const open = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (c) => {
+      const stream = await open(c);
+      tracks.push(...stream.getTracks());
+      return stream;
+    };
+  });
+  await page.goto(await veloce.openLink());
+  await expect(page.locator("nav")).toBeAttached();
+  await newConversation(page, "atlas");
+  const live = () =>
+    page.evaluate(() =>
+      (window as unknown as { tracks: MediaStreamTrack[] }).tracks.map((t) => t.readyState),
+    );
+  await talk(page);
+  await expect(call(page)).toHaveAttribute("data-voice", "listening");
+  expect(await live()).toEqual(["live"]);
+  await page.evaluate(() => history.back());
+  await expect(call(page)).toBeHidden();
+  await expect.poll(live).toEqual(["ended"]);
+  voice.close();
+});
+
+test("a permission during a call, on a phone", async ({ veloce, browsers }) => {
+  const voice = await fakeVoice();
+  voice.heard.push(write("spoken.txt", "x"));
+  await veloce.install({ careful: bot("careful", "strict") }, MOCK + voice.config);
+  const page = await browsers.paired(PHONE);
+  await newConversation(page, "careful");
+  await talk(page);
+  const request = page.getByRole("group", { name: "Permission request" });
+  await expect(request).toContainText("spoken.txt", { timeout: 20_000 });
+  // Said out loud; one place to answer, not two.
+  await expect.poll(() => voice.spoken.join(" ")).toContain("Look at the screen");
+  await expect(page.getByRole("button", { name: "Look at the request" })).toBeHidden();
+  const file = join(veloce.home, "veloce-work", "spoken.txt");
+  expect(existsSync(file)).toBe(false);
+  await request.getByRole("button", { name: "Allow" }).click();
+  await expect.poll(() => existsSync(file)).toBe(true);
+  await expect(request).toBeHidden();
+  const width = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  expect(width).toBeLessThanOrEqual(0);
+  voice.close();
+});
+
+test("nothing is installed by itself, and it is said", async ({ veloce, browsers }) => {
+  await veloce.install({ atlas: bot("atlas") });
+  const page = await browsers.paired(DESKTOP);
+  await newConversation(page, "atlas");
+  await talk(page);
+  await expect(page.getByText("No voice engine", { exact: true })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Message atlas" })).toBeVisible();
+  await page.getByRole("button", { name: "Install", exact: true }).click();
+  await expect(page).toHaveURL(/\/settings\/voice$/);
+  await expect(page.getByText("Whisper base").first()).toBeVisible();
+  expect(existsSync(join(veloce.data, "voice", "whisper"))).toBe(false);
+});
+
+test("an engine that fails, a microphone refused", async ({ veloce, browsers }) => {
+  const voice = await fakeVoice();
+  voice.fail(500);
+  await veloce.install({ atlas: bot("atlas") }, MOCK + voice.config);
+  // The refusal of the engine is written in the console by the browser itself.
+  const page = await browsers.paired(DESKTOP);
+  await newConversation(page, "atlas");
+  await talk(page);
+  await expect(page.getByRole("alert")).toContainText("out of memory", { timeout: 20_000 });
+  browsers.problems.splice(0, Infinity, ...browsers.problems.filter((p) => !p.includes("502")));
+  await page.getByRole("button", { name: "Leave the call" }).click();
+  await page.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      throw new DOMException("Permission denied", "NotAllowedError");
+    };
+  });
+  await talk(page);
+  await expect(page.getByRole("alert")).toContainText("Microphone access denied");
+  await page.getByRole("button", { name: "Leave the call" }).click();
+  await expect(page.getByRole("textbox", { name: "Message atlas" })).toBeVisible();
+  voice.close();
+});

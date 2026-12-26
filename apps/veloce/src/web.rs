@@ -87,7 +87,7 @@ pub async fn health(base: &str) -> Result<String, String> {
 }
 
 /// An error with its causes: reqwest alone only says that a request failed.
-fn chain(error: &dyn std::error::Error) -> String {
+pub(crate) fn chain(error: &dyn std::error::Error) -> String {
     let mut text = error.to_string();
     let mut source = error.source();
     while let Some(cause) = source {

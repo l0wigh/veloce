@@ -24,6 +24,7 @@ mod quotas;
 mod rpc;
 mod system;
 mod updates;
+mod voice;
 
 use std::io::{BufRead, Write};
 use std::net::SocketAddr;
@@ -64,6 +65,8 @@ pub enum Notice {
     Install(veloce_proto::InstallProgress),
     /// The last global subscription quotas, after a reading.
     Quotas(Vec<veloce_proto::QuotaStatus>),
+    /// The engines of the voice, at each change.
+    Voice(Box<veloce_proto::VoiceStatus>),
 }
 
 /// State shared by all the connections.
@@ -86,6 +89,8 @@ pub struct Server {
     pub allowances: Arc<crate::providers::Allowances>,
     /// Coalesces OpenCode Go readings at requests and turn ends.
     pub quotas: Arc<quotas::Refresh>,
+    /// What listens and speaks during a call (`voice.*`).
+    pub voice: voice::Voice,
 }
 
 impl Server {
@@ -112,6 +117,7 @@ impl Server {
             installs: Default::default(),
             allowances: Default::default(),
             quotas: Default::default(),
+            voice: voice::Voice::new()?,
             push,
             hub,
             token,
@@ -153,23 +159,26 @@ pub async fn listen(hub: Arc<Hub>, address: SocketAddr, token: String) -> Result
     cron::watch(&server.hub);
     mcp::watch(&server);
     server.push.clone().watch(server.hub.notices());
-    let hub = server.hub.clone();
+    let served = server.clone();
     // Kept processes are in groups of their own: no signal reaches them.
     let stopped = stop_signal()?;
     let result = tokio::select! {
         result = http::listen(server, address) => result,
         () = stopped => Ok(()),
     };
-    close(&hub).await;
+    close(&served).await;
     result
 }
 
-/// Ends the kept processes, within a few seconds: systemd waits, and so does
+/// Ends the kept processes and the engines of the voice, within a few seconds: systemd waits, and so does
 /// the restart of an update.
-async fn close(hub: &Hub) {
-    if let Some(processes) = hub.processes() {
-        processes.shutdown().await;
-    }
+async fn close(server: &Server) {
+    let processes = async {
+        if let Some(processes) = server.hub.processes() {
+            processes.shutdown().await;
+        }
+    };
+    tokio::join!(processes, server.voice.engines.shutdown());
 }
 
 /// Over once the server is asked to end. Listening starts at once.
@@ -198,7 +207,7 @@ fn stop_signal() -> Result<impl Future<Output = ()>> {
 pub async fn stdio(hub: Arc<Hub>) -> Result<()> {
     let server = Server::new(hub, String::new(), None, None)?;
     quotas::watch(&server);
-    let hub = server.hub.clone();
+    let served = server.clone();
     let stopped = stop_signal()?;
     let mut stopped = std::pin::pin!(stopped);
     let (input, mut requests) = mpsc::channel::<std::io::Result<String>>(16);
@@ -230,7 +239,7 @@ pub async fn stdio(hub: Arc<Hub>) -> Result<()> {
             break;
         }
     }
-    close(&hub).await;
+    close(&served).await;
     drop(client);
     let _ = tokio::task::spawn_blocking(move || writer.join()).await;
     Ok(())
