@@ -170,6 +170,9 @@ enum Cmd {
         #[arg(long)]
         check: bool,
     },
+    /// Manages the voice of a call: what listens and what speaks.
+    #[command(subcommand)]
+    Voice(VoiceCmd),
     /// Browses the bots' memory.
     #[command(subcommand)]
     Memory(MemoryCmd),
@@ -271,6 +274,22 @@ enum ProviderCmd {
     },
     /// Removes a declared provider.
     Remove { name: String },
+}
+
+#[derive(Subcommand)]
+enum VoiceCmd {
+    /// Shows what listens and speaks, and the local engines.
+    Status,
+    /// Downloads and installs a local engine: `whisper` or `pocket`.
+    Install {
+        /// `whisper` (listens) or `pocket` (speaks).
+        package: String,
+    },
+    /// Removes a local engine: `whisper` or `pocket`.
+    Remove {
+        /// `whisper` (listens) or `pocket` (speaks).
+        package: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1211,6 +1230,9 @@ fn main() -> Result<()> {
             apply::apply(&job, &mut apply::Systemd::new(job.listen));
             Ok(())
         }
+        Cmd::Voice(VoiceCmd::Status) => voice::cli::status(),
+        Cmd::Voice(VoiceCmd::Install { package }) => voice::cli::install(&package),
+        Cmd::Voice(VoiceCmd::Remove { package }) => voice::cli::remove(&package),
         Cmd::Room(command) => room(command),
         Cmd::Memory(command) => memory(command),
         Cmd::Skill(command) => skill(command),

@@ -188,6 +188,32 @@ Secret files and the global directory are always denied to tools (`doc_read` onl
 markdown. Names starting with `veloce-` are reserved for the built-in skills.
 
 
+### Voice
+`[voice.input]` (listening) and `[voice.output]` (speaking), global `config.toml` only. Each
+side is chosen without the other: `engine` is `local`, `openai` or `browser`, with `language`
+(`fr`), `voice` (`output` only), and for `openai` its `url`, `api_key_env`, `model`. Nothing ever
+falls back from one engine to another: the human's voice does not leave for a third party
+without a word.
+
+```toml
+[voice.input]
+engine = "local"
+language = "fr"
+
+[voice.output]
+engine = "openai"               # local | openai | browser
+url = "https://api.example.org/v1"
+api_key_env = "SOME_KEY"        # name of a variable, never the key
+model = "tts-1"
+voice = "alloy"
+```
+
+Nothing is installed by default. The local engines are installed by the human with
+`veloce voice install whisper` (Whisper base, 92 MB) and `veloce voice install pocket` (Pocket
+TTS, 280 MB, French), on Linux x86-64 only, into `~/.veloce/voice/`. A local engine runs only
+while a call uses it and is stopped after 5 minutes without use; the sound is never kept on the
+server. Credit: Pocket TTS and its voices by Kyutai, CC BY 4.0; whisper.cpp and Whisper, MIT.
+
 ### Spending limits
 Set by the human in the web interface (Settings, "Spending limits"), kept in `spending.json` in the
 global directory (no tool can touch it; no command, no `config.toml` key):
