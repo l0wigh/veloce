@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import Chat from "../../routes/chat/Chat.svelte";
   import PermissionsModal from "../../routes/permissions/PermissionsModal.svelte";
@@ -8,7 +9,7 @@
   import { defaultLook } from "../avatar/look";
   import { isOne } from "../i18n";
   import { router } from "../router/router.svelte";
-  import { bots, chats, client, conversations, pendingRequests, prefs, session, ui } from "../stores";
+  import { bots, chats, client, conversations, pendingRequests, prefs, session, ui, voice } from "../stores";
   import Button from "../ui/Button.svelte";
   import EmptyState from "../ui/EmptyState.svelte";
   import Icon from "../ui/Icon.svelte";
@@ -41,8 +42,25 @@
         (c) => c.awaiting_answer || conversations.state(c.id) === "permission",
       ),
   );
-  /** The request of the toast; none once they were all put away. */
-  const asked = $derived(pick(waiting.filter((p) => !ui.permissionsAway.includes(keyOf(p)))));
+  // A call is only on while its conversation, and so its commands, are on screen.
+  // It may begin after the human left: the status had to be read first.
+  $effect(() => {
+    const call = voice.call;
+    if (!call) return;
+    const here = found?.route.component === Chat && Number(found.params.id) === call.conversation;
+    if (!here) untrack(() => voice.end());
+  });
+  /**
+   * The request of the toast; none once they were all put away. Those of the
+   * conversation in a call are asked above its prompt.
+   */
+  const asked = $derived(
+    pick(
+      waiting.filter(
+        (p) => p.conversation !== voice.call?.conversation && !ui.permissionsAway.includes(keyOf(p)),
+      ),
+    ),
+  );
   // Put away, they leave a pill; the conversation's own bar has its amber "OK" key.
   const requests = $derived(pending > 0 && !asked && found?.route.component !== Chat);
   let pillHeight = $state(0);

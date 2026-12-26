@@ -1,9 +1,10 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { isOne } from "../../lib/i18n";
-  import { chats, conversations, overview, pendingRequests, session, ui } from "../../lib/stores";
+  import { chats, conversations, overview, pendingRequests, session, ui, voice } from "../../lib/stores";
   import { sidePanel } from "../../lib/stores/sidePanel.svelte";
   import { awaited, lastReply } from "../../lib/stores/transcript";
+  import { seen } from "../../lib/voice/seen";
   import {
     Avatar,
     BotFrame,
@@ -51,6 +52,14 @@
   });
 
   const view = $derived(chats.views[id]);
+
+  // A call hears of each change of its conversation.
+  $effect(() => {
+    const call = voice.call;
+    if (call?.conversation !== id) return;
+    const now = seen(view, session.status === "open");
+    untrack(() => call.follow(now));
+  });
 
   // The human is looking at it: it is read, now and whenever a turn ends meanwhile.
   let foreground = $state(document.visibilityState === "visible");

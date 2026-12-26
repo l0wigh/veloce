@@ -3,7 +3,22 @@
   import type { Effort } from "../../lib/proto/Effort";
   import type { SkillInfo } from "../../lib/proto/SkillInfo";
   import { MAX_FILES } from "../../lib/files/upload";
-  import { bots, chats, client, conversations, drafts as draftFiles, session } from "../../lib/stores";
+  import {
+    bots,
+    chats,
+    client,
+    conversations,
+    drafts as draftFiles,
+    pendingRequests,
+    session,
+    ui,
+    voice,
+  } from "../../lib/stores";
+  import type { VoicePackage } from "../../lib/proto/VoicePackage";
+  import type { VoiceSide } from "../../lib/proto/VoiceSide";
+  import { router } from "../../lib/router/router.svelte";
+  import { keyOf } from "../permissions/queue";
+  import { t as permissionWords } from "../permissions/messages";
   import { Icon, showError, Spinner, toasts, type ModelChoice } from "../../lib/ui";
   import AddMenu from "./AddMenu.svelte";
   import AttachmentList from "./AttachmentList.svelte";
@@ -28,6 +43,10 @@
   } from "./mentions";
   import { t } from "./messages";
   import PromptCapsule from "./PromptCapsule.svelte";
+  import VoiceApproval from "./VoiceApproval.svelte";
+  import VoiceDock from "./VoiceDock.svelte";
+  import { t as voiceWords } from "./voiceMessages";
+  import VoicePrompt from "./VoicePrompt.svelte";
 
   let {
     id,
@@ -265,6 +284,81 @@
 
   let picker: HTMLInputElement;
 
+  // The call of this conversation takes the place of the field, which stays.
+  const call = $derived(voice.call?.conversation === id ? voice.call : null);
+  const canVoice = $derived(session.can("voice.status"));
+  /** The field is shown under the call. */
+  let keyboard = $state(false);
+  // Read ahead: the click that begins a call must not wait.
+  $effect(() => {
+    if (connected && canVoice) untrack(() => voice.status || void voice.load());
+  });
+  let calling = false;
+  $effect(() => {
+    const on = call !== null;
+    untrack(() => {
+      if (on === calling) return;
+      calling = on;
+      keyboard = false;
+      menu = null;
+      // On a phone, the focus would raise the keyboard.
+      if (!on && !touch) void tick().then(() => area?.focus());
+    });
+  });
+  // The microphone never stays open once its commands are gone.
+  $effect(() => {
+    const here = id;
+    return () => {
+      if (voice.call?.conversation === here) voice.end();
+    };
+  });
+
+  function engineName(side: VoiceSide | undefined, local: VoicePackage): string {
+    if (!side) return "";
+    if (side.engine === "browser") return voiceWords("browser");
+    if (side.engine === "local") {
+      return voice.status?.packages.find((p) => p.package === local)?.name ?? "";
+    }
+    if (side.model) return side.model;
+    try {
+      return new URL(side.url ?? "").host;
+    } catch {
+      return side.url ?? "";
+    }
+  }
+
+  const problem = $derived(
+    call ? call.problem : voice.refused?.conversation === id ? voice.refused.problem : null,
+  );
+
+  const request = $derived(call ? pendingRequests().find((p) => p.conversation === id) : undefined);
+  const requestKey = $derived(request && keyOf(request));
+  // A request that has just appeared is inert: a click aimed at what was there
+  // before must not answer it.
+  const ARM_DELAY = 600;
+  let armed = $state<string>();
+  $effect(() => {
+    const key = requestKey;
+    armed = undefined;
+    if (!key) return;
+    const timer = setTimeout(() => (armed = key), ARM_DELAY);
+    return () => clearTimeout(timer);
+  });
+  let answering = false;
+  async function answer(allow: boolean) {
+    if (!request || answering) return;
+    answering = true;
+    try {
+      if (!(await chats.answer(request.conversation, request.callId, allow))) {
+        toasts.show(permissionWords("gone"));
+      }
+    } catch (e) {
+      showError(e);
+    } finally {
+      answering = false;
+    }
+  }
+
   export function add(list: Iterable<File>) {
     if (!draftFiles.add(id, list)) toasts.show(t("too_many_files", { n: MAX_FILES }), "danger");
   }
@@ -289,8 +383,27 @@
 
 <svelte:window onpaste={paste} />
 
+<VoiceDock
+  {problem}
+  detail={call?.detail ?? ""}
+  onretry={() => (call ? call.retry() : void voice.begin(id))}
+  onsettings={() => router.navigate("/settings/voice")}
+/>
+{#if request}
+  <div class="approval-dock" inert={armed !== requestKey || !connected}>
+    <VoiceApproval
+      {request}
+      more={pendingRequests().filter((p) => p.conversation === id).length - 1}
+      onanswer={(allow) => void answer(allow)}
+      onlook={() => ui.review(requestKey)}
+    />
+  </div>
+{/if}
+
 <form
   class="prompt-shell"
+  class:in-call={call}
+  data-call={call?.state}
   class:is-expanded={expanded}
   class:is-plan={plan}
   onsubmit={(e) => {
@@ -301,6 +414,21 @@
   {#if files.length}
     <div class="prompt-attachments files"><AttachmentList {id} {files} {sending} /></div>
   {/if}
+  {#if call}
+    <VoicePrompt
+      {call}
+      {bot}
+      {plan}
+      {keyboard}
+      onkeyboard={() => {
+        keyboard = !keyboard;
+        menu = null;
+      }}
+      input={engineName(voice.status?.input, "whisper")}
+      output={engineName(voice.status?.output, "pocket")}
+    />
+  {/if}
+  <div class="written" class:gone={call && !keyboard}>
   <div class="prompt-ta-wrap">
     <textarea
       class="prompt-ta"
@@ -377,6 +505,19 @@
         onmenu={(m) => (menu = m)}
       />
     </div>
+    <div class="prompt-right">
+    {#if canVoice && !call}
+      <!-- Called from the click itself: the browser only opens the microphone then. -->
+      <button
+        type="button"
+        class="ghost-tool sq"
+        aria-label={t("talk")}
+        title={t("talk")}
+        onclick={() => void voice.begin(id)}
+      >
+        <Icon name="mic" size={16} />
+      </button>
+    {/if}
     <button
       class="send-pill"
       class:stoppable
@@ -398,6 +539,8 @@
         <Icon name="arrow-up" size={16} />
       {/if}
     </button>
+    </div>
+  </div>
   </div>
   {#if open}
     <MentionList id={listId} {entries} active={current} onpick={(e) => void pick(e)} />
@@ -461,6 +604,45 @@
   }
   .prompt-shell.is-plan:focus-within {
     border-color: var(--plan-border-focus);
+  }
+  /* A call: the frame says who has the floor; plan mode, then trouble, come first. */
+  .prompt-shell.in-call[data-call] {
+    border-color: var(--accent);
+  }
+  .prompt-shell.in-call[data-call="thinking"],
+  .prompt-shell.in-call[data-call="bot_speaking"] {
+    border-color: var(--success);
+  }
+  .prompt-shell.in-call[data-call="muted"] {
+    border-color: var(--border-strong);
+  }
+  .prompt-shell.in-call.is-plan[data-call] {
+    border-color: var(--plan);
+  }
+  .prompt-shell.in-call[data-call="tool"],
+  .prompt-shell.in-call.is-plan[data-call="tool"] {
+    border-color: var(--accent-warn);
+  }
+  .prompt-shell.in-call[data-call="error"],
+  .prompt-shell.in-call.is-plan[data-call="error"] {
+    border-color: var(--danger);
+  }
+  .written {
+    display: contents;
+  }
+  /* Hidden, not removed: the draft, the caret and the files stay. */
+  .written.gone {
+    display: none;
+  }
+  .in-call .written:not(.gone) {
+    display: block;
+    border-top: 1px solid var(--border);
+  }
+  .prompt-right {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: var(--space-2);
   }
   .prompt-attachments {
     display: flex;
