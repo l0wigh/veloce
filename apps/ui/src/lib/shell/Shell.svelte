@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { MediaQuery } from "svelte/reactivity";
   import Chat from "../../routes/chat/Chat.svelte";
   import PermissionsModal from "../../routes/permissions/PermissionsModal.svelte";
   import PermissionToast from "../../routes/permissions/PermissionToast.svelte";
@@ -14,11 +15,13 @@
   import Logo from "../ui/Logo.svelte";
   import { toasts } from "../ui/toast.svelte";
   import { t } from "./messages";
+  import MobileNav from "./MobileNav.svelte";
   import { resolve } from "./routes";
   import ProcessesButton from "./ProcessesButton.svelte";
   import QuotasHud from "./QuotasHud.svelte";
   import UpdateButton from "./UpdateButton.svelte";
 
+  const wide = new MediaQuery("min-width: 800px");
   const found = $derived(resolve(router.path));
   const tabs = [
     { id: "overview", href: "/overview", pixel: "overview" },
@@ -31,6 +34,13 @@
   const root = $derived(tabs.some((tab) => tab.href === router.path));
   const waiting = $derived(pendingRequests());
   const pending = $derived(waiting.length);
+  const activeIndex = $derived(tabs.findIndex((tab) => tab.id === found?.route.tab));
+  const discussionAlert = $derived(
+    chats.pending.length > 0 ||
+      conversations.list.some(
+        (c) => c.awaiting_answer || conversations.state(c.id) === "permission",
+      ),
+  );
   /** The request of the toast; none once they were all put away. */
   const asked = $derived(pick(waiting.filter((p) => !ui.permissionsAway.includes(keyOf(p)))));
   // Put away, they leave a pill; the conversation's own bar has its amber "OK" key.
@@ -65,7 +75,8 @@
 </script>
 
 <div class="shell" class:collapsed={prefs.sidebarCollapsed} class:dock={root} class:full={found?.route.full}>
-  <nav aria-label={t("nav")}>
+  {#if wide.current}
+    <nav aria-label={t("nav")}>
     <div class="island top">
       <div class="head">
         <div class="brand"><Logo size={22} /><span>veloce</span></div>
@@ -137,7 +148,8 @@
         <UpdateButton place="sidebar" />
       </div>
     </div>
-  </nav>
+    </nav>
+  {/if}
 
   <!-- With the toast or the pill, it starts lower. -->
   <main style:--island-extra={ui.islandExtra ? `${ui.islandExtra}px` : null}>
@@ -174,6 +186,10 @@
     {/if}
   </main>
 </div>
+
+{#if !wide.current && root}
+  <MobileNav {activeIndex} overviewAlert={pending > 0} {discussionAlert} />
+{/if}
 
 <PermissionsModal />
 
@@ -484,55 +500,8 @@
     .toast {
       max-width: none;
     }
-    .full nav,
-    .shell:not(.dock) nav,
-    .island.bottom,
-    .head,
-    .new {
-      display: none;
-    }
-    nav,
-    .collapsed nav {
-      width: 100%;
-      padding: 0 var(--space-2) env(safe-area-inset-bottom);
-      border-top: 1px solid var(--border);
-      border-right: 0;
-      background: var(--canvas);
-    }
-    .island.top,
-    .collapsed .island.top {
-      align-items: stretch;
-      padding: 0;
-    }
-    ul {
-      flex-direction: row;
-      align-items: center;
-      justify-content: space-around;
-      height: var(--dock-height);
-    }
-    nav li a,
-    .collapsed nav li a {
-      justify-content: center;
-      width: auto;
-      min-width: 44px;
-      height: 44px;
-      min-height: 44px;
-      margin: 0;
-      padding: 0 10px;
-      font-size: var(--text-xs);
-      white-space: nowrap;
-    }
-    /* Only the current tab shows its name. */
-    nav li a .label {
-      display: none;
-    }
-    nav li a[aria-current="true"] .label,
-    .collapsed nav li a[aria-current="true"] .label {
-      display: inline;
-    }
-    nav li a[aria-current="true"] .label.wide,
-    .collapsed nav li a[aria-current="true"] .label.wide {
-      display: none;
+    .shell.dock main {
+      --scroll-end: var(--mnav-clearance);
     }
   }
 </style>

@@ -280,7 +280,10 @@ test("« Run now » writes in the conversation of the job; the overview shows a 
   await expect(ticket.locator(".task-detail")).not.toContainText("Subagent");
 });
 
-test("on phones: five tabs, the current one is marked and named, nothing is cut", async ({ veloce, browsers }) => {
+test("on phones: five icon-only tabs, the current one is marked, nothing is cut", async ({
+  veloce,
+  browsers,
+}) => {
   mkdirSync(SHOTS, { recursive: true });
   await veloce.install({
     atlas: bot("atlas") + job("daily", "0 9 * * 1-5", "Read the news of the day and sum them up in ten lines."),
@@ -290,31 +293,38 @@ test("on phones: five tabs, the current one is marked and named, nothing is cut"
   await page.goto("/cron");
   await expect(page.getByRole("heading", { name: "Tâches planifiées", level: 1 })).toBeVisible();
   await expect(card(page, "atlas/daily")).toBeVisible();
-  const bar = page.locator("nav ul");
+  const bar = page.locator("nav");
   for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 700 });
-    for (const [name, path, label] of [
+    const barBox = (await bar.boundingBox())!;
+    expect(barBox.width).toBe(258);
+    expect(barBox.height).toBe(50);
+    for (const [name, path] of [
       ["Activité", "/overview"],
       ["Discussions", "/"],
       ["Bots", "/bots"],
       ["Réglages", "/settings"],
-      // A short label: the whole name does not fit beside four icons.
-      ["Tâches planifiées", "/cron", "Planifié"],
+      ["Tâches planifiées", "/cron"],
     ]) {
       await bar.getByRole("link", { name, exact: true }).click();
-      await expect(page).toHaveURL(new RegExp(`${path}$`));
-      await expect(bar.locator(".label:visible")).toHaveText([label ?? name]);
-      await expect(bar.locator('a[aria-current="true"]')).toHaveAccessibleName(name);
-      expect(await bar.evaluate((el) => el.scrollWidth - el.clientWidth), `${name} at ${width}`).toBe(0);
-      expect((await bar.boundingBox())!.height, `${name} at ${width}`).toBeLessThan(65);
-      const cut = await bar.locator("a").evaluateAll((all) => all.filter((a) => a.scrollWidth > a.clientWidth).length);
-      expect(cut, `${name} at ${width}`).toBe(0);
+      await expect(page).toHaveURL(new RegExp(path + "$"));
+      const current = bar.locator('[aria-current="page"]');
+      await expect(current).toHaveCount(1);
+      await expect(current).toHaveAccessibleName(name);
+      expect(await bar.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+      expect(await bar.locator("a").evaluateAll((links) => links.map((a) => (a.textContent ?? "").trim()))).toEqual(["", "", "", "", ""]);
+      expect(await bar.locator("a").evaluateAll((all) => all.filter((a) => a.scrollWidth > a.clientWidth).length)).toBe(0);
+      await expect.poll(async () => {
+        const active = await current.boundingBox();
+        const thumb = await bar.locator(".mnav-thumb").boundingBox();
+        return active && thumb ? Math.abs(active.x - thumb.x) + Math.abs(active.y - thumb.y) : 100;
+      }).toBeLessThanOrEqual(1);
     }
-    await page.screenshot({ path: `${SHOTS}/cron-${width}.png` });
+    await page.screenshot({ path: SHOTS + "/cron-" + width + ".png" });
   }
   await page.getByRole("button", { name: "Modifier" }).click();
   await expect(page.getByRole("dialog", { name: "Modifier daily" })).toBeVisible();
-  await page.screenshot({ path: `${SHOTS}/form-390.png` });
+  await page.screenshot({ path: SHOTS + "/form-390.png" });
 });
 
 test("a job opens a new dated conversation at each run", async ({ veloce, browsers }) => {

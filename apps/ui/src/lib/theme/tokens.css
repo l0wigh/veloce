@@ -52,7 +52,16 @@
   --shell-gap: 0px;
   --column-width: 720px;
   --sidebar-rail: 56px;
-  --dock-height: 54px;
+  --mnav-width: 258px;
+  --mnav-height: 50px;
+  --mnav-pad: 4px;
+  --mnav-tab-w: 48px;
+  --mnav-tab-h: 40px;
+  --mnav-gap: 2px;
+  --mnav-step: 50px;
+  --mnav-bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
+  --mnav-clearance: calc(env(safe-area-inset-bottom, 0px) + 86px);
+  --mnav-dur: 200ms;
   --radius-tab: 6px;
   --page-pad: 20px 24px 28px;
   --page-pad-phone: 14px 16px 24px;
@@ -239,6 +248,18 @@
   --text-2: #9aa2b1;
   --text-3: #828b9b;
 
+  --mnav-bg: #151920;
+  --mnav-border: #323946;
+  --mnav-shadow: 0 10px 28px rgb(0 0 0 / 0.52), 0 2px 6px rgb(0 0 0 / 0.34);
+  --mnav-thumb-bg: #eef0f4;
+  --mnav-active-ink: #0e1013;
+  --mnav-fade: linear-gradient(
+    to top,
+    var(--canvas) 36%,
+    rgb(14 16 19 / 0.88) 68%,
+    rgb(14 16 19 / 0) 100%
+  );
+
   /* Blue: actions and work in progress. The fill carries white text (AA). */
   --accent: #3b82f6;
   --accent-strong: #1d4ed8;
@@ -302,6 +323,18 @@
   --text-2: #555c68;
   --text-3: #626a78;
 
+  --mnav-bg: #ffffff;
+  --mnav-border: #cdd2da;
+  --mnav-shadow: 0 10px 26px rgb(17 19 21 / 0.11), 0 2px 6px rgb(17 19 21 / 0.06);
+  --mnav-thumb-bg: #111315;
+  --mnav-active-ink: #ffffff;
+  --mnav-fade: linear-gradient(
+    to top,
+    var(--canvas) 36%,
+    rgb(255 255 255 / 0.90) 68%,
+    rgb(255 255 255 / 0) 100%
+  );
+
   /* Blue: actions and work in progress. The fill carries white text (AA). */
   --accent: #0e56d8;
   --accent-strong: #0b47b5;
@@ -363,11 +396,13 @@
   --dur-fast: 0ms;
   --dur-press: 0ms;
   --dur-panel: 0ms;
+  --mnav-dur: 0ms;
 }
 @media (prefers-reduced-motion: reduce) {
   :root {
     --dur-fast: 0ms;
     --dur-press: 0ms;
     --dur-panel: 0ms;
+    --mnav-dur: 0ms;
   }
 }

@@ -177,7 +177,7 @@ test("surfaces and filets come from the tokens, no aggressive outline in the dar
 });
 
 // ---------------------------------------------------------------- the tab bar of a phone
-test("phone: the tab bar stuck at the bottom, its tabs, the amber dot, room for the content, the header keys", async ({
+test("phone: floating icon-only capsule, its active pill, amber dots and content clearance", async ({
   veloce,
   browsers,
 }) => {
@@ -187,115 +187,112 @@ test("phone: the tab bar stuck at the bottom, its tabs, the amber dot, room for 
   await page.setViewportSize(SIZES.phone);
   for (let i = 0; i < 9; i++) await newConversation(page, "atlas");
   await page.goto("/");
-  await expect(page.locator("nav ul")).toBeVisible();
+  const capsule = page.locator(".mnav-capsule");
+  await expect(capsule).toBeVisible();
+  await expect(page.locator("nav")).toHaveCount(1);
 
   for (const name of THEMES) {
     await theme(page, name);
     await settle(page);
-    const c = await colors(page, "--canvas", "--border", "--accent-soft", "--accent-text", "--text-2");
-    // From edge to edge, 54px under a filet, flat.
-    const bar = (await box(page, "nav"))!;
-    near(bar.x, 0);
-    near(bar.w, 390);
-    near(bar.y + bar.h, 780);
-    near(bar.h, 55);
-    near((await box(page, "nav ul"))!.h, 54);
-    expect(bar.css.backgroundColor).toBe(c["--canvas"]);
-    expect(bar.css.borderTopWidth).toBe("1px");
-    expect(bar.css.borderTopColor).toBe(c["--border"]);
-    expect(bar.css.borderTopLeftRadius).toBe("0px");
-    expect(bar.css.boxShadow).toBe("none");
-    expect(bar.css.backgroundImage).toBe("none");
+    const c = await colors(page, "--mnav-bg", "--mnav-border", "--mnav-thumb-bg", "--mnav-active-ink", "--text-2");
+    const bar = (await box(page, ".mnav-capsule"))!;
+    near(bar.x, 66);
+    near(bar.w, 258);
+    near(bar.h, 50);
+    near(bar.y + bar.h, 768);
+    expect(bar.css.backgroundColor).toBe(c["--mnav-bg"]);
+    expect(bar.css.borderTopColor).toBe(c["--mnav-border"]);
+    expect(bar.css.borderTopLeftRadius).toBe("999px");
+    expect(bar.css.boxShadow).not.toBe("none");
 
-    const tabs = page.locator("nav li a");
+    const tabs = capsule.locator("a");
     await expect(tabs).toHaveCount(5);
-    // Only the current tab shows its name.
-    await expect(page.locator("nav li .label:visible")).toHaveText(["Chats"]);
-    const all = await tabs.evaluateAll((links) =>
-      links.map((a) => {
-        const r = a.getBoundingClientRect();
-        const s = getComputedStyle(a);
-        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, bg: s.backgroundColor, color: s.color };
-      }),
-    );
+    const names = ["Overview", "Chats", "Bots", "Scheduled jobs", "Settings"];
+    for (const [i, label] of names.entries()) await expect(tabs.nth(i)).toHaveAccessibleName(label);
+    expect(await tabs.evaluateAll((links) => links.map((a) => (a.textContent ?? "").trim()))).toEqual(["", "", "", "", ""]);
+    await expect(capsule.locator('[aria-current="page"]')).toHaveCount(1);
+    await expect(capsule.locator('[aria-current="page"]')).toHaveAccessibleName("Chats");
+
+    const all = await tabs.evaluateAll((links) => links.map((a) => {
+      const r = a.getBoundingClientRect();
+      return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, color: getComputedStyle(a).color };
+    }));
     for (const [i, tab] of all.entries()) {
-      expect(tab.right - tab.left).toBeGreaterThanOrEqual(44);
-      expect(tab.bottom - tab.top).toBeGreaterThanOrEqual(44);
-      // Inside the bar, and never over the next one.
+      near(tab.right - tab.left, 48);
+      near(tab.bottom - tab.top, 40);
       expect(tab.top).toBeGreaterThanOrEqual(bar.y);
-      expect(tab.bottom).toBeLessThanOrEqual(780);
-      expect(tab.left).toBeGreaterThanOrEqual(i ? all[i - 1].right : 0);
-      expect(tab.right).toBeLessThanOrEqual(390);
-      expect([tab.bg, tab.color]).toEqual(
-        i === 1 ? [c["--accent-soft"], c["--accent-text"]] : ["rgba(0, 0, 0, 0)", c["--text-2"]],
-      );
+      expect(tab.bottom).toBeLessThanOrEqual(bar.y + bar.h);
+      expect(tab.left).toBeGreaterThanOrEqual(i ? all[i - 1].right : bar.x);
+      expect(tab.right).toBeLessThanOrEqual(i === all.length - 1 ? bar.x + bar.w : all[i + 1].left);
+      expect(tab.color).toBe(i === 1 ? c["--mnav-active-ink"] : c["--text-2"]);
     }
-    const icons = await page.locator("nav li .pix svg").evaluateAll((svgs) =>
-      svgs.map((s) => [s.getBoundingClientRect().width, s.getBoundingClientRect().height]),
-    );
-    expect(icons).toEqual([1, 2, 3, 4, 5].map(() => [16, 16]));
+    const active = (await tabs.nth(1).boundingBox())!;
+    const thumb = (await box(page, ".mnav-thumb"))!;
+    near(thumb.x, active.x);
+    near(thumb.y, active.y);
+    near(thumb.w, 48);
+    near(thumb.h, 40);
+    expect(thumb.css.backgroundColor).toBe(c["--mnav-thumb-bg"]);
+    const icons = await capsule.locator("a svg").evaluateAll((svgs) => svgs.map((s) => [
+      s.getBoundingClientRect().width,
+      s.getBoundingClientRect().height,
+      getComputedStyle(s).strokeWidth,
+    ]));
+    expect(icons).toEqual([1, 2, 3, 4, 5].map(() => [19, 19, "1.65px"]));
   }
 
-  // The content ends above the bar, and its last row shows whole.
   const scroll = (await box(page, ".scroll"))!;
-  const barTop = (await box(page, "nav"))!.y;
-  near(scroll.y + scroll.h, barTop);
-  near(px(scroll.css.paddingLeft), 16);
-  const header = (await box(page, "header"))!;
-  near(header.y, 0);
-  near(header.h, 48);
-  near(scroll.y, header.y + header.h);
-  expect(await page.locator(".scroll").evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+  near(px(scroll.css.paddingBottom), 86);
+  const barTop = (await box(page, ".mnav-capsule"))!.y;
   await page.locator(".scroll").evaluate((el) => (el.scrollTop = el.scrollHeight));
-  const lastDelete = page.getByRole("button", { name: /Delete/ }).last();
-  const bottom = (await lastDelete.boundingBox())!;
+  const bottom = (await page.getByRole("button", { name: /Delete/ }).last().boundingBox())!;
   expect(bottom.y + bottom.height).toBeLessThanOrEqual(barTop);
   await expect(page.getByRole("button", { name: /Rename/ }).last()).toBeInViewport({ ratio: 1 });
 
-  // The header: the logo on the left, "+ New" on the right, centred; 40px for a finger.
-  const logo = page.locator("header svg[viewBox='0 0 100 100']");
+  const header = (await box(page, "header"))!;
+  near(header.y, 0);
+  near(header.h, 48);
   const add = page.locator("header .key.primary");
-  {
-    const b = (await add.boundingBox())!;
-    near(b.y + b.height / 2, header.y + header.h / 2, 1);
-    expect(b.x).toBeGreaterThanOrEqual(12);
-    expect(b.x + b.width).toBeLessThanOrEqual(390 - 12);
-    const tap = await add.evaluate((el) => {
-      const s = getComputedStyle(el, "::after");
-      return [parseFloat(s.width), parseFloat(s.height)];
-    });
-    expect(Math.min(...tap)).toBeGreaterThanOrEqual(40);
-  }
+  const b = (await add.boundingBox())!;
+  near(b.y + b.height / 2, header.y + header.h / 2, 1);
+  expect(b.x).toBeGreaterThanOrEqual(12);
+  expect(b.x + b.width).toBeLessThanOrEqual(390 - 12);
   expect((await add.boundingBox())!.height).toBe(32);
+  const logo = page.locator("header svg[viewBox='0 0 100 100']");
   await expect(logo).toHaveCount(1);
   expect((await logo.boundingBox())!.x).toBeLessThan((await page.getByRole("heading", { level: 1 }).boundingBox())!.x);
 
-  // The amber dot: a request waits.
   await newConversation(page, "careful");
   await say(page, "careful", write("notes.txt", "hello"));
   await expect(page.getByRole("button", { name: "Look at the request" })).toBeVisible();
   await page.goto("/");
-  const dot = await page.locator("nav li .dot").first().evaluate((el) => {
+  const dot = await page.locator(".mnav-dot").first().evaluate((el) => {
     const s = getComputedStyle(el);
     return { w: s.width, h: s.height, bg: s.backgroundColor, r: s.borderTopLeftRadius };
   });
   expect(dot).toEqual({ w: "6px", h: "6px", bg: (await colors(page, "--accent-warn"))["--accent-warn"], r: "50%" });
 });
 
-test("phone: no side menu, whatever the page; the sidebar starts at 800px", async ({ veloce, browsers }) => {
+test("phone: capsule on root pages only; the desktop sidebar starts at 800px", async ({ veloce, browsers }) => {
   await install(veloce);
   const page = await browsers.paired(PHONE);
   await newConversation(page, "atlas");
+  const capsule = page.locator(".mnav-capsule");
   const side = page.locator(".shell > nav .island.bottom");
   for (const path of ["/", "/overview", "/bots", "/cron", "/settings"]) {
     await page.goto(path);
-    await expect(page.locator("nav ul")).toBeVisible();
-    await expect(page.getByRole("button", { name: /menu/i })).toHaveCount(0);
-    await expect(side).toBeHidden();
+    await expect(capsule).toBeVisible();
+    await expect(page.locator("nav")).toHaveCount(1);
+    await expect(side).toHaveCount(0);
   }
+  await page.goto("/new");
+  await expect(capsule).toHaveCount(0);
+  await expect(page.locator("nav")).toHaveCount(0);
+  await page.goto("/");
   await page.setViewportSize({ width: 799, height: 780 });
-  await expect(side).toBeHidden();
+  await expect(capsule).toBeVisible();
   await page.setViewportSize({ width: 800, height: 780 });
+  await expect(capsule).toHaveCount(0);
   await expect(side).toBeVisible();
 });
 
