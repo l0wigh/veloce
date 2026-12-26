@@ -821,3 +821,90 @@ async fn the_request_of_a_stopped_ticket_no_longer_waits_during_the_turn() {
     wait_for(|| f.folder.join("lead.txt").exists()).await;
     assert!(!f.folder.join("out.txt").exists());
 }
+
+/// The answers that a request gives, by ticket.
+fn given(request: &veloce_providers::Request) -> Vec<(u32, String)> {
+    let parts = request.messages.iter().flat_map(|m| &m.content);
+    parts
+        .filter_map(|p| match p {
+            ContentPart::Answer {
+                ticket, content, ..
+            } => Some((*ticket, content.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The server starts again before the next turn: the answer is still given,
+/// once, and not again after another restart.
+#[tokio::test(start_paused = true)]
+async fn an_answer_kept_for_the_next_turn_outlives_a_restart() {
+    let (mut f, tasks, conversation) = durable("durable-next-server", "yolo");
+    let (held, gate) = held();
+    f.script.calls("lead", vec![later("x", "a question")]);
+    f.script.text("lead", "on it");
+    f.script.on("x", gate, Reply::Text("found"));
+    let mut handle = Session::resume(f.team.clone(), &conversation)
+        .unwrap()
+        .spawn();
+    send(&mut handle, message("go")).await;
+    finish(&mut handle).await;
+    held.add_permits(1);
+    settled(&mut handle).await;
+    drop((handle, tasks));
+    // The time the session takes to let go of the conversation.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+
+    for round in ["first", "second"] {
+        f.team.tasks = Some(Arc::new(TaskStore::open(f.store.clone()).unwrap()));
+        let mut handle = Session::resume(f.team.clone(), &conversation)
+            .unwrap()
+            .spawn();
+        f.script.text("lead", "thanks");
+        send(&mut handle, message(round)).await;
+        finish(&mut handle).await;
+        let last = f.script.requests("lead").pop().unwrap();
+        // The second time, it is there as part of the history only.
+        assert_eq!(given(&last), [(1, "found".to_owned())], "{round}");
+        drop(handle);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+/// A turn that fails leaves the answer it was given for the next one, a
+/// restart between the two included.
+#[tokio::test(start_paused = true)]
+async fn an_answer_given_to_a_failed_turn_outlives_a_restart() {
+    let (mut f, tasks, conversation) = durable("durable-next-server-failed", "yolo");
+    let (held, gate) = held();
+    f.script.calls("lead", vec![later("x", "a question")]);
+    f.script.text("lead", "on it");
+    f.script.on("x", gate, Reply::Text("found"));
+    let mut handle = Session::resume(f.team.clone(), &conversation)
+        .unwrap()
+        .spawn();
+    send(&mut handle, message("go")).await;
+    finish(&mut handle).await;
+    held.add_permits(1);
+    settled(&mut handle).await;
+    f.script.on("lead", Gate::Open, Reply::Fail);
+    send(&mut handle, message("fails")).await;
+    let events = finish(&mut handle).await;
+    assert!(
+        events.iter().any(|e| matches!(e, Event::Error { .. })),
+        "{events:#?}"
+    );
+    drop((handle, tasks));
+    // The time the session takes to let go of the conversation.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+
+    f.team.tasks = Some(Arc::new(TaskStore::open(f.store.clone()).unwrap()));
+    let mut handle = Session::resume(f.team.clone(), &conversation)
+        .unwrap()
+        .spawn();
+    f.script.text("lead", "thanks");
+    send(&mut handle, message("again")).await;
+    finish(&mut handle).await;
+    let last = f.script.requests("lead").pop().unwrap();
+    assert_eq!(given(&last), [(1, "found".to_owned())]);
+}

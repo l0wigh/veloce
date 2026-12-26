@@ -590,6 +590,16 @@ impl Agent {
             self.state.beside(std::mem::take(&mut late));
         }
         let done = std::mem::take(&mut self.state.done);
+        // The answers the bot was given, at the start of the turn (the message
+        // after its own) and since; unless they are given back below.
+        let start = self.history.last().filter(|m| m.role == Role::Tool);
+        let mut read: Vec<ContentPart> = start
+            .into_iter()
+            .chain(&done)
+            .flat_map(|m| &m.content)
+            .filter(|p| matches!(p, ContentPart::Answer { .. }))
+            .cloned()
+            .collect();
         // A provider may still wait for results, after an interruption.
         let calls: Vec<String> = done
             .iter()
@@ -616,6 +626,7 @@ impl Agent {
             if let (false, Some((tasks, id))) = (late.is_empty(), self.durable()) {
                 tasks.conversation(id).give_back(late);
             }
+            read.clear();
             self.take_back();
         } else {
             if self.checkpoint.is_none() {
@@ -633,6 +644,9 @@ impl Agent {
             .archive
             .as_mut()
             .and_then(|a| a.save(&self.history).err());
+        if let (None, Some((tasks, _))) = (&warning, self.durable()) {
+            tasks.answers_read(&read);
+        }
         Outcome {
             text,
             passed: self.passed,

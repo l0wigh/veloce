@@ -214,15 +214,21 @@ pub struct TaskStore {
 
 impl TaskStore {
     /// Opens the registry. Every ticket still `running` belonged to a server
-    /// that is gone: it is written `interrupted`, never replayed.
+    /// that is gone: it is written `interrupted`, never replayed. The answers
+    /// that no turn had read are kept for the next one again.
     pub fn open(store: Arc<Store>) -> Result<Self, String> {
         store.interrupt_running_tasks()?;
+        let mut conversations: HashMap<i64, Arc<ConversationTasks>> = HashMap::new();
+        for (id, conversation, answer) in store.kept_answers()? {
+            let tasks = conversations.entry(conversation).or_default();
+            lock(&tasks.pending).insert(id, answer);
+        }
         let next = AtomicI64::new(store.max_task_id()?);
         Ok(Self {
             store,
             next,
             running: Mutex::new(HashMap::new()),
-            conversations: Mutex::new(HashMap::new()),
+            conversations: Mutex::new(conversations),
             changes: broadcast::channel(256).0,
         })
     }
@@ -273,6 +279,17 @@ impl TaskStore {
                 }
                 _ => Err("another goal".into()),
             });
+    }
+
+    /// The turn that read `answers` is stored: a server that starts again has
+    /// them in the history, and must not give them a second time.
+    pub(crate) fn answers_read<'a>(&self, answers: impl IntoIterator<Item = &'a ContentPart>) {
+        for answer in answers {
+            // A background command has no row, and nothing is written.
+            if let ContentPart::Answer { ticket, .. } = answer {
+                let _ = self.store.answer_read(i64::from(*ticket));
+            }
+        }
     }
 
     /// The number of the next ticket, whatever runs it: durable tickets are
@@ -526,6 +543,9 @@ impl TaskStore {
                     is_error,
                     command: None,
                 };
+                // Until the turn that reads it is stored, whatever happens to
+                // the server.
+                let _ = store.store.keep_answer(id, &answer);
                 kept = store.conversation(conversation).deliver(id, answer);
             }
             // Who stopped it knows already.

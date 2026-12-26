@@ -917,3 +917,9 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 
 ## 2026-12-25 — 0.14.2: version
 - Version 0.14.2: new design of the web interface, side view, and every changed file in the Code tab.
+
+## 2026-12-26 — Night audit, answers kept, incomplete searches
+- **Fixed (audit):** a page nested without end no longer stops the server; `grep` and `glob` no longer hold it, and end with their turn; the requests of a bot and of its tickets can each be answered; the tickets of a deleted conversation stop with it; `bot_configure` no longer drops a `[[cron]]` table it cannot read; settings and chat display.
+- **Done:** the answer of a ticket is written in the database (`tasks.answer`, a new column) until the turn that reads it is stored: a restart of the server no longer loses it.
+- **Done:** `grep` and `glob` say when they stopped before the end.
+- **Limit:** a ticket still at work when the server stops is interrupted as before, and the bot is not told. A backup made by `veloce export` does not hold the answers not read yet; `job(ticket)` still gives them. `grep` does not say that it skips files over 2 MB or that are not text.

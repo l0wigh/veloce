@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use veloce_memory::Store;
-use veloce_proto::TaskState;
+use veloce_proto::{ContentPart, TaskState};
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("veloce-tasks-{name}-{}", std::process::id()));
@@ -107,4 +107,51 @@ fn one_ticket_and_its_kept_input_are_read_back() {
         .unwrap();
     assert_eq!(store.task_input(cut.id).unwrap().unwrap().len(), 2000);
     assert_eq!(store.task(cut.id).unwrap().unwrap().conversation, 2);
+}
+
+#[test]
+fn an_answer_is_kept_until_it_is_read() {
+    let path = scratch("answer").join("veloce.db");
+    // The table as it was before answers were kept in it.
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE tasks(id INTEGER PRIMARY KEY, conversation INTEGER NOT NULL,
+                 caller TEXT NOT NULL, target TEXT NOT NULL, kind TEXT, input TEXT, state TEXT,
+                 result TEXT NULL, is_error INTEGER NULL, created INTEGER, ended INTEGER NULL);
+             INSERT INTO tasks(id, conversation, caller, target, state, result)
+                 VALUES (1, 7, 'a', 'b', 'done', 'old');",
+        )
+        .unwrap();
+    let store = Store::open(&path).unwrap();
+    assert_eq!(
+        store.task(1).unwrap().unwrap().result.as_deref(),
+        Some("old")
+    );
+    // What was over before is not given again.
+    assert!(store.kept_answers().unwrap().is_empty());
+
+    let answer = |ticket| ContentPart::Answer {
+        call_id: "c".into(),
+        ticket,
+        bot: "b".into(),
+        content: "found".into(),
+        is_error: false,
+        command: None,
+    };
+    store.insert_task(2, 7, "a", "b", "ask", "q").unwrap();
+    store.keep_answer(2, &answer(2)).unwrap();
+    // The number of a command, which has no row.
+    store.keep_answer(3, &answer(3)).unwrap();
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.kept_answers().unwrap(), [(2, 7, answer(2))]);
+    store.answer_read(2).unwrap();
+    assert!(store.kept_answers().unwrap().is_empty());
+
+    // One that does not read is left out, and stops nothing.
+    let raw = rusqlite::Connection::open(&path).unwrap();
+    raw.execute("UPDATE tasks SET answer = '{' WHERE id = 1", [])
+        .unwrap();
+    assert!(store.kept_answers().unwrap().is_empty());
 }

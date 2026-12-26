@@ -95,7 +95,8 @@ CREATE TABLE IF NOT EXISTS tasks(
     result TEXT NULL,
     is_error INTEGER NULL,
     created INTEGER,
-    ended INTEGER NULL);
+    ended INTEGER NULL,
+    answer TEXT NULL);
 CREATE INDEX IF NOT EXISTS tasks_conv ON tasks(conversation, id);
 CREATE TABLE IF NOT EXISTS cronjobs(
     id TEXT PRIMARY KEY,
@@ -335,6 +336,21 @@ fn upgrade(db: &Connection) -> rusqlite::Result<()> {
                 Err(e) if !there()? => return Err(e),
                 _ => {}
             }
+        }
+    }
+    // `tasks` gained the answer still to be given to a turn.
+    let answer = || {
+        db.query_row(
+            "SELECT COUNT(*) > 0 FROM pragma_table_info('tasks') WHERE name = 'answer'",
+            [],
+            |r| r.get::<_, bool>(0),
+        )
+    };
+    if !answer()? {
+        match db.execute("ALTER TABLE tasks ADD COLUMN answer TEXT", []) {
+            // Another process may have added it meanwhile.
+            Err(e) if !answer()? => return Err(e),
+            _ => {}
         }
     }
     Ok(())
@@ -865,6 +881,50 @@ impl Store {
             )
             .map(drop)
             .map_err(text)
+    }
+
+    /// Keeps the answer of a ticket until a turn has read it; nothing for a
+    /// number that is not in the registry.
+    pub fn keep_answer(&self, id: i64, answer: &ContentPart) -> Result<()> {
+        let json = serde_json::to_string(answer).map_err(|e| e.to_string())?;
+        self.lock()
+            .execute(
+                "UPDATE tasks SET answer = ?1 WHERE id = ?2",
+                params![json, id],
+            )
+            .map(drop)
+            .map_err(text)
+    }
+
+    /// The answer of a ticket was read by a turn: it is not to be given again.
+    pub fn answer_read(&self, id: i64) -> Result<()> {
+        self.lock()
+            .execute("UPDATE tasks SET answer = NULL WHERE id = ?1", [id])
+            .map(drop)
+            .map_err(text)
+    }
+
+    /// The answers that no turn has read: ticket, conversation, answer.
+    pub fn kept_answers(&self) -> Result<Vec<(i64, i64, ContentPart)>> {
+        let db = self.lock();
+        let mut statement = db
+            .prepare(
+                "SELECT id, conversation, answer FROM tasks WHERE answer IS NOT NULL ORDER BY id",
+            )
+            .map_err(text)?;
+        let rows = statement
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, String>(2)?)))
+            .map_err(text)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(text)?;
+        // One that does not read (another version wrote it) must not keep the
+        // server from starting: `job` still gives its result.
+        Ok(rows
+            .into_iter()
+            .filter_map(|(id, conversation, json)| {
+                Some((id, conversation, serde_json::from_str(&json).ok()?))
+            })
+            .collect())
     }
 
     /// A server that starts again: no ticket runs anymore. Those that were
