@@ -57,6 +57,8 @@ pub(crate) struct Incoming {
     replies: Option<(String, Vec<veloce_proto::Reply>)>,
     /// The line of a goal, which is the whole message.
     nudge: Option<Nudge>,
+    /// Said out loud.
+    pub spoken: bool,
 }
 
 impl Incoming {
@@ -68,6 +70,7 @@ impl Incoming {
             attachments: Vec::new(),
             replies: None,
             nudge: Some(nudge),
+            spoken: false,
         }
     }
 
@@ -83,6 +86,19 @@ impl Incoming {
                 attachments,
                 replies: None,
                 nudge: None,
+                spoken: false,
+            }),
+            Command::Spoken {
+                text,
+                reasoning,
+                attachments,
+            } => Some(Self {
+                text,
+                reasoning,
+                attachments,
+                replies: None,
+                nudge: None,
+                spoken: true,
             }),
             Command::Replies {
                 call_id,
@@ -95,6 +111,7 @@ impl Incoming {
                 attachments: Vec::new(),
                 replies: Some((call_id, replies)),
                 nudge: None,
+                spoken: false,
             }),
             _ => None,
         }
@@ -107,6 +124,7 @@ impl Incoming {
         // Replies are only ever sent to an idle conversation, so they come
         // first: they stay a message of their own.
         let replies = messages.iter_mut().find_map(|m| m.replies.take());
+        let spoken = messages.iter().any(|m| m.spoken);
         let (texts, files): (Vec<_>, Vec<_>) = messages
             .into_iter()
             .map(|m| (m.text, m.attachments))
@@ -118,6 +136,7 @@ impl Incoming {
             attachments: files.concat(),
             replies,
             nudge: None,
+            spoken,
         })
     }
 }
@@ -427,6 +446,7 @@ impl Session {
                 &message.attachments,
                 message.replies,
                 message.nudge,
+                message.spoken,
             );
             let planning = self.agent.plan.load(Ordering::SeqCst);
             if let (true, Some(slot)) = (by_human && !planning, &self.agent.goal_slot) {

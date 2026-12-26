@@ -39,5 +39,7 @@ export default defineConfig({
   // No inline script, for the Content-Security-Policy.
   build: { target: "es2022", assetsInlineLimit: 0, modulePreload: { polyfill: false } },
   server: { proxy: { "/api": through, "/health": through, "/ws": { ...through, ws: true, rewriteWsOrigin: true } } },
+  // The tests mount components: the Svelte of the browser, not of a server.
+  resolve: process.env.VITEST ? { conditions: ["browser"] } : undefined,
   test: { include: ["src/**/*.test.ts"] },
 });

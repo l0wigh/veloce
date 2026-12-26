@@ -34,4 +34,4 @@ call_id: string, replies: Array<Reply>,
  * What the model reads: each question, then the reply. Written by the
  * server, which knows the questions.
  */
-text: string, } | { "type": "goal_nudge" } & Nudge;
+text: string, } | { "type": "goal_nudge" } & Nudge | { "type": "spoken" };

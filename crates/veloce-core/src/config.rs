@@ -223,6 +223,15 @@ pub struct SearchConfig {
     pub provider: Option<String>,
 }
 
+/// `[voice.input]` and `[voice.output]`; global config only.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct VoiceConfig {
+    #[serde(default)]
+    pub input: veloce_proto::VoiceSide,
+    #[serde(default)]
+    pub output: veloce_proto::VoiceSide,
+}
+
 /// `[prices."provider/model"]`, in dollars per million tokens. It replaces what
 /// the provider publishes.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
@@ -268,6 +277,8 @@ struct GlobalFile {
     #[serde(default)]
     search: SearchConfig,
     #[serde(default)]
+    voice: VoiceConfig,
+    #[serde(default)]
     mcp: BTreeMap<String, McpServer>,
 }
 
@@ -295,6 +306,8 @@ pub struct Config {
     pub shell_max_timeout: Option<u64>,
     /// `[search]`; global config only.
     pub search: SearchConfig,
+    /// `[voice]`; global config only.
+    pub voice: VoiceConfig,
     /// `[mcp.<name>]`; global config only.
     pub mcp: BTreeMap<String, McpServer>,
     default_folder: Option<PathBuf>,
@@ -725,6 +738,7 @@ impl Config {
             config.web = parsed.web;
             config.shell_max_timeout = parsed.shell.max_timeout.map(Into::into);
             config.search = parsed.search;
+            config.voice = parsed.voice;
             if let Err(error) = veloce_tools::check_search_provider(config.search_provider()) {
                 config.warnings.push(format!("[search] provider: {error}"));
             }

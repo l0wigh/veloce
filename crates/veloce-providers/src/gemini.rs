@@ -56,7 +56,8 @@ fn contents(messages: &[Message]) -> Vec<Value> {
                 ContentPart::Text { text } => json!({"text": text}),
                 ContentPart::Answer { .. }
                 | ContentPart::Replies { .. }
-                | ContentPart::GoalNudge(_) => {
+                | ContentPart::GoalNudge(_)
+                | ContentPart::Spoken => {
                     json!({"text": crate::answer_of(part).unwrap_or_default()})
                 }
                 ContentPart::Image {

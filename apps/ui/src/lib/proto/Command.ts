@@ -13,4 +13,8 @@ reasoning?: Effort,
 /**
  * Ids of uploaded files.
  */
-attachments?: Array<string>, } | { "type": "replies", call_id: string, replies: Array<Reply>, text: string, reasoning?: Effort, } | { "type": "permission", call_id: string, allow: boolean, } | { "type": "cancel" } | { "type": "goal_resume" };
+attachments?: Array<string>, } | { "type": "replies", call_id: string, replies: Array<Reply>, text: string, reasoning?: Effort, } | { "type": "spoken", text: string, reasoning?: Effort, 
+/**
+ * Ids of uploaded files.
+ */
+attachments?: Array<string>, } | { "type": "permission", call_id: string, allow: boolean, } | { "type": "cancel" } | { "type": "goal_resume" };

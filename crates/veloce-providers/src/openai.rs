@@ -211,7 +211,8 @@ fn push_message(out: &mut Vec<Value>, message: &Message) {
             | ContentPart::File(_)
             | ContentPart::Answer { .. }
             | ContentPart::Replies { .. }
-            | ContentPart::GoalNudge(_) => {}
+            | ContentPart::GoalNudge(_)
+            | ContentPart::Spoken => {}
         }
     }
     let typed = || {

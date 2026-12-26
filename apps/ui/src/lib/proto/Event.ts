@@ -54,7 +54,11 @@ attachments?: Array<Attachment>,
  * The series of `ask_user` that `replies` answer: `text` is then
  * what the model reads of them.
  */
-call_id?: string, replies?: Array<Reply>, } | { "type": "absorbed", id: number, count: number, } | { "type": "learned", id: number, summary: string, 
+call_id?: string, replies?: Array<Reply>, 
+/**
+ * Said out loud, during a call.
+ */
+spoken?: boolean, } | { "type": "absorbed", id: number, count: number, } | { "type": "learned", id: number, summary: string, 
 /**
  * Name of the tool that wrote it (empty from an older server).
  */

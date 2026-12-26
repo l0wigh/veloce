@@ -154,7 +154,15 @@ pub enum ContentPart {
     /// The line that starts a turn of a goal, written by the server. Never
     /// something the human wrote.
     GoalNudge(Nudge),
+    /// The human said this message out loud: its text was transcribed, and the
+    /// reply is read to them. The model reads [`SPOKEN`] in its place.
+    Spoken,
 }
+
+/// What the model reads of [`ContentPart::Spoken`].
+pub const SPOKEN: &str = "[Spoken message, transcribed automatically: a word may be wrong. Your \
+    reply is read out loud: answer in the language of the message, in one to three short plain \
+    sentences, without list, table, code, link or emoji. Give more only if asked for.]";
 
 /// What a question of `ask_user` asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -913,6 +921,17 @@ pub enum Command {
         #[cfg_attr(test, ts(optional))]
         reasoning: Option<Effort>,
     },
+    /// A message that the human said out loud, sent as `SendMessage` is.
+    Spoken {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(test, ts(optional))]
+        reasoning: Option<Effort>,
+        /// Ids of uploaded files.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[cfg_attr(test, ts(optional, as = "Option<Vec<String>>"))]
+        attachments: Vec<String>,
+    },
     /// Answer to `PermissionAsked`.
     Permission { call_id: String, allow: bool },
     /// Interrupts the current turn; pauses a room.
@@ -1076,6 +1095,10 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         #[cfg_attr(test, ts(optional, as = "Option<Vec<Reply>>"))]
         replies: Vec<Reply>,
+        /// Said out loud, during a call.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[cfg_attr(test, ts(optional, as = "Option<bool>"))]
+        spoken: bool,
     },
     /// `count` messages sent will not have a turn of their own: turn `id`
     /// reads them, between two tool steps or merged with its first message.
@@ -1575,6 +1598,104 @@ pub enum InstallProgress {
     Failed { provider: String, text: String },
 }
 
+/// Which program listens or speaks during a call.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceEngine {
+    /// Installed by Veloce on this server: see [`VoicePackage`].
+    #[default]
+    Local,
+    /// A server that speaks the audio API of OpenAI.
+    Openai,
+    /// The browser of the device.
+    Browser,
+}
+
+/// One side of the voice: `[voice.input]` (listening) or `[voice.output]`
+/// (speaking) of the global config. Each is chosen without the other.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct VoiceSide {
+    #[serde(default)]
+    pub engine: VoiceEngine,
+    /// Language of the speech, such as `fr`; without it, that of the interface.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub language: Option<String>,
+    /// Name of the voice (`output` only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub voice: Option<String>,
+    /// `openai`: the base address, `/v1` included.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub url: Option<String>,
+    /// `openai`: name of the environment variable that holds the key. Never the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub api_key_env: Option<String>,
+    /// `openai`: the model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub model: Option<String>,
+}
+
+/// A local engine that Veloce knows how to install.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum VoicePackage {
+    /// Listens: whisper.cpp with the `base` model.
+    Whisper,
+    /// Speaks: Pocket TTS of Kyutai, in French.
+    Pocket,
+}
+
+/// Where a local engine stands on this server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum VoiceInstall {
+    /// This machine cannot run it.
+    Unsupported,
+    Absent,
+    /// Bytes received, of the `size` of the package.
+    Installing {
+        #[cfg_attr(test, ts(type = "number"))]
+        received: u64,
+    },
+    Installed,
+    /// The last installation failed; nothing is installed.
+    Failed {
+        message: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct VoicePackageStatus {
+    pub package: VoicePackage,
+    /// For a human, such as `Whisper base`.
+    pub name: String,
+    /// Bytes to download.
+    #[cfg_attr(test, ts(type = "number"))]
+    pub size: u64,
+    pub install: VoiceInstall,
+}
+
+/// Result of `voice.status`, and the `voice` notification at each change.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct VoiceStatus {
+    pub input: VoiceSide,
+    pub output: VoiceSide,
+    /// Whisper, then Pocket TTS.
+    pub packages: Vec<VoicePackageStatus>,
+    /// The voices of Pocket TTS, the default one first.
+    pub voices: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct FsEntry {
@@ -1767,6 +1888,12 @@ mod bindings {
             QuotaWindow,
             QuotaStatus,
             InstallProgress,
+            VoiceEngine,
+            VoiceSide,
+            VoicePackage,
+            VoiceInstall,
+            VoicePackageStatus,
+            VoiceStatus,
             FsEntry,
             FsListing,
             Completion,

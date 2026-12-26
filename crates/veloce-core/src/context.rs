@@ -229,7 +229,9 @@ impl Archive {
                     }
                     ContentPart::Replies { text, .. } => ends(text),
                     ContentPart::GoalNudge(nudge) => ends(&nudge.text),
-                    ContentPart::Reasoning(_) | ContentPart::File(_) => continue,
+                    ContentPart::Reasoning(_) | ContentPart::File(_) | ContentPart::Spoken => {
+                        continue;
+                    }
                 };
                 let role = match message.role {
                     Role::User => "user",

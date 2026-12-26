@@ -142,6 +142,11 @@ export class ChatStore {
     await this.client.call("message.send", { conversation: id, text, reasoning, attachments });
   }
 
+  /** The same for what was said out loud, during a call. */
+  async say(id: number, text: string, attachments?: string[]) {
+    await this.client.call("message.send", { conversation: id, text, attachments, spoken: true });
+  }
+
   /** The replies appear through the `user_message` event, as a message does. */
   async reply(id: number, callId: string, replies: Reply[]) {
     await this.client.call("question.answer", { conversation: id, id: callId, replies });

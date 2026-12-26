@@ -112,6 +112,12 @@ async fn sends_each_event_once_per_device_unless_a_window_answers() {
     assert_eq!(header(0, "urgency"), "high");
     assert_eq!(header(0, "ttl"), "600");
     assert_eq!(header(1, "topic"), "conversation-4");
+    // Android holds back what is not urgent while the phone sleeps; what waits
+    // for the human keeps a day to reach a phone that is off.
+    for i in [1, 2] {
+        assert_eq!(header(i, "urgency"), "high");
+        assert_eq!(header(i, "ttl"), "86400");
+    }
     assert_eq!(text("fr", Notable::Finished), "Le tour est terminé");
     assert_eq!(text("de", Notable::Failed), "The turn failed");
     // A plan to review and a report to close are told on their own.

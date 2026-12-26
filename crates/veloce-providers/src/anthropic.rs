@@ -252,7 +252,10 @@ fn block(part: &ContentPart) -> Option<Value> {
         // For interfaces: the line before it is what the model reads.
         ContentPart::File(_) => return None,
         ContentPart::Text { text } => json!({"type": "text", "text": text}),
-        ContentPart::Answer { .. } | ContentPart::Replies { .. } | ContentPart::GoalNudge(_) => {
+        ContentPart::Answer { .. }
+        | ContentPart::Replies { .. }
+        | ContentPart::GoalNudge(_)
+        | ContentPart::Spoken => {
             json!({"type": "text", "text": crate::answer_of(part)?})
         }
         ContentPart::Image {

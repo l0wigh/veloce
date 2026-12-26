@@ -15,6 +15,7 @@ mod setup;
 mod uninstall;
 mod update;
 mod usage;
+mod voice;
 mod web;
 
 use std::time::Duration;

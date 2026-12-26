@@ -480,7 +480,7 @@ impl Agent {
 
     /// Adds the message that `respond` will answer.
     pub(crate) fn begin(&mut self, input: String, attachments: &[String]) {
-        self.begin_with(input, attachments, None, None);
+        self.begin_with(input, attachments, None, None, false);
     }
 
     /// [`Self::begin`] with the replies to a series of `ask_user`, which are
@@ -491,8 +491,12 @@ impl Agent {
         attachments: &[String],
         replies: Option<(String, Vec<veloce_proto::Reply>)>,
         nudge: Option<Nudge>,
+        spoken: bool,
     ) {
         let mut content = self.parts(input.clone(), attachments);
+        if spoken {
+            content.push(ContentPart::Spoken);
+        }
         if let Some((call_id, replies)) = replies {
             content = vec![ContentPart::Replies {
                 call_id,
@@ -1166,7 +1170,11 @@ impl Agent {
         let count = messages.len();
         let parts: Vec<ContentPart> = messages
             .into_iter()
-            .flat_map(|m| self.parts(m.text, &m.attachments))
+            .flat_map(|m| {
+                let mut parts = self.parts(m.text, &m.attachments);
+                parts.extend(m.spoken.then_some(ContentPart::Spoken));
+                parts
+            })
             .collect();
         self.state.beside(parts);
         permit.send(Event::Absorbed { id, count });

@@ -262,7 +262,7 @@ impl Room {
             }
             while let Some(command) = queued.pop_front() {
                 match command {
-                    Command::SendMessage { text, .. } => {
+                    Command::SendMessage { text, .. } | Command::Spoken { text, .. } => {
                         self.turns = 0;
                         busy = true;
                         self.post(HUMAN, text);

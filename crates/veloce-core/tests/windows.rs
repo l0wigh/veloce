@@ -180,6 +180,7 @@ async fn the_other_windows_learn_of_the_attached_files() {
         attachments: vec![file],
         call_id: None,
         replies: Vec::new(),
+        spoken: false,
     };
     assert!(seen.contains(&event), "{seen:?}");
 }

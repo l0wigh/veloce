@@ -140,6 +140,7 @@ fn push_items(out: &mut Vec<Value>, message: &Message) {
             | ContentPart::Answer { .. }
             | ContentPart::Replies { .. }
             | ContentPart::GoalNudge(_)
+            | ContentPart::Spoken
             | ContentPart::Reasoning(_) => {}
         }
     }

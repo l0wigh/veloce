@@ -339,7 +339,8 @@ fn entries(message: &Message) -> Vec<Value> {
             ))),
             ContentPart::Answer { .. }
             | ContentPart::Replies { .. }
-            | ContentPart::GoalNudge(_) => {
+            | ContentPart::GoalNudge(_)
+            | ContentPart::Spoken => {
                 out.extend(crate::answer_of(part).map(block));
             }
             // Signed for the API call that produced it: it cannot be replayed.

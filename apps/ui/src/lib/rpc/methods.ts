@@ -27,6 +27,9 @@ import type { TaskInfo } from "../proto/TaskInfo";
 import type { Trace } from "../proto/Trace";
 import type { Undone } from "../proto/Undone";
 import type { UpdateStatus } from "../proto/UpdateStatus";
+import type { VoicePackage } from "../proto/VoicePackage";
+import type { VoiceSide } from "../proto/VoiceSide";
+import type { VoiceStatus } from "../proto/VoiceStatus";
 import type {
   McpAuthorize, McpDeclaration, McpEditable, McpOauth, McpServerInfo, McpState, McpTestResult,
 } from "./mcp";
@@ -166,7 +169,8 @@ export interface Methods {
   /** What each open conversation is doing; `pulse` notifications follow. Absent from an older server. */
   "overview.subscribe": M<None, Pulse[]>;
   "message.send": M<
-    { conversation: number; text: string; reasoning?: Effort; attachments?: string[] },
+    /** `spoken`: said out loud, during a call; the bot answers for the ear. */
+    { conversation: number; text: string; reasoning?: Effort; attachments?: string[]; spoken?: boolean },
     null
   >;
   /** `id`: the call of the series. Refused if it is answered, left aside, or a turn is running. */
@@ -209,6 +213,14 @@ export interface Methods {
   "quotas.get": M<None, QuotaStatus[]>;
   /** Installs `claude`: the answer comes at once, the progress by `providers.install` notifications. */
   "providers.install": M<{ provider: string }, { started: boolean }>;
+  "voice.status": M<None, VoiceStatus>;
+  /** A side left out does not change. */
+  "voice.set": M<{ input?: VoiceSide; output?: VoiceSide }, VoiceStatus>;
+  /** The answer comes at once, the progress by `voice` notifications. */
+  "voice.install": M<{ package: VoicePackage }, VoiceStatus>;
+  "voice.remove": M<{ package: VoicePackage }, VoiceStatus>;
+  /** A call begins: starts the local engines in use, so that the first sentence does not wait for them. */
+  "voice.warm": M<None, null>;
   "process.list": M<None, ProcessInfo[]>;
   "process.output": M<{ process: number }, string>;
   "process.stop": M<{ process: number }, null>;
@@ -282,4 +294,6 @@ export type Notification =
   | { method: "device_revoked"; params: { id: number } }
   | { method: "mcp.state"; params: McpState }
   | { method: "quotas"; params: { quotas: QuotaStatus[] } }
-  | { method: "providers.install"; params: InstallProgress };
+  | { method: "providers.install"; params: InstallProgress }
+  /** After a change of the settings, and while an engine is installed. */
+  | { method: "voice"; params: VoiceStatus };

@@ -370,6 +370,7 @@ mod tests {
             attachments: Vec::new(),
             call_id: None,
             replies: Vec::new(),
+            spoken: false,
         }
     }
 

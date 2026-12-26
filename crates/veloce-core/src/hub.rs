@@ -2419,7 +2419,21 @@ impl Hub {
         reasoning: Option<Effort>,
         attachments: Vec<String>,
     ) -> Result<(), ConfigError> {
-        self.dispatch(id, text, reasoning, attachments, None).await
+        self.dispatch(id, text, reasoning, attachments, None, false)
+            .await
+    }
+
+    /// [`Self::send_with`] for a message the human said out loud: the bot
+    /// knows it, and that its reply is read to them.
+    pub async fn say(
+        &self,
+        id: i64,
+        text: String,
+        reasoning: Option<Effort>,
+        attachments: Vec<String>,
+    ) -> Result<(), ConfigError> {
+        self.dispatch(id, text, reasoning, attachments, None, true)
+            .await
     }
 
     /// The human answers the series of `ask_user` `call_id`, as their next
@@ -2439,6 +2453,7 @@ impl Hub {
             reasoning,
             Vec::new(),
             Some((call_id, replies)),
+            false,
         )
         .await
     }
@@ -2450,6 +2465,7 @@ impl Hub {
         reasoning: Option<Effort>,
         attachments: Vec<String>,
         mut replies: Option<(String, Vec<Reply>)>,
+        spoken: bool,
     ) -> Result<(), ConfigError> {
         let (live, conversation) = self.live(id)?;
         let reasoning = reasoning.or(conversation.reasoning);
@@ -2480,6 +2496,7 @@ impl Hub {
             attachments: shown_files,
             call_id: replies.as_ref().map(|(call_id, _)| call_id.clone()),
             replies: replies.as_ref().map(|(_, r)| r.clone()).unwrap_or_default(),
+            spoken,
         };
         // The human answers a report: the plan is back under way.
         if conversation
@@ -2525,6 +2542,11 @@ impl Hub {
                     replies,
                     text,
                     reasoning,
+                },
+                None if spoken => Command::Spoken {
+                    text,
+                    reasoning,
+                    attachments,
                 },
                 None => Command::SendMessage {
                     text,

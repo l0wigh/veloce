@@ -78,6 +78,66 @@ describe("RpcClient", () => {
     expect(client.status).not.toBe("open");
   });
 
+  it("finds a dead connection within two seconds of a wake", async () => {
+    const { client, sockets, socket } = fakeClient();
+    client.start();
+    socket().accept();
+    client.wake();
+    vi.advanceTimersByTime(1900);
+    expect(client.status).toBe("open");
+    vi.advanceTimersByTime(200);
+    expect(client.status).toBe("waiting");
+    // And tries again at once, not after the growing delay.
+    vi.advanceTimersByTime(100);
+    expect(sockets).toHaveLength(2);
+  });
+
+  it("keeps a connection that answers after a wake, even asked twice", async () => {
+    const { client, sockets, socket } = fakeClient();
+    client.start();
+    socket().accept();
+    // The page shows again and the network comes back, together.
+    client.wake();
+    client.wake();
+    expect(socket().sent.filter((r) => r.method === "server.hello")).toHaveLength(2);
+    socket().reply("server.hello", {});
+    await settle();
+    vi.advanceTimersByTime(10_000);
+    expect(client.status).toBe("open");
+    expect(sockets).toHaveLength(1);
+  });
+
+  it("starts over a connection that hung while the phone slept", () => {
+    const { client, sockets, socket } = fakeClient();
+    client.start();
+    const hung = socket();
+    // Just begun: left alone.
+    client.wake();
+    expect(sockets).toHaveLength(1);
+    vi.advanceTimersByTime(2500);
+    client.wake();
+    expect(sockets).toHaveLength(2);
+    expect(hung.closed).toBe(true);
+    expect(client.status).toBe("connecting");
+    socket().accept();
+    expect(client.status).toBe("open");
+    // The old one has no say any more.
+    hung.onclose?.({});
+    expect(client.status).toBe("open");
+  });
+
+  it("does not wait for ever for a server that never answers", () => {
+    const { client, sockets } = fakeClient();
+    client.start();
+    vi.advanceTimersByTime(10_000);
+    expect(client.status).toBe("waiting");
+    vi.advanceTimersByTime(100);
+    expect(sockets).toHaveLength(2);
+    client.stop();
+    vi.advanceTimersByTime(60_000);
+    expect(sockets).toHaveLength(2);
+  });
+
   it("stops for good and rejects what waits", async () => {
     const { client, sockets } = fakeClient();
     client.start();

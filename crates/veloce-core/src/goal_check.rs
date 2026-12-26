@@ -129,6 +129,7 @@ fn texts(messages: &[Message]) -> (Vec<Value>, usize) {
                 ContentPart::Image { name, .. } => format!("[image: {name}]"),
                 // The server writes the nudges; the rest is no message.
                 ContentPart::GoalNudge(_)
+                | ContentPart::Spoken
                 | ContentPart::ToolCall(_)
                 | ContentPart::ToolResult { .. }
                 | ContentPart::Answer { .. }

@@ -154,6 +154,7 @@ pub(crate) fn answer_of(part: &veloce_proto::ContentPart) -> Option<String> {
         veloce_proto::ContentPart::Replies { text, .. } => Some(text.clone()),
         // The line that starts a turn of a goal, as the server wrote it.
         veloce_proto::ContentPart::GoalNudge(nudge) => Some(nudge.text.clone()),
+        veloce_proto::ContentPart::Spoken => Some(veloce_proto::SPOKEN.to_owned()),
         _ => None,
     }
 }

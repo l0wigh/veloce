@@ -111,7 +111,7 @@ export interface Replied {
 }
 
 export type Item =
-  | { kind: "user"; key: string; text: string; files?: SentFile[]; live?: boolean; replied?: Replied }
+  | { kind: "user"; key: string; text: string; files?: SentFile[]; live?: boolean; replied?: Replied; spoken?: boolean }
   | Turn
   /** The line that starts a turn of a goal: not a message of the human. */
   | { kind: "nudge"; key: string; nudge: Nudge }
@@ -214,6 +214,7 @@ export function fromHistory(
         item.replied = { callId: replied.call_id, replies: replied.replies };
         item.text = replied.text;
       }
+      if (message.content.some((p) => p.type === "spoken")) item.spoken = true;
       t.items.push(item);
       turn = null;
       continue;
@@ -656,6 +657,7 @@ export function apply(t: Transcript, event: Event) {
       if (event.call_id && event.replies?.length) {
         item.replied = { callId: event.call_id, replies: event.replies };
       }
+      if (event.spoken) item.spoken = true;
       t.items.push(item);
       t.running = true;
       return;
