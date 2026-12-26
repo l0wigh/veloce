@@ -1,6 +1,12 @@
 <script lang="ts">
   import Avatar from "../../lib/avatar/Avatar.svelte";
   import type { Pending } from "../../lib/stores/chats.svelte";
+  import { copyOf } from "../../lib/stores/transcript";
+  import { keyOf } from "../permissions/queue";
+  import { why } from "../permissions/reasons";
+  import ToolInput from "../permissions/ToolInput.svelte";
+  import { visible } from "../permissions/visible";
+  import { botLabel } from "./tools";
   import { t } from "./voiceMessages";
 
   // A permission asked during a call. It never takes the focus: a key pressed
@@ -19,38 +25,64 @@
     onlook: () => void;
   } = $props();
 
-  // All of what would run: the command itself, else every argument.
-  const shown = $derived.by(() => {
-    const args = request.args;
-    if (args && typeof args === "object" && !Array.isArray(args)) {
-      const keys = Object.keys(args);
-      if (keys.length === 1 && typeof args.command === "string") return args.command;
-    }
-    return JSON.stringify(args, null, 2);
-  });
+  const key = $derived(keyOf(request));
+  const args = $derived(request.args);
+  /** Nothing to read: it can only be allowed from the full window. */
+  const unknown = $derived(
+    args === null ||
+      args === undefined ||
+      args === "" ||
+      (typeof args === "object" && Object.keys(args).length === 0),
+  );
+
+  /** The request whose end has been on screen. */
+  let read = $state<string>();
+  const watchEnd = (of: string) => (box: HTMLElement) => {
+    const check = () => {
+      // Not displayed: nothing has been seen.
+      if (box.checkVisibility && !box.checkVisibility()) return;
+      if (box.scrollTop + box.clientHeight >= box.scrollHeight - 4) read = of;
+    };
+    check();
+    box.addEventListener("scroll", check, { passive: true });
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(check) : null;
+    observer?.observe(box);
+    for (const child of box.children) observer?.observe(child);
+    return () => {
+      observer?.disconnect();
+      box.removeEventListener("scroll", check);
+    };
+  };
 </script>
 
 <div class="dock" role="group" aria-label={t("approval")}>
-  <div class="head">
-    <div class="who">
-      <Avatar bot={request.bot} size={24} />
-      <strong>{t("wants", { bot: request.bot, tool: request.name })}</strong>
+  <!-- New elements for a new request: a click begun on the old one is lost. -->
+  {#key key}
+    <div class="head">
+      <div class="who">
+        <Avatar bot={copyOf(request.bot)?.bot ?? request.bot} size={24} />
+        <strong>{t("wants", { bot: botLabel(request.bot), tool: visible(request.name, true) })}</strong>
+      </div>
+      <span class="tag">{t("required")}</span>
     </div>
-    <span class="tag">{t("required")}</span>
-  </div>
-  <pre>{shown}</pre>
-  {#if request.reason}<p>{request.reason}</p>{/if}
-  <div class="foot">
-    <p>
-      {t("approval_help")}
+    <div class="request" {@attach watchEnd(key)}>
+      <div class="stack">
+        <ToolInput name={request.name} {args} />
+        {#if request.reason}<p>{why(request.reason)}</p>{/if}
+      </div>
+    </div>
+    <p role="status">
+      {unknown ? t("no_content") : read !== key ? t("read_all") : t("approval_help")}
       {#if more > 0}<span>{t("more", { n: more })}</span>{/if}
     </p>
     <div class="actions">
       <button type="button" onclick={onlook}>{t("look")}</button>
       <button type="button" class="deny" onclick={() => onanswer(false)}>{t("deny")}</button>
-      <button type="button" class="allow" onclick={() => onanswer(true)}>{t("allow")}</button>
+      <button type="button" class="allow" disabled={unknown || read !== key} onclick={() => onanswer(true)}>
+        {t("allow")}
+      </button>
     </div>
-  </div>
+  {/key}
 </div>
 
 <style>
@@ -66,7 +98,6 @@
     background: var(--surface);
   }
   .head,
-  .foot,
   .who,
   .actions {
     display: flex;
@@ -74,15 +105,22 @@
     align-items: center;
     gap: var(--space-2);
   }
-  .head,
-  .foot {
+  .head {
     justify-content: space-between;
+  }
+  .actions {
+    justify-content: flex-end;
   }
   .who {
     flex-wrap: nowrap;
     min-width: 0;
     font-size: var(--text-sm);
     overflow-wrap: anywhere;
+  }
+  /* All that is to be read, and the only part that scrolls. */
+  .request {
+    max-height: min(30dvh, 240px);
+    overflow-y: auto;
   }
   .tag {
     padding: 2px 8px;
@@ -92,19 +130,6 @@
     color: var(--warn-text);
     font-size: var(--text-2xs);
     font-weight: 500;
-  }
-  pre {
-    max-height: 30dvh;
-    margin: 0;
-    padding: 8px 10px;
-    overflow: auto;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--recessed);
-    font-family: var(--font-mono);
-    font-size: var(--text-code);
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
   }
   p {
     color: var(--text-2);
@@ -120,6 +145,10 @@
     font-size: var(--text-sm);
     font-weight: 500;
     cursor: pointer;
+  }
+  button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
   }
   .deny {
     border-color: var(--danger-border);

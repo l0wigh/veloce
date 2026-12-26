@@ -3,6 +3,7 @@ import { messages } from "../../lib/i18n";
 export const t = messages(
   {
     title: "Conversation",
+    talk: "Talk",
     untitled: "New conversation",
     rename: "Rename",
     rename_label: "Rename this conversation",
@@ -329,6 +330,7 @@ export const t = messages(
   },
   {
     title: "Discussion",
+    talk: "Parler",
     untitled: "Nouvelle discussion",
     rename: "Renommer",
     rename_label: "Renommer cette discussion",

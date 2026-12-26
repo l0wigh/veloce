@@ -74,7 +74,7 @@
   }
 </script>
 
-<div class="voice {call.state}" class:plan role="region" aria-label={t("region")} data-voice={call.state}>
+<div class="voice" class:plan role="region" aria-label={t("region")} data-voice={call.state}>
   <span class="sr" role="status">{title}</span>
   <div class="top">
     <div class="state">
@@ -175,28 +175,9 @@
     flex-direction: column;
     width: 100%;
     min-width: 0;
-    border: 1.5px solid var(--accent);
-    border-radius: var(--prompt-radius);
-    background: var(--surface);
     /* The layout follows the room of the prompt, not of the window. */
     container-type: inline-size;
     animation: morph 160ms ease-out;
-  }
-  .thinking,
-  .bot_speaking {
-    border-color: var(--success);
-  }
-  .tool {
-    border-color: var(--accent-warn);
-  }
-  .muted {
-    border-color: var(--border-strong);
-  }
-  .plan {
-    border-color: var(--plan);
-  }
-  .error {
-    border-color: var(--danger);
   }
   .sr {
     position: absolute;
