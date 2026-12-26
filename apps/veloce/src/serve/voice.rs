@@ -38,6 +38,7 @@ pub const METHODS: &[&str] = &[
 const MAX_TEXT: usize = 2000;
 /// Longest value of a setting.
 const MAX_VALUE: usize = 500;
+const CONNECT: Duration = Duration::from_secs(5);
 /// Between two notifications of a download.
 const TELL_EVERY: Duration = Duration::from_millis(500);
 
@@ -58,6 +59,7 @@ impl Voice {
             // A redirection could take the voice of the human elsewhere.
             http: reqwest::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
+                .connect_timeout(CONNECT)
                 .build()?,
             installs: Mutex::default(),
             saving: Mutex::default(),

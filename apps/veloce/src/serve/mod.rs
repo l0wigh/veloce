@@ -40,6 +40,7 @@ use rpc::Client;
 use updates::{Installed, System, Updates};
 
 pub const MAX_REQUEST: usize = 1_000_000;
+const ENGINES_STOP: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Something every connection must hear about.
 #[derive(Debug, Clone)]
@@ -178,7 +179,10 @@ async fn close(server: &Server) {
             processes.shutdown().await;
         }
     };
-    tokio::join!(processes, server.voice.engines.shutdown());
+    // One that is starting is waited for: not longer than this. It dies with
+    // the server anyway.
+    let engines = tokio::time::timeout(ENGINES_STOP, server.voice.engines.shutdown());
+    let _ = tokio::join!(processes, engines);
 }
 
 /// Over once the server is asked to end. Listening starts at once.
