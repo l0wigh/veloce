@@ -70,6 +70,23 @@ describe("SentenceCutter", () => {
     for (const piece of pieces) expect(piece.length).toBeLessThanOrEqual(260);
     expect(pieces.join(" ").replace(/,/g, "").replace(/\s+/g, " ")).toBe(long.replace(/,/g, ""));
   });
+  it("gives what looks over when the writing stops, once", () => {
+    const paused = (text: string) => {
+      const cutter = new SentenceCutter();
+      cutter.push(text);
+      return cutter.pause();
+    };
+    expect(paused("C'est fait.")).toEqual(["C'est fait."]);
+    expect(paused("**C'est fait !**")).toEqual(["C'est fait !"]);
+    for (const text of ["C'est fa", "La version 0.", "1.", "Voir M.", "| a.", "```\nlet a.", "```a."]) {
+      expect(paused(text)).toEqual([]);
+    }
+    const cutter = new SentenceCutter();
+    cutter.push("Un.");
+    expect(cutter.pause()).toEqual(["Un."]);
+    expect(cutter.pause()).toEqual([]);
+    expect([...cutter.push(" Deux.\n- trois"), ...cutter.end()]).toEqual(["Deux.", "trois"]);
+  });
   it("says nothing of what is empty once cleaned", () => {
     expect(cut("🎉.\n---\n**\n \n")).toEqual([]);
   });

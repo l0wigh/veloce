@@ -10,7 +10,7 @@ const settle = async () => {
   for (let i = 0; i < 10; i++) await Promise.resolve();
 };
 
-async function setup(started = true) {
+async function setup(started = true, more: { ptt?: boolean; pttChanged?: (on: boolean) => void } = {}) {
   let hear!: EarsEvents;
   let voice!: MouthEvents;
   const ears = {
@@ -30,6 +30,7 @@ async function setup(started = true) {
   const call = new VoiceCall({
     conversation: 7, ears, mouth, send, cancel, failed,
     words: { permission: "J'attends ton accord.", question: "J'ai une question." },
+    ...more,
   });
   if (started) {
     call.follow(quiet);
@@ -159,6 +160,57 @@ describe("VoiceCall", () => {
     expect(said.at(-1)).toBe("D'accord.");
   });
 
+  it("speaks again once the bot has read what cut it", async () => {
+    const { call, said, hear } = await setup();
+    call.follow(turn("t", "Je lance. Je reg"));
+    await speak(hear(), "Et le volume ?");
+    call.follow(turn("t", "Je lance. Je regarde encore. Puis"));
+    expect(said).toEqual(["Je lance."]);
+    // The same turn, whose next part is written below the message.
+    call.follow(turn("t2", "Je lance. Je regarde encore. Puis\n\n"));
+    call.follow(turn("t2", "Je lance. Je regarde encore. Puis\n\nLe volume est bon.", true));
+    expect(said).toEqual(["Je lance.", "Le volume est bon."]);
+  });
+
+  it("stays silent when the connection comes back, if it was cut", async () => {
+    const { call, said, hear } = await setup();
+    call.follow(turn("t", "Un. Deux"));
+    await speak(hear(), "Attends");
+    call.follow({ ...quiet, connected: false });
+    call.follow(turn("again", "Un. Deux. Trois.", true));
+    expect(said).toEqual(["Un."]);
+  });
+
+  it("says the last sentence without waiting for what the bot does next", async () => {
+    const { call, said } = await setup();
+    call.follow(turn("t", "Je regarde. Je te dis"));
+    // Slow, but not over.
+    vi.advanceTimersByTime(5000);
+    expect(said).toEqual(["Je regarde."]);
+    call.follow(turn("t", "Je regarde. Je te dis tout."));
+    vi.advanceTimersByTime(500);
+    expect(said).toEqual(["Je regarde."]);
+    // Told again without a new word: the wait does not start over.
+    call.follow(turn("t", "Je regarde. Je te dis tout."));
+    vi.advanceTimersByTime(300);
+    expect(said).toEqual(["Je regarde.", "Je te dis tout."]);
+    call.follow({ ...turn("t", "Je regarde. Je te dis tout.\n\n"), tool: true });
+    call.follow(turn("t", "Je regarde. Je te dis tout.\n\nVoilà.", true));
+    expect(said).toEqual(["Je regarde.", "Je te dis tout.", "Voilà."]);
+    call.end();
+  });
+
+  it("says nothing late once it was cut or left", async () => {
+    const { call, said, hear } = await setup();
+    call.follow(turn("t", "Un."));
+    await speak(hear(), "Attends");
+    vi.advanceTimersByTime(2000);
+    call.follow(turn("u", "Deux."));
+    call.end();
+    vi.advanceTimersByTime(2000);
+    expect(said).toEqual([]);
+  });
+
   it("interrupts the bot", async () => {
     const { call, said, mouth, cancel, voice } = await setup();
     // Nothing to interrupt.
@@ -221,6 +273,33 @@ describe("VoiceCall", () => {
     expect(ears.release).toHaveBeenCalledTimes(2);
     expect([call.ptt, call.pttState]).toEqual([false, "idle"]);
     expect(ears.setPtt).toHaveBeenLastCalledWith(false);
+  });
+
+  it("does not cut the bot for a button only touched", async () => {
+    const { call, mouth, hear } = await setup();
+    call.togglePtt();
+    call.press();
+    hear().speechStart();
+    vi.advanceTimersByTime(200);
+    call.release();
+    hear().speechEnd();
+    hear().heard("");
+    vi.advanceTimersByTime(1000);
+    expect(mouth.pause).not.toHaveBeenCalled();
+    call.press();
+    hear().speechStart();
+    vi.advanceTimersByTime(300);
+    expect(mouth.pause).toHaveBeenCalledTimes(1);
+    call.end();
+  });
+
+  it("begins in the mode it was left in", async () => {
+    const pttChanged = vi.fn();
+    const { call, ears } = await setup(true, { ptt: true, pttChanged });
+    expect(call.ptt).toBe(true);
+    expect(ears.setPtt).toHaveBeenLastCalledWith(true);
+    call.togglePtt();
+    expect(pttChanged).toHaveBeenLastCalledWith(false);
   });
 
   it("tells that the microphone is refused, and tries again", async () => {

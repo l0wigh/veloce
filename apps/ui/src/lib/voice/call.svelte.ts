@@ -26,9 +26,21 @@ export interface CallDeps {
   failed(error: unknown): void;
   /** Said when something is asked on the screen. */
   words: { permission: string; question: string };
+  /** "Hold to talk", as it was left at the last call. */
+  ptt?: boolean;
+  pttChanged?(on: boolean): void;
   /** After `end`, once. */
   ended?(): void;
 }
+
+/** A button held for less was only touched: the bot goes on speaking. */
+const TOUCHED = 300;
+
+/**
+ * Without a new word for this long, a whole sentence is said. The bot may be
+ * writing the call of a tool, long before the call is told.
+ */
+const PAUSED = 700;
 
 /** The reply being followed. */
 interface Reply {
@@ -86,9 +98,12 @@ export class VoiceCall implements CallView {
   #mouthOpen = false;
   #clock: ReturnType<typeof setInterval> | undefined;
   #ended = false;
+  #holding: ReturnType<typeof setTimeout> | undefined;
+  #pausing: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly deps: CallDeps) {
     this.conversation = deps.conversation;
+    this.ptt = deps.ptt ?? false;
   }
 
   /** To be called in the click: the sound is opened before any wait. */
@@ -147,6 +162,7 @@ export class VoiceCall implements CallView {
     this.ptt = !this.ptt;
     this.pttState = "idle";
     this.deps.ears.setPtt(this.ptt);
+    this.deps.pttChanged?.(this.ptt);
   }
 
   press(): void {
@@ -176,6 +192,8 @@ export class VoiceCall implements CallView {
     if (this.#ended) return;
     this.#ended = true;
     clearInterval(this.#clock);
+    clearTimeout(this.#holding);
+    clearTimeout(this.#pausing);
     this.deps.ears.stop();
     this.deps.mouth.close();
     this.deps.ended?.();
@@ -190,10 +208,13 @@ export class VoiceCall implements CallView {
       this.#hearing = true;
       // Speaking again is trying again.
       this.#trouble = null;
-      this.deps.mouth.pause();
+      clearTimeout(this.#holding);
+      if (this.ptt) this.#holding = setTimeout(() => this.deps.mouth.pause(), TOUCHED);
+      else this.deps.mouth.pause();
     },
     speechEnd: () => {
       if (this.#ended) return;
+      clearTimeout(this.#holding);
       this.#hearing = false;
       this.#transcribing++;
     },
@@ -216,6 +237,7 @@ export class VoiceCall implements CallView {
     },
     failed: (problem, detail) => {
       if (this.#ended) return;
+      clearTimeout(this.#holding);
       this.#hearing = false;
       this.#heard();
       this.#trouble = { problem, detail };
@@ -270,8 +292,15 @@ export class VoiceCall implements CallView {
       let reply = this.#reply;
       if (reply && reply.key !== turn.key) {
         const same = reply.text !== "" && (!reply.done || this.#reloaded) && turn.text.startsWith(reply.text);
-        if (same) reply.key = turn.key;
-        else reply = null;
+        if (same) {
+          reply.key = turn.key;
+          // Another part of the same turn: the bot read what was said, and answers it.
+          if (reply.silenced && !this.#reloaded) {
+            reply.silenced = false;
+            reply.text = turn.text;
+            reply.cutter = new SentenceCutter();
+          }
+        } else reply = null;
       }
       if (!reply) {
         reply = { key: turn.key, text: "", done: false, silenced: false, cutter: new SentenceCutter() };
@@ -282,7 +311,15 @@ export class VoiceCall implements CallView {
       if (turn.text.length > reply.text.length) {
         const sentences = reply.cutter.push(turn.text.slice(reply.text.length));
         reply.text = turn.text;
-        if (!first) this.#say(reply, sentences);
+        clearTimeout(this.#pausing);
+        if (!first) {
+          this.#say(reply, sentences);
+          const { cutter } = reply;
+          this.#pausing = setTimeout(() => {
+            // Another reply, or one that began anew.
+            if (this.#reply?.cutter === cutter) this.#say(this.#reply, cutter.pause());
+          }, PAUSED);
+        }
       }
       // The text stops here for a while: what is left is said now.
       if ((turn.done && !reply.done) || (!first && this.#tool)) {

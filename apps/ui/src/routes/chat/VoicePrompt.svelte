@@ -33,9 +33,11 @@
     const rest = `${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`;
     return h ? `${h}:${rest}` : rest;
   });
-  const title = $derived(t(`state_${call.state}`, { bot }));
+  /** Nothing is listened to until the button is held. */
+  const waits = $derived(call.ptt && call.state === "listening");
+  const title = $derived(waits ? t("state_hold") : t(`state_${call.state}`, { bot }));
   const sub = $derived(
-    call.state === "transcribing" ? input : t(`sub_${call.state}`, { bot, engine: output }),
+    waits ? t("sub_hold") : call.state === "transcribing" ? input : t(`sub_${call.state}`, { bot, engine: output }),
   );
 
   // "Hold to talk": the finger, the mouse or a key, whichever pressed first.

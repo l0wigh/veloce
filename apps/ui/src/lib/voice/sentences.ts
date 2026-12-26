@@ -90,6 +90,21 @@ export class SentenceCutter {
     return out;
   }
 
+  /** Nothing more is written for now: what is left, if it looks like a whole sentence. */
+  pause(): string[] {
+    const line = this.#line.trimEnd();
+    if (this.#code || (!this.#begun && /^\s*(```|~~~|\|)/.test(line))) return [];
+    const word = /([\p{L}\p{N}.]*)[.!?…]+[)\]"'»”*_~`]*$/u.exec(line)?.[1];
+    if (word === undefined) return [];
+    // "0." may become "0.14", and "M." wants a name.
+    if (/\.[)\]"'»”*_~`]*$/.test(line) && (/\p{N}$/u.test(word) || /^\p{Lu}$/u.test(word) || SHORT.has(word.toLowerCase()))) return [];
+    const out: string[] = [];
+    this.#give(line, out);
+    this.#line = "";
+    this.#begun = true;
+    return out;
+  }
+
   /** The reply is over: what is left. */
   end(): string[] {
     const out: string[] = [];
