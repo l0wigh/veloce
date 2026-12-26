@@ -2,6 +2,7 @@
 export const categories = [
   { href: "/settings/appearance", title: "appearance", description: "appearance_help", icon: "eye" },
   { href: "/settings/providers", title: "providers", description: "providers_help", icon: "sparkles" },
+  { href: "/settings/voice", title: "voice", description: "voice_help", icon: "mic" },
   { href: "/settings/mcp", title: "mcp", description: "mcp_help", icon: "tool-external" },
   { href: "/settings/usage", title: "usage", description: "usage_help", icon: "overview" },
   { href: "/settings/limits", title: "limits", description: "limits_help", icon: "goal" },

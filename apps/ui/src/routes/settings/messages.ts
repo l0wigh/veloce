@@ -88,6 +88,8 @@ export const t = messages(
     // Settings.
     appearance: "Appearance",
     appearance_help: "Language, theme, animations and previews.",
+    voice: "Voice",
+    voice_help: "Listening and speaking engines for calls.",
     application: "Application",
     application_help: "Install Veloce, its version and updates.",
     mcp: "MCP servers",
@@ -305,6 +307,8 @@ export const t = messages(
 
     appearance: "Apparence",
     appearance_help: "Langue, thème, animations et aperçus.",
+    voice: "Voix",
+    voice_help: "Moteurs d’écoute et de parole des appels.",
     application: "Application",
     application_help: "Installation de Veloce, version et mises à jour.",
     mcp: "Serveurs MCP",

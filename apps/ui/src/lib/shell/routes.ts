@@ -17,6 +17,7 @@ import Providers from "../../routes/settings/Providers.svelte";
 import Settings from "../../routes/settings/Settings.svelte";
 import Spending from "../../routes/settings/Spending.svelte";
 import Usage from "../../routes/settings/Usage.svelte";
+import Voice from "../../routes/settings/Voice.svelte";
 import { match, type Params } from "../router/match";
 
 export interface Route {
@@ -42,6 +43,7 @@ export const routes: Route[] = [
   { pattern: "/settings", component: Settings, tab: "settings" },
   { pattern: "/settings/appearance", component: Appearance, tab: "settings" },
   { pattern: "/settings/providers", component: Providers, tab: "settings" },
+  { pattern: "/settings/voice", component: Voice, tab: "settings" },
   { pattern: "/settings/mcp", component: McpServers, tab: "settings" },
   { pattern: "/settings/usage", component: Usage, tab: "settings" },
   { pattern: "/settings/limits", component: Spending, tab: "settings" },
