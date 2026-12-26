@@ -100,6 +100,32 @@ test("the microphone does not outlive the page of the conversation", async ({ ve
   voice.close();
 });
 
+test("one call at a time, whatever the device", async ({ veloce, browsers }) => {
+  const voice = await fakeVoice();
+  await veloce.install({ atlas: bot("atlas") }, MOCK + voice.config);
+  const computer = await browsers.paired(DESKTOP);
+  await newConversation(computer, "atlas");
+  await talk(computer);
+  await expect(call(computer)).toHaveAttribute("data-voice", "listening");
+  const phone = await browsers.paired(PHONE);
+  await phone.goto(new URL(computer.url()).pathname);
+  await talk(phone);
+  await expect(call(phone)).toBeVisible();
+  await expect(call(computer)).toBeHidden();
+  await expect(computer.getByRole("alert")).toContainText("Call taken elsewhere");
+  await computer.getByRole("button", { name: "Take it back here" }).click();
+  await expect(call(computer)).toBeVisible();
+  await expect(call(phone)).toBeHidden();
+  // Once left, nobody listens any more: the microphone speaks every seven seconds.
+  await computer.getByRole("button", { name: "Leave the call" }).click();
+  await expect(call(computer)).toBeHidden();
+  await computer.waitForTimeout(1500);
+  const sounds = voice.sounds.length;
+  await computer.waitForTimeout(8000);
+  expect(voice.sounds.length).toBe(sounds);
+  voice.close();
+});
+
 test("a permission during a call, on a phone", async ({ veloce, browsers }) => {
   const voice = await fakeVoice();
   voice.heard.push(write("spoken.txt", "x"));

@@ -21,12 +21,15 @@
       ? { label: t("install"), run: onsettings }
       : problem === "engine_broken"
         ? { label: t("switch_engine"), run: onsettings }
-        : { label: t(problem === "disconnected" ? "reconnect" : "retry"), run: onretry },
+        : {
+            label: t(problem === "disconnected" ? "reconnect" : problem === "elsewhere" ? "take_back" : "retry"),
+            run: onretry,
+          },
   );
 </script>
 
 {#if problem}
-  <div class="dock" class:warn={problem === "no_engine"}>
+  <div class="dock" class:warn={problem === "no_engine" || problem === "elsewhere"}>
     <div class="text" role="alert">
       <strong>{t(problem)}</strong>
       <span>{t(`${problem}_help`)}</span>

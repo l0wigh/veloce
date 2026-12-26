@@ -89,7 +89,7 @@ Errors: `-32601` unknown method (also a method of this document that this versio
 | `voice.set` | `input?`, `output?`, each a `VoiceSide` `{engine, language?, voice?, url?, api_key_env?, model?}` (`engine`: `local`, `openai` or `browser`) | `VoiceStatus`; a side given replaces the one of `[voice]` in the global `config.toml`; never one engine instead of another |
 | `voice.install` | `package`: `whisper` or `pocket` | `VoiceStatus` at once; the download goes on in the server, its progress in `voice` notifications. One installation at a time: a second call fails with "already in progress". Refused if this machine cannot run it |
 | `voice.remove` | `package`: `whisper` or `pocket` | `VoiceStatus`; the engine of that package is stopped first |
-| `voice.warm` | | `null`; starts the local engines chosen by `input` and `output` now, instead of at the first request |
+| `voice.warm` | `call?` (64 bytes at most) | `null`; to be sent when a call begins, under a name drawn by the client: `voice.call` tells it to every connection. Starts the local engines chosen by `input` and `output` now, instead of at the first request |
 | `update.status` | | `UpdateStatus` `{state, current, offered, error, how}` |
 | `update.check` | `quiet?` | `UpdateStatus`, after asking the release source now. With `quiet: true` (the interface loading), the source is asked at most once every 10 minutes (else the known status is returned) and a `failed` status is kept; without it, the limit is ignored and a failure is forgotten |
 | `update.install` | `when`: `"now"` or `"idle"` | `{status, busy}`, see below; refused when `how` is `manual` |
@@ -234,6 +234,8 @@ In the history, an answer is a part `{"type": "answer", "call_id", "ticket", "bo
 A conversation is sent at most twice a second, but for a change of state, of permission, of questions, of goal or of plan, which is sent at once. The last change is never held back for good: it is sent when the delay is over. A client too slow to read loses nothing for good: the server then sends the current `Pulse` of every open conversation, and an idle one (`state` `idle`, no `calls`, no `permission`) for those closed meanwhile.
 
 `{"method":"voice","params":VoiceStatus}`: sent to every WebSocket connection at each change of the voice (a side changed, a package installed, removed or its installation progressed or failed).
+
+`{"method":"voice.call","params":{"call":"…"}}`: sent to every connection, the one that began it included, when a call begins (`voice.warm`). There is one call at a time: a client ends its own if it bears another name, once it was told of its own.
 
 `{"method":"update","params":UpdateStatus}`: sent to every connection at each change.
 

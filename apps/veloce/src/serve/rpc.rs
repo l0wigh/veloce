@@ -283,6 +283,7 @@ impl Client {
                 Heard::Send(notification("quotas", json!({ "quotas": quotas })))
             }
             Notice::Voice(status) => Heard::Send(notification("voice", json!(status))),
+            Notice::Call(call) => Heard::Send(notification("voice.call", json!({"call": call}))),
         }
     }
 

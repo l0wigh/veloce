@@ -23,7 +23,9 @@ export type CallProblem =
   /** The engine chosen is not installed, or this browser has none. */
   | "no_engine"
   | "engine_broken"
-  | "disconnected";
+  | "disconnected"
+  /** Another call began, on another device or in another window. */
+  | "elsewhere";
 
 /** "Hold to talk": nothing, the button is held, what was said is on its way. */
 export type PttState = "idle" | "held" | "sending";

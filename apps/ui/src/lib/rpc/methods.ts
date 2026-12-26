@@ -219,8 +219,8 @@ export interface Methods {
   /** The answer comes at once, the progress by `voice` notifications. */
   "voice.install": M<{ package: VoicePackage }, VoiceStatus>;
   "voice.remove": M<{ package: VoicePackage }, VoiceStatus>;
-  /** A call begins: starts the local engines in use, so that the first sentence does not wait for them. */
-  "voice.warm": M<None, null>;
+  /** A call begins, under this name, told to all by `voice.call`: starts the local engines in use, so that the first sentence does not wait for them. */
+  "voice.warm": M<{ call?: string }, null>;
   "process.list": M<None, ProcessInfo[]>;
   "process.output": M<{ process: number }, string>;
   "process.stop": M<{ process: number }, null>;
@@ -296,4 +296,6 @@ export type Notification =
   | { method: "quotas"; params: { quotas: QuotaStatus[] } }
   | { method: "providers.install"; params: InstallProgress }
   /** After a change of the settings, and while an engine is installed. */
-  | { method: "voice"; params: VoiceStatus };
+  | { method: "voice"; params: VoiceStatus }
+  /** A call began, here or elsewhere: there is one at a time. */
+  | { method: "voice.call"; params: { call: string } };

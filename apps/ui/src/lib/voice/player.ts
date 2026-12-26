@@ -4,6 +4,12 @@ import { loudness } from "./wav";
 
 /** Lead of the first piece, against gaps. */
 const AHEAD = 0.06;
+/**
+ * The engines speak softly (Pocket TTS: -18 dBFS), and phones play a call lower
+ * than music: the loud moments are held, then all is raised, by 7 dB in the end.
+ */
+const HELD = { threshold: -30, knee: 12, ratio: 4, attack: 0.003, release: 0.15 };
+const RAISED = 1.9;
 
 /** To be made in the click that starts the call, or the browser keeps it silent. */
 export function openPlayer(): Player {
@@ -11,7 +17,10 @@ export function openPlayer(): Player {
   void context.resume().catch(() => {});
   const analyser = context.createAnalyser();
   analyser.fftSize = 1024;
-  analyser.connect(context.destination);
+  const raised = context.createGain();
+  raised.gain.value = RAISED;
+  const held = new DynamicsCompressorNode(context, HELD);
+  analyser.connect(held).connect(raised).connect(context.destination);
   const heard = new Float32Array(analyser.fftSize);
   const sources = new Set<AudioBufferSourceNode>();
   let next = 0;

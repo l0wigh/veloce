@@ -43,6 +43,19 @@ export function openMouth(status: VoiceStatus): Mouth {
   return new ServerMouth({ player: openPlayer, speak });
 }
 
+/**
+ * On a phone, leaving the application hides its page without closing it: tells
+ * so, until the function returned is called. A tab hidden on a computer is often
+ * a call that goes on beside other work.
+ */
+export function watchAway(fn: (away: boolean) => void): () => void {
+  if (typeof document === "undefined" || typeof matchMedia !== "function") return () => {};
+  if (!matchMedia("(pointer: coarse)").matches) return () => {};
+  const changed = () => fn(document.visibilityState === "hidden");
+  document.addEventListener("visibilitychange", changed);
+  return () => document.removeEventListener("visibilitychange", changed);
+}
+
 /** Keeps the screen on until the function returned is called. Never throws. */
 export function keepAwake(): () => void {
   if (typeof document === "undefined") return () => {};

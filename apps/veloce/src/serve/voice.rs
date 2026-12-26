@@ -36,6 +36,8 @@ pub const METHODS: &[&str] = &[
 
 /// Longest text said at once: the interface sends sentences.
 const MAX_TEXT: usize = 2000;
+/// Longest name of a call, drawn by the interface.
+const MAX_CALL: usize = 64;
 /// Longest value of a setting.
 const MAX_VALUE: usize = 500;
 const CONNECT: Duration = Duration::from_secs(5);
@@ -161,6 +163,13 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
             reply(tell(server)?)
         }
         "voice.warm" => {
+            // One microphone at a time, whatever becomes of the engines.
+            if let Some(call) = p.optional_text("call")? {
+                if call.is_empty() || call.len() > MAX_CALL {
+                    return Err(anyhow!("`call` is invalid").into());
+                }
+                let _ = server.notices.send(Notice::Call(call.to_owned()));
+            }
             warm(server)?;
             reply(Value::Null)
         }

@@ -4,7 +4,7 @@ import type { VoiceSide } from "../proto/VoiceSide";
 import type { VoiceStatus } from "../proto/VoiceStatus";
 import type { RpcClient } from "../rpc/client";
 import { VoiceCall } from "../voice/call.svelte";
-import { keepAwake, openEars, openMouth } from "../voice/open";
+import { keepAwake, openEars, openMouth, watchAway } from "../voice/open";
 import { seen } from "../voice/seen";
 import { CallError, type CallProblem, type VoiceControl } from "../voice/types";
 import type { ChatStore } from "./chats.svelte";
@@ -16,6 +16,11 @@ export class VoiceStore implements VoiceControl {
   /** Why a call could not begin, and in which conversation. */
   refused = $state.raw<{ conversation: number; problem: CallProblem } | null>(null);
   private awake: (() => void) | undefined;
+  /** Counts the calls asked for and ended: one that waited may come too late. */
+  private turn = 0;
+  /** Name of the call under way, and whether the server told it to all. */
+  private name = "";
+  private told = false;
 
   constructor(
     private readonly client: RpcClient,
@@ -24,6 +29,7 @@ export class VoiceStore implements VoiceControl {
   ) {
     client.onNotification((n) => {
       if (n.method === "voice") this.status = n.params;
+      else if (n.method === "voice.call") this.began(n.params.call);
     });
     client.onReady(() => {
       // Another server may have other engines.
@@ -72,11 +78,14 @@ export class VoiceStore implements VoiceControl {
    */
   async begin(conversation: number) {
     this.end();
+    const turn = this.turn;
     this.refused = null;
     let call: VoiceCall;
     try {
       // Before any wait: the click only counts for a moment.
       if (!this.status) await this.load();
+      // Asked again or left meanwhile: two calls would both listen, and one could not be ended.
+      if (turn !== this.turn) return;
       if (!this.status) throw new CallError("disconnected");
       const ears = openEars(this.status);
       const mouth = openMouth(this.status);
@@ -97,14 +106,38 @@ export class VoiceStore implements VoiceControl {
     // What is written already is not to be said.
     call.follow(seen(this.chats.views[conversation], true));
     this.call = call;
-    this.awake = keepAwake();
+    const sleep = keepAwake();
+    // The microphone does not listen behind another application.
+    let ours = false;
+    const unwatch = watchAway((away) => {
+      // What the human muted is left to them.
+      if (away ? !call.muted : ours && call.muted) call.toggleMute();
+      else away = false;
+      ours = away;
+    });
+    this.awake = () => (sleep(), unwatch());
     // Without it, the first sentence only waits a little longer.
-    this.client.call("voice.warm").catch(() => {});
+    this.name = crypto.randomUUID();
+    this.told = false;
+    this.client.call("voice.warm", { call: this.name }).catch(() => {});
     await call.start();
   }
 
   end() {
+    this.turn++;
     this.call?.end();
+  }
+
+  /** The last call begun, on any device, is the only one. */
+  private began(name: string) {
+    const call = this.call;
+    if (!call) return;
+    // What was told before our own name began before us.
+    if (name === this.name) this.told = true;
+    else if (this.told) {
+      this.end();
+      this.refused = { conversation: call.conversation, problem: "elsewhere" };
+    }
   }
 
   private over(call: VoiceCall) {

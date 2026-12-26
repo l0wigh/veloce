@@ -225,3 +225,22 @@ async fn settings_are_kept_and_told_to_everyone() {
         .unwrap();
     assert!(json_of(&mut one).await["error"].is_object());
 }
+
+#[tokio::test]
+async fn a_call_that_begins_is_told_to_everyone() {
+    let (server, _) = with_config("voice-call", "").await;
+    let mut notices = server.server.notices.subscribe();
+    let (out, _kept) = tokio::sync::mpsc::channel(8);
+    let mut client = super::super::rpc::Client::new(server.server.clone(), out, None);
+    let warm = |call: &str| {
+        json!({"jsonrpc": "2.0", "id": 1, "method": "voice.warm", "params": {"call": call}})
+            .to_string()
+    };
+    client.handle(&warm(&"x".repeat(65))).await;
+    client.handle(&warm("one")).await;
+    let told = timeout(Duration::from_secs(5), notices.recv()).await;
+    let Notice::Call(call) = told.unwrap().unwrap() else {
+        panic!("another notice");
+    };
+    assert_eq!(call, "one", "the name too long was refused");
+}

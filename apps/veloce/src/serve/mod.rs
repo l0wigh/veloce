@@ -68,6 +68,8 @@ pub enum Notice {
     Quotas(Vec<veloce_proto::QuotaStatus>),
     /// The engines of the voice, at each change.
     Voice(Box<veloce_proto::VoiceStatus>),
+    /// A call began, under this name: the others end.
+    Call(String),
 }
 
 /// State shared by all the connections.
