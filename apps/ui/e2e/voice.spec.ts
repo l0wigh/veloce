@@ -52,6 +52,20 @@ test("a conversation out loud, then back to the keyboard", async ({ veloce, brow
   voice.close();
 });
 
+test("what was said is still there once the page is loaded again", async ({ veloce, browsers }) => {
+  await veloce.install({ atlas: bot("atlas") });
+  const page = await browsers.paired(DESKTOP);
+  const { id } = await veloce.rpc<{ id: number }>("conversation.create", { bot: "atlas" });
+  await veloce.rpc("message.send", { conversation: id, text: "Said out loud", spoken: true });
+  await page.goto(`/c/${id}`);
+  await expect(page.getByText("(mock) Said out loud")).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("(mock) Said out loud")).toBeVisible();
+  await expect(page.getByText("Voice", { exact: true })).toBeVisible();
+  // The instruction is for the model alone.
+  await expect(page.getByText("transcribed automatically")).toBeHidden();
+});
+
 test("the microphone does not outlive the page of the conversation", async ({ veloce, browsers }) => {
   const voice = await fakeVoice();
   await veloce.install({ atlas: bot("atlas") }, MOCK + voice.config);
@@ -76,7 +90,11 @@ test("the microphone does not outlive the page of the conversation", async ({ ve
   await talk(page);
   await expect(call(page)).toHaveAttribute("data-voice", "listening");
   expect(await live()).toEqual(["live"]);
-  await page.evaluate(() => history.back());
+  // Within the application: a page loaded again would close it anyway.
+  await page.evaluate(() => {
+    history.pushState(null, "", "/settings");
+    dispatchEvent(new PopStateEvent("popstate"));
+  });
   await expect(call(page)).toBeHidden();
   await expect.poll(live).toEqual(["ended"]);
   voice.close();

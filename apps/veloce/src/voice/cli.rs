@@ -26,7 +26,7 @@ pub fn describe(root: &Path, voice: &VoiceConfig, supported: bool) -> String {
     for id in catalog::ALL {
         let package = catalog::package(id);
         let folder = packages::folder(root, id);
-        // Only look inside a folder that exists: nothing is created, and an
+        // Nothing is created by looking; an
         // installation not finished yet shows as absent.
         let state = if folder.exists() && packages::installed(root, &package) {
             t!("voice.installed")
@@ -34,10 +34,10 @@ pub fn describe(root: &Path, voice: &VoiceConfig, supported: bool) -> String {
             t!("voice.absent")
         };
         lines.push(format!(
-            "{}\t{}  {} MB  {}",
+            "{}\t{}  {}  {}",
             catalog::slug(id),
             catalog::name(id),
-            megabytes(package.size()),
+            t!("voice.size", size = megabytes(package.size())),
             state
         ));
     }
@@ -116,10 +116,6 @@ pub fn remove(package: &str) -> Result<()> {
     let global = global()?;
     let root = packages::root(&global);
     let name = catalog::name(id);
-    anyhow::ensure!(
-        packages::folder(&root, id).exists(),
-        t!("voice.not_installed", name = name)
-    );
     if packages::remove(&root, id)? {
         println!("{}", t!("voice.remove_done", name = name));
     } else {
