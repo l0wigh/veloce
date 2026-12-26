@@ -41,12 +41,12 @@ const propose = (title: string, goal = "Export the conversations as CSV.") =>
   `!call present_plan ${plan(title, goal)}`;
 const report = `!call plan_done ${JSON.stringify({ report: "- Export added: done\n- Separator `;`: done\n- Docs: not done" })}`;
 
-/** The mode is read from the placeholder (and the class that colours the focus). */
+/** The mode is read from the card border; the placeholder stays unchanged. */
 const mode = async (page: Page, on: boolean) => {
-  await expect(page.locator("form.plan")).toHaveCount(on ? 1 : 0);
+  await expect(page.locator("form.prompt-shell.is-plan")).toHaveCount(on ? 1 : 0);
   await expect(page.getByRole("textbox", { name: "Message atlas" })).toHaveAttribute(
     "placeholder",
-    on ? "Plan mode: the bot explores and proposes a plan…" : "Write a message…",
+    "Write a message…",
   );
 };
 const plusMenu = async (page: Page) => {
@@ -115,7 +115,10 @@ for (const [device, options] of [
     await mode(page, false);
     // The row of the prompt holds on one line, without overflow.
     const capsule = await size(page.locator(".capsule"));
-    expect(Math.abs((await size(page.getByRole("button", { name: "Send" }))).height - capsule.height)).toBeLessThan(1);
+    const send = await size(page.getByRole("button", { name: "Send" }));
+    const expectedSend = width < 800 ? 36 : 34;
+    expect(send.height).toBe(expectedSend);
+    expect(capsule.height).toBe(expectedSend - 2);
     await noOverflow(page, width);
 
     // /plan turns the mode on, then sends the rest.
@@ -266,7 +269,7 @@ for (const [device, options] of [
   ["desktop", { ...DESKTOP, viewport: { width: 1280, height: 800 } }],
   ["phone", { ...PHONE, viewport: { width: 390, height: 780 } }],
 ] as const) {
-  test(`plan mode shown by the focus and the placeholder (${device})`, async ({ veloce, browsers }, info) => {
+  test(`plan mode shown by the focus and the card border (${device})`, async ({ veloce, browsers }, info) => {
     await veloce.install({ atlas: bot("atlas", "yolo", `["read"]`) });
     mkdirSync(join(veloce.home, "veloce-work"), { recursive: true });
     const page = await browsers.paired(options);

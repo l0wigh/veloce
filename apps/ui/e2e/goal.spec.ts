@@ -234,7 +234,7 @@ test("a plan can be approved as a goal: the window is filled in, Cancel approves
   await expect(bar(page)).toHaveCount(0);
   await page.reload();
   await expect(approve).toBeVisible();
-  await expect(page.locator("form.plan")).toHaveCount(1);
+  await expect(page.locator("form.prompt-shell.is-plan")).toHaveCount(1);
 
   // Start: the plan is approved and the goal runs, in one go. The mock bot only talks,
   // so two turns later the goal stops on its own rules, and the plan stays approved.
@@ -244,7 +244,7 @@ test("a plan can be approved as a goal: the window is filled in, Cancel approves
   await expect(plan.getByText("Approved", { exact: true })).toBeVisible();
   await expect(approve).toHaveCount(0);
   await expect(asGoal).toHaveCount(0);
-  await expect(page.locator("form.plan")).toHaveCount(0);
+  await expect(page.locator("form.prompt-shell.is-plan")).toHaveCount(0);
   await expect(card(page, "stopped")).toBeVisible();
   await expect(card(page, "stopped")).toContainText("Run the approved plan: Export CSV");
 });

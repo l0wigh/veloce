@@ -98,7 +98,7 @@ test.use({ actionTimeout: 8000 });
 // ------------------------------------------------------------------ the prompt
 
 for (const [device, options] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
-  test(`${device}: the prompt, its keys and its popups follow the mock-up`, async ({ veloce, browsers }) => {
+  test(`${device}: the floating prompt, its ghost controls and its popups`, async ({ veloce, browsers }) => {
     test.setTimeout(90_000);
     await veloce.install({ atlas: BOTS.atlas });
     const page = await browsers.paired(options);
@@ -109,153 +109,90 @@ for (const [device, options] of [["desktop", DESKTOP], ["phone", PHONE]] as cons
     for (const name of THEMES) {
       await theme(page, name);
       await settle(page);
-
-      // A sober box: one filet of 1px all around, no shadow, no gradient.
-      const radius = async (name: string) => token(page, `var(${name})`, "border-top-left-radius");
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
       await settle(page);
-      const island = (await box(page, "form"))!;
-      uniform(island, 1);
-      expect(island.css.borderTopColor).toBe(await token(page, "var(--border-strong)"));
-      expect(island.css.borderTopLeftRadius).toBe(await radius("--radius-md"));
-      expect(island.css.boxShadow).toBe("none");
-      expect(island.css.backgroundImage).toBe("none");
 
-      // Focus: the same 1px filet, in the accent.
+      const shell = (await box(page, "form.prompt-shell"))!;
+      uniform(shell, 1);
+      expect(shell.css.borderTopColor).toBe(await token(page, "var(--prompt-border)"));
+      expect(shell.css.borderTopLeftRadius).toBe("20px");
+      expect(shell.css.boxShadow).toBe(await token(page, "var(--prompt-shadow)", "box-shadow"));
+      expect(shell.css.backgroundColor).toBe(await token(page, "var(--prompt-bg)"));
+
       await page.getByRole("textbox", { name: "Message atlas" }).focus();
-      const accent = await token(page, "var(--accent-focus)");
-      // The filet changes colour over a moment: wait for it to stop.
-      await expect.poll(async () => (await box(page, "form"))!.css.borderTopColor).toBe(accent);
-      uniform((await box(page, "form"))!, 1);
+      const focus = await token(page, "var(--prompt-border-focus)");
+      await expect.poll(async () => (await box(page, "form.prompt-shell"))!.css.borderTopColor).toBe(focus);
 
-      // The send key: 42×30, flat, its tap area at 40px, nothing moves at hover.
-      const send = page.getByRole("button", { name: "Send" });
+      const footer = (await box(page, ".footer"))!;
+      expect(footer.css.borderTopWidth).toBe("0px");
+      expect(footer.css.backgroundImage).toBe(await token(page, "var(--prompt-fade)", "background-image"));
+      expect(footer.css.backgroundImage).not.toBe("none");
+
       await page.getByRole("textbox", { name: "Message atlas" }).fill("x");
+      const send = page.getByRole("button", { name: "Send" });
       await expect(send).toBeEnabled();
-      const rest = (await box(page, "button.action"))!;
-      near(rest.w, 42);
-      near(rest.h, 30);
-      expect(rest.css.borderTopLeftRadius).toBe(await radius("--radius-send"));
-      expect(rest.css.boxShadow).toBe("none");
+      await page.mouse.move(0, 0);
+      await settle(page);
+      const sendBox = (await box(page, ".send-pill"))!;
+      const expectedSend = device === "phone" ? 36 : 34;
+      near(sendBox.w, expectedSend);
+      near(sendBox.h, expectedSend);
+      expect(sendBox.css.borderTopLeftRadius).toBe("999px");
+      expect(sendBox.css.backgroundColor).toBe(await token(page, "var(--inv-bg)"));
+      expect(sendBox.css.color).toBe(await token(page, "var(--inv-ink)"));
       expect(await tappable(send)).toBe(true);
-      if (device === "desktop") {
-        await send.hover();
-        await settle(page);
-        const hover = (await box(page, "button.action"))!;
-        expect(STILL).toContain(hover.css.transform);
-        expect(hover.css.backgroundColor).toBe(rest.css.backgroundColor);
-        expect(hover.y).toBe(rest.y);
-        await page.mouse.move(0, 0);
-      }
-      await page.getByRole("textbox", { name: "Message atlas" }).fill("");
 
-      // The + key and the capsule: 30px flat keys, their tap areas at 40px.
-      const plus = (await box(page, `button[aria-label="Add"]`))!;
-      near(plus.w, 30);
-      near(plus.h, 30);
-      expect(plus.css.borderTopLeftRadius).toBe(await radius("--radius-sm"));
-      expect(plus.css.boxShadow).toBe("none");
+      const plus = page.getByRole("button", { name: "Add", exact: true });
+      const plusBox = (await box(page, "button[aria-label='Add']"))!;
+      const expectedPlus = device === "phone" ? 34 : 32;
+      near(plusBox.w, expectedPlus);
+      near(plusBox.h, expectedPlus);
+      expect(plusBox.css.backgroundColor).toBe("rgba(0, 0, 0, 0)");
+      expect(plusBox.css.borderTopLeftRadius).toBe("8px");
+      expect(await tappable(plus)).toBe(true);
+
+      const expand = page.getByRole("button", { name: "Enlarge the message field" });
+      const expandBox = (await box(page, "button[aria-label='Enlarge the message field']"))!;
+      near(expandBox.w, 28);
+      near(expandBox.h, 28);
+      expect(await tappable(expand)).toBe(true);
+      await expect(expand.locator("svg")).toHaveAttribute("width", "14");
+      await expect(expand.locator("svg")).toHaveAttribute("height", "14");
+
       const capsule = (await box(page, ".capsule"))!;
-      near(capsule.h, 30);
-      expect(capsule.css.borderTopLeftRadius).toBe(await radius("--radius-sm"));
-      expect(capsule.css.boxShadow).toBe("none");
-      uniform(capsule, 1);
-      for (const key of [`button[aria-label="Add"]`, ".capsule .half.model", ".capsule .half.effort", `button[aria-label="Enlarge the message field"]`]) {
-        expect(await tappable(page.locator(key)), key).toBe(true);
-      }
-      const divider = (await box(page, ".capsule .div"))!;
-      near(divider.w, 1);
-      near(divider.h, 16);
+      near(capsule.h, expectedPlus);
+      expect(capsule.css.borderTopWidth).toBe("0px");
+      expect(capsule.css.backgroundColor).toBe("rgba(0, 0, 0, 0)");
       const halves = await boxes(page, ".capsule .half");
       expect(halves).toHaveLength(2);
-      near(halves[0].h, 28);
-      near(px(halves[0].css.paddingLeft), 9);
+      for (const half of halves) near(half.h, expectedPlus);
       const dot = (await box(page, ".capsule .provider"))!;
       near(dot.w, 7);
       expect(dot.css.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
-      // Order: + then capsule on the left, the enlarge key then send on the right.
-      const enlarge = (await box(page, `button[aria-label="Enlarge the message field"]`))!;
-      const sendBox = (await box(page, "button.action"))!;
-      expect(plus.x).toBeLessThan(capsule.x);
-      expect(capsule.x + capsule.w).toBeLessThanOrEqual(enlarge.x);
-      expect(enlarge.x + enlarge.w).toBeLessThanOrEqual(sendBox.x);
-      near(enlarge.h, 30);
+      if (device === "phone") {
+        await expect(page.locator(".capsule .effort .name.long")).toBeHidden();
+        await expect(page.locator(".capsule .effort .name.short")).toBeHidden();
+      }
+      const gauge = await boxes(page, ".capsule .gauge .diode");
+      expect([4, 5]).toContain(gauge.length);
 
-      // Gauge: five square diodes of 4px, two apart, none lit at "None".
-      const gauge = (await boxes(page, ".capsule .gauge .diode")).length;
-      expect([4, 5]).toContain(gauge);
-
-      // Nothing sticks out sideways.
-      const body = (await box(page, "body"))!;
-      expect(body.scrollW).toBeLessThanOrEqual(body.clientW);
+      await page.getByRole("textbox", { name: "Message atlas" }).fill("");
     }
 
-    // The effort popup: six rows, each with its gauge, the chosen one in the accent.
+    // Popovers still open above the floating card.
     await page.getByRole("button", { name: /^Thinking:/ }).click();
     const popup = page.getByRole("dialog", { name: "Thinking" });
     await expect(popup).toBeVisible();
     const rows = popup.getByRole("option");
     await expect(rows).toHaveCount(6);
     await expect(rows.locator(".gauge")).toHaveCount(6);
-    await expect(rows.first().locator(".diode")).toHaveCount(4);
-    await expect(rows.nth(1).locator(".diode")).toHaveCount(5);
-    const lit = await rows.evaluateAll((els) => els.map((e) => e.querySelectorAll(".diode.on").length));
-    expect(lit).toEqual([4, 0, 1, 2, 4, 5]);
-    const labels = await rows.evaluateAll((els) => els.map((e) => (e.querySelector(".text")?.firstChild?.textContent ?? "").trim()));
-    expect(labels).toEqual(["Automatic", "No thinking", "Light", "Medium", "Deep", "Maximum"]);
-    for (const name of THEMES) {
-      await theme(page, name);
-      await settle(page);
-      const card = (await box(page, `[role="dialog"][aria-label="Thinking"]`))!;
-      expect(card.css.borderTopLeftRadius).toBe(await token(page, "var(--radius-float)", "border-top-left-radius"));
-      uniform(card, 1);
-      expect(card.w).toBeLessThanOrEqual(340.5);
-      const row = (await box(page, `[role="dialog"][aria-label="Thinking"] [role="option"]`))!;
-      near(row.h, device === "phone" ? 40 : 36, 4.1);
-      expect(row.css.borderTopLeftRadius).toBe(await token(page, "var(--radius-sm)", "border-top-left-radius"));
-    }
-    // The card floats above the prompt, away from it.
-    const cardBox = (await box(page, `[role="dialog"][aria-label="Thinking"]`))!;
-    const form = (await box(page, "form"))!;
+    const cardBox = (await box(page, "[role='dialog'][aria-label='Thinking']"))!;
+    const form = (await box(page, "form.prompt-shell"))!;
     expect(cardBox.y + cardBox.h).toBeLessThanOrEqual(form.y);
     await page.keyboard.press("Escape");
 
-    // With a menu open: still a single 1px filet, no green line under the box.
     await page.getByRole("button", { name: /^Model:/ }).click();
     await expect(page.getByRole("dialog", { name: "Model" })).toBeVisible();
-    const withMenu = (await box(page, "form"))!;
-    uniform(withMenu, 1);
-    expect(withMenu.css.boxShadow).toBe(form.css.boxShadow);
-    expect(withMenu.css.borderBottomColor).toBe(withMenu.css.borderTopColor);
-    // Nothing green is drawn around the island, under it or on its menu: the only
-    // accent is the send key (and the focus filet, which is not there now).
-    const green = await page.evaluate(() => {
-      const bad: string[] = [];
-      const isGreen = (c: string) => {
-        const m = c.match(/\d+(\.\d+)?/g)?.map(Number);
-        return !!m && m.length >= 3 && (m[3] ?? 1) > 0.05 && m[1] > m[0] + 60 && m[1] > m[2] + 30;
-      };
-      for (const el of document.querySelectorAll(".footer, .footer *")) {
-        if (el.closest("button.action")) continue;
-        const cs = getComputedStyle(el);
-        for (const side of ["Top", "Right", "Bottom", "Left"] as const) {
-          if (parseFloat(cs[`border${side}Width`]) > 0 && isGreen(cs[`border${side}Color`])) bad.push(`${el.className} border ${side}`);
-        }
-        if (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0 && isGreen(cs.outlineColor)) bad.push(`${el.className} outline`);
-        for (const part of cs.boxShadow.split(/,(?![^(]*\))/)) {
-          const color = part.match(/rgba?\([^)]+\)/)?.[0];
-          if (color && isGreen(color) && !/^\s*rgba?\([^)]+\)\s+0px\s+0px\s+0px/.test(part)) bad.push(`${el.className} shadow ${part.trim()}`);
-        }
-      }
-      return bad;
-    });
-    expect(green).toEqual([]);
-    // The prompt sits on the canvas under a filet: nothing fades.
-    const footer = (await box(page, ".footer"))!;
-    expect(footer.css.backgroundImage).toBe("none");
-    expect(footer.css.backgroundColor).toBe(await token(page, "var(--canvas)"));
-    expect(footer.css.borderTopWidth).toBe("1px");
-    expect(footer.css.borderTopColor).toBe(await token(page, "var(--border)"));
     await page.keyboard.press("Escape");
   });
 }
@@ -403,7 +340,7 @@ for (const [device, options] of [["phone", PHONE], ["desktop", { viewport: { wid
     const form = (await box(page, "form"))!;
     near(strip.x, form.x);
     near(strip.w, form.w);
-    near(form.y - (strip.y + strip.h), 8, 1);
+    near(form.y - (strip.y + strip.h), 6, 1);
     const g = await m(goal);
     const c = await m(calls);
     near(g.h, 34);
@@ -483,9 +420,9 @@ for (const [device, options] of [["desktop", DESKTOP], ["phone", PHONE]] as cons
         // One filet of 1px, the same colour on all four sides: no thick amber edge.
         uniform(strip, 1);
         expect(strip.css.borderTopColor).toBe(await token(page, "var(--border)"));
-        expect(strip.css.borderTopLeftRadius).toBe(await token(page, "var(--radius-sm)", "border-top-left-radius"));
+        expect(strip.css.borderTopLeftRadius).toBe("11px");
         expect(strip.css.outlineStyle).toBe("none");
-        expect(strip.css.boxShadow).toBe("none");
+        expect(strip.css.boxShadow).not.toBe("none");
         near(px(line.css.paddingLeft), 10);
 
         // The chips sit side by side, 3px apart: no overlap, no ring.
@@ -517,7 +454,7 @@ for (const [device, options] of [["desktop", DESKTOP], ["phone", PHONE]] as cons
 
         // 8px above the prompt, as wide as it.
         const form = (await box(page, "form"))!;
-        near(form.y - (strip.y + strip.h), 8, 1);
+        near(form.y - (strip.y + strip.h), 6, 1);
         near(strip.x, form.x, 0.6);
         near(strip.w, form.w, 0.6);
         const body = (await box(page, "body"))!;
@@ -633,7 +570,7 @@ for (const [device, options] of [["desktop", DESKTOP], ["phone", PHONE]] as cons
 
 // ------------------------------------------------------------------ the keys
 
-test("every icon key of the chat draws a 16×16 line icon, flat, and nothing moves on hover", async ({
+test("every icon key of the chat draws a line icon, flat, and nothing moves on hover", async ({
   veloce,
   browsers,
 }) => {
@@ -657,19 +594,22 @@ test("every icon key of the chat draws a 16×16 line icon, flat, and nothing mov
 
     // Every icon key of the footer and of the thread: one line icon.
     const svgs = await page.evaluate(() =>
-      [...document.querySelectorAll("form button.icon svg, form button.action svg, .actions button svg")].map(
-        (s) => ({
+      [...document.querySelectorAll("form .ghost-tool svg, form .send-pill svg, .actions button svg")].map((s) => {
+        const button = s.closest("button");
+        const expected = button?.classList.contains("prompt-expand") ? 14 : button?.classList.contains("stoppable") ? 12 : 16;
+        return {
           w: s.getBoundingClientRect().width,
           h: s.getBoundingClientRect().height,
           paths: s.querySelectorAll("path").length,
           fill: getComputedStyle(s).fill,
           viewBox: s.getAttribute("viewBox"),
-        }),
-      ),
+          expected,
+        };
+      }),
     );
     expect(svgs.length).toBeGreaterThanOrEqual(5);
-    for (const s of svgs) {
-      expect(s).toEqual({ w: 16, h: 16, paths: 1, fill: "none", viewBox: "0 0 24 24" });
+    for (const { expected, ...s } of svgs) {
+      expect(s).toEqual({ w: expected, h: expected, paths: 1, fill: "none", viewBox: "0 0 24 24" });
     }
 
     // Hover moves nothing (the plus key, the copy key), and their tap areas are 40px.

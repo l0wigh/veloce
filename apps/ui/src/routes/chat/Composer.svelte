@@ -501,7 +501,7 @@
       font-size: var(--text-field);
     }
   }
-  .prompt-expand {
+  .ghost-tool.prompt-expand {
     position: absolute;
     top: 9px;
     right: 10px;
@@ -521,8 +521,8 @@
     position: absolute;
     top: 50%;
     left: 50%;
-    width: 36px;
-    height: 36px;
+    width: var(--touch-target);
+    height: var(--touch-target);
     transform: translate(-50%, -50%);
   }
   .prompt-expand:hover,
@@ -554,6 +554,7 @@
     background: var(--border);
   }
   .ghost-tool {
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -569,6 +570,15 @@
     white-space: nowrap;
     cursor: pointer;
     transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
+  }
+  .ghost-tool::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, var(--touch-target));
+    height: var(--touch-target);
+    transform: translate(-50%, -50%);
   }
   .ghost-tool.sq {
     justify-content: center;

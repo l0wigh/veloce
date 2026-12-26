@@ -43,8 +43,8 @@ const SIDEBAR = "nav ul li svg";
 async function phoneIcons(browsers: { paired: (o: typeof PHONE) => Promise<Page> }) {
   const phone = await browsers.paired(PHONE);
   await phone.goto("/");
-  await expect(phone.locator(SIDEBAR)).toHaveCount(5);
-  return drawings(phone, SIDEBAR);
+  await expect(phone.locator(".mnav-capsule a svg")).toHaveCount(5);
+  return drawings(phone, ".mnav-capsule a svg");
 }
 
 for (const name of THEMES) {
@@ -110,8 +110,8 @@ for (const name of THEMES) {
       const svg = key.locator("svg");
       const read = () => drawings(page, "button[aria-pressed] svg").then((d) => d[0]);
       await expect(svg.locator("path")).toHaveCount(1);
-      await expect(svg).toHaveAttribute("width", "16");
-      await expect(svg).toHaveAttribute("height", "16");
+      await expect(svg).toHaveAttribute("width", "14");
+      await expect(svg).toHaveAttribute("height", "14");
       expect(await tappable(key)).toBe(true);
       const out = await read();
       const send = (await drawings(page, `button[aria-label="Send"] svg`))[0];
