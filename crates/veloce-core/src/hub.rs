@@ -1501,7 +1501,7 @@ impl Hub {
             open.remove(id);
             // The number may serve again.
             if let Some(tasks) = &self.team.tasks {
-                lock(&tasks.conversation(*id).left).clear();
+                tasks.forget(*id);
             }
         });
         Deleting { hub: self, ids }

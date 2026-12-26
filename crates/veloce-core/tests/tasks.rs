@@ -753,6 +753,41 @@ async fn the_request_of_a_ticket_does_not_hide_the_one_of_the_turn() {
     wait_for(|| f.folder.join("out.txt").exists()).await;
 }
 
+/// The number of a deleted conversation serves again: what its tickets were
+/// doing must not reach the new one.
+#[tokio::test(start_paused = true)]
+async fn the_tickets_of_a_deleted_conversation_go_with_it() {
+    let (f, tasks, conversation) = durable("durable-deleted", "yolo");
+    let id = conversation.id;
+    let hub = Hub::new(f.team.clone());
+    let ((held, gate), (first, over)) = (held(), held());
+    f.script
+        .calls("lead", vec![later("x", "kept"), later("y", "running")]);
+    f.script.text("lead", "on it");
+    f.script
+        .on("x", over, Reply::Text("kept for the next turn"));
+    f.script
+        .on("y", gate, Reply::Calls(vec![write("out.txt", "written")]));
+    f.script.text("y", "all done");
+    hub.send(id, "go".into(), None).await.unwrap();
+    wait_for(|| hub.conversation(id).unwrap().unread).await;
+    // One is over, its answer kept for the next turn; the other still works.
+    first.add_permits(1);
+    wait_for(|| tasks.list(id).unwrap()[0].state == TaskState::Done).await;
+
+    hub.delete_conversation(id).await.unwrap();
+    let next = hub.create("lead", None).unwrap().id;
+    assert_eq!(next, id);
+    held.add_permits(1);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    f.script.text("lead", "hello");
+    hub.send(next, "new".into(), None).await.unwrap();
+    wait_for(|| hub.conversation(next).unwrap().unread).await;
+    let last = f.script.requests("lead").pop().unwrap();
+    assert!(!answered(&[last]), "an answer of the deleted conversation");
+    assert!(!f.folder.join("out.txt").exists());
+}
+
 /// Stopped while it asks, a ticket leaves the place to the request of the turn.
 #[tokio::test(start_paused = true)]
 async fn the_request_of_a_stopped_ticket_no_longer_waits_during_the_turn() {
