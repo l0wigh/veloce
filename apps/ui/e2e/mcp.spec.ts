@@ -123,6 +123,22 @@ test("another window and a stale form", async ({ veloce, browsers }) => {
   await expect(card).toBeHidden();
 });
 
+test("a client secret under another name is not said to be set", async ({ veloce, browsers }) => {
+  await veloce.install({ atlas: bot("atlas") });
+  const page = await browsers.paired(PHONE);
+  await veloce.rpc("mcp.save", {
+    name: "remote",
+    config: { url: "https://mcp.example.com/mcp", auth: "oauth", client_id: "me", client_secret_env: "A_SECRET" },
+    secrets: { A_SECRET: SECRET },
+  });
+  await page.goto("/settings/mcp");
+  await page.locator('[data-server="remote"]').getByRole("button", { name: "Edit" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("A_SECRET · set")).toBeVisible();
+  await dialog.getByLabel(/^Variable of the client secret/).fill("B_SECRET");
+  await expect(dialog.getByText("B_SECRET · not set")).toBeVisible();
+});
+
 test("a sign-in that cannot begin says why", async ({ veloce, browsers }) => {
   await veloce.install({ atlas: bot("atlas") });
   await veloce.rpc("mcp.save", {

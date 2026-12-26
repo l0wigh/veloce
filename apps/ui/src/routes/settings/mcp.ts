@@ -38,6 +38,8 @@ export interface McpForm {
   args: string;
   /** `KEY=value`, one per line; not secret. */
   env: string;
+  /** What the two fields above were made from: text cannot say it all (line breaks, spaces, an empty one). */
+  written?: { args: string; env: string; from: Pick<McpDeclaration, "args" | "env"> };
   secrets: SecretRow[];
   cwd: "project" | "global";
   url: string;
@@ -142,6 +144,7 @@ export function fromServer(server: McpEditable): McpForm {
   form.env = Object.entries(c.env ?? {})
     .map(([k, v]) => `${k}=${v}`)
     .join("\n");
+  form.written = { args: form.args, env: form.env, from: { args: c.args, env: c.env } };
   form.secrets = (c.env_from ?? []).map((n) => row(n, isSet(n)));
   form.cwd = c.cwd ?? "project";
   form.url = c.url ?? "";
@@ -168,6 +171,14 @@ export function parseEnv(text: string): Record<string, string> | undefined {
   }
   return env;
 }
+
+/** The arguments: those of the server as long as the field is as it was. */
+const argsOf = ({ args, written }: McpForm): string[] =>
+  written?.args === args ? (written.from.args ?? []) : lines(args);
+
+/** Likewise for the variables. */
+const envOf = ({ env, written }: McpForm): Record<string, string> | undefined =>
+  written?.env === env ? (written.from.env ?? {}) : parseEnv(env);
 
 const whole = (text: string): number | undefined =>
   /^\d{1,9}$/.test(text.trim()) ? Number(text.trim()) : undefined;
@@ -212,10 +223,10 @@ export function validate(form: McpForm, taken: readonly string[] = []): McpIssue
   if (!form.existing && taken.includes(form.name)) return "name_taken";
   if (form.transport === "stdio") {
     if (!form.command.trim()) return "command";
-    const args = lines(form.args);
+    const args = argsOf(form);
     if (args.length > ARGS_MAX) return "args";
     if (args.some((a) => a.length > VALUE_MAX) || form.command.length > VALUE_MAX) return "long";
-    const env = parseEnv(form.env);
+    const env = envOf(form);
     if (!env) return "env";
     if (Object.entries(env).some(([k, v]) => k.length > VALUE_MAX || v.length > VALUE_MAX))
       return "long";
@@ -247,9 +258,9 @@ export function toDeclaration(form: McpForm): McpDeclaration {
   const c: McpDeclaration = {};
   if (form.transport === "stdio") {
     c.command = form.command.trim();
-    const args = lines(form.args);
+    const args = argsOf(form);
     if (args.length) c.args = args;
-    const env = parseEnv(form.env) ?? {};
+    const env = envOf(form) ?? {};
     if (Object.keys(env).length) c.env = env;
     const names = form.secrets.map((s) => s.name.trim()).filter(Boolean);
     if (names.length) c.env_from = names;

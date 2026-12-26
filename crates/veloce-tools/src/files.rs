@@ -1,4 +1,6 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures::future::{BoxFuture, FutureExt};
 use serde_json::{Value, json};
@@ -22,8 +24,31 @@ fn read_text(path: &Path) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// Files under `root`, without following links or entering secrets.
-fn walk(root: PathBuf, private: PathBuf) -> impl Iterator<Item = PathBuf> {
+/// Runs a search apart from the async threads, which it would hold for as long
+/// as the folder is large. Given up (the turn is stopped), it is told so.
+async fn apart(
+    search: impl FnOnce(Arc<AtomicBool>) -> Result<String, String> + Send + 'static,
+) -> Result<String, String> {
+    struct GivenUp(Arc<AtomicBool>);
+    impl Drop for GivenUp {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+    let given_up = GivenUp(Arc::default());
+    let told = given_up.0.clone();
+    tokio::task::spawn_blocking(move || search(told))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Files under `root`, without following links or entering secrets, until
+/// `given_up`.
+fn walk(
+    root: PathBuf,
+    private: PathBuf,
+    given_up: Arc<AtomicBool>,
+) -> impl Iterator<Item = PathBuf> {
     walkdir::WalkDir::new(&root)
         .sort_by_file_name()
         .into_iter()
@@ -35,6 +60,7 @@ fn walk(root: PathBuf, private: PathBuf) -> impl Iterator<Item = PathBuf> {
                 ) && !is_secret(Path::new(e.file_name()))
                     && !e.path().starts_with(&private))
         })
+        .take_while(move |_| !given_up.load(Ordering::Relaxed))
         .take(50_000)
         .filter_map(Result::ok)
         .filter(|e| e.file_type().is_file())
@@ -169,14 +195,14 @@ impl Tool for Glob {
     }
 
     fn run(&self, call: Call, context: Context) -> BoxFuture<'static, Result<String, String>> {
-        async move {
+        apart(move |given_up| {
             let root = target(&call.args, &context)?;
             let matcher = globset::GlobBuilder::new(arg(&call.args, "pattern")?)
                 .literal_separator(true)
                 .build()
                 .map_err(|e| e.to_string())?
                 .compile_matcher();
-            let found: Vec<String> = walk(root.clone(), context.private)
+            let found: Vec<String> = walk(root.clone(), context.private, given_up)
                 .filter_map(|p| {
                     let relative = p.strip_prefix(&root).ok()?;
                     matcher
@@ -190,7 +216,7 @@ impl Tool for Glob {
             } else {
                 found.join("\n")
             })
-        }
+        })
         .boxed()
     }
 }
@@ -213,12 +239,12 @@ impl Tool for Grep {
     }
 
     fn run(&self, call: Call, context: Context) -> BoxFuture<'static, Result<String, String>> {
-        async move {
+        apart(move |given_up| {
             let root = target(&call.args, &context)?;
             let regex =
                 regex::Regex::new(arg(&call.args, "pattern")?).map_err(|e| e.to_string())?;
             let mut found = Vec::new();
-            for path in walk(root.clone(), context.private) {
+            for path in walk(root.clone(), context.private, given_up) {
                 let Ok(text) = read_text(&path) else { continue };
                 let name = path.strip_prefix(&context.workspace).unwrap_or(&path);
                 for (i, line) in text.lines().enumerate() {
@@ -236,7 +262,45 @@ impl Tool for Grep {
             } else {
                 found.join("\n")
             })
-        }
+        })
         .boxed()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use veloce_policy::Checkpoints;
+
+    use super::*;
+    use crate::Limits;
+
+    /// The first poll gives the thread back: the search runs apart, and the
+    /// turn that waits for it can still be stopped.
+    #[tokio::test]
+    async fn a_search_does_not_hold_the_thread() {
+        let root = std::env::temp_dir().join(format!("veloce-search-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        for i in 0..500 {
+            std::fs::write(root.join(format!("{i}.txt")), "nothing\n").unwrap();
+        }
+        std::fs::write(root.join("last.txt"), "needle\n").unwrap();
+        let context = Context {
+            checkpoints: Checkpoints::new(&root.join("private"), &root),
+            private: root.join("private"),
+            workspace: root.clone(),
+            limits: Limits::default(),
+        };
+        let call = |pattern: &str| Call {
+            args: json!({"pattern": pattern}),
+            turn: "t".into(),
+        };
+        let mut grep = Grep.run(call("needle"), context.clone());
+        assert!(futures::poll!(&mut grep).is_pending());
+        assert_eq!(grep.await.unwrap(), "last.txt:1: needle");
+        let mut glob = Glob.run(call("last.*"), context);
+        assert!(futures::poll!(&mut glob).is_pending());
+        assert_eq!(glob.await.unwrap(), "last.txt");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

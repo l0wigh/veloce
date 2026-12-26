@@ -98,8 +98,9 @@ struct Live {
 struct Status {
     /// Messages sent whose turn has not ended.
     turns: usize,
-    /// Pending request, given again to an interface that arrives.
-    pending: Option<(String, Event)>,
+    /// Pending requests, the oldest first, given again to an interface that
+    /// arrives: the bot and its durable tickets may ask at the same time.
+    pending: Vec<(String, Event)>,
     /// What the history lacks of the turns not ended.
     journal: Journal,
     /// Last state published.
@@ -133,7 +134,7 @@ struct Status {
 
 impl Status {
     fn state(&self) -> ConversationState {
-        if self.pending.is_some() {
+        if !self.pending.is_empty() {
             ConversationState::Permission
         } else if self.turns > 0
             || (self.goal == Some(GoalPhase::Running) && !self.awaiting && !self.goal_waiting)
@@ -145,6 +146,17 @@ impl Status {
         } else {
             ConversationState::Idle
         }
+    }
+
+    /// The request about `call_id` no longer waits; `false` if none did.
+    fn settle(&mut self, call_id: &str) -> bool {
+        let waiting = self.pending.len();
+        self.pending.retain(|(id, _)| id != call_id);
+        let matched = self.pending.len() < waiting;
+        if matched {
+            self.journal.answered(call_id);
+        }
+        matched
     }
 
     /// Keeps what the state depends on.
@@ -185,7 +197,7 @@ impl Status {
             judged: self.pulse.judged.clone(),
             permission: self
                 .pending
-                .as_ref()
+                .first()
                 .and_then(|(call_id, event)| match peeled(event) {
                     Event::PermissionAsked {
                         summary,
@@ -439,7 +451,7 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
                 s.pulse.apply(&event, now_ms());
             }
             if let Some(call_id) = asking {
-                s.pending = Some((call_id, event.clone()));
+                s.pending.push((call_id, event.clone()));
             }
             if matches!(event, Event::Questions { .. }) {
                 s.awaiting = true;
@@ -464,7 +476,7 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
             }
             if event.ends_turn() || matches!(event, Event::Passed { .. }) {
                 s.turns = s.turns.saturating_sub(1);
-                s.pending = None;
+                s.pending.clear();
                 s.pulse.end_turn(false);
                 // The human who stopped the turn knows how it ended.
                 if matches!(event, Event::MessageEnd { .. } | Event::Error { .. }) {
@@ -486,7 +498,8 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
     // The session is gone: nothing runs anymore.
     if let Some(live) = live.upgrade() {
         live.update(|s| {
-            (s.turns, s.pending) = (0, None);
+            s.turns = 0;
+            s.pending.clear();
             s.pulse.end_turn(true);
             live.keep_traces(s);
             s.journal.clear();
@@ -721,18 +734,12 @@ impl Live {
         });
     }
 
-    /// Only forwards the answer to the current request.
+    /// Only forwards the answer to a request that waits.
     async fn answer(&self, call_id: String, allow: bool) -> bool {
         // A durable ticket waits by itself, with or without a turn.
         let tasks = lock(&self.status).tasks.clone();
         let background = tasks.is_some_and(|t| t.conversation(self.id).answer(&call_id, allow));
-        let matched = self.update(|s| {
-            let matched = s.pending.take_if(|(id, _)| *id == call_id).is_some();
-            if matched {
-                s.journal.answered(&call_id);
-            }
-            matched
-        });
+        let matched = self.update(|s| s.settle(&call_id));
         if matched && !background {
             let answer = Command::Permission { call_id, allow };
             let _ = self.commands.send(answer).await;
@@ -822,7 +829,18 @@ impl Hub {
             )));
         }
         let cut = info.kind == cron::KIND && self.cron_turn_is_ours(&info);
+        let asked = tasks.conversation(conversation).asked_by(id);
         let stopped = tasks.stop(id).map_err(Self::memory)?;
+        // Nobody waits for these answers anymore: they would hide, for the turn
+        // under way, the request that still waits.
+        let live = lock(&self.open).get(&conversation).cloned();
+        if let Some(live) = live.filter(|_| !asked.is_empty()) {
+            live.update(|s| {
+                for call in &asked {
+                    s.settle(call);
+                }
+            });
+        }
         if cut {
             self.cut_turn(conversation);
         }
@@ -1483,7 +1501,7 @@ impl Hub {
             open.remove(id);
             // The number may serve again.
             if let Some(tasks) = &self.team.tasks {
-                lock(&tasks.conversation(*id).left).clear();
+                tasks.forget(*id);
             }
         });
         Deleting { hub: self, ids }
@@ -2566,8 +2584,8 @@ impl Hub {
     pub fn pending_tool(&self, id: i64, call_id: &str) -> Option<String> {
         let live = self.open.lock().unwrap().get(&id).cloned()?;
         let status = lock(&live.status);
-        match &status.pending {
-            Some((pending, Event::PermissionAsked { summary, .. })) if pending == call_id => {
+        match status.pending.iter().find(|(id, _)| id == call_id) {
+            Some((_, Event::PermissionAsked { summary, .. })) => {
                 summary.split(' ').next().map(str::to_owned)
             }
             _ => None,

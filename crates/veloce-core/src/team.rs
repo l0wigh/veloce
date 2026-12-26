@@ -1073,7 +1073,8 @@ fn granted(parent: &BotSpec, args: &Value) -> Result<Option<Vec<String>>, String
 
 fn configure(config: &Config, parent: &BotSpec, args: &Value) -> Result<String, String> {
     let name = arg(args, "name")?;
-    let mut bot = config.bot(&name).map_err(|e| e.to_string())?.clone();
+    // As written: what the load leaves out of the file must not leave it.
+    let mut bot = config.stored_bot(&name).map_err(|e| e.to_string())?;
     if bot.parent.as_ref() != Some(&parent.name) {
         return Err(format!("{name} was not created by you"));
     }

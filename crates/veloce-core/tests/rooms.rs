@@ -469,6 +469,27 @@ async fn bot_configure_is_limited_to_children_and_own_rights() {
     assert!(home.join("personas/shared.md").exists());
 }
 
+/// A `[[cron]]` table that does not read is left out on load: a change that
+/// started from there would erase it.
+#[tokio::test]
+async fn bot_configure_never_drops_a_cron_table_it_cannot_read() {
+    let kid = "parent='boss'\n[[cron]]\nname='daily'\nshedule='0 9 * * *'\nprompt='go'\n";
+    let bots = [
+        ("boss", "tools=['read']\ncan_create_bots=true\n"),
+        ("kid", kid),
+    ];
+    let (team, script, home) = team("configure-cron", &bots);
+    let args = json!({"name": "kid", "model": "x"});
+    script.plan("boss", [Step::Call("bot_configure", args), Step::Say("ok")]);
+    let before = std::fs::read_to_string(home.join("bots/kid.toml")).unwrap();
+    let mut session = Session::from_team(team.clone(), "boss").unwrap().spawn();
+    send(&session, "go").await;
+    while !session.events.recv().await.unwrap().ends_turn() {}
+    assert!(tool_results(script.requests("boss").last().unwrap())[0].1);
+    let after = std::fs::read_to_string(home.join("bots/kid.toml")).unwrap();
+    assert_eq!(after, before);
+}
+
 #[tokio::test]
 async fn a_subagent_of_a_room_hears_nothing_of_the_room() {
     let bots = [("a", "tools=['subagent']\n"), ("b", "")];

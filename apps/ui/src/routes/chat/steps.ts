@@ -6,6 +6,7 @@ import { parts } from "../permissions/input";
 import { GOAL_DONE } from "./goals";
 import { ASK } from "./questions";
 import { sentFile, shownImage } from "./shown";
+import { samePath } from "./side/derive";
 import { baseName } from "./toolkit";
 import { describe, status } from "./tools";
 
@@ -88,7 +89,7 @@ export function changes(blocks: Block[]): { files: Change[]; more: number } {
     if (block.result?.isError !== false) return;
     const base = baseName(block.name);
     if (base !== "write" && base !== "edit") return;
-    const path = describe(block.name, block.args).target;
+    const path = samePath(describe(block.name, block.args).target ?? "");
     if (!path) return;
     const lines = parts(block.name, block.args).flatMap((p) => (p.kind === "diff" ? p.lines : []));
     add(path, lines.filter((l) => l.sign === "+").length, lines.filter((l) => l.sign === "-").length);

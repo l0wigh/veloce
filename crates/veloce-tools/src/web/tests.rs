@@ -418,3 +418,13 @@ fn inline_data_images_and_links_are_dropped() {
     assert!(got.contains("![Real](https://example.org/a.png)"), "{got}");
     assert!(got.contains("Before") && got.contains("After"), "{got}");
 }
+
+/// A stack overflow is not a panic: it would take the whole server away.
+#[test]
+fn a_page_nested_without_end_is_read_without_harm() {
+    let page = format!("<p>before</p>{}deep", "<div>".repeat(5_000));
+    assert!(markdown(&page).contains("before"));
+    // As deep as pages really go: nothing is left out.
+    let page = format!("{}deep{}", "<div>".repeat(60), "</div>".repeat(60));
+    assert_eq!(markdown(&page), "deep");
+}

@@ -94,6 +94,13 @@ impl ConversationTasks {
         lock(&self.requests).first().map(|r| r.shown.clone())
     }
 
+    /// The calls a ticket waits for a permission about.
+    pub fn asked_by(&self, ticket: i64) -> Vec<String> {
+        let requests = lock(&self.requests);
+        let mine = requests.iter().filter(|r| r.ticket == ticket);
+        mine.map(|r| r.shown.call_id.clone()).collect()
+    }
+
     /// Answers the request about `call_id`; `false` if it does not wait.
     pub fn answer(&self, call_id: &str, allow: bool) -> bool {
         let mut requests = lock(&self.requests);
@@ -132,10 +139,25 @@ impl ConversationTasks {
         }
     }
 
+    /// Its conversation is deleted, and its number may serve again: nothing
+    /// is left to hand over, and nobody waits for an answer.
+    fn forget(&self) {
+        // As in `deliver`: an answer comes before, or finds its ticket closed.
+        let _active = lock(&self.active);
+        lock(&self.open).clear();
+        lock(&self.pending).clear();
+        lock(&self.requests).clear();
+        lock(&self.left).clear();
+        *lock(&self.meter) = None;
+    }
+
     /// Gives an answer to the turn under way, or keeps it for the next:
-    /// `true` if it is kept.
+    /// `true` if it is kept. That of a ticket forgotten since goes nowhere.
     fn deliver(&self, id: i64, mut answer: ContentPart) -> bool {
         let mut active = lock(&self.active);
+        if !lock(&self.open).contains(&id) {
+            return false;
+        }
         if let Some(turn) = active.as_ref() {
             match turn.answers.send(answer) {
                 Ok(()) => {
@@ -309,6 +331,19 @@ impl TaskStore {
         )?;
         self.changed(info.conversation, false);
         self.get(id)?.ok_or_else(|| format!("no ticket #{id}"))
+    }
+
+    /// Ends what works for a conversation about to be deleted, and drops what
+    /// was to be handed over to it. A `cron` run is left out: it follows a turn
+    /// of the conversation, and ends with it.
+    pub(crate) fn forget(&self, conversation: i64) {
+        self.conversation(conversation).forget();
+        for task in self.list(conversation).unwrap_or_default() {
+            if task.state == TaskState::Running && task.kind != crate::cron::KIND {
+                // Over meanwhile: nothing left to stop.
+                let _ = self.stop(task.id);
+            }
+        }
     }
 
     /// What `job` answers for a durable ticket of `conversation`, whichever

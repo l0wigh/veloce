@@ -711,3 +711,113 @@ async fn the_answer_to_a_consulted_bot_comes_back_to_it() {
 async fn the_answer_to_a_bot_of_a_durable_ticket_comes_back_to_it() {
     nested("durable-nested-later", later("x", "a question"), &["x"]).await;
 }
+
+/// The bot and its ticket ask at the same time: each request is answered.
+#[tokio::test(start_paused = true)]
+async fn the_request_of_a_ticket_does_not_hide_the_one_of_the_turn() {
+    let (f, _tasks, conversation) = durable("durable-both-ask", "strict");
+    let id = conversation.id;
+    let home = f.folder.parent().unwrap().join("home");
+    let spec = "name='lead'\nprovider='s'\nmodel='lead'\npolicy='strict'\ntools=['ask','write']\n";
+    std::fs::write(home.join("bots/lead.toml"), spec).unwrap();
+    let hub = Hub::new(f.team.clone());
+    let (held, gate) = held();
+    f.script.calls("lead", vec![later("x", "a question")]);
+    f.script.calls("lead", vec![write("lead.txt", "mine")]);
+    f.script.text("lead", "over");
+    f.script
+        .on("x", gate, Reply::Calls(vec![write("out.txt", "written")]));
+    f.script.text("x", "all done");
+    let mut window = hub.open(id).unwrap();
+    hub.send(id, "go".into(), None).await.unwrap();
+    let mut requests = Vec::new();
+    while requests.len() < 2 {
+        let event = tokio::time::timeout(Duration::from_secs(60), window.events.recv());
+        if let Some((bots, call)) = asked(&event.await.expect("no request").unwrap()) {
+            requests.push((bots, call));
+            // The ticket asks once the bot waits.
+            held.add_permits(1);
+        }
+    }
+    assert!(requests[0].0.is_empty(), "{requests:?}");
+    assert_eq!(requests[1].0, ["x"]);
+    // The oldest is the one shown, and both can be answered.
+    assert_eq!(pulse(&hub, id).permission.unwrap().call_id, requests[0].1);
+    let tool = hub.pending_tool(id, &requests[0].1);
+    assert_eq!(tool.as_deref(), Some("write"));
+    for (_, call) in requests {
+        assert!(hub.answer(id, call.clone(), true).await.unwrap(), "{call}");
+    }
+    wait_for(|| hub.conversation(id).unwrap().unread).await;
+    wait_for(|| f.folder.join("lead.txt").exists()).await;
+    wait_for(|| f.folder.join("out.txt").exists()).await;
+}
+
+/// The number of a deleted conversation serves again: what its tickets were
+/// doing must not reach the new one.
+#[tokio::test(start_paused = true)]
+async fn the_tickets_of_a_deleted_conversation_go_with_it() {
+    let (f, tasks, conversation) = durable("durable-deleted", "yolo");
+    let id = conversation.id;
+    let hub = Hub::new(f.team.clone());
+    let ((held, gate), (first, over)) = (held(), held());
+    f.script
+        .calls("lead", vec![later("x", "kept"), later("y", "running")]);
+    f.script.text("lead", "on it");
+    f.script
+        .on("x", over, Reply::Text("kept for the next turn"));
+    f.script
+        .on("y", gate, Reply::Calls(vec![write("out.txt", "written")]));
+    f.script.text("y", "all done");
+    hub.send(id, "go".into(), None).await.unwrap();
+    wait_for(|| hub.conversation(id).unwrap().unread).await;
+    // One is over, its answer kept for the next turn; the other still works.
+    first.add_permits(1);
+    wait_for(|| tasks.list(id).unwrap()[0].state == TaskState::Done).await;
+
+    hub.delete_conversation(id).await.unwrap();
+    let next = hub.create("lead", None).unwrap().id;
+    assert_eq!(next, id);
+    held.add_permits(1);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    f.script.text("lead", "hello");
+    hub.send(next, "new".into(), None).await.unwrap();
+    wait_for(|| hub.conversation(next).unwrap().unread).await;
+    let last = f.script.requests("lead").pop().unwrap();
+    assert!(!answered(&[last]), "an answer of the deleted conversation");
+    assert!(!f.folder.join("out.txt").exists());
+}
+
+/// Stopped while it asks, a ticket leaves the place to the request of the turn.
+#[tokio::test(start_paused = true)]
+async fn the_request_of_a_stopped_ticket_no_longer_waits_during_the_turn() {
+    let (f, tasks, conversation) = durable("durable-stopped-asking", "strict");
+    let id = conversation.id;
+    let home = f.folder.parent().unwrap().join("home");
+    let spec = "name='lead'\nprovider='s'\nmodel='lead'\npolicy='strict'\ntools=['ask','write']\n";
+    std::fs::write(home.join("bots/lead.toml"), spec).unwrap();
+    let hub = Hub::new(f.team.clone());
+    let (held, gate) = held();
+    f.script.calls("lead", vec![later("x", "a question")]);
+    f.script
+        .on("lead", gate, Reply::Calls(vec![write("lead.txt", "mine")]));
+    f.script.text("lead", "over");
+    f.script.calls("x", vec![write("out.txt", "written")]);
+    let mut window = hub.open(id).unwrap();
+    hub.send(id, "go".into(), None).await.unwrap();
+    let mut requests = Vec::new();
+    while requests.len() < 2 {
+        let event = tokio::time::timeout(Duration::from_secs(60), window.events.recv());
+        if let Some((_, call)) = asked(&event.await.expect("no request").unwrap()) {
+            requests.push(call);
+            // The bot asks once its ticket waits.
+            held.add_permits(1);
+        }
+    }
+    assert_eq!(pulse(&hub, id).permission.unwrap().call_id, requests[0]);
+    hub.stop_task(id, tasks.list(id).unwrap()[0].id).unwrap();
+    assert_eq!(pulse(&hub, id).permission.unwrap().call_id, requests[1]);
+    assert!(hub.answer(id, requests[1].clone(), true).await.unwrap());
+    wait_for(|| f.folder.join("lead.txt").exists()).await;
+    assert!(!f.folder.join("out.txt").exists());
+}
