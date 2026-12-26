@@ -35,12 +35,17 @@ is given to it between two of its steps. Under `veloce serve` the ticket outlive
 turn ends first, the bot asked goes on working and the answer is given at the start of the next
 turn; nothing starts that turn, except a running goal. The human's Stop ends the turn, not these
 tickets: `job(ticket, stop: true)` does, or the human stopping the ticket. A restart of the server
-interrupts it: no answer comes, `job(ticket)` says so, and it is not run again by itself. A
+interrupts it: no answer comes, `job(ticket)` says so, and it is not run again by itself. An answer
+that came before the restart is still given at the start of the next turn. A
 permission it asks for is refused after 10 minutes. Elsewhere
 (`chat`, `room`), and for a bot that was itself called by `ask`, the turn ends only once every answer has come, and stopping it (or `pass`, an
 error, the step limit) stops the bots still at work. Within a turn, asks of the same bot follow
 each other, in the order they were made; a ticket of an earlier turn that still runs does not hold
 a new ask to that bot, which then remembers nothing.
+
+`grep` and `glob` stop at 200 matches, or after 50 000 files and folders. The result then ends with
+a line `[incomplete: …]`: "no match" with that line does not mean that there is none. Search again
+with a narrower `pattern` or a `path` closer to what is looked for.
 
 ### The web: `web_search` and `http_fetch`
 

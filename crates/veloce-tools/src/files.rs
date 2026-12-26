@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,6 +12,8 @@ use crate::{Call, Context, Tool, arg, def};
 
 const MAX_FILE: u64 = 2_000_000;
 const MAX_MATCHES: usize = 200;
+/// Files and folders a search goes through before it gives up.
+const MAX_ENTRIES: usize = if cfg!(test) { 1_000 } else { 50_000 };
 
 fn target(args: &Value, context: &Context) -> Result<PathBuf, String> {
     resolve(&context.workspace, args["path"].as_str().unwrap_or("."))
@@ -42,13 +45,37 @@ async fn apart(
         .map_err(|e| e.to_string())?
 }
 
+/// What a search found, and why it did not look at everything if it did not: a
+/// bot must not take "not looked at" for "not there".
+fn report(found: &[String], cut: bool) -> String {
+    let mut text = if found.is_empty() {
+        "no match".into()
+    } else {
+        found.join("\n")
+    };
+    if found.len() == MAX_MATCHES {
+        text += &format!(
+            "\n[incomplete: stopped at {MAX_MATCHES} matches, there may be more; \
+             narrow `pattern` or give a `path`]"
+        );
+    } else if cut {
+        text += &format!(
+            "\n[incomplete: stopped after {MAX_ENTRIES} files and folders, the rest was not \
+             searched; give a `path` closer to what you look for]"
+        );
+    }
+    text
+}
+
 /// Files under `root`, without following links or entering secrets, until
-/// `given_up`.
+/// `given_up`. `cut` is set if there was more than it goes through.
 fn walk(
     root: PathBuf,
     private: PathBuf,
     given_up: Arc<AtomicBool>,
+    cut: &Cell<bool>,
 ) -> impl Iterator<Item = PathBuf> {
+    let mut entries = 0;
     walkdir::WalkDir::new(&root)
         .sort_by_file_name()
         .into_iter()
@@ -61,7 +88,11 @@ fn walk(
                     && !e.path().starts_with(&private))
         })
         .take_while(move |_| !given_up.load(Ordering::Relaxed))
-        .take(50_000)
+        .take_while(move |_| {
+            entries += 1;
+            cut.set(entries > MAX_ENTRIES);
+            !cut.get()
+        })
         .filter_map(Result::ok)
         .filter(|e| e.file_type().is_file())
         .map(|e| e.into_path())
@@ -202,7 +233,8 @@ impl Tool for Glob {
                 .build()
                 .map_err(|e| e.to_string())?
                 .compile_matcher();
-            let found: Vec<String> = walk(root.clone(), context.private, given_up)
+            let cut = Cell::new(false);
+            let found: Vec<String> = walk(root.clone(), context.private, given_up, &cut)
                 .filter_map(|p| {
                     let relative = p.strip_prefix(&root).ok()?;
                     matcher
@@ -211,11 +243,7 @@ impl Tool for Glob {
                 })
                 .take(MAX_MATCHES)
                 .collect();
-            Ok(if found.is_empty() {
-                "no match".into()
-            } else {
-                found.join("\n")
-            })
+            Ok(report(&found, cut.get()))
         })
         .boxed()
     }
@@ -243,8 +271,9 @@ impl Tool for Grep {
             let root = target(&call.args, &context)?;
             let regex =
                 regex::Regex::new(arg(&call.args, "pattern")?).map_err(|e| e.to_string())?;
+            let cut = Cell::new(false);
             let mut found = Vec::new();
-            for path in walk(root.clone(), context.private, given_up) {
+            for path in walk(root.clone(), context.private, given_up, &cut) {
                 let Ok(text) = read_text(&path) else { continue };
                 let name = path.strip_prefix(&context.workspace).unwrap_or(&path);
                 for (i, line) in text.lines().enumerate() {
@@ -252,16 +281,12 @@ impl Tool for Grep {
                         let line: String = line.chars().take(200).collect();
                         found.push(format!("{}:{}: {line}", name.display(), i + 1));
                         if found.len() == MAX_MATCHES {
-                            return Ok(found.join("\n"));
+                            return Ok(report(&found, false));
                         }
                     }
                 }
             }
-            Ok(if found.is_empty() {
-                "no match".into()
-            } else {
-                found.join("\n")
-            })
+            Ok(report(&found, cut.get()))
         })
         .boxed()
     }
@@ -301,6 +326,44 @@ mod tests {
         let mut glob = Glob.run(call("last.*"), context);
         assert!(futures::poll!(&mut glob).is_pending());
         assert_eq!(glob.await.unwrap(), "last.txt");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// "no match" must not stand for "not looked at".
+    #[tokio::test]
+    async fn a_search_says_when_it_is_incomplete() {
+        let root = std::env::temp_dir().join(format!("veloce-cut-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("small")).unwrap();
+        for i in 0..MAX_ENTRIES {
+            std::fs::write(root.join(format!("{i}.txt")), "common\n").unwrap();
+        }
+        std::fs::write(root.join("small/z.txt"), "needle\n").unwrap();
+        let context = Context {
+            checkpoints: Checkpoints::new(&root.join("private"), &root),
+            private: root.join("private"),
+            workspace: root.clone(),
+            limits: Limits::default(),
+        };
+        let run = |tool: &dyn Tool, args: Value| {
+            let turn = "t".into();
+            tool.run(Call { args, turn }, context.clone())
+        };
+        let cut = run(&Grep, json!({"pattern": "needle"})).await.unwrap();
+        assert!(cut.starts_with("no match\n[incomplete:"), "{cut}");
+        let cut = run(&Glob, json!({"pattern": "**/z.txt"})).await.unwrap();
+        assert!(cut.starts_with("no match\n[incomplete:"), "{cut}");
+        // Enough matches to stop there.
+        for (tool, pattern) in [(&Grep as &dyn Tool, "common"), (&Glob, "*.txt")] {
+            let full = run(tool, json!({"pattern": pattern})).await.unwrap();
+            assert_eq!(full.lines().count(), MAX_MATCHES + 1);
+            assert!(full.lines().last().unwrap().starts_with("[incomplete:"));
+        }
+        // A folder read to its end says nothing more.
+        let args = json!({"pattern": "needle", "path": "small"});
+        assert_eq!(run(&Grep, args).await.unwrap(), "small/z.txt:1: needle");
+        let args = json!({"pattern": "absent", "path": "small"});
+        assert_eq!(run(&Grep, args).await.unwrap(), "no match");
         let _ = std::fs::remove_dir_all(&root);
     }
 }
