@@ -80,8 +80,7 @@ async fn a_long_argument_is_cut() {
     let f = fixture("pulse-cut", "yolo");
     let hub = Hub::new(f.team.clone());
     let id = hub.create("lead", None).unwrap().id;
-    f.script
-        .calls("lead", vec![write("a.txt", &"x".repeat(5000))]);
+    f.script.calls("lead", vec![read(&"x".repeat(5000))]);
     hub.send(id, "go".into(), None).await.unwrap();
     tokio::time::sleep(Duration::from_secs(1)).await;
     let summary = only(&hub).last_tool.unwrap().summary;

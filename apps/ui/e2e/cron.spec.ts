@@ -276,8 +276,8 @@ test("« Run now » writes in the conversation of the job; the overview shows a 
   await page.goto("/overview");
   const ticket = page.locator("li.task");
   await expect(ticket).toHaveAttribute("data-state", "done");
-  await expect(ticket.locator(".task-detail")).toContainText("cron");
-  await expect(ticket.locator(".task-detail")).not.toContainText("subagent");
+  await expect(ticket.locator(".task-detail")).toContainText("Scheduled task");
+  await expect(ticket.locator(".task-detail")).not.toContainText("Subagent");
 });
 
 test("on phones: five tabs, the current one is marked and named, nothing is cut", async ({ veloce, browsers }) => {

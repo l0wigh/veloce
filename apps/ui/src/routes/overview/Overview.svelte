@@ -9,6 +9,8 @@
     Avatar, BotFrame, Button, BusyBars, EmptyState, Loading, Page, Icon, Section,
     showError,
   } from "../../lib/ui";
+  import { describe, title as toolTitle } from "../chat/tools";
+  import { baseName } from "../chat/toolkit";
   import { keyOf } from "../permissions/queue";
   import { asks, canRestart, canStop, elapsed, taskDuration, taskResult, type Ask, type AskKind } from "./logic";
   import { t } from "./messages";
@@ -113,13 +115,20 @@
     state === "running" ? "work" : state === "done" ? "ok" : state === "stopped" ? "neutral" : "danger";
   const taskKindLabel = (kind: string) =>
     kind === "ask" ? t("task_ask") : kind === "cron" ? t("task_cron") : t("task_subagent");
+  /** A tool in plain words. The name of the bot asked is not in a pulse. */
+  const toolLabel = (name: string) => {
+    const base = baseName(name);
+    return base === "ask" ? t("task_ask")
+      : base === "ask_user" ? t("tool_ask_user")
+      : toolTitle(describe(name, null));
+  };
 </script>
 
 {#snippet tool(call: PulseTool)}
   <span class="tool" data-status={call.status}>
     {#if call.status === "running"}<BusyBars label={toolStatus(call)} />{/if}
-    <span class="tool-name">{call.name}</span>
-    {#if call.summary}<span class="tool-summary" title={call.summary}>{call.summary}</span>{/if}
+    <span class="tool-name">{toolLabel(call.name)}</span>
+    {#if call.summary}<span class="muted" aria-hidden="true">·</span><span class="tool-summary" title={call.summary}>{call.summary}</span>{/if}
     {#if call.status !== "running"}
       <Tag tone={call.status === "ok" ? "ok" : "danger"}>{toolStatus(call)}</Tag>
     {/if}
@@ -220,7 +229,7 @@
                       <li class:no={!j.allowed}>
                         <span class="mark" aria-hidden="true"><Icon name={j.allowed ? "check" : "cross"} /></span>
                         <span class="reason" title={j.reason}>
-                          <b>{j.tool ?? ""}</b> {j.allowed ? t("allowed") : t("refused")} · {j.reason}
+                          <b>{j.tool ? toolLabel(j.tool) : ""}</b> {j.allowed ? t("allowed") : t("refused")} · {j.reason}
                         </span>
                       </li>
                     {/each}
@@ -291,7 +300,7 @@
                 <BotFrame size="sm" bot={p.bot}><Avatar bot={p.bot} size={16} /></BotFrame>
                 <span class="text">
                   <span class="line"><b>{p.bot}</b><span class="sub">{title(p.conversation)}</span></span>
-                  {#if p.last_tool}<span class="detail">{p.last_tool.name} · {p.last_tool.summary}</span>{/if}
+                  {#if p.last_tool}<span class="detail">{toolLabel(p.last_tool.name)}{#if p.last_tool.summary} · {p.last_tool.summary}{/if}</span>{/if}
                 </span>
               </a>
             </li>
@@ -437,7 +446,6 @@
   .tool-name {
     flex-shrink: 0;
     max-width: 40%;
-    font-family: var(--font-mono);
     font-weight: 600;
   }
   .tool-summary {

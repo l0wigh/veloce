@@ -45,8 +45,26 @@ fn peel(event: &Event) -> Carried<'_> {
     (Some((call_id, bot)), inner)
 }
 
+/// The arguments that say what a call works on, the most telling first.
+const TELLING: [&str; 10] = [
+    "command", "pattern", "path", "url", "query", "question", "task", "to", "name", "text",
+];
+
+/// What a call works on, on one line and cut short. Never JSON: without a
+/// text among the arguments, there is nothing to show.
 fn summary(arguments: &serde_json::Value) -> String {
-    let line = arguments.to_string();
+    let Some(arguments) = arguments.as_object() else {
+        return String::new();
+    };
+    let text = |value: &serde_json::Value| {
+        let words: Vec<&str> = value.as_str()?.split_whitespace().collect();
+        (!words.is_empty()).then(|| words.join(" "))
+    };
+    let line = TELLING
+        .iter()
+        .find_map(|key| arguments.get(*key).and_then(text))
+        .or_else(|| arguments.values().find_map(text))
+        .unwrap_or_default();
     let mut short: String = line.chars().take(SUMMARY).collect();
     if short.len() < line.len() {
         short.push('…');
@@ -331,6 +349,19 @@ mod tests {
             (tool.name.as_str(), tool.status),
             ("ask", ToolStatus::Error)
         );
+    }
+
+    #[test]
+    fn a_summary_is_plain_text_never_json() {
+        assert_eq!(
+            summary(&json!({"command": "ls\n  -l", "timeout": 5})),
+            "ls -l"
+        );
+        assert_eq!(summary(&json!({"path": "src", "pattern": "foo"})), "foo");
+        assert_eq!(summary(&json!({"title": "Bug"})), "Bug");
+        assert_eq!(summary(&json!({"questions": [{"title": "x"}]})), "");
+        assert_eq!(summary(&json!({})), "");
+        assert_eq!(summary(&json!(null)), "");
     }
 
     #[test]
