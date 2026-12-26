@@ -1,11 +1,14 @@
 <script lang="ts">
-  import { onMount } from "svelte";
-  import { prefs } from "../../lib/stores/prefs.svelte";
+  import { onDestroy, onMount } from "svelte";
+  import { prefs, VOICE_SILENCE, VOICE_THRESHOLD } from "../../lib/stores/prefs.svelte";
   import type { VoiceEngine } from "../../lib/proto/VoiceEngine";
   import type { VoicePackageStatus } from "../../lib/proto/VoicePackageStatus";
   import type { VoiceSide } from "../../lib/proto/VoiceSide";
   import { Button, Card, Input, Notice, Section, showError } from "../../lib/ui";
+  import type { Mic } from "../../lib/voice/ears";
+  import { openMic } from "../../lib/voice/mic";
   import type { VoiceControl } from "../../lib/voice/types";
+  import { loudness } from "../../lib/voice/wav";
   import { t } from "./voiceMessages";
 
   // The voice of the server: what is installed, what listens, what speaks.
@@ -72,6 +75,63 @@
   function chooseVoice(name: string) {
     void run("voice", () => voice.set({ output: { ...status!.output, voice: name } }));
   }
+
+  // Microphone settings of this device, and a short live test on a click only.
+  const browserListens = $derived(status?.input.engine === "browser");
+  const decimal = (value: number, digits: number) =>
+    new Intl.NumberFormat(prefs.locale, { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
+  const share = (value: number) =>
+    Math.min(1, Math.max(0, (value - VOICE_THRESHOLD.min) / (VOICE_THRESHOLD.max - VOICE_THRESHOLD.min)));
+  let mic = $state.raw<Mic | null>(null);
+  let opening = $state(false);
+  let micLevel = $state(0);
+  let micRun = 0;
+
+  async function toggleMic() {
+    if (mic || opening) {
+      stopMic();
+      return;
+    }
+    const run = ++micRun;
+    opening = true;
+    micLevel = 0;
+    try {
+      const opened = await openMic((samples) => {
+        if (run === micRun) micLevel = loudness(samples);
+      });
+      if (run !== micRun) {
+        opened.stop();
+        return;
+      }
+      mic = opened;
+    } catch (e) {
+      if (run === micRun) showError(e);
+    } finally {
+      if (run === micRun) opening = false;
+    }
+  }
+
+  function stopMic() {
+    micRun++;
+    opening = false;
+    micLevel = 0;
+    mic?.stop();
+    mic = null;
+  }
+
+  onMount(() => {
+    const hidden = () => {
+      if (document.visibilityState === "hidden") stopMic();
+    };
+    const leave = () => stopMic();
+    document.addEventListener("visibilitychange", hidden);
+    window.addEventListener("pagehide", leave);
+    return () => {
+      document.removeEventListener("visibilitychange", hidden);
+      window.removeEventListener("pagehide", leave);
+    };
+  });
+  onDestroy(stopMic);
 
   const megabytes = (bytes: number) =>
     `${new Intl.NumberFormat(prefs.locale).format(Math.round(bytes / 1e6))}\u00a0${t("mb")}`;
@@ -217,6 +277,62 @@
     </Section>
   {/each}
 
+  <Section title={t("micro")}>
+    <Card>
+      <div class="stack micro">
+        {#if browserListens}
+          <p class="muted">{t("mic_browser")}</p>
+        {:else}
+          <p class="muted">{t("mic_device")}</p>
+          <label class="field">
+            <span>{t("mic_threshold")}</span>
+            <input
+              type="range"
+              name="voice-threshold"
+              min={VOICE_THRESHOLD.min}
+              max={VOICE_THRESHOLD.max}
+              step="0.001"
+              value={prefs.voiceThreshold}
+              aria-valuetext={decimal(prefs.voiceThreshold, 3)}
+              oninput={(e) => (prefs.voiceThreshold = Number(e.currentTarget.value))}
+            />
+            <output class="muted">{decimal(prefs.voiceThreshold, 3)}</output>
+          </label>
+          <label class="field">
+            <span>{t("mic_silence")}</span>
+            <input
+              type="range"
+              name="voice-silence"
+              min={VOICE_SILENCE.min}
+              max={VOICE_SILENCE.max}
+              step="100"
+              value={prefs.voiceSilence}
+              aria-valuetext={t("mic_seconds", { value: decimal(prefs.voiceSilence / 1000, 1) })}
+              oninput={(e) => (prefs.voiceSilence = Number(e.currentTarget.value))}
+            />
+            <output class="muted">{t("mic_seconds", { value: decimal(prefs.voiceSilence / 1000, 1) })}</output>
+          </label>
+        {/if}
+        <div class="mic-test">
+          <Button onclick={toggleMic} aria-pressed={!!mic || opening}>
+            {mic || opening ? t("mic_stop") : t("mic_test")}
+          </Button>
+          <div
+            class="mic-meter"
+            role="meter"
+            aria-label={t("mic_level")}
+            aria-valuemin={VOICE_THRESHOLD.min}
+            aria-valuemax={VOICE_THRESHOLD.max}
+            aria-valuenow={Number(Math.min(VOICE_THRESHOLD.max, Math.max(VOICE_THRESHOLD.min, micLevel)).toFixed(3))}
+          >
+            <span class="mic-fill" style="width: {share(micLevel) * 100}%" data-mic-level></span>
+            <span class="mic-mark" style="left: {share(prefs.voiceThreshold) * 100}%" data-mic-threshold></span>
+          </div>
+        </div>
+      </div>
+    </Card>
+  </Section>
+
   <p class="muted credit">{t("credit")}</p>
 {/if}
 
@@ -259,5 +375,47 @@
   }
   .credit {
     font-size: var(--text-xs);
+  }
+  .field input[type="range"] {
+    width: 100%;
+    min-height: var(--touch);
+    margin: 0;
+    accent-color: var(--accent);
+  }
+  output {
+    font-size: var(--text-xs);
+    font-variant-numeric: tabular-nums;
+  }
+  .mic-test {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+  }
+  .mic-meter {
+    position: relative;
+    flex: 1 1 150px;
+    min-width: 0;
+    height: 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    background: var(--canvas);
+  }
+  .mic-fill {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    border-radius: inherit;
+    background: var(--accent);
+    opacity: 0.7;
+  }
+  .mic-mark {
+    position: absolute;
+    top: -2px;
+    bottom: -2px;
+    width: 2px;
+    background: var(--text-1);
+    transform: translateX(-1px);
   }
 </style>
