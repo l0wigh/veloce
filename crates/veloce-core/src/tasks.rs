@@ -94,6 +94,13 @@ impl ConversationTasks {
         lock(&self.requests).first().map(|r| r.shown.clone())
     }
 
+    /// The calls a ticket waits for a permission about.
+    pub fn asked_by(&self, ticket: i64) -> Vec<String> {
+        let requests = lock(&self.requests);
+        let mine = requests.iter().filter(|r| r.ticket == ticket);
+        mine.map(|r| r.shown.call_id.clone()).collect()
+    }
+
     /// Answers the request about `call_id`; `false` if it does not wait.
     pub fn answer(&self, call_id: &str, allow: bool) -> bool {
         let mut requests = lock(&self.requests);
