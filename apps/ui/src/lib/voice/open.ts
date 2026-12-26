@@ -1,18 +1,74 @@
 // The ears and the mouth of the engines chosen in the settings.
+import type { VoiceSide } from "../proto/VoiceSide";
 import type { VoiceStatus } from "../proto/VoiceStatus";
-import type { Ears, Mouth } from "./types";
+import { prefs } from "../stores/prefs.svelte";
+import { speak, transcribe } from "./api";
+import { BrowserEars, BrowserMouth, canListen, canSpeak } from "./browser";
+import { ServerEars } from "./ears";
+import { openMic } from "./mic";
+import { ServerMouth } from "./mouth";
+import { openPlayer } from "./player";
+import { CallError, type Ears, type Mouth } from "./types";
+
+/** As the browser wants it: `fr-FR`. */
+function tag(side: VoiceSide): string {
+  const language = side.language || prefs.locale;
+  return language === "fr" ? "fr-FR" : language === "en" ? "en-US" : language;
+}
+
+function installed(status: VoiceStatus, id: "whisper" | "pocket") {
+  if (status.packages.find((p) => p.package === id)?.install.state !== "installed") {
+    throw new CallError("no_engine");
+  }
+}
 
 /** Throws a `CallError("no_engine")` if the engine chosen cannot be used from here. */
-export function openEars(_status: VoiceStatus): Ears {
-  throw new Error("lot C");
+export function openEars(status: VoiceStatus): Ears {
+  if (status.input.engine === "browser") {
+    if (!canListen()) throw new CallError("no_engine");
+    return new BrowserEars(tag(status.input));
+  }
+  if (status.input.engine === "local") installed(status, "whisper");
+  const language = tag(status.input).split("-")[0];
+  return new ServerEars({ open: openMic, transcribe: (wav, signal) => transcribe(wav, language, signal) });
 }
 
 /** Likewise. */
-export function openMouth(_status: VoiceStatus): Mouth {
-  throw new Error("lot C");
+export function openMouth(status: VoiceStatus): Mouth {
+  if (status.output.engine === "browser") {
+    if (!canSpeak()) throw new CallError("no_engine");
+    return new BrowserMouth(tag(status.output), status.output.voice);
+  }
+  if (status.output.engine === "local") installed(status, "pocket");
+  return new ServerMouth({ player: openPlayer, speak });
 }
 
 /** Keeps the screen on until the function returned is called. Never throws. */
 export function keepAwake(): () => void {
-  return () => {};
+  if (typeof document === "undefined") return () => {};
+  let done = false;
+  let lock: WakeLockSentinel | undefined;
+  const release = (held: WakeLockSentinel) => void held.release().catch(() => {});
+  const take = async () => {
+    try {
+      const taken = await navigator.wakeLock?.request("screen");
+      if (!taken) return;
+      if (done) release(taken);
+      else lock = taken;
+    } catch {
+      // Refused (battery, hidden page): the call goes on.
+    }
+  };
+  // The system takes the lock back when the page is hidden.
+  const visible = () => {
+    if (document.visibilityState !== "hidden") void take();
+  };
+  document.addEventListener("visibilitychange", visible);
+  void take();
+  return () => {
+    done = true;
+    document.removeEventListener("visibilitychange", visible);
+    if (lock) release(lock);
+    lock = undefined;
+  };
 }
