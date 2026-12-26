@@ -330,10 +330,10 @@ impl Push {
             .unwrap_or_default()
             .as_secs();
         let authorization = vapid.authorization(&origin, subject, now + 12 * 3600)?;
-        // A permission request is refused after ten minutes.
+        // A permission request is refused after ten minutes; all are urgent.
         let (ttl, urgency) = match event.what {
             Notable::Permission => (600, "high"),
-            _ => (86_400, "normal"),
+            _ => (86_400, "high"),
         };
         Some(send::Push {
             endpoint: to.endpoint.clone(),
