@@ -1,5 +1,5 @@
 // Listening. `ServerEars`: the microphone here, the engine on the server.
-import { SpeechGate } from "./gate";
+import { SpeechGate, type GateSettings } from "./gate";
 import { CallError, type Ears, type EarsEvents } from "./types";
 import { encodeWav, loudness, resample } from "./wav";
 
@@ -24,7 +24,7 @@ const SHORTEST_HOLD = 300;
 export class ServerEars implements Ears {
   private on: EarsEvents | null = null;
   private mic: Mic | null = null;
-  private gate = new SpeechGate();
+  private gate: SpeechGate;
   private muted = false;
   private ptt = false;
   private held = false;
@@ -36,7 +36,12 @@ export class ServerEars implements Ears {
   private order: Promise<void> = Promise.resolve();
   private run = 0;
 
-  constructor(private readonly deps: EarsDeps) {}
+  constructor(
+    private readonly deps: EarsDeps,
+    settings: GateSettings = {},
+  ) {
+    this.gate = new SpeechGate(settings);
+  }
 
   async start(on: EarsEvents): Promise<void> {
     const run = ++this.run;

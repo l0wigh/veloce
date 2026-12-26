@@ -4,6 +4,8 @@
 const QUIETEST = 0.012;
 /** The same while the bot speaks. */
 const GUARDED = 0.07;
+/** The loudest a guarded threshold may become. */
+const GUARD_MOST = 0.3;
 /** Loud for this long: a voice, not a click. */
 const ONSET = 160;
 /** Silent for this long: the human is done. */
@@ -13,9 +15,18 @@ const LONGEST = 30_000;
 const BUCKET = 500;
 const BUCKETS = 12;
 
+export interface GateSettings {
+  /** Minimum loudness that counts as a voice. */
+  threshold?: number;
+  /** Silence before a sentence is sent, in ms. */
+  silence?: number;
+}
+
 export class SpeechGate {
   /** The bot speaks: only a clearly louder voice counts. */
   guarded = false;
+  #threshold: number;
+  #silence: number;
   #minima: number[] = [];
   #current = Infinity;
   #filled = 0;
@@ -24,12 +35,18 @@ export class SpeechGate {
   #silent = 0;
   #length = 0;
 
+  constructor(settings: GateSettings = {}) {
+    this.#threshold = settings.threshold ?? QUIETEST;
+    this.#silence = settings.silence ?? HANGOVER;
+  }
+
   /** `level`: loudness (root mean square, 0 to 1) of the last `ms` milliseconds. */
   feed(level: number, ms: number): "start" | "end" | null {
     const floor = this.#floor(level, ms);
-    const threshold = Math.max(QUIETEST, floor * 2.5);
+    const threshold = Math.max(this.#threshold, floor * 2.5);
     if (!this.#speaking) {
-      const wanted = this.guarded ? Math.max(GUARDED, floor * 6) : threshold;
+      const guarded = Math.min(GUARD_MOST, Math.max(GUARDED, this.#threshold * (GUARDED / QUIETEST)));
+      const wanted = this.guarded ? Math.max(this.#threshold, guarded, floor * 6) : threshold;
       this.#loud = level > wanted ? this.#loud + ms : Math.max(0, this.#loud - ms);
       if (this.#loud < ONSET) return null;
       this.#speaking = true;
@@ -39,7 +56,7 @@ export class SpeechGate {
     }
     this.#length += ms;
     this.#silent = level > threshold * 0.7 ? 0 : this.#silent + ms;
-    if (this.#silent < HANGOVER && this.#length < LONGEST) return null;
+    if (this.#silent < this.#silence && this.#length < LONGEST) return null;
     this.reset();
     return "end";
   }

@@ -30,7 +30,13 @@ export function openEars(status: VoiceStatus): Ears {
   }
   if (status.input.engine === "local") installed(status, "whisper");
   const language = tag(status.input).split("-")[0];
-  return new ServerEars({ open: openMic, transcribe: (wav, signal) => transcribe(wav, language, signal) });
+  // Read at the start of each call: the settings apply from the next one.
+  const threshold = prefs.voiceThreshold;
+  const silence = prefs.voiceSilence;
+  return new ServerEars(
+    { open: openMic, transcribe: (wav, signal) => transcribe(wav, language, signal) },
+    { threshold, silence },
+  );
 }
 
 /** Likewise. */
