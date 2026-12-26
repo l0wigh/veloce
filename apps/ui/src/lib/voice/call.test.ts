@@ -301,7 +301,7 @@ describe("VoiceCall", () => {
   it("gives everything back if it ends while starting", async () => {
     const { call, ears, mouth } = await setup(false);
     let opened: () => void = () => {};
-    ears.start.mockImplementationOnce(() => new Promise<void>((done) => (opened = done)));
+    ears.start.mockImplementationOnce(() => new Promise<undefined>((done) => (opened = () => done(undefined))));
     call.follow(quiet);
     const start = call.start();
     call.end();
