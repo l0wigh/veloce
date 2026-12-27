@@ -16,6 +16,7 @@ use veloce_proto::{ContentPart, Event, GoalState, PulsePermission, TaskInfo, Tas
 
 use crate::agent::Left;
 use crate::goal::Meter;
+use crate::later::Ranks;
 
 use crate::agent::Desk;
 
@@ -72,6 +73,9 @@ pub(crate) struct ConversationTasks {
     requests: Mutex<Vec<Request>>,
     /// Messages of the human that no turn has answered yet.
     pub left: Left,
+    /// The order of the calls to other bots, from one turn to the next: a
+    /// ticket may outlive the turn that asked.
+    pub ranks: Ranks,
     /// What the last goal has spent, and when that goal started: one count for
     /// all its turns, and for the tickets that outlive them.
     meter: Mutex<Option<(u64, Arc<Meter>)>>,

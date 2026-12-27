@@ -99,7 +99,7 @@
             <span class="mini solo">
               <Avatar bot={copyOf(bar.lead.bot)?.bot ?? bar.lead.bot} size={12} />
             </span>
-            <span class="label">{botLabel(bar.lead.bot)}</span>
+            <span class="label">{botLabel(bar.lead.bot, bar.lead.thread)}</span>
           {:else}
             <span class="avatars" aria-hidden="true">
               {#each bar.stack as call (call.key)}
@@ -112,7 +112,7 @@
             <span class="label">{#if bar.kind === "waiting"}<span class="warn">{approvals(bar)}</span>{#if bar.total > bar.approvals}{" · "}{running(bar)}{/if}{:else}{barText(bar)}{/if}</span>
           {/if}
           <span class="sep" aria-hidden="true">·</span>
-          <span class="text">{bar.kind === "many" ? `${botLabel(bar.lead.bot)} · ` : ""}{lastAction(bar.lead.turn)}</span>
+          <span class="text">{bar.kind === "many" ? `${botLabel(bar.lead.bot, bar.lead.thread)} · ` : ""}{lastAction(bar.lead.turn)}</span>
           {#if bar.kind !== "waiting"}<span class="up" class:open aria-hidden="true"><Icon name="down" /></span>{/if}
         </button>
         {#if bar.kind === "waiting"}

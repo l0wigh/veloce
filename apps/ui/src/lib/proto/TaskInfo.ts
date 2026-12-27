@@ -15,6 +15,10 @@ caller: string,
  */
 target: string, 
 /**
+ * The named conversation the bot is called in; absent for the usual one.
+ */
+thread?: string, 
+/**
  * `ask`, `subagent` or `cron`.
  */
 kind: string, state: TaskState, 

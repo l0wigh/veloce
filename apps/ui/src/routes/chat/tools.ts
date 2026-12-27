@@ -1,6 +1,6 @@
 // Tool calls in plain words.
 import type { JsonValue } from "../../lib/proto/serde_json/JsonValue";
-import { copyOf, REFUSED, type ToolBlock, type Turn, type Awaited } from "../../lib/stores/transcript";
+import { copyOf, REFUSED, threadOf, type ToolBlock, type Turn, type Awaited } from "../../lib/stores/transcript";
 import { t } from "./messages";
 import { baseName, externalName } from "./toolkit";
 
@@ -39,6 +39,8 @@ export interface Described {
   target: string;
   /** The consulted bot, for `ask`. */
   bot: string;
+  /** The named conversation it is called in, if not the usual one. */
+  thread?: string;
   /** The tool of an MCP server of the user, as the server calls it. */
   external: { server: string; tool: string } | null;
 }
@@ -59,13 +61,14 @@ export function describe(name: string, args: JsonValue): Described {
     return typeof found === "string" ? found : "";
   };
   const target = tool ? string(TOOLS[tool]) : external ? first() : "";
-  return { tool, name, target, bot: string("bot"), external };
+  const thread = tool === "ask" ? threadOf(args) : undefined;
+  return { tool, name, target, bot: string("bot"), thread, external };
 }
 
-/** The name shown for a bot or one of its subagents. */
-export function botLabel(bot: string): string {
+/** The name shown for a bot, with the thread it is called in, or for one of its subagents. */
+export function botLabel(bot: string, thread?: string): string {
   const copy = copyOf(bot);
-  return copy ? t("subagent", { n: copy.n }) : bot;
+  return copy ? t("subagent", { n: copy.n }) : thread ? `${bot} · ${thread}` : bot;
 }
 
 export function awaitedLabel(awaited: Awaited): string {
@@ -77,7 +80,7 @@ export function awaitedLabel(awaited: Awaited): string {
 export function title(d: Described): string {
   if (d.external) return externalTitle(d.external);
   if (!d.tool) return t("tool_other", { name: d.name || "?" });
-  if (d.tool === "ask") return t("tool_ask", { bot: d.bot || "?" });
+  if (d.tool === "ask") return t("tool_ask", { bot: botLabel(d.bot || "?", d.thread) });
   return t(`tool_${d.tool}`);
 }
 

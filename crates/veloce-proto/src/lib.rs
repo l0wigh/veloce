@@ -1353,6 +1353,10 @@ pub struct TaskInfo {
     pub caller: String,
     /// The bot called, or `bot#n` for a subagent.
     pub target: String,
+    /// The named conversation the bot is called in; absent for the usual one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub thread: Option<String>,
     /// `ask`, `subagent` or `cron`.
     pub kind: String,
     pub state: TaskState,

@@ -945,3 +945,7 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 
 ## 2026-12-27 — 0.15.0: version
 - Version 0.15.0: voice calls, faster opening and restart, fixes of the night audit.
+
+## 2026-12-27 — Several conversations with one bot
+- **Done:** `ask` takes a `thread`: each name is one more conversation with the bot called, with its own memory, at work beside the others, without limit of number. Shown as "bot · thread" under the calls of the bot that asked. The ticket registry keeps it in `target` (`bot~thread`), so the database does not change.
+- **Fixed:** a new ask to a bot whose ticket from an earlier turn still ran started without its memory, and nothing said so. It now waits for that ticket.

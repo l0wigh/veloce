@@ -249,7 +249,7 @@
             <li class="task" data-state={task.state}>
               <div class="task-head">
                 <span class="task-id">#{task.id}</span>
-                <b>{task.target}</b>
+                <b>{task.thread ? `${task.target} · ${task.thread}` : task.target}</b>
                 <Tag tone={taskStateTone(task.state)}>{taskStateLabel(task.state)}</Tag>
                 {#if task.is_error}<Tag tone="danger">{t("task_error")}</Tag>{/if}
                 <span class="timer">{taskDuration(task, now)}</span>

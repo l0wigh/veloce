@@ -14,14 +14,14 @@
     <li>
       <button
         type="button"
-        aria-label={t("calls_open", { bot: botLabel(call.bot) })}
+        aria-label={t("calls_open", { bot: botLabel(call.bot, call.thread) })}
         onclick={() => onopen(call)}
       >
         <span class="left">
           <span class="mini">
             <Avatar bot={copyOf(call.bot)?.bot ?? call.bot} size={12} />
           </span>
-          <strong>{botLabel(call.bot)}</strong>
+          <strong>{botLabel(call.bot, call.thread)}</strong>
           <span class="last">{lastAction(call.turn)}</span>
         </span>
         <span class="right">

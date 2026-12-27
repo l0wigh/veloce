@@ -11,7 +11,7 @@ mod usage;
 pub use admin::{Dump, DumpFile};
 pub use devices::{NewPairing, PairError};
 
-pub use sqlite::{ALREADY_OPEN, Lock, Saved, SkillVersion, Store, chat_key};
+pub use sqlite::{ALREADY_OPEN, Lock, Saved, SkillVersion, Store, chat_key, line_key, split_line};
 pub use usage::{Today, UsageFilter, UsageGroup, UsageKey, UsageRow, UsageTotal, summarize};
 
 #[derive(Debug, Clone, PartialEq)]

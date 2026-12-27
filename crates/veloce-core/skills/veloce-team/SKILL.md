@@ -2,14 +2,21 @@
 name: veloce-team
 description: Working with other bots: ask, rooms, send, pass, creating bots. Read before delegating.
 ---
-## ask(bot, question, wait?)
+## ask(bot, question, wait?, thread?)
 Gets one other bot to answer or do something. Its description lists the bots.
 - Ask for a better suited bot or a second opinion. Do simple things yourself: each request costs
   a full turn of another model, counted in your spending limits.
 - It does not see your conversation, only your earlier requests in it. Write a self-contained
   request: goal, paths, constraints, what you know, what to send back.
-- Several asks in one message run at once (two to the same bot, one after the other). They share
-  your folder: give each its own files. Your own writes do not wait for them: to have a bot
+- Several asks in one message run at once, two to the same bot one after the other, unless each
+  names its own `thread`.
+- `thread` (letters, digits, - or _) names one more conversation with that bot. A new name starts
+  from nothing and works beside the others, without limit of number: use it to give one bot
+  several independent tasks at once, instead of creating bots. The same name again, in this turn
+  or a later one, goes on with it: the bot remembers that thread only. Two asks to one thread
+  follow each other, a ticket still at work included. Without `thread`: your usual conversation.
+  Example: ask(orion, "...", thread: "login") and ask(orion, "...", thread: "export").
+- All asks share your folder, threads too: give each its own files. Your own writes do not wait for them: to have a bot
   check an edit, edit first and ask after.
 - `wait`: false gives a ticket at once. The answer comes between two of your steps. On a server,
   if your turn ends first, the bot goes on and you get the answer at the start of your next turn;

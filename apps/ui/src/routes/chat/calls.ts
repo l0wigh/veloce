@@ -10,6 +10,8 @@ export interface Call {
   /** The key of its turn: stable while it runs and after. */
   key: string;
   bot: string;
+  /** The named conversation it was called in. */
+  thread?: string;
   turn: Turn;
   /** One of its calls waits for the user's answer. */
   waiting: boolean;
@@ -42,6 +44,7 @@ export const asks = (turn: Turn) =>
 const toCall = (turn: Turn): Call => ({
   key: turn.key,
   bot: turn.bot,
+  thread: turn.thread,
   turn,
   waiting: asks(turn),
 });

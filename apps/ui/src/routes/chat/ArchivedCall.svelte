@@ -36,7 +36,7 @@
 
 <Cartouche
   family="collab"
-  label={copyOf(turn.bot) ? botLabel(turn.bot) : t("consulted", { bot: turn.bot })}
+  label={copyOf(turn.bot) ? botLabel(turn.bot) : t("consulted", { bot: botLabel(turn.bot, turn.thread) })}
   summary={lastAction(turn)}
   {state}
 >

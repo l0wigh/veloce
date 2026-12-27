@@ -108,7 +108,7 @@
         {#if block.kind === "text"}
           {#if whole}
             <div class="step">
-              <div class="k">{t("call_reply", { bot: botLabel(turn.bot) })}</div>
+              <div class="k">{t("call_reply", { bot: botLabel(turn.bot, turn.thread) })}</div>
               <Markdown source={block.text} copy />
             </div>
           {:else}

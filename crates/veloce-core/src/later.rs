@@ -31,11 +31,42 @@ use crate::tasks::TaskStore;
 /// Over once a call to a bot, and those made to it before, are over.
 type Over = Shared<BoxFuture<'static, ()>>;
 
-/// The rank of a call among those made to one bot: two at once would not share
-/// its memory. Freed when dropped.
+/// The rank of a call among those made to one conversation of a bot: two at
+/// once would not share its memory. Freed when dropped.
 pub(crate) struct Place {
     before: Option<Over>,
     _released: oneshot::Sender<()>,
+}
+
+/// The order of the calls made to each conversation of a bot called on.
+#[derive(Default)]
+pub(crate) struct Ranks {
+    /// The last call, by [`line_key`](veloce_memory::line_key).
+    last: Mutex<HashMap<String, Over>>,
+}
+
+impl Ranks {
+    /// Taken in the order the model made the calls, before any of them runs.
+    pub fn place(&self, line: &str) -> Place {
+        let (released, over) = oneshot::channel::<()>();
+        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        // Those over have nobody to hold back: the map does not grow with them.
+        last.retain(|_, call| call.clone().now_or_never().is_none());
+        let before = last.get(line).cloned();
+        let earlier = before.clone();
+        let mine = async move {
+            if let Some(earlier) = earlier {
+                earlier.await;
+            }
+            // Never sent: dropping the place is what frees it.
+            let _ = over.await;
+        };
+        last.insert(line.to_owned(), mine.boxed().shared());
+        Place {
+            before,
+            _released: released,
+        }
+    }
 }
 
 type Task = BoxFuture<'static, ()>;
@@ -123,8 +154,9 @@ pub(crate) struct Asks {
     /// Every bot called in the background this turn, by ticket: its name, and
     /// what cuts its work short.
     bots: Mutex<BTreeMap<u32, Called>>,
-    /// The last call made to each bot.
-    last: Mutex<HashMap<String, Over>>,
+    /// Of the calls of this turn, when no registry keeps those of the
+    /// conversation.
+    ranks: Ranks,
 }
 
 impl Default for Asks {
@@ -138,30 +170,15 @@ impl Default for Asks {
             open: Mutex::default(),
             jobs: Mutex::default(),
             bots: Mutex::default(),
-            last: Mutex::default(),
+            ranks: Ranks::default(),
         }
     }
 }
 
 impl Asks {
-    /// Taken in the order the model made the calls, before any of them runs.
-    pub fn place(&self, bot: &str) -> Place {
-        let (released, over) = oneshot::channel::<()>();
-        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
-        let before = last.get(bot).cloned();
-        let earlier = before.clone();
-        let mine = async move {
-            if let Some(earlier) = earlier {
-                earlier.await;
-            }
-            // Never sent: dropping the place is what frees it.
-            let _ = over.await;
-        };
-        last.insert(bot.to_owned(), mine.boxed().shared());
-        Place {
-            before,
-            _released: released,
-        }
+    /// The rank of a call among those of this turn.
+    pub fn place(&self, line: &str) -> Place {
+        self.ranks.place(line)
     }
 
     /// Gives what runs the background tasks of a turn: poll it with the turn.
@@ -412,8 +429,9 @@ impl Consultation {
             let mut other = Consulted { agent, asking };
             // It remembers the earlier requests of this conversation.
             if let Some((store, key)) = memory {
-                // Already open higher up in the chain: it starts from scratch.
-                let _ = other.agent.attach(store, key);
+                // Never without its memory and silent about it.
+                (other.agent.attach(store, key))
+                    .map_err(|e| format!("the conversation with {bot} cannot be opened: {e}"))?;
             }
             other.agent.begin(input, &[]);
 

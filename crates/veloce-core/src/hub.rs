@@ -11,7 +11,7 @@ use chrono::Local;
 use futures::future::{BoxFuture, FutureExt};
 use tokio::sync::{broadcast, mpsc};
 use tokio::time::Instant;
-use veloce_memory::{UsageRow, chat_key};
+use veloce_memory::{UsageRow, chat_key, line_key};
 use veloce_policy::{Checkpoints, turn_id};
 use veloce_proto::{
     Activity, Command, ContentPart, Conversation, ConversationState, CronJob, CronSpec, Effort,
@@ -934,15 +934,19 @@ impl Hub {
                 .map_err(Self::memory)?
         };
         caller.lend(&mut target, &checkpoint);
+        // In the conversation of the bot it was asked in, after what works there.
+        let line = line_key(&info.target, info.thread.as_deref());
         let memory = team
             .store
             .clone()
-            .map(|store| (store, format!("{}/{}", chat_key(conversation), info.target)));
+            .map(|store| (store, format!("{}/{line}", chat_key(conversation))));
+        let place =
+            (info.kind == "ask").then(|| tasks.conversation(conversation).ranks.place(&line));
         let slot = (info.kind == "subagent").then(|| caller.crew_slots());
         let bot = info.target.clone();
         let asking = Arc::new(Mutex::new(Tally::default()));
         let created = tasks
-            .insert(conversation, &info.caller, &info.target, &info.kind, &input)
+            .insert(conversation, &info.caller, &line, &info.kind, &input)
             .map_err(Self::memory)?;
         let call_id = format!("restart-{id}");
         let build = move |events: mpsc::Sender<Event>, desk: Desk| {
@@ -956,7 +960,7 @@ impl Hub {
                 events,
                 desk,
                 asking,
-                place: None,
+                place,
                 slot,
             }
             .run()

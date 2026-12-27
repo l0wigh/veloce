@@ -86,7 +86,7 @@
         <Avatar bot={copyOf(shown.bot)?.bot ?? shown.bot} size={12} />
       </span>
     {/if}
-    <strong>{shown ? botLabel(shown.bot) : `${t("calls_title")} (${calls.length})`}</strong>
+    <strong>{shown ? botLabel(shown.bot, shown.thread) : `${t("calls_title")} (${calls.length})`}</strong>
   </div>
   <div class="body">
     {#if shown}

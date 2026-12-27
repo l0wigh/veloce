@@ -390,6 +390,7 @@ mod tests {
             conversation,
             caller: "atlas".into(),
             target: "atlas".into(),
+            thread: None,
             kind: KIND.into(),
             state: veloce_proto::TaskState::Done,
             created: 0,

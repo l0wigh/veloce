@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use futures::future::{BoxFuture, FutureExt};
 use serde_json::{Value, json};
-use veloce_memory::{MemoryStore, Store};
+use veloce_memory::{MemoryStore, Store, line_key};
 use veloce_policy::{Access, Checkpoints};
 use veloce_proto::{BotSpec, Conversation, Profile, ToolDef};
 use veloce_providers::{Provider, QuotaCache};
@@ -904,9 +904,44 @@ pub(crate) struct Delegate {
     depth: u8,
 }
 
+/// One call on another bot, as asked.
+pub(crate) struct Asking {
+    pub bot: String,
+    /// Its conversation, by [`line_key`].
+    pub line: String,
+    pub question: String,
+    pub wait: bool,
+}
+
+/// Longest name of a thread.
+const MAX_THREAD: usize = 40;
+
+/// The named conversation of an `ask`; none for the usual one.
+fn thread(args: &Value) -> Result<Option<&str>, String> {
+    let name = match args.get("thread") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::String(name)) => name.as_str(),
+        Some(_) => return Err("argument `thread` must be a text".into()),
+    };
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    match name {
+        "" => Ok(None),
+        _ if name.len() <= MAX_THREAD && name.chars().all(plain) => Ok(Some(name)),
+        _ => Err(format!(
+            "argument `thread`: 1 to {MAX_THREAD} letters, digits, - or _"
+        )),
+    }
+}
+
+/// The conversation an `ask` goes to, by [`line_key`]: what orders it with the
+/// others, before its arguments are checked.
+pub(crate) fn line_of(args: &Value) -> String {
+    let bot = args["bot"].as_str().unwrap_or_default();
+    line_key(bot, thread(args).ok().flatten())
+}
+
 impl Delegate {
-    /// The requested `(bot, question, wait)`.
-    pub fn parse(&self, args: &Value) -> Result<(String, String, bool), String> {
+    pub fn parse(&self, args: &Value) -> Result<Asking, String> {
         let name = arg(args, "bot")?;
         if name == self.from {
             return Err("you cannot ask yourself".into());
@@ -916,7 +951,13 @@ impl Delegate {
             Some(Value::Bool(wait)) => *wait,
             Some(_) => return Err("argument `wait` must be true or false".into()),
         };
-        Ok((name, arg(args, "question")?, wait))
+        thread(args)?;
+        Ok(Asking {
+            line: line_of(args),
+            bot: name,
+            question: arg(args, "question")?,
+            wait,
+        })
     }
 
     pub fn agent(&self, name: &str) -> Result<Agent, String> {
@@ -942,13 +983,16 @@ impl Tool for Ask {
             &format!(
                 "Ask another bot to do or answer something and wait. Several asks in one \
                  message run at once. It works in the same folder (give each its own files) and \
-                 remembers your earlier requests, not your conversation. With `wait`: false, \
+                 remembers your earlier requests, not your conversation. Two asks to one bot \
+                 follow each other, unless each names its own `thread`: a new name opens a new \
+                 conversation with that bot, at work beside the others, as many as needed; the \
+                 same name again goes on with it. With `wait`: false, \
                  you get a ticket at once; the answer comes later, in this turn or at the start of \
                  your next one. Bots:\n{}",
                 self.peers
             ),
             json!({"bot": {"type": "string"}, "question": {"type": "string"},
-                   "wait": {"type": "boolean"}}),
+                   "wait": {"type": "boolean"}, "thread": {"type": "string"}}),
             &["bot", "question"],
         )
     }

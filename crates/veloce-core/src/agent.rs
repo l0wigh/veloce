@@ -35,7 +35,7 @@ use crate::questions;
 use crate::session::Inbox;
 use crate::skills;
 use crate::tasks::{Active, TaskStore};
-use crate::team::{ASK, Delegate, Team};
+use crate::team::{ASK, Asking, Delegate, Team, line_of};
 
 pub(crate) mod subagent;
 use crate::images::{SEND_FILE, SHOW_HTML, SHOW_IMAGE};
@@ -96,7 +96,7 @@ pub(crate) type Desk = Arc<tokio::sync::Mutex<Permissions>>;
 /// How a tool call of a step is ordered with the others.
 #[derive(PartialEq)]
 enum Lane {
-    /// Of the named bot.
+    /// Of one conversation of a bot.
     Ask(String),
     /// Runs beside the others: an ask or command that is not waited for (the
     /// rank of an ask at its bot is already taken), or a subagent.
@@ -1027,8 +1027,8 @@ impl Agent {
         let mut places: Vec<Option<Place>> = calls
             .iter()
             .map(|call| {
-                let bot = call.arguments["bot"].as_str().unwrap_or_default();
-                (call.name == ASK && self.delegate.is_some()).then(|| self.state.asks.place(bot))
+                (call.name == ASK && self.delegate.is_some())
+                    .then(|| self.place(&line_of(&call.arguments)))
             })
             .collect();
         let mut waiting: Vec<usize> = (0..calls.len()).collect();
@@ -1054,6 +1054,15 @@ impl Agent {
         }
     }
 
+    /// The rank of a call to another bot: among all those of the conversation
+    /// where tickets outlive their turn, else among those of the turn.
+    fn place(&self, line: &str) -> Place {
+        match self.durable() {
+            Some((tasks, conversation)) => tasks.conversation(conversation).ranks.place(line),
+            None => self.state.asks.place(line),
+        }
+    }
+
     fn lane(&self, call: &ToolCall) -> Lane {
         if call.name == RECALL && self.archive.is_some() || call.name == JOB {
             return Lane::Read;
@@ -1068,8 +1077,7 @@ impl Agent {
             if call.arguments["wait"] == false {
                 return Lane::Later;
             }
-            let bot = call.arguments["bot"].as_str().unwrap_or_default();
-            return Lane::Ask(bot.to_owned());
+            return Lane::Ask(line_of(&call.arguments));
         }
         let access = self.guard.as_ref().and_then(|(_, context)| {
             let tool = self.tools.iter().find(|t| t.def().name == call.name)?;
@@ -2101,17 +2109,21 @@ impl Agent {
         place: Option<Place>,
     ) -> Result<String, String> {
         let delegate = self.delegate.clone().ok_or("ask is not available")?;
-        let (name, question, wait) = delegate.parse(&call.arguments)?;
-        let mut other = delegate.agent(&name)?;
+        let Asking {
+            bot,
+            line,
+            question,
+            wait,
+        } = delegate.parse(&call.arguments)?;
+        let mut other = delegate.agent(&bot)?;
         // Set even if the conversation could not be attached.
         self.lend(&mut other, checkpoint);
         // The judge goes by what the human asked, not by the words of a model.
         other.judged_on = Some(self.request());
         let memory = delegate.team.store.clone().zip(self.archive.as_ref());
-        let memory = memory.map(|(store, archive)| (store, format!("{}/{name}", archive.key())));
+        let memory = memory.map(|(store, archive)| (store, format!("{}/{line}", archive.key())));
         let input = format!("{}: {question}", self.bot.name);
         let tally = self.tally.clone();
-        let bot = name.clone();
         let call_id = call.id.clone();
         let build = move |events: mpsc::Sender<Event>, desk: Desk| {
             Consultation {
@@ -2129,7 +2141,7 @@ impl Agent {
             }
             .run()
         };
-        self.hand_over(id, call, name, "ask", &question, wait, build, events, desk)
+        self.hand_over(id, call, line, "ask", &question, wait, build, events, desk)
             .await
     }
 

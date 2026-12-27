@@ -9,7 +9,7 @@ use veloce_proto::{CronJob, Message};
 
 use crate::Result;
 use crate::sqlite::{
-    CRONJOB_COLUMNS, Lock, Store, chat_key, cronjob, overlap_name, searchable, text,
+    CRONJOB_COLUMNS, Lock, Store, chat_key, cronjob, overlap_name, searchable, split_line, text,
 };
 use crate::usage::{self, UsageRow};
 
@@ -111,7 +111,8 @@ fn renumber(summary: &str, ids: &BTreeMap<i64, i64>) -> String {
 }
 
 /// Bots whose memory an archive key holds: the owner (except for a
-/// conversation, known from its table) then the bots that were called upon.
+/// conversation, known from its table) then the bots that were called upon,
+/// whatever the thread.
 fn participants(key: &str) -> Vec<&str> {
     let tail = if key.starts_with("chat#") {
         key.split_once('/').map_or("", |(_, rest)| rest)
@@ -119,7 +120,10 @@ fn participants(key: &str) -> Vec<&str> {
         // `room:<room>:<folder>:<bot>/…`: the folder may contain `/` and `:`.
         key.rsplit_once(':').map_or("", |(_, rest)| rest)
     };
-    tail.split('/').filter(|p| !p.is_empty()).collect()
+    tail.split('/')
+        .map(|line| split_line(line).0)
+        .filter(|p| !p.is_empty())
+        .collect()
 }
 
 /// Key locked by the session that writes under `key`.

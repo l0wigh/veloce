@@ -3,7 +3,7 @@
 // what is on screen only, once per call (the arguments and the result of a call do not change).
 import type { FileChange } from "../../../lib/proto/FileChange";
 import type { JsonValue } from "../../../lib/proto/serde_json/JsonValue";
-import type { Item, ToolBlock, Turn } from "../../../lib/stores/transcript";
+import { threadOf, type Item, type ToolBlock, type Turn } from "../../../lib/stores/transcript";
 import type { DiffLine } from "../../permissions/diff";
 import { parts } from "../../permissions/input";
 import { asks, delegatedTurns } from "../calls";
@@ -357,6 +357,8 @@ export interface BotCall {
   /** What the bot did; absent for a note, or a call that never reached it. */
   turn?: Turn;
   bot: string;
+  /** The named conversation it was called in. */
+  thread?: string;
   from: string;
   /** The turn that called still runs. */
   calling: boolean;
@@ -382,7 +384,8 @@ export function botCalls(items: Item[]): BotCall[] {
         if (!child && !Object.hasOwn(REQUEST, name)) return;
         const bot = child?.bot || text(block.args, name === "send" ? "to" : "bot") || from;
         const request = Object.hasOwn(REQUEST, name) ? text(block.args, REQUEST[name]) : "";
-        out.push({ key, block, turn: child, bot, from, calling, request });
+        const thread = name === "ask" ? threadOf(block.args) : undefined;
+        out.push({ key, block, turn: child, bot, thread, from, calling, request });
         if (child) visit(child);
       }
     });

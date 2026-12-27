@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use futures::future::{BoxFuture, FutureExt};
 use serde_json::{Value, json};
 use tokio::sync::{Semaphore, mpsc};
+use veloce_memory::split_line;
 use veloce_policy::Access;
 use veloce_proto::{Event, ToolCall, ToolDef};
 use veloce_tools::{Call, Context, Tool};
@@ -193,13 +194,14 @@ impl Agent {
             .await
     }
 
-    /// Waits for a consultation, or lets it work on and gives a ticket.
+    /// Waits for a consultation, or lets it work on and gives a ticket. `line`:
+    /// the conversation of the bot called, or the number of a copy.
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn hand_over(
         &self,
         id: u64,
         call: &ToolCall,
-        name: String,
+        line: String,
         kind: &'static str,
         input: &str,
         wait: bool,
@@ -212,21 +214,26 @@ impl Agent {
         if wait {
             return build(events.clone(), desk.clone()).await;
         }
+        let (name, thread) = split_line(&line);
+        let told = match thread {
+            Some(thread) => format!("{name} (thread {thread})"),
+            None => name.to_owned(),
+        };
         // A server that keeps the registry: the ticket outlives the turn, and
         // any turn of the conversation can read or stop it.
         if let Some((tasks, conversation)) = self.durable() {
-            let info = tasks.insert(conversation, &self.bot.name, &name, kind, input)?;
+            let info = tasks.insert(conversation, &self.bot.name, &line, kind, input)?;
             let ticket = tasks.spawn_durable(&info, Some(id), call.id.clone(), build)?;
             let sent = Event::AskSent {
                 id,
                 call_id: call.id.clone(),
                 ticket,
-                bot: name.clone(),
+                bot: name.to_owned(),
                 command: None,
             };
             let _ = events.send(sent).await;
             return Ok(format!(
-                "#{ticket} sent to {name}; its answer will come to you, do not wait or ask again"
+                "#{ticket} sent to {told}; its answer will come to you, do not wait or ask again"
             ));
         }
         // No registry, or a bot called on: the ticket belongs to the turn,
@@ -238,11 +245,11 @@ impl Agent {
             id,
             call_id: call.id.clone(),
             ticket,
-            bot: name.clone(),
+            bot: name.to_owned(),
             command: None,
         };
         let _ = events.send(sent).await;
-        let source = crate::later::Source::Bot(name.clone());
+        let source = crate::later::Source::Bot(name.to_owned());
         asks.launch(
             build(events.clone(), desk.clone()),
             call.id.clone(),
@@ -250,7 +257,7 @@ impl Agent {
             source,
         )?;
         Ok(format!(
-            "#{ticket} sent to {name}; its answer will come to you, do not wait or ask again"
+            "#{ticket} sent to {told}; its answer will come to you, do not wait or ask again"
         ))
     }
 

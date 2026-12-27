@@ -86,6 +86,8 @@ export interface Turn {
   split?: boolean;
   /** A new step began: its text does not go on with the last block. */
   cut?: boolean;
+  /** For a consulted bot: the named conversation it was called in, if not the usual one. */
+  thread?: string;
   /** For a consulted bot: first event and end, in ms since the epoch. */
   startedAt?: number;
   endedAt?: number;
@@ -137,6 +139,11 @@ const key = (t: Transcript) => `i${t.next++}`;
 
 function newTurn(t: Transcript, bot: string, id?: number): Turn {
   return { kind: "turn", key: key(t), id, bot, status: "running", blocks: [] };
+}
+
+/** The turn of the bot that `call` was made to. */
+function calledTurn(t: Transcript, bot: string, call: ToolBlock): Turn {
+  return { ...newTurn(t, bot), thread: threadOf(call.args) };
 }
 
 // The lines the server writes for the model (crates/veloce-core/src/attachments.rs).
@@ -351,7 +358,7 @@ function fabricate(t: Transcript, turn: Turn) {
     const answer = block.background ? block.background.answer : block.result;
     // A call that was refused never reached the bot.
     if (!answer || (!block.background && answer.isError && REFUSED.test(answer.content))) continue;
-    const child = newTurn(t, consulted(turn, block));
+    const child = calledTurn(t, consulted(turn, block), block);
     child.status = answer.isError ? "error" : "done";
     if (answer.content) child.blocks.push({ kind: "text", text: answer.content });
     block.delegated = child;
@@ -376,6 +383,15 @@ const STARTED = /^#(\d+) started in the background/;
 export function copyOf(bot: string): { bot: string; n: string } | null {
   const found = /^(.*)#(\d+)$/.exec(bot);
   return found && { bot: found[1]!, n: found[2]! };
+}
+
+/** The named conversation an `ask` goes to; none for the usual one, or another tool. */
+export function threadOf(args: JsonValue): string | undefined {
+  if (args === null || typeof args !== "object" || Array.isArray(args)) return undefined;
+  const { bot, thread } = args;
+  return typeof bot === "string" && typeof thread === "string" && /^[\w-]{1,40}$/.test(thread)
+    ? thread
+    : undefined;
 }
 
 const argument = ({ args }: ToolBlock, name: string) =>
@@ -553,7 +569,7 @@ function applyToTurn(t: Transcript, turn: Turn, event: Event) {
         : turn.blocks.findLast((b): b is ToolBlock => b.kind === "tool" && !b.result);
       let child: Turn | undefined;
       if (tool) {
-        if (!tool.delegated) tool.delegated = newTurn(t, event.bot);
+        if (!tool.delegated) tool.delegated = calledTurn(t, event.bot, tool);
         child = tool.delegated;
       } else {
         const found = () =>
@@ -767,7 +783,7 @@ export function follow(t: Transcript, tasks: TaskInfo[]) {
         block.background.over = false;
         // It had said nothing yet when the turn ended: no trace of it.
         if (!block.delegated && consults(block)) {
-          block.delegated = { ...newTurn(t, consulted(item, block)), startedAt: task.created };
+          block.delegated = { ...calledTurn(t, consulted(item, block), block), startedAt: task.created };
         }
         if (block.delegated) {
           block.delegated.status = "running";

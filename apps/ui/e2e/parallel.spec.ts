@@ -19,7 +19,10 @@ function reply(model: string, after: boolean): { text: string } | { calls: Call[
   return { calls: [["write", { path: `${model}.txt`, content: model }]] };
 }
 
-async function service() {
+/** `asked`: the last message, as JSON. */
+type Script = (model: string, asked: string) => { calls: Call[] };
+
+async function service(script?: Script) {
   const server = createServer((request, response) => {
     if (request.url === "/v1/models") {
       response.writeHead(200, { "Content-Type": "application/json" });
@@ -30,7 +33,8 @@ async function service() {
     request.on("data", (d) => (body += d));
     request.on("end", () => {
       const { model, messages } = JSON.parse(body);
-      const answer = reply(model, messages.at(-1).role === "tool");
+      const after = messages.at(-1).role === "tool";
+      const answer = script && !after ? script(model, JSON.stringify(messages.at(-1))) : reply(model, after);
       const delta =
         "text" in answer
           ? { content: answer.text }
@@ -102,5 +106,43 @@ test("two consulted bots, each under its call, asking one after the other", asyn
     );
     expect(existsSync(join(veloce.home, "veloce-work", `${bot}.txt`))).toBe(step === 1);
   }
+  model.close();
+});
+
+test("one bot called in two threads at once, each with its name", async ({ veloce, browsers }) => {
+  const model = await service((name, asked) => ({
+    calls:
+      name === "lead"
+        ? ["login", "export"].map((thread) => [
+            "ask",
+            { bot: "left", thread, question: `write ${thread}` },
+          ])
+        : [["write", { path: `${/write (\w+)/.exec(asked)?.[1]}.txt`, content: name }]],
+  }));
+  await veloce.install(
+    {
+      lead: spec("lead", `["ask", "write"]`, "strict"),
+      left: spec("left", `["write"]`, "strict"),
+    },
+    `[providers.s]\nkind = "openai"\nbase_url = "${model.url}"\n`,
+  );
+  const page = await browsers.paired(DESKTOP);
+  await newConversation(page, "lead");
+  await say(page, "lead", "go");
+
+  // Both work at once: the second does not wait for the answer to the first.
+  await expect(page.getByText("left · login was consulted")).toBeVisible();
+  await expect(page.getByText("left · export was consulted")).toBeVisible();
+  for (let step = 0; step < 2; step++) {
+    const request = await look(page);
+    const file = (await request.innerText()).includes("login.txt") ? "login.txt" : "export.txt";
+    await request.getByRole("button", { name: "Deny" }).click();
+    await expect(request).toBeHidden();
+  }
+  await expect(page.getByText("lead is finished.")).toBeVisible();
+  // The same once read again from the history.
+  await page.reload();
+  await expect(page.getByText("left · login was consulted")).toBeVisible();
+  await expect(page.getByText("left · export was consulted")).toBeVisible();
   model.close();
 });

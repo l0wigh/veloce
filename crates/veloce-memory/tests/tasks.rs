@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use veloce_memory::Store;
-use veloce_proto::{ContentPart, TaskState};
+use veloce_proto::{ContentPart, Message, Role, TaskState};
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("veloce-tasks-{name}-{}", std::process::id()));
@@ -154,4 +154,38 @@ fn an_answer_is_kept_until_it_is_read() {
     raw.execute("UPDATE tasks SET answer = '{' WHERE id = 1", [])
         .unwrap();
     assert!(store.kept_answers().unwrap().is_empty());
+}
+
+#[test]
+fn a_ticket_keeps_its_thread_through_an_export() {
+    let store = Store::open(&scratch("thread").join("veloce.db")).unwrap();
+    let conversation = store.create_conversation("a", None).unwrap().id;
+    let line = veloce_memory::line_key("b", Some("login"));
+    let made = store
+        .insert_task(1, conversation, "a", &line, "ask", "q")
+        .unwrap();
+    assert_eq!(
+        (made.target.as_str(), made.thread.as_deref()),
+        ("b", Some("login"))
+    );
+    assert_eq!(store.task(1).unwrap(), Some(made.clone()));
+    let dump = store.dump().unwrap();
+    let other = Store::open(&scratch("thread-import").join("veloce.db")).unwrap();
+    other.restore(&dump).unwrap();
+    assert_eq!(other.task(1).unwrap().unwrap().thread, made.thread);
+}
+
+#[test]
+fn deleting_a_bot_erases_its_threads_where_others_called_it() {
+    let store = Store::open(&scratch("thread-delete").join("veloce.db")).unwrap();
+    let id = store.create_conversation("a", None).unwrap().id;
+    let key = |line: &str| format!("{}/{line}", veloce_memory::chat_key(id));
+    let secret = Message::text(Role::User, "secret");
+    for line in ["b", "b~login", "c~login"] {
+        store.append(&key(line), &secret).unwrap();
+    }
+    assert!(store.conversations_involving("b").unwrap().contains(&id));
+    store.delete_bot_data("b").unwrap();
+    let left = |line: &str| store.load(&key(line)).unwrap().1.len();
+    assert_eq!((left("b"), left("b~login"), left("c~login")), (0, 0, 1));
 }

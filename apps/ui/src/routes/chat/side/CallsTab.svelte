@@ -42,7 +42,7 @@
     <li id={rowId(call.key)} class:lit={lit.is(call.key)}>
       <div class="head">
         <span class="mini"><Avatar {bot} look={bots.names.includes(bot) ? undefined : call.turn?.look} size={12} /></span>
-        <strong>{visible(botLabel(call.bot))}</strong>
+        <strong>{visible(botLabel(call.bot, call.thread))}</strong>
         <span class="status {status}">{label(call, status)}</span>
       </div>
       <p class="muted">{t(isNote(call) ? "call_note" : "call_by", { bot: visible(botLabel(call.from)) })}</p>

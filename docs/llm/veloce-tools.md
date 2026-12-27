@@ -25,8 +25,8 @@ and it is refused, with nothing changed, if a room would be left empty). A bot c
 and the caller's.
 
 Calls a model makes in one message run at the same time where their order cannot matter: `ask`
-calls run together and beside the other tools (two to the same bot one after the other, so that
-it remembers), and reads (`read`, `glob`, `grep`, `recall`) run together. Anything else (write,
+calls run together and beside the other tools (two to the same conversation of a bot one after
+the other, so that it remembers), and reads (`read`, `glob`, `grep`, `recall`) run together. Anything else (write,
 shell, network, memory…) waits for the calls before it other than `ask`, and what follows it
 waits for it. A write does not wait for a bot asked before it: put it in a later message if it
 must. Bots share the folder: two that edit the same files can undo each other's work.
@@ -40,9 +40,16 @@ interrupts it: no answer comes, `job(ticket)` says so, and it is not run again b
 that came before the restart is still given at the start of the next turn. A
 permission it asks for is refused after 10 minutes. Elsewhere
 (`chat`, `room`), and for a bot that was itself called by `ask`, the turn ends only once every answer has come, and stopping it (or `pass`, an
-error, the step limit) stops the bots still at work. Within a turn, asks of the same bot follow
-each other, in the order they were made; a ticket of an earlier turn that still runs does not hold
-a new ask to that bot, which then remembers nothing.
+error, the step limit) stops the bots still at work. Asks to the same conversation
+of a bot follow each other, in the order they were made; under `veloce serve`, a ticket of an
+earlier turn that still runs is waited for too, or can be stopped with `job`.
+
+`ask` with a `thread` (1 to 40 letters, digits, `-` or `_`) goes to a named conversation with that
+bot. A new name opens one that starts from nothing; the same name again, in this turn or a later
+one, goes on with it. Each keeps its own memory and works beside the others, without limit of
+number: one bot can so be given several tasks at once. Without `thread`, the ask goes to the usual
+conversation. They all show under the calls of the bot that asked, never in the list of
+conversations, and they share the folder: give each its own files.
 
 `grep` and `glob` stop at 200 matches, or after 50 000 files and folders. The result then ends with
 a line `[incomplete: …]`: "no match" with that line does not mean that there is none. Search again

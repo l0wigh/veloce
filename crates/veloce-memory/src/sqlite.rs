@@ -174,6 +174,26 @@ pub fn chat_key(id: i64) -> String {
     format!("{CHAT}{id}")
 }
 
+/// Between a bot called on and the thread it is called in: in no bot name.
+const THREAD: char = '~';
+
+/// What names one conversation of a bot called on: the bot alone for the usual
+/// one, `<bot>~<thread>` for a named one.
+pub fn line_key(bot: &str, thread: Option<&str>) -> String {
+    match thread {
+        Some(thread) => format!("{bot}{THREAD}{thread}"),
+        None => bot.to_owned(),
+    }
+}
+
+/// The bot of a [`line_key`], and its thread.
+pub fn split_line(line: &str) -> (&str, Option<&str>) {
+    match line.split_once(THREAD) {
+        Some((bot, thread)) => (bot, Some(thread)),
+        None => (line, None),
+    }
+}
+
 /// Longest preview, in characters.
 const PREVIEW: usize = 100;
 
@@ -436,14 +456,18 @@ fn truncate(input: &str) -> &str {
     &input[..end]
 }
 
-/// A row of `tasks`, as a [`TaskInfo`]; the input stays in the registry.
+/// A row of `tasks`, as a [`TaskInfo`]; the input stays in the registry. The
+/// column `target` holds a [`line_key`].
 fn task(row: &Row<'_>) -> rusqlite::Result<TaskInfo> {
     let state = row.get::<_, Option<String>>(5)?.unwrap_or_default();
+    let line: String = row.get(3)?;
+    let (target, thread) = split_line(&line);
     Ok(TaskInfo {
         id: row.get(0)?,
         conversation: row.get(1)?,
         caller: row.get(2)?,
-        target: row.get(3)?,
+        target: target.to_owned(),
+        thread: thread.map(str::to_owned),
         kind: row.get::<_, Option<String>>(4)?.unwrap_or_default(),
         state: task_state(&state),
         result: row.get(6)?,
@@ -822,7 +846,8 @@ impl Store {
     }
 
     /// Registers a durable ticket, `running`, with the number given: the
-    /// caller keeps the numbering, and never reuses a number.
+    /// caller keeps the numbering, and never reuses a number. `target`: a
+    /// [`line_key`].
     pub fn insert_task(
         &self,
         id: i64,
@@ -848,11 +873,13 @@ impl Store {
                 ],
             )
             .map_err(text)?;
+        let (target, thread) = split_line(target);
         Ok(TaskInfo {
             id,
             conversation,
             caller: caller.to_owned(),
             target: target.to_owned(),
+            thread: thread.map(str::to_owned),
             kind: kind.to_owned(),
             state: TaskState::Running,
             created,
