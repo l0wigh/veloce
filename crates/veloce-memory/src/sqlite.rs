@@ -1552,11 +1552,15 @@ impl MemoryStore for Store {
         if !self.get(id)?.is_some_and(|m| scopes.contains(&m.scope)) {
             return Ok(false);
         }
-        let db = self.lock();
-        db.execute("DELETE FROM memories WHERE id = ?1", [id])
+        // Both or none: an index entry left alone would refuse the next memory,
+        // which takes the same number, and every one after it.
+        let mut db = self.lock();
+        let tx = db.transaction().map_err(text)?;
+        tx.execute("DELETE FROM memories WHERE id = ?1", [id])
             .map_err(text)?;
-        db.execute("DELETE FROM memories_fts WHERE rowid = ?1", [id])
+        tx.execute("DELETE FROM memories_fts WHERE rowid = ?1", [id])
             .map_err(text)?;
+        tx.commit().map_err(text)?;
         Ok(true)
     }
 
