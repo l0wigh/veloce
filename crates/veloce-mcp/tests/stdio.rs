@@ -329,6 +329,20 @@ async fn one_process_per_server_and_folder() {
     m.shutdown().await;
 }
 
+/// Its tools are read at the start of every turn, which would never begin.
+#[tokio::test]
+async fn a_server_that_never_lists_its_tools_is_given_up() {
+    let d = dir();
+    let m = manager();
+    let mut s = spec();
+    s.env.insert("SILENT_LIST".into(), "1".into());
+    s.timeout = Duration::from_millis(300);
+    let listed = tokio::time::timeout(Duration::from_secs(20), m.tools(&s, d.path()));
+    let error = listed.await.expect("still waiting").err().unwrap();
+    assert!(error.starts_with("srv: no list of tools"), "{error}");
+    m.shutdown().await;
+}
+
 #[tokio::test]
 async fn idle_server_is_stopped_and_restarts() {
     let d = dir();

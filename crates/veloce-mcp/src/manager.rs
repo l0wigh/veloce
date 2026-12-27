@@ -221,10 +221,13 @@ impl Manager {
             let server = info.server_info.as_ref()?;
             Some((server.name.clone(), server.version.clone()))
         });
-        let listed = guard
-            .peer()
-            .list_all_tools()
+        // Read at the start of every turn: a server that never answers would hold them all.
+        let listed = tokio::time::timeout(spec.timeout, guard.peer().list_all_tools())
             .await
+            .map_err(|_| {
+                let waited = spec.timeout.as_secs();
+                format!("{}: no list of tools after {waited} s", spec.name)
+            })?
             .map_err(|e| format!("{}: {e}", spec.name))?;
         drop(guard);
         let wanted: Vec<&rmcp::model::Tool> = listed

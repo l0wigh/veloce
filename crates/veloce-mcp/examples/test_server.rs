@@ -56,6 +56,9 @@ impl ServerHandler for Server {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
+        if std::env::var_os("SILENT_LIST").is_some() {
+            std::future::pending::<()>().await;
+        }
         let long = "z".repeat(90);
         let mut tools = vec![
             tool(
