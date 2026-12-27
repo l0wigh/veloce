@@ -279,6 +279,13 @@ impl Checkpoints {
             .map(|file| Ok((serde_json::from_slice(&fs::read(&file)?)?, file)))
             .collect::<io::Result<Vec<(Entry, PathBuf)>>>()?;
 
+        // Where the turn goes if a file is left alone. A turn that wrote again after
+        // a first undo has its place taken: it gets a new one.
+        let turn = last.file_name().unwrap_or_default();
+        let aside = match self.kept.join(turn) {
+            taken if taken.exists() => self.kept.join(turn_id()),
+            free => free,
+        };
         let mut undone = Undone::default();
         for (entry, file) in entries.iter().rev() {
             // The first write of the turn to this file kept its original.
@@ -292,7 +299,7 @@ impl Checkpoints {
                     if undone.skipped.iter().all(|s| s.path != entry.path) {
                         undone.skipped.push(Skipped {
                             path: entry.path.clone(),
-                            copy: self.kept_copy(first, original),
+                            copy: kept_copy(&aside, first, original),
                         });
                     }
                     continue;
@@ -309,23 +316,20 @@ impl Checkpoints {
             }
         }
         // Out of the way in both cases: the next undo is for the turn before.
-        let keep = undone.skipped.iter().any(|s| s.copy.is_some());
-        match last.file_name() {
-            Some(turn) if keep => {
-                private_dir(&self.kept)?;
-                fs::rename(&last, self.kept.join(turn))?;
-            }
-            _ => fs::remove_dir_all(&last)?,
+        if undone.skipped.iter().any(|s| s.copy.is_some()) {
+            private_dir(&self.kept)?;
+            fs::rename(&last, &aside)?;
+        } else {
+            fs::remove_dir_all(&last)?;
         }
         Ok(Some(undone))
     }
+}
 
-    /// Where the original of an entry will be, once its turn is kept apart.
-    fn kept_copy(&self, entry: &Entry, file: &Path) -> Option<PathBuf> {
-        let turn = file.parent()?.file_name()?;
-        let copy = self.kept.join(turn).join(file.file_name()?);
-        entry.existed.then(|| copy.with_extension("old"))
-    }
+/// Where the original of an entry will be, once its turn is in `aside`.
+fn kept_copy(aside: &Path, entry: &Entry, file: &Path) -> Option<PathBuf> {
+    let copy = aside.join(file.file_name()?).with_extension("old");
+    entry.existed.then_some(copy)
 }
 
 #[cfg(test)]
@@ -573,6 +577,26 @@ mod tests {
         fs::create_dir_all(&old).unwrap();
         cp.write(&turn_id(), &other, b"x").unwrap();
         assert!(!old.exists() && copy.exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// `veloce undo` may run while the turn goes on.
+    #[test]
+    fn a_turn_that_wrote_again_after_its_undo_is_undone_again() {
+        let (root, cp) = setup("again");
+        let turn = turn_id();
+        let mut copies = Vec::new();
+        for name in ["a", "b"] {
+            let file = root.join(name);
+            fs::write(&file, name).unwrap();
+            cp.write(&turn, &file, b"bot").unwrap();
+            fs::write(&file, b"by hand").unwrap();
+            let undone = cp.undo().unwrap().unwrap();
+            copies.push(undone.skipped[0].copy.clone().unwrap());
+        }
+        assert_eq!(fs::read(&copies[0]).unwrap(), b"a");
+        assert_eq!(fs::read(&copies[1]).unwrap(), b"b");
+        assert_eq!(cp.undo().unwrap(), None);
         fs::remove_dir_all(&root).unwrap();
     }
 
