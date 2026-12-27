@@ -90,6 +90,9 @@ time of one of its own commands of the turn, `job(ticket, stop: true)` ends it. 
 `ask` without waiting, `job(ticket)` says whether the bot still works and `job(ticket, stop: true)`
 cuts its work short: it will not remember this request, the files it already changed stay so, and
 its answer is "stopped on request". Without `keep`, no command outlives the turn: its end or a stop kills the whole process group.
+A command that is over but left a program holding its output (`server & other`) is not waited for:
+after 3 s that program is killed, and the result is the real one of the command, with a line that
+says so. `a & b & wait` waits for both.
 
 `shell(command, keep: true)`, without `timeout` or `wait`, starts a process that goes on after
 the turn: a server, a watcher. Only under `veloce serve`: `chat` and `room` refuse it. It is a

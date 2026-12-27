@@ -21,6 +21,8 @@ const KEPT: usize = 32_000;
 /// How long the output of a killed command is still read: a process that left
 /// the group may hold the pipes open.
 const DRAIN: Duration = Duration::from_secs(1);
+/// How long what a finished command left running may still hold its output.
+const LEFT: Duration = Duration::from_secs(3);
 
 /// Longest `timeout` that a command may be given.
 #[derive(Debug, Clone, Copy)]
@@ -227,8 +229,15 @@ async fn read(mut pipe: impl AsyncRead + Unpin, monitor: &Monitor, to: usize) {
     }
 }
 
+/// Told to the model when the command left something running behind it.
+const KILLED: &str = "[the command ended but left a program running, which was killed: end with \
+                      `wait` for parallel work, use `keep`: true for a server]";
+/// The same for a program that is not in its group any more.
+const ESCAPED: &str = "[the command ended but left a detached program holding its output, which \
+                       is no longer read: use `keep`: true for a server]";
+
 /// Runs the command of `order` to its end, its `timeout` or a stop through
-/// `monitor`. Dropping the future kills the command and what it started.
+/// `monitor`. What it leaves running is killed. Dropping the future kills the command and what it started.
 pub fn run(
     order: Order,
     context: Context,
@@ -246,24 +255,61 @@ pub fn run(
         let (Some(out), Some(err)) = (child.stdout.take(), child.stderr.take()) else {
             return Err("command output unavailable".into());
         };
-        let mut all = std::pin::pin!(async {
-            tokio::join!(child.wait(), read(out, &monitor, 0), read(err, &monitor, 1)).0
+        let mut reading = std::pin::pin!(async {
+            tokio::join!(read(out, &monitor, 0), read(err, &monitor, 1));
         });
-        let ended = tokio::select! {
-            status = &mut all => Ok(status),
-            () = tokio::time::sleep(order.timeout) => Err("timeout"),
-            () = monitor.0.stop.notified() => Err("stopped"),
+        let mut cut_short = std::pin::pin!(async {
+            tokio::select! {
+                () = tokio::time::sleep(order.timeout) => "timeout",
+                () = monitor.0.stop.notified() => "stopped",
+            }
+        });
+        let mut read_all = false;
+        let ended = loop {
+            tokio::select! {
+                status = child.wait() => break Ok(status),
+                () = &mut reading, if !read_all => read_all = true,
+                why = &mut cut_short => break Err(why),
+            }
         };
         // What it takes to end it does not count.
         let ran = monitor.elapsed();
+        let mut note = "";
         if ended.is_err() {
             group.kill();
             // Also reaps the child.
-            let _ = tokio::time::timeout(DRAIN, &mut all).await;
+            let _ = tokio::time::timeout(DRAIN, async {
+                let _ = child.wait().await;
+                if !read_all {
+                    reading.await;
+                }
+            })
+            .await;
+        } else if !read_all {
+            // Over, but something it started holds its output: it is not waited
+            // for until the timeout, which would hide how the command ended.
+            let held = tokio::select! {
+                () = &mut reading => false,
+                () = tokio::time::sleep(LEFT) => true,
+                _ = &mut cut_short => true,
+            };
+            if held {
+                group.kill();
+                note = match tokio::time::timeout(DRAIN, reading).await {
+                    Ok(()) => KILLED,
+                    Err(_) => ESCAPED,
+                };
+            }
         }
         drop(group);
         let _ = monitor.0.ran.set(ran);
-        let text = monitor.output();
+        let mut text = monitor.output();
+        if !note.is_empty() {
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str(note);
+        }
         match ended {
             Err(why) => Err(format!("{why} after {} s\n{text}", ran.as_secs())),
             Ok(status) => {
@@ -288,8 +334,9 @@ impl Tool for Shell {
             "Run a shell command in the project folder. It is stopped after `timeout` seconds \
              (default 120, or 1800 with `wait` false), its output so far kept. With `wait`: false \
              you get a ticket at once and the result comes later: editing files while tests run \
-             that way falsifies them. With `keep`: true, alone, for a server: it goes on after \
-             your turn (do not add `&`).",
+             that way falsifies them. What it leaves running with `&` is killed: end with `wait` \
+             for parallel work. With `keep`: true, alone, for a server: it goes on after your \
+             turn (do not add `&`).",
             json!({
                 "command": {"type": "string"},
                 "timeout": {"type": "integer"},
@@ -397,6 +444,67 @@ mod tests {
             .unwrap_err();
         assert_eq!(failed, "timeout after 1 s\nearly\nwrong\n");
         assert!(start.elapsed() < Duration::from_secs(4), "{failed}");
+    }
+
+    /// Whether the process whose number was written first in `text` is alive.
+    fn alive(text: &str) -> bool {
+        let pid: i32 = text.lines().next().unwrap().parse().unwrap();
+        // SAFETY: `kill` has no memory precondition; 0 only asks.
+        unsafe { libc::kill(pid, 0) == 0 }
+    }
+
+    #[tokio::test]
+    async fn a_program_left_behind_does_not_hold_the_result() {
+        let context = || Context {
+            limits: Limits::default(),
+            ..self::context()
+        };
+        for wait in [true, false] {
+            let start = std::time::Instant::now();
+            let args = json!({"command": "sleep 30 & echo $!; echo ok", "wait": wait});
+            let order = Order::parse(&args, context().limits).unwrap();
+            let monitor = Monitor::default();
+            let text = run(order, context(), monitor.clone()).await.unwrap();
+            assert!(start.elapsed() < Duration::from_secs(6));
+            assert!(text.ends_with(&format!("\nok\n{KILLED}")), "{text}");
+            assert!(monitor.elapsed() < Duration::from_secs(2));
+            // Killed, then reaped by the first process.
+            for _ in 0..100 {
+                if !alive(&text) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            assert!(!alive(&text), "{text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_program_left_behind_does_not_change_how_the_command_ended() {
+        let failed = shell(json!({"command": "sleep 30 & printf no; exit 3"}))
+            .await
+            .unwrap_err();
+        assert_eq!(failed, format!("exit status: 3\nno\n{KILLED}"));
+        // Over before the timeout, which comes while its output is still held.
+        let ended = shell(json!({"command": "sleep 30 & echo ok", "timeout": 1})).await;
+        assert_eq!(ended.unwrap(), format!("ok\n{KILLED}"));
+        // Out of reach: it is said, not claimed to be killed.
+        let ended = shell(json!({"command": "setsid sleep 6 & echo ok", "timeout": 1})).await;
+        assert_eq!(ended.unwrap(), format!("ok\n{ESCAPED}"));
+    }
+
+    #[tokio::test]
+    async fn parallel_work_that_is_waited_for_is_whole() {
+        let line = "(sleep 1; echo one) & (sleep 1; echo two >&2) & wait";
+        assert_eq!(shell(json!({"command": line})).await.unwrap(), "one\ntwo\n");
+        // Shortly after the end is not too late.
+        let line = "(sleep 1; echo late) & echo early";
+        let text = shell(json!({"command": line})).await.unwrap();
+        assert_eq!(text, "early\nlate\n");
+        // The output closed early: the end of the command is still waited for.
+        let line = "exec >&- 2>&-; sleep 1; exit 4";
+        let failed = shell(json!({"command": line})).await.unwrap_err();
+        assert_eq!(failed, "exit status: 4\n");
     }
 
     #[tokio::test]
