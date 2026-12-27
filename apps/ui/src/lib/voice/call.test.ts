@@ -5,7 +5,7 @@ import { CallError, type Ears, type EarsEvents, type Mouth, type MouthEvents, ty
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
-const quiet: Seen = { connected: true, running: false, turn: null, tool: false, waiting: null };
+const quiet: Seen = { connected: true, loaded: 1, running: false, turn: null, tool: false, waiting: null };
 const settle = async () => {
   for (let i = 0; i < 10; i++) await Promise.resolve();
 };
@@ -113,8 +113,55 @@ describe("VoiceCall", () => {
     call.follow(turn("a", "Un. Deux. Tr"));
     call.follow({ ...quiet, connected: false });
     // Same reply, under another key, a little longer.
-    call.follow(turn("b", "Un. Deux. Trois. Quatre.", true));
+    call.follow({ ...turn("b", "Un. Deux. Trois. Quatre.", true), loaded: 2 });
     expect(said).toEqual(["Un.", "Deux.", "Trois.", "Quatre."]);
+  });
+
+  // The connection is back before the conversation is loaded again.
+  const back = (call: VoiceCall, last: Seen) => {
+    call.follow({ ...last, connected: false });
+    call.follow(last);
+  };
+
+  it("does not say again a reply that was over when the connection was lost", async () => {
+    const { call, said } = await setup();
+    const last = turn("a", "Un. Deux.", true);
+    call.follow(last);
+    back(call, last);
+    call.follow({ ...turn("b", "Un. Deux.", true), loaded: 2 });
+    expect(said).toEqual(["Un.", "Deux."]);
+    // The next one is said, even under a key already seen.
+    call.follow({ ...turn("a", "Trois.", true), loaded: 2 });
+    expect(said).toEqual(["Un.", "Deux.", "Trois."]);
+  });
+
+  it("goes on with a running reply, whose events come after the history", async () => {
+    const { call, said } = await setup(false);
+    call.follow(turn("a", "Ancienne.", true));
+    await call.start();
+    const last = turn("b", "Un. Deux. Tr");
+    call.follow(last);
+    back(call, last);
+    call.follow({ ...turn("c", "Ancienne.", true), running: true, loaded: 2 });
+    for (const text of ["", "Un. ", "Un. Deux. Trois. ", "Un. Deux. Trois. Quatre. Cinq"]) {
+      call.follow({ ...turn("d", text), loaded: 2 });
+    }
+    expect(said).toEqual(["Un.", "Deux.", "Trois.", "Quatre."]);
+    call.end();
+  });
+
+  it("says what came during the absence only if the human waited for it", async () => {
+    for (const asked of [false, true]) {
+      const { call, said, hear } = await setup();
+      const last = turn("a", "Un.", true);
+      call.follow(last);
+      if (asked) await speak(hear(), "Et ensuite ?");
+      back(call, last);
+      call.follow({ ...turn("b", "La suite. Elle est là.", true), loaded: 2 });
+      expect(said).toEqual(asked ? ["Un.", "La suite.", "Elle est là."] : ["Un."]);
+      call.follow({ ...turn("c", "Encore.", true), loaded: 2 });
+      expect(said.at(-1)).toBe("Encore.");
+    }
   });
 
   it("shows the tools, and says once that it waits for the human", async () => {
@@ -177,7 +224,7 @@ describe("VoiceCall", () => {
     call.follow(turn("t", "Un. Deux"));
     await speak(hear(), "Attends");
     call.follow({ ...quiet, connected: false });
-    call.follow(turn("again", "Un. Deux. Trois.", true));
+    call.follow({ ...turn("again", "Un. Deux. Trois.", true), loaded: 2 });
     expect(said).toEqual(["Un."]);
   });
 

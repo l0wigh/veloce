@@ -118,6 +118,8 @@ export interface Mouth {
 /** What the call sees of the conversation, at each change. */
 export interface Seen {
   connected: boolean;
+  /** Which loading of the conversation this comes from: the keys only hold within one. */
+  loaded: number;
   running: boolean;
   /** The last reply of the bot: its text so far, without the tools. */
   turn: { key: string; text: string; done: boolean } | null;

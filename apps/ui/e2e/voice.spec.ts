@@ -66,6 +66,40 @@ test("what was said is still there once the page is loaded again", async ({ velo
   await expect(page.getByText("transcribed automatically")).toBeHidden();
 });
 
+test("a connection lost during a call: nothing is said twice", async ({ veloce, browsers }) => {
+  const voice = await fakeVoice();
+  voice.heard.push("Bonjour");
+  await veloce.install({ atlas: bot("atlas") }, MOCK + voice.config);
+  const page = await browsers.open(DESKTOP);
+  await page.addInitScript(() => {
+    const sockets: WebSocket[] = [];
+    Object.assign(window, { sockets });
+    window.WebSocket = class extends WebSocket {
+      constructor(url: string | URL, protocols?: string | string[]) {
+        super(url, protocols);
+        sockets.push(this);
+      }
+    };
+  });
+  await page.goto(await veloce.openLink());
+  await expect(page.locator("nav")).toBeAttached();
+  await newConversation(page, "atlas");
+  await talk(page);
+  await expect.poll(() => voice.spoken.length, { timeout: 20_000 }).toBeGreaterThan(0);
+  // Only what the bot says now counts: the microphone is closed.
+  await page.getByRole("button", { name: "Mute" }).click();
+  await page.waitForTimeout(3000);
+  const before = [...voice.spoken];
+  const count = () => page.evaluate(() => (window as unknown as { sockets: WebSocket[] }).sockets.length);
+  const sockets = await count();
+  await page.evaluate(() => (window as unknown as { sockets: WebSocket[] }).sockets.at(-1)!.close());
+  await expect.poll(count).toBeGreaterThan(sockets);
+  await expect(call(page)).toHaveAttribute("data-voice", "muted");
+  await page.waitForTimeout(3000);
+  expect(voice.spoken).toEqual(before);
+  voice.close();
+});
+
 test("the microphone does not outlive the page of the conversation", async ({ veloce, browsers }) => {
   const voice = await fakeVoice();
   await veloce.install({ atlas: bot("atlas") }, MOCK + voice.config);

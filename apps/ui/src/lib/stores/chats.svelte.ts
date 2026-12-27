@@ -24,6 +24,8 @@ export interface ChatView extends Transcript {
   /** Summary of the older messages, after a compaction. */
   summary: string | null;
   loading: boolean;
+  /** Changes each time the view is made anew from the history; 0 before. */
+  loaded: number;
   error: string | null;
 }
 
@@ -33,6 +35,7 @@ export class ChatStore {
   views = $state<Record<number, ChatView>>({});
   /** Conversations whose `conversation.open` is not answered yet. */
   private loading = new Set<number>();
+  private loads = 0;
 
   constructor(private readonly client: RpcClient) {
     client.onNotification((n) => this.hear(n));
@@ -63,6 +66,7 @@ export class ChatStore {
           conversation: null,
           summary: null,
           loading: true,
+          loaded: 0,
           error: null,
         };
         void this.load(id);
@@ -115,6 +119,7 @@ export class ChatStore {
         conversation: opened.conversation,
         summary: opened.summary,
         loading: false,
+        loaded: ++this.loads,
         error: null,
       };
       this.loading.delete(id);

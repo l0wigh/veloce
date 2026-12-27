@@ -92,8 +92,11 @@ export class VoiceCall implements CallView {
 
   #reply: Reply | null = null;
   #followed = false;
-  /** The connection was lost: the reply may come back under another key. */
+  #loaded = 0;
+  /** The conversation was loaded again, and the reply is not found in it yet. */
   #reloaded = false;
+  /** The human said something that no reply followed yet. */
+  #awaiting = false;
   #asked = "";
   #mouthOpen = false;
   #clock: ReturnType<typeof setInterval> | undefined;
@@ -152,6 +155,7 @@ export class VoiceCall implements CallView {
     const working = this.#running || this.#sent;
     this.#silence();
     this.#sent = false;
+    this.#awaiting = false;
     this.deps.mouth.stop();
     if (working) this.deps.cancel().catch((error: unknown) => this.deps.failed(error));
   }
@@ -230,8 +234,10 @@ export class VoiceCall implements CallView {
       this.deps.mouth.stop();
       if (this.#hearing) this.deps.mouth.pause();
       this.#sent = true;
+      this.#awaiting = true;
       this.deps.send(text).catch((error: unknown) => {
         this.#sent = false;
+        this.#awaiting = false;
         this.deps.failed(error);
       });
     },
@@ -276,26 +282,30 @@ export class VoiceCall implements CallView {
     // What was there before the call is not read out.
     const first = !this.#followed;
     this.#followed = true;
-    if (!seen.connected) {
-      this.#reloaded = true;
-      this.#sent = false;
-    } else if (!this.#connected && this.#trouble?.problem === "disconnected") {
-      this.#trouble = null;
+    if (seen.loaded !== this.#loaded) {
+      this.#loaded = seen.loaded;
+      this.#reloaded = !first;
     }
+    if (!seen.connected) this.#sent = false;
+    else if (!this.#connected && this.#trouble?.problem === "disconnected") this.#trouble = null;
     this.#connected = seen.connected;
     this.#running = seen.running;
     this.#tool = seen.tool || seen.waiting !== null;
     if (seen.running) this.#sent = false;
 
     const turn = seen.turn;
-    if (turn) {
+    const found = this.#reloaded && turn ? this.#find(seen, turn) : null;
+    if (turn && found !== "later") {
+      // Written before the call, or while nobody was there to hear it.
+      const old = first || found === "old";
       let reply = this.#reply;
-      if (reply && reply.key !== turn.key) {
-        const same = reply.text !== "" && (!reply.done || this.#reloaded) && turn.text.startsWith(reply.text);
+      if (reply && (found || reply.key !== turn.key)) {
+        const same = found ? found === "same" : reply.text !== "" && !reply.done && turn.text.startsWith(reply.text);
         if (same) {
           reply.key = turn.key;
           // Another part of the same turn: the bot read what was said, and answers it.
-          if (reply.silenced && !this.#reloaded) {
+          if (reply.silenced && !found) {
+            this.#awaiting = false;
             reply.silenced = false;
             reply.text = turn.text;
             reply.cutter = new SentenceCutter();
@@ -306,13 +316,14 @@ export class VoiceCall implements CallView {
         reply = { key: turn.key, text: "", done: false, silenced: false, cutter: new SentenceCutter() };
         this.#reply = reply;
         this.#sent = false;
+        this.#awaiting = false;
       }
       this.#reloaded = false;
       if (turn.text.length > reply.text.length) {
         const sentences = reply.cutter.push(turn.text.slice(reply.text.length));
         reply.text = turn.text;
         clearTimeout(this.#pausing);
-        if (!first) {
+        if (!old) {
           this.#say(reply, sentences);
           const { cutter } = reply;
           this.#pausing = setTimeout(() => {
@@ -322,9 +333,9 @@ export class VoiceCall implements CallView {
         }
       }
       // The text stops here for a while: what is left is said now.
-      if ((turn.done && !reply.done) || (!first && this.#tool)) {
+      if ((turn.done && !reply.done) || (!old && this.#tool)) {
         const rest = reply.cutter.end();
-        if (!first) this.#say(reply, rest);
+        if (!old) this.#say(reply, rest);
       }
       reply.done = turn.done;
     }
@@ -334,6 +345,20 @@ export class VoiceCall implements CallView {
       this.#asked = asked.id;
       if (!first) this.deps.mouth.say(this.deps.words[asked.kind]);
     }
+  }
+
+  /**
+   * What the last reply is, in a conversation loaded again: the one being
+   * followed, a new one, or an old one that nobody waits for. `later`: the
+   * history came, not yet the events of the running turn, which follow it.
+   */
+  #find(seen: Seen, turn: NonNullable<Seen["turn"]>): "same" | "new" | "old" | "later" {
+    const known = this.#reply?.text ?? "";
+    if (known && turn.text.startsWith(known)) return "same";
+    if (turn.done ? seen.running : known.startsWith(turn.text)) return "later";
+    // A reply cut short may be stored without its last words.
+    if (turn.text && known.startsWith(turn.text)) return "same";
+    return turn.done && !this.#awaiting ? "old" : "new";
   }
 
   #say(reply: Reply, sentences: string[]) {

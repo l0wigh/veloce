@@ -16,7 +16,7 @@ const result = { type: "tool_result", call_id: "c1", content: "ok", is_error: fa
 
 describe("seen", () => {
   it("knows nothing before the conversation is there", () => {
-    expect(seen(undefined, false)).toEqual({ connected: false, running: false, turn: null, tool: false, waiting: null });
+    expect(seen(undefined, false)).toEqual({ connected: false, loaded: 0, running: false, turn: null, tool: false, waiting: null });
   });
   it("follows the text, and only ever adds to it", () => {
     const steps = [
