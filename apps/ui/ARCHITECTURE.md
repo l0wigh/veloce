@@ -118,7 +118,7 @@ svelte-trusted-html dompurify veloce`.
 ## Service worker
 
 `src/pwa/sw.js` (built with the list of built files) caches the interface's own
-files; navigations go to the network first. `lib/pwa.ts` registers it, checks
+files, the page included: it opens without waiting for the network. `lib/pwa.ts` registers it, checks
 for a new one when the connection comes back or the page is visible again, and
 reloads an open page once when a new worker takes over (`controllerchange`,
 not on the very first install).

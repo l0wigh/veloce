@@ -716,3 +716,32 @@ async fn a_file_sent_by_a_bot_is_never_served_inline() {
         assert_eq!(status(&page), 404);
     }
 }
+
+#[test]
+fn brotli_is_sent_only_to_who_takes_it() {
+    let takes = |value: &'static str| {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::ACCEPT_ENCODING, HeaderValue::from_static(value));
+        takes_brotli(&headers)
+    };
+    assert!(takes("gzip, deflate, br, zstd"));
+    assert!(takes("BR;q=0.5"));
+    assert!(!takes("gzip, deflate"));
+    assert!(!takes("gzip, br;q=0"));
+    assert!(!takes_brotli(&HeaderMap::new()));
+}
+
+#[tokio::test]
+async fn the_android_application_is_tied_by_a_file_of_the_human() {
+    let server = start("links").await;
+    let path = "/.well-known/assetlinks.json";
+    assert_eq!(status(&server.get(path, "").await), 404);
+    let file = server.folder.join("assetlinks.json");
+    std::fs::write(&file, "not a list").unwrap();
+    assert_eq!(status(&server.get(path, "").await), 404);
+    std::fs::write(&file, r#"[{"relation":[]}]"#).unwrap();
+    let links = server.get(path, "").await;
+    assert_eq!(status(&links), 200);
+    assert!(links.contains("content-type: application/json"));
+    assert!(links.ends_with(r#"[{"relation":[]}]"#));
+}

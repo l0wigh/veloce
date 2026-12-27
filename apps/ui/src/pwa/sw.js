@@ -28,9 +28,11 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (request.method !== "GET" || url.origin !== self.location.origin) return;
   if (request.mode === "navigate") {
-    if (/^\/(api|ws|health)(\/|$)/.test(url.pathname)) return;
-    // The server first, so that an update shows at once.
-    event.respondWith(fetch(request).catch(() => caches.match("/index.html")));
+    if (/^\/(api|ws|health|\.well-known)(\/|$)/.test(url.pathname)) return;
+    // The cache first: the application opens without waiting for the network.
+    // The browser looks for a new worker at each opening, and lib/pwa.ts reloads
+    // the page once when it takes over: that is how an update shows.
+    event.respondWith(caches.match("/index.html").then((hit) => hit ?? fetch(request)));
   } else if (FILES.includes(url.pathname)) {
     event.respondWith(caches.match(url.pathname).then((hit) => hit ?? fetch(request)));
   }

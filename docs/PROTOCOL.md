@@ -15,7 +15,8 @@ The same port serves the web interface.
 
 | Route | Effect |
 |---|---|
-| `GET /…` | files of the interface; unknown paths give `index.html` (`404` under `assets/` and `api/`) |
+| `GET /…` | files of the interface; unknown paths give `index.html` (`404` under `assets/` and `api/`). Scripts and style sheets are sent in brotli to a browser that accepts it |
+| `GET /.well-known/assetlinks.json` | the file `assetlinks.json` of the Veloce directory, if there is one (else `404`): it ties an Android application to this address |
 | `GET /health` | `200 {"veloce": version}`, without authentication |
 | `GET /api/mcp/oauth/callback?code=…&state=…` | where the provider of an MCP server sends the human's browser back after signing in. No cookie or token (another site navigates here): the `state`, random, in memory, good once for ten minutes and for one server, is the only proof. `200` an HTML page (signed in, or refused by the human), `400` unknown, expired, used `state` or changed configuration, `502` the provider refused the exchange; `Cache-Control: no-store`. The page holds a fixed text and the name of the server, nothing of the request. Other methods give `405`. The checks of `Host` apply |
 | `GET /api/session` | `200 {"device": Device}` with a valid cookie, else `401` |
@@ -91,7 +92,7 @@ Errors: `-32601` unknown method (also a method of this document that this versio
 | `voice.remove` | `package`: `whisper`, `pocket` or `pocket_english` | `VoiceStatus`; the engine of that package is stopped first, and its installation given up if it is under way |
 | `voice.warm` | `call?` (64 bytes at most) | `null`; to be sent when a call begins, under a name drawn by the client: `voice.call` tells it to every connection. Starts the local engines chosen by `input` and `output` now, instead of at the first request |
 | `update.status` | | `UpdateStatus` `{state, current, offered, error, how}` |
-| `update.check` | `quiet?` | `UpdateStatus`, after asking the release source now. With `quiet: true` (the interface loading), the source is asked at most once every 10 minutes (else the known status is returned) and a `failed` status is kept; without it, the limit is ignored and a failure is forgotten |
+| `update.check` | `quiet?` | `UpdateStatus`, after asking the release source now. With `quiet: true` (the interface loading), the known status is returned at once, the source is asked in the background, at most once every 10 minutes, an `update` notification tells what is new, and a `failed` status is kept; without it, the limit is ignored and a failure is forgotten |
 | `update.install` | `when`: `"now"` or `"idle"` | `{status, busy}`, see below; refused when `how` is `manual` |
 | `update.cancel` | | `UpdateStatus`; only a `waiting` installation is cancelled |
 | `process.list` | | `[ProcessInfo]` `{number, command, project, bot, conversation?, started, ended?, state, code?}`, `state` being `running`, `exited` or `stopped` |

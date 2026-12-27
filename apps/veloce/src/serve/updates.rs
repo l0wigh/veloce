@@ -343,8 +343,14 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
                 serde_json::Value::Null => false,
                 v => v.as_bool().context("`quiet`: boolean")?,
             };
-            let limit = if quiet { Limit::Soon } else { Limit::None };
-            reply(updates.check(!quiet, limit).await?)
+            if quiet {
+                // The interface is loading, and its next requests wait for this
+                // one: what is known now, then an `update` if there is news.
+                let known = updates.status();
+                tokio::spawn(async move { updates.check(false, Limit::Soon).await });
+                return reply(known);
+            }
+            reply(updates.check(true, Limit::None).await?)
         }
         "update.install" => {
             let now = match p.text("when")? {

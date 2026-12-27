@@ -189,12 +189,15 @@ const SELECT: &str = "SELECT c.id, c.bot, c.folder, c.title, c.updated, c.reason
      ORDER BY m.id DESC LIMIT 1),
     -- A series of `ask_user` that succeeded after the last message of the human
     -- (`ask_user` ends the turn, so nothing but its result can follow).
+    -- The last message of the human depends on `c` alone, never on `m`: it is
+    -- then looked for once, not again for each message of a long turn.
     EXISTS (SELECT 1 FROM messages m, json_each(m.body, '$.content') p
      WHERE m.conv = 'chat#' || c.id AND m.active = 1
        AND m.id > COALESCE((SELECT u.id FROM messages u
-                            WHERE u.conv = m.conv AND u.active = 1
+                            WHERE u.conv = 'chat#' || c.id AND u.active = 1
                               AND json_extract(u.body, '$.role') = 'user'
                             ORDER BY u.id DESC LIMIT 1), 0)
+       AND instr(m.body, '\"ask_user\"') > 0
        AND json_extract(p.value, '$.type') = 'tool_call'
        AND json_extract(p.value, '$.name') = 'ask_user'
        AND EXISTS (SELECT 1 FROM messages r, json_each(r.body, '$.content') q
@@ -1578,5 +1581,58 @@ impl MemoryStore for Store {
             .query_map(params_from_iter(scopes), memory)
             .map_err(text)?;
         rows.collect::<rusqlite::Result<_>>().map_err(text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The list is read at every opening of an interface, under the lock that
+    /// every other request waits for. Its cost must follow the length of a turn,
+    /// not its square: a turn of a few hundred messages once took a second.
+    #[test]
+    fn a_long_turn_does_not_slow_the_list_down() {
+        let dir = std::env::temp_dir().join(format!("veloce-list-{}", std::process::id()));
+        let store = Store::open(&dir.join("veloce.db")).unwrap();
+        let id = store.create_conversation("a", None).unwrap().id;
+        let add = |body: &str| {
+            let conv = chat_key(id);
+            store
+                .lock()
+                .execute(
+                    "INSERT INTO messages(conv, body) VALUES (?1, ?2)",
+                    params![conv, body],
+                )
+                .unwrap();
+        };
+        let steps = || {
+            let db = store.lock();
+            let mut list = db.prepare(SELECT).unwrap();
+            let rows = list.query_map([], conversation).unwrap();
+            assert_eq!(rows.count(), 1);
+            list.get_status(rusqlite::StatementStatus::VmStep)
+        };
+        let step = r#"{"role":"assistant","content":[{"type":"tool_call","id":"1","name":"read","arguments":{}}]}"#;
+        add(r#"{"role":"user","content":[{"type":"text","text":"go"}]}"#);
+        (0..100).for_each(|_| add(step));
+        let short = steps();
+        (0..900).for_each(|_| add(step));
+        let long = steps();
+        assert!(long < short * 20, "{short} steps, then {long}");
+
+        // A question is still found at the end of such a turn, until it is answered.
+        assert!(!store.conversations().unwrap()[0].awaiting_answer);
+        add(
+            r#"{"role":"assistant","content":[{"type":"tool_call","id":"q","name":"ask_user","arguments":{}}]}"#,
+        );
+        add(
+            r#"{"role":"tool","content":[{"type":"tool_result","call_id":"q","content":"","is_error":false}]}"#,
+        );
+        assert!(store.conversations().unwrap()[0].awaiting_answer);
+        add(r#"{"role":"user","content":[{"type":"text","text":"yes"}]}"#);
+        assert!(!store.conversations().unwrap()[0].awaiting_answer);
+        drop(store);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

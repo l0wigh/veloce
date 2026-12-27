@@ -345,8 +345,39 @@ fn content_type(path: &str) -> &'static str {
     }
 }
 
+/// Whether `Accept-Encoding` names brotli, without refusing it (`q=0`).
+fn takes_brotli(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(header::ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|coding| {
+            let mut parts = coding.split(';').map(str::trim);
+            parts.next().is_some_and(|c| c.eq_ignore_ascii_case("br"))
+                && !parts
+                    .filter_map(|p| p.strip_prefix("q="))
+                    .any(|q| q.parse::<f32>().is_ok_and(|q| q <= 0.0))
+        })
+}
+
+/// The file that ties the Android application to this address, if the human
+/// put one in the folder of Veloce: the application then opens without the bar
+/// of the browser. It is public by nature.
+fn app_links(context: &Context) -> Answer {
+    let path = context.server.hub.team().global.join("assetlinks.json");
+    let links = std::fs::read(path)
+        .ok()
+        .and_then(|text| serde_json::from_slice::<Value>(&text).ok())
+        .filter(Value::is_array);
+    match links {
+        Some(links) => data(StatusCode::OK, links),
+        None => refusal(StatusCode::NOT_FOUND, "not found"),
+    }
+}
+
 /// A file of the interface; any other path is a page of the application.
-fn file(path: &str) -> Answer {
+fn file(path: &str, headers: &HeaderMap) -> Answer {
     let path = path.trim_start_matches('/');
     // Vite puts a hash of the content in the name of what it puts there.
     let hashed = path.starts_with("assets/");
@@ -359,7 +390,21 @@ fn file(path: &str) -> Answer {
     let Some(file) = file else {
         return refusal(StatusCode::NOT_FOUND, "not found");
     };
-    let mut response = answer(StatusCode::OK, content_type(name), file.contents());
+    // The build leaves a compressed copy beside each script and style sheet.
+    let packed = UI.get_file(format!("{name}.br"));
+    let small = packed.filter(|_| takes_brotli(headers));
+    let body = small.unwrap_or(file).contents();
+    let mut response = answer(StatusCode::OK, content_type(name), body);
+    if packed.is_some() {
+        let vary = HeaderValue::from_static("accept-encoding");
+        response.headers_mut().insert(header::VARY, vary);
+    }
+    if small.is_some() {
+        let brotli = HeaderValue::from_static("br");
+        response
+            .headers_mut()
+            .insert(header::CONTENT_ENCODING, brotli);
+    }
     let cache = if hashed {
         "public, max-age=31536000, immutable"
     } else {
@@ -1000,6 +1045,7 @@ where
         super::mcp::CALLBACK => refusal(StatusCode::METHOD_NOT_ALLOWED, "method not allowed"),
         _ if !read => refusal(StatusCode::METHOD_NOT_ALLOWED, "method not allowed"),
         "/health" => data(StatusCode::OK, json!({"veloce": env!("CARGO_PKG_VERSION")})),
+        "/.well-known/assetlinks.json" => app_links(context),
         "/api/session" => session(context, request.headers()),
         path if path.starts_with("/api/artifacts/") => {
             let id = &path["/api/artifacts/".len()..];
@@ -1014,7 +1060,7 @@ where
             let name = query_name(request.uri().query());
             download(context, request.headers(), id, name, long).await
         }
-        path => file(path),
+        path => file(path, request.headers()),
     };
     secured(response)
 }
