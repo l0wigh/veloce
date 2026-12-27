@@ -929,3 +929,19 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 
 ## 2026-12-26 — 0.14.4: mobile navigation and prompt
 - Version 0.14.4: floating icon-only mobile navigation capsule; unified floating prompt surface on desktop and mobile, without a horizontal separator or a plan-mode badge.
+
+## 2026-12-27 — Voice calls
+- **Done:** a call in a conversation: the microphone is cut into speeches in the browser, transcribed and answered out loud, sentence by sentence. Local engines (Whisper, Pocket TTS in French and English) installed on request only, or an OpenAI-compatible service. A voice per bot, hold to talk, microphone settings per device, one call at a time over all devices.
+- **Fixed:** once the connection was back, a call read again replies already said. A reply that came meanwhile is said only if the human had just asked for it out loud.
+- **Limit:** the microphone needs HTTPS or localhost. Pocket TTS runs on Linux x86-64 only.
+
+## 2026-12-27 — Night audit
+- **Fixed:** `undo` (whole files, the original of a file left alone, a turn that wrote again); a retired bot leaves its rooms and cron jobs; two windows editing a bot or the settings; a deleted bot brought back by a save; an MCP server that never lists its tools; `shell` waiting for what a command left running; the index of a forgotten memory.
+
+## 2026-12-27 — Opening and restart
+- **Fixed:** the query of the conversation list cost the square of the length of a turn, under the lock every request waits for, and also at startup. On a copy of a real database: 1.6 s to under 10 ms for the query, about 14 s to 0.3 s for the list on screen, 4 s to 0.1 s for a restart.
+- **Changed:** the page comes from the cache of the service worker, and reloads once when a new version takes over. Scripts and style sheets are sent in brotli. `update.check` with `quiet` answers at once.
+- **Done:** `GET /.well-known/assetlinks.json` serves the file of that name in the Veloce directory, for an Android application. None is published.
+
+## 2026-12-27 — 0.15.0: version
+- Version 0.15.0: voice calls, faster opening and restart, fixes of the night audit.
