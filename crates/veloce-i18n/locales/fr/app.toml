@@ -81,6 +81,7 @@ done = "Importé."
 nothing = "Rien à annuler dans ce dossier."
 restored = "restauré  {path}"
 kept = "conservé (modifié depuis)  {path}"
+copy = "  son contenu d'avant le tour  {path}"
 
 [app.lang]
 invalid_code = "code de langue invalide : {code} (deux ou trois lettres minuscules)"

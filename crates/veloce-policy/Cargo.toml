@@ -7,6 +7,7 @@ edition.workspace = true
 veloce-i18n.workspace = true
 veloce-proto.workspace = true
 globset.workspace = true
+libc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

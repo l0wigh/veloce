@@ -81,6 +81,7 @@ done = "Imported."
 nothing = "Nothing to undo in this folder."
 restored = "restored  {path}"
 kept = "kept (modified since)  {path}"
+copy = "  its content from before the turn  {path}"
 
 [app.lang]
 invalid_code = "invalid language code: {code} (two or three lowercase letters)"

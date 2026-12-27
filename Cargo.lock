@@ -3047,6 +3047,7 @@ name = "veloce-policy"
 version = "0.14.4"
 dependencies = [
  "globset",
+ "libc",
  "serde",
  "serde_json",
  "tokio",

@@ -20,7 +20,7 @@ Part of the Veloce reference (`veloce.md` lists the others).
 | `veloce memory list`, `veloce memory search <q>`, `veloce memory forget <id>` | memory |
 | `veloce skill list`, `veloce skill show <n>`, `veloce skill diff <n>`, `veloce skill rollback <n>` | skills |
 | `veloce usage [--since 7d] [--bot b] [--room r] [--conv N] [--caller c] [--by bot\|model\|provider\|room\|conv\|caller\|day] [--json]` | tokens and cost; 30 days by bot and model |
-| `veloce undo` | reverts `write`/`edit` of the last turn in this folder, not shell commands |
+| `veloce undo` | reverts `write`/`edit` of the last turn in this folder, not shell commands; a file changed since is left alone, and the path of its content from before the turn is shown |
 | `veloce export <file> [--bots a,b [--skills x] [--level bot\|memory\|full]]` | backup, or bot pack |
 | `veloce import <file> [--folder d] [--yes]` | restores a backup (empty install only) or adds a pack. A backup has the bots, personas, rooms, skills, documents of `docs/`, conversations (with the files sent and shown, 200 MB of sent files at most), memories, usage, background tickets and cron jobs. Not in it: keys, token, paired devices, push subscriptions, goals, undo points, kept processes, files given by `send_file` |
 | `veloce clean` | erases everything but config, policy, token and `docs/`, attached files included; asks to type `erase` |

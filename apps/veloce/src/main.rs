@@ -1217,8 +1217,12 @@ fn main() -> Result<()> {
                     for path in undone.restored {
                         println!("{}", t!("app.undo.restored", path = path.display()));
                     }
-                    for path in undone.skipped {
-                        println!("{}", t!("app.undo.kept", path = path.display()));
+                    for skipped in undone.skipped {
+                        let path = skipped.path.display();
+                        println!("{}", t!("app.undo.kept", path = path));
+                        if let Some(copy) = skipped.copy {
+                            println!("{}", t!("app.undo.copy", path = copy.display()));
+                        }
                     }
                 }
             }

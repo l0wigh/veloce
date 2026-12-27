@@ -2207,7 +2207,7 @@ impl Hub {
         let shown = |paths: Vec<PathBuf>| paths.iter().map(|p| p.display().to_string()).collect();
         Ok(Undone {
             restored: shown(undone.restored),
-            skipped: shown(undone.skipped),
+            skipped: shown(undone.skipped.into_iter().map(|s| s.path).collect()),
         })
     }
 

@@ -4,7 +4,7 @@ mod checkpoint;
 pub mod exec;
 mod paths;
 
-pub use checkpoint::{Checkpoints, Undone, turn_id};
+pub use checkpoint::{Checkpoints, Skipped, Undone, turn_id};
 pub use paths::{is_secret, resolve};
 
 use std::path::{Path, PathBuf};
