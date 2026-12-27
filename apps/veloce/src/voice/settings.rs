@@ -9,6 +9,8 @@ use veloce_proto::{VoiceEngine, VoiceSide};
 
 /// Writes `[voice]` in a config file, keeping the rest of it, comments included.
 pub fn save(path: &Path, voice: &VoiceConfig) -> Result<()> {
+    // The providers and the MCP servers are written in the same file.
+    let _lock = crate::setup::files();
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),

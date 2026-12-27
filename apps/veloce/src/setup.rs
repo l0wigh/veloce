@@ -44,6 +44,10 @@ fn has_key(var: &str) -> bool {
 /// One change of `config.toml` or `env` at a time: several windows may ask.
 static FILES: Mutex<()> = Mutex::new(());
 
+pub(crate) fn files() -> std::sync::MutexGuard<'static, ()> {
+    FILES.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Longer than any real key.
 const MAX_KEY: usize = 4096;
 
@@ -75,7 +79,7 @@ pub fn check_key<'a>(var: &str, key: &'a str) -> Result<&'a str> {
 /// add another line to the file gets through, and no message quotes the key.
 pub fn store_key(global: &Path, var: &str, key: &str) -> Result<PathBuf> {
     let key = check_key(var, key)?;
-    let _lock = FILES.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = files();
     store_checked(global, var, key)
 }
 
@@ -668,7 +672,7 @@ pub fn default_key_env(name: &str) -> String {
 pub fn declare_provider(global: &Path, custom: &Custom) -> Result<()> {
     let name = &custom.name;
     check_provider(name, &custom.kind)?;
-    let _lock = FILES.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = files();
     let path = global.join("config.toml");
     let mut document = read_config(&path)?;
     let providers = document
@@ -727,7 +731,7 @@ pub fn add_provider(mut custom: Custom) -> Result<()> {
 
 /// Removes a declared provider from the global config; one that no bot needs.
 pub fn undeclare_provider(config: &Config, global: &Path, name: &str) -> Result<()> {
-    let _lock = FILES.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = files();
     let path = global.join("config.toml");
     let mut document = read_config(&path)?;
     let declared = document
@@ -909,7 +913,7 @@ pub fn save_mcp(
         );
         check_key(var, key)?;
     }
-    let _lock = FILES.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = files();
     let path = global.join("config.toml");
     let mut document = read_config(&path)?;
     match (revision, mcp_revision(&document, name)) {
@@ -989,7 +993,9 @@ pub fn enable_mcp(config: &Config, bot: &str, server: &str, on: bool) -> Result<
     // Not `config.bot()`: a bot that names a server no longer declared must
     // still be fixable.
     let file = config.bot_file(bot)?;
-    let _lock = FILES.lock().unwrap_or_else(|e| e.into_inner());
+    // Always in this order.
+    let _bots = config::bot_files();
+    let _lock = files();
     set_bot_mcp(&file, server, on)?;
     Ok(())
 }
@@ -1006,7 +1012,7 @@ pub fn allow_tool(global: &Path, name: &str) -> Result<bool> {
         .and_then(|rest| rest.split_once("__"))
         .is_some_and(|(server, tool)| !server.is_empty() && server != "veloce" && !tool.is_empty());
     ensure!(external, "`{name}` is not a tool of an MCP server");
-    let _lock = FILES.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = files();
     let path = global.join("policy.toml");
     let mut document = read_config(&path)?;
     let known = |rule: &toml_edit::Table| {
@@ -1047,7 +1053,8 @@ pub fn allow_tool(global: &Path, name: &str) -> Result<bool> {
 /// the project), then drops its table. The bots go first: a bot that names a
 /// server the config does not declare does not load. Returns their names.
 pub fn delete_mcp(global: &Path, project: Option<&Path>, name: &str) -> Result<Vec<String>> {
-    let _lock = FILES.lock().unwrap_or_else(|e| e.into_inner());
+    let _bots = config::bot_files();
+    let _lock = files();
     let path = global.join("config.toml");
     let mut document = read_config(&path)?;
     ensure!(
@@ -1084,6 +1091,41 @@ pub fn delete_mcp(global: &Path, project: Option<&Path>, name: &str) -> Result<V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whether `write` waits for `held` to be let go.
+    fn waits_for<T>(held: T, write: impl FnOnce() + Send + 'static) -> bool {
+        let writing = std::thread::spawn(write);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let waited = !writing.is_finished();
+        drop(held);
+        writing.join().unwrap();
+        waited
+    }
+
+    #[test]
+    fn two_changes_of_a_file_take_turns() {
+        let home = scratch("turns");
+        std::fs::create_dir_all(home.join("bots")).unwrap();
+        let config = "[providers.mock]\nkind = \"mock\"\n[mcp.one]\ncommand = \"x\"\n";
+        std::fs::write(home.join("config.toml"), config).unwrap();
+        let bot = "name = \"a\"\nprovider = \"mock\"\nmodel = \"m\"\n";
+        std::fs::write(home.join("bots/a.toml"), bot).unwrap();
+        let loaded = Config::load(&home, None).unwrap();
+        // The editor of the bot is saving: its MCP servers wait.
+        assert!(waits_for(config::bot_files(), move || {
+            enable_mcp(&loaded, "a", "one", true).unwrap();
+        }));
+        let global = home.clone();
+        assert!(waits_for(config::bot_files(), move || {
+            assert_eq!(delete_mcp(&global, None, "one").unwrap(), ["a"]);
+        }));
+        // A provider is being saved: the voice, in the same file, waits.
+        let path = home.join("config.toml");
+        assert!(waits_for(files(), move || {
+            crate::voice::settings::save(&path, &Default::default()).unwrap();
+        }));
+        std::fs::remove_dir_all(home).unwrap();
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("veloce-{name}-{}", std::process::id()));
