@@ -14,7 +14,7 @@ use veloce_memory::{Dump, DumpFile, Store, chat_key};
 use veloce_proto::{ContentPart, Message, Profile};
 use veloce_tools::Doomed;
 
-use crate::config::{bot_text, parse_bot};
+use crate::config::{bot_files, bot_text, parse_bot};
 
 use crate::attachments::Attachments;
 use crate::config::{Config, RoomMode, RoomSpec};
@@ -776,6 +776,8 @@ pub(crate) fn retire_bot(team: &Team, config: &Config, name: &str) -> Result<Str
     // Its processes go with it.
     let processes = team.processes.as_ref();
     let _removal = processes.map(|p| p.remove(vec![Doomed::Bot(name.to_owned())]));
+    // A change being saved would write the file again.
+    let _files = bot_files();
     config.remove_bot(name).map_err(show)?;
     let mut said = vec![format!("{name} retired")];
     let after = |e: String| format!("{name} retired, but its traces are not all gone: {e}");
@@ -826,6 +828,8 @@ pub fn delete_bot(
         store.delete_bot_data(name)?;
         own.into_iter().for_each(|id| attachments.forget(id));
     }
+    // A change being saved would write the file again.
+    let _files = bot_files();
     config.remove_bot(name).map_err(show)?;
     forget_jobs(store, name)?;
     let roots: Vec<PathBuf> = std::iter::once(global)

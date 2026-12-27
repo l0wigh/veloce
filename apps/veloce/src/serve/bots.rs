@@ -141,17 +141,39 @@ fn details(config: &Config, team: &Team, name: &str) -> Result<BotDetails> {
 /// Longest role, in characters: it is written after the name.
 const ROLE_MAX: usize = 40;
 
+/// Nothing written as an empty text, no spaces around, no tool twice.
+fn tidy(mut spec: BotSpec) -> BotSpec {
+    for text in [
+        &mut spec.light_model,
+        &mut spec.judge_model,
+        &mut spec.voice,
+        &mut spec.role,
+    ] {
+        *text = text.take().filter(|text| !text.is_empty());
+    }
+    spec.role = spec
+        .role
+        .map(|role| role.trim().to_owned())
+        .filter(|role| !role.is_empty());
+    let mut tools: Vec<String> = Vec::new();
+    for tool in std::mem::take(&mut spec.tools) {
+        if !tools.contains(&tool) {
+            tools.push(tool);
+        }
+    }
+    spec.tools = tools;
+    spec
+}
+
 /// Checks what a definition holds, and tidies it.
-fn check(config: &Config, mut spec: BotSpec) -> Result<BotSpec> {
+fn check(config: &Config, spec: BotSpec) -> Result<BotSpec> {
+    let spec = tidy(spec);
     ensure!(
         config.providers.contains_key(&spec.provider),
         t!("app.bot.unknown_provider", provider = spec.provider)
     );
     ensure!(model_name(&spec.model), t!("setup.web.bad_model"));
-    for side in [&mut spec.light_model, &mut spec.judge_model] {
-        if side.as_deref() == Some("") {
-            *side = None;
-        }
+    for side in [&spec.light_model, &spec.judge_model] {
         ensure!(
             side.as_deref().is_none_or(model_name),
             t!("setup.web.bad_model")
@@ -168,17 +190,12 @@ fn check(config: &Config, mut spec: BotSpec) -> Result<BotSpec> {
         spec.context_window != Some(0),
         t!("setup.web.bad_number", field = "context_window")
     );
-    spec.voice = spec.voice.filter(|voice| !voice.is_empty());
     if let Some(voice) = &spec.voice {
         ensure!(
             catalog::voice(voice).is_some(),
             t!("voice.unknown_voice", name = voice)
         );
     }
-    spec.role = spec
-        .role
-        .map(|role| role.trim().to_owned())
-        .filter(|role| !role.is_empty());
     if let Some(role) = &spec.role {
         ensure!(
             role.chars().count() <= ROLE_MAX && !role.chars().any(char::is_control),
@@ -191,14 +208,8 @@ fn check(config: &Config, mut spec: BotSpec) -> Result<BotSpec> {
             t!("setup.web.bad_appearance", why = look.check().unwrap_err())
         );
     }
-    let mut tools: Vec<String> = Vec::new();
-    for tool in std::mem::take(&mut spec.tools) {
-        if !tools.contains(&tool) {
-            tools.push(tool);
-        }
-    }
     // Unlike the command line, `none` is not a word here: an empty list is.
-    for tool in &tools {
+    for tool in &spec.tools {
         ensure!(
             setup::TOOLS.contains(&tool.as_str()),
             t!(
@@ -208,7 +219,6 @@ fn check(config: &Config, mut spec: BotSpec) -> Result<BotSpec> {
             )
         );
     }
-    spec.tools = tools;
     Ok(spec)
 }
 
@@ -290,7 +300,12 @@ fn update(
         !of_project(&config, team, &name)?,
         t!("setup.web.project", name = name)
     );
-    let mut spec = check(&config, spec)?;
+    // With a base, checked once merged: what the sender only sent back may name
+    // a provider that is gone since.
+    let mut spec = match &base {
+        Some(_) => tidy(spec),
+        None => check(&config, spec)?,
+    };
     ensure!(
         spec.parent.is_none() || spec.parent == old.parent,
         t!("setup.web.parent")
@@ -618,6 +633,19 @@ mod tests {
         assert_eq!(now["spec"]["tools"], json!(["read"]));
         assert_eq!(now["spec"]["role"], "Dev");
         assert_eq!(now["persona_text"], "Curt.");
+
+        // Read when the bot had a provider that is gone since: not its change.
+        let mut stale = send(|spec| {
+            spec["provider"] = json!("gone");
+            spec["max_tokens"] = json!(9);
+        });
+        stale["base"]["provider"] = json!("gone");
+        let now = ask(c, "bot.update", stale).await.unwrap();
+        assert_eq!(now["spec"]["provider"], "mock");
+        assert_eq!(now["spec"]["max_tokens"], 9);
+        // A change that is not valid is still refused.
+        let bad = send(|spec| spec["provider"] = json!("nowhere"));
+        assert!(ask(c, "bot.update", bad).await.is_err());
 
         // The same settings, changed another way: refused, nothing written.
         let files = || {
