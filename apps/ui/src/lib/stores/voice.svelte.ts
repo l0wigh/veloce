@@ -120,7 +120,9 @@ export class VoiceStore implements VoiceControl {
     });
     this.awake = () => (sleep(), unwatch());
     // Without it, the first sentence only waits a little longer.
-    this.name = crypto.randomUUID();
+    // Not `randomUUID`: over plain HTTP it does not exist, and the call would
+    // stop here instead of saying that the microphone is refused.
+    this.name = Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) => n.toString(16)).join("-");
     this.told = false;
     this.client.call("voice.warm", { call: this.name }).catch(() => {});
     await call.start();

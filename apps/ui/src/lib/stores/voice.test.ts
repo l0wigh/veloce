@@ -76,6 +76,18 @@ describe("VoiceStore", () => {
     client.stop();
   });
 
+  it("begins over plain HTTP too, where there is no `randomUUID`", async () => {
+    const { getRandomValues } = crypto;
+    vi.stubGlobal("crypto", { getRandomValues: getRandomValues.bind(crypto) });
+    const { client, store, name } = setup();
+    store.status = status as never;
+    await store.begin(1);
+    expect(listening()).toBe(1);
+    expect(name()).toMatch(/^[0-9a-f-]{7,40}$/);
+    store.end();
+    client.stop();
+  });
+
   it("does not listen once left before it began", async () => {
     const { client, socket, store } = setup();
     void store.begin(1);
