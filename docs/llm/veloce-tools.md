@@ -20,7 +20,8 @@ Tools of the MCP servers a bot may use (`mcp = [...]` in its file) join these as
 Always present: `skill_load` for the built-in `veloce-*` skills, and `doc_read` (lists and
 reads the shared documents). Every bot is also offered `cron` (see below), whether its file declares any job or not; like these it is not named in `tools`. When relevant: `recall`
 (old messages), `send` and `pass` (rooms), `bot_create`, `bot_configure`, `bot_list`,
-`bot_retire` (`can_create_bots = true`). A bot consulted through `ask` gets the intersection of its tools
+`bot_retire` (`can_create_bots = true`; the retired bot leaves its rooms and loses its cron jobs,
+and it is refused, with nothing changed, if a room would be left empty). A bot consulted through `ask` gets the intersection of its tools
 and the caller's.
 
 Calls a model makes in one message run at the same time where their order cannot matter: `ask`

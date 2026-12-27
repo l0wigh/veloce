@@ -11,7 +11,7 @@ use veloce_memory::{MemoryStore, Store};
 use veloce_policy::{Access, Checkpoints};
 use veloce_proto::{BotSpec, Conversation, Profile, ToolDef};
 use veloce_providers::{Provider, QuotaCache};
-use veloce_tools::{Call, Context, Doomed, Limits, Processes, Tool, builtins_with};
+use veloce_tools::{Call, Context, Limits, Processes, Tool, builtins_with};
 
 use crate::agent::{Agent, PASS, SUBAGENT, Subagent};
 use crate::attachments::Attachments;
@@ -1008,7 +1008,7 @@ impl Tool for BotTool {
             Manage::List => def("bot_list", "List the bots.", json!({}), &[]),
             Manage::Retire => def(
                 "bot_retire",
-                "Delete a bot you created.",
+                "Delete a bot you created; it leaves its rooms, and its cron jobs go with it.",
                 json!({"name": name}),
                 &["name"],
             ),
@@ -1042,12 +1042,7 @@ impl Tool for BotTool {
                         if bot.parent.as_ref() != Some(&parent.name) {
                             return Err(format!("{name} was not created by you"));
                         }
-                        // Its processes go with it.
-                        let processes = team.processes.as_ref();
-                        let _removal =
-                            processes.map(|p| p.remove(vec![Doomed::Bot(name.to_owned())]));
-                        config.remove_bot(&name).map_err(|e| e.to_string())?;
-                        Ok(format!("{name} retired"))
+                        crate::data::retire_bot(&team, &config, &name)
                     }
                 }
             })

@@ -12,12 +12,14 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use veloce_memory::{Dump, DumpFile, Store, chat_key};
 use veloce_proto::{ContentPart, Message, Profile};
+use veloce_tools::Doomed;
 
 use crate::config::{bot_text, parse_bot};
 
 use crate::attachments::Attachments;
 use crate::config::{Config, RoomMode, RoomSpec};
 use crate::limits;
+use crate::team::Team;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -669,39 +671,137 @@ pub fn clean(global: &Path, store: &Store, attachments: &Attachments) -> Result<
         .map_err(|e| path_error(Path::new("attachments"), &e))
 }
 
-/// Removes `bot` from the rooms; returns what changed.
-fn leave_rooms(roots: &[PathBuf], bot: &str) -> Result<Vec<String>> {
-    let mut changes = Vec::new();
+/// A room file, by the name of the room.
+struct RoomFile {
+    name: String,
+    path: PathBuf,
+    room: RoomSpec,
+}
+
+/// The rooms `bot` is in, then the files that do not read, where it may be too.
+fn rooms_of(roots: &[PathBuf], bot: &str) -> (Vec<RoomFile>, Vec<String>) {
+    let (mut rooms, mut unread) = (Vec::new(), Vec::new());
     for dir in roots.iter().map(|r| r.join("rooms")) {
         for file in names(&dir) {
-            let path = dir.join(&file);
-            let Some(mut room) = std::fs::read_to_string(&path)
-                .ok()
-                .and_then(|t| toml::from_str::<RoomSpec>(&t).ok())
-            else {
+            let Some(name) = file.strip_suffix(".toml").map(str::to_owned) else {
                 continue;
             };
-            if !room.bots.iter().any(|b| b == bot) {
-                continue;
-            }
-            room.bots.retain(|b| b != bot);
-            let name = file.trim_end_matches(".toml");
-            if room.bots.is_empty() {
-                std::fs::remove_file(&path).map_err(show)?;
-                changes.push(veloce_i18n::t!("core.data.room_deleted", name = name));
-                continue;
-            }
-            if room.lead.as_deref() == Some(bot) {
-                room.lead = None;
-                if room.mode == RoomMode::Orchestrated {
-                    room.mode = RoomMode::Free;
+            let path = dir.join(&file);
+            let room = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|t| toml::from_str::<RoomSpec>(&t).ok());
+            match room {
+                Some(room) if room.bots.iter().any(|b| b == bot) => {
+                    rooms.push(RoomFile { name, path, room });
                 }
+                Some(_) => {}
+                None => unread.push(name),
             }
-            std::fs::write(&path, toml::to_string(&room).map_err(show)?).map_err(show)?;
-            changes.push(veloce_i18n::t!("core.data.left_room", name = name));
         }
     }
+    (rooms, unread)
+}
+
+/// What became of a room that a bot left.
+enum Left {
+    /// It was alone there.
+    Deleted(String),
+    Smaller(String),
+    /// It led it: everyone speaks there now.
+    Freed(String),
+}
+
+/// Removes `bot` from the rooms.
+fn leave_rooms(roots: &[PathBuf], bot: &str) -> Result<Vec<Left>> {
+    let mut changes = Vec::new();
+    for RoomFile {
+        name,
+        path,
+        mut room,
+    } in rooms_of(roots, bot).0
+    {
+        room.bots.retain(|b| b != bot);
+        if room.bots.is_empty() {
+            std::fs::remove_file(&path).map_err(show)?;
+            changes.push(Left::Deleted(name));
+            continue;
+        }
+        let mut change = Left::Smaller(name.clone());
+        if room.lead.as_deref() == Some(bot) {
+            room.lead = None;
+            if room.mode == RoomMode::Orchestrated {
+                room.mode = RoomMode::Free;
+                change = Left::Freed(name);
+            }
+        }
+        std::fs::write(&path, toml::to_string(&room).map_err(show)?).map_err(show)?;
+        changes.push(change);
+    }
     Ok(changes)
+}
+
+/// Its cron jobs were tables of its file: they go with it, and a bot created
+/// later under the same name does not find them again. Returns how many.
+fn forget_jobs(store: &Store, bot: &str) -> Result<usize> {
+    let jobs = store.cronjobs()?.into_iter().filter(|job| job.bot == bot);
+    let mut forgotten = 0;
+    for job in jobs {
+        store.delete_cronjob(&job.id)?;
+        forgotten += 1;
+    }
+    Ok(forgotten)
+}
+
+/// Deletes a bot on behalf of the bot that created it, and says what changed,
+/// in English for the model. Conversations and memories stay. A room that would
+/// be left empty is not a bot's to delete: refused then, with nothing changed.
+pub(crate) fn retire_bot(team: &Team, config: &Config, name: &str) -> Result<String> {
+    let roots: Vec<PathBuf> = std::iter::once(&team.global)
+        .chain(&team.project)
+        .cloned()
+        .collect();
+    let (rooms, unread) = rooms_of(&roots, name);
+    let alone: Vec<&str> = rooms
+        .iter()
+        .filter(|r| r.room.bots.iter().all(|b| b == name))
+        .map(|r| r.name.as_str())
+        .collect();
+    if !alone.is_empty() {
+        return Err(format!(
+            "{name} is the only bot of these rooms: {}. Retiring it would delete them, which is \
+             for the human to decide: nothing was changed, tell the human",
+            alone.join(", ")
+        ));
+    }
+    // Its processes go with it.
+    let processes = team.processes.as_ref();
+    let _removal = processes.map(|p| p.remove(vec![Doomed::Bot(name.to_owned())]));
+    config.remove_bot(name).map_err(show)?;
+    let mut said = vec![format!("{name} retired")];
+    let after = |e: String| format!("{name} retired, but its traces are not all gone: {e}");
+    if let Some(store) = &team.store {
+        match forget_jobs(store, name).map_err(after)? {
+            0 => {}
+            n => said.push(format!("cron jobs deleted: {n}")),
+        }
+    }
+    for left in leave_rooms(&roots, name).map_err(after)? {
+        said.push(match left {
+            Left::Deleted(room) => format!("room {room} deleted (empty)"),
+            Left::Smaller(room) => format!("removed from room {room}"),
+            Left::Freed(room) => format!(
+                "removed from room {room}, which it led: its mode is now `free`, everyone \
+                 speaks there"
+            ),
+        });
+    }
+    if !unread.is_empty() {
+        said.push(format!(
+            "these room files do not read and were left as they are: {}",
+            unread.join(", ")
+        ));
+    }
+    Ok(said.join("\n"))
 }
 
 /// Deletes a bot, and with `data` its conversations and memories.
@@ -727,14 +827,16 @@ pub fn delete_bot(
         own.into_iter().for_each(|id| attachments.forget(id));
     }
     config.remove_bot(name).map_err(show)?;
-    // Its cron jobs were tables of its file: they go with it, and a bot
-    // created later under the same name does not find them again.
-    for job in store.cronjobs()?.into_iter().filter(|job| job.bot == name) {
-        store.delete_cronjob(&job.id)?;
-    }
+    forget_jobs(store, name)?;
     let roots: Vec<PathBuf> = std::iter::once(global)
         .chain(project)
         .map(Path::to_owned)
         .collect();
-    leave_rooms(&roots, name)
+    let said = |left| match left {
+        Left::Deleted(name) => veloce_i18n::t!("core.data.room_deleted", name = name),
+        Left::Smaller(name) | Left::Freed(name) => {
+            veloce_i18n::t!("core.data.left_room", name = name)
+        }
+    };
+    Ok(leave_rooms(&roots, name)?.into_iter().map(said).collect())
 }

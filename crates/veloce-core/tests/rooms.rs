@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use futures::stream;
 use serde_json::{Value, json};
+use veloce_core::hub::Hub;
 use veloce_core::{Handle, Room, RoomMode, RoomSpec, Session, Team};
 use veloce_proto::{Command, ContentPart, Event, ToolCall};
 use veloce_providers::{Chunk, ChunkStream, Provider, Request};
@@ -467,6 +468,88 @@ async fn bot_configure_is_limited_to_children_and_own_rights() {
     // The shared persona survives the deletion of one of its users.
     config.remove_bot("other").unwrap();
     assert!(home.join("personas/shared.md").exists());
+}
+
+/// What `bot_retire` answers to `boss` for `kid`, a bot it created with a cron
+/// job, and what is then left of its jobs. `rooms` is `(name, content)`.
+async fn retire(test: &str, rooms: &[(&str, &str)]) -> (Team, PathBuf, (String, bool), usize) {
+    let kid = "parent='boss'\n[[cron]]\nname='daily'\nschedule='0 9 * * *'\nprompt='go'\n";
+    let bots = [
+        ("boss", "tools=['read']\ncan_create_bots=true\n"),
+        ("kid", kid),
+        ("other", &kid.replace("boss", "someone")),
+    ];
+    let (mut team, script, home) = team(test, &bots);
+    let store = team.open_store().unwrap();
+    Arc::new(Hub::new(team.clone())).sync_cronjobs().unwrap();
+    assert_eq!(store.cronjobs().unwrap().len(), 2);
+    std::fs::create_dir_all(home.join("rooms")).unwrap();
+    for (name, content) in rooms {
+        std::fs::write(home.join(format!("rooms/{name}.toml")), content).unwrap();
+    }
+    script.plan(
+        "boss",
+        [
+            Step::Call("bot_retire", json!({"name": "other"})),
+            Step::Call("bot_retire", json!({"name": "kid"})),
+            Step::Say("ok"),
+        ],
+    );
+    let mut session = Session::from_team(team.clone(), "boss").unwrap().spawn();
+    send(&session, "go").await;
+    while !session.events.recv().await.unwrap().ends_turn() {}
+    let mut results = tool_results(script.requests("boss").last().unwrap());
+    // Never one that another bot created.
+    assert!(results[0].1 && home.join("bots/other.toml").exists());
+    let jobs = store.cronjobs().unwrap();
+    assert!(jobs.iter().any(|job| job.bot == "other"));
+    (team, home, results.remove(1), jobs.len() - 1)
+}
+
+#[tokio::test]
+async fn a_retired_bot_leaves_its_rooms_and_its_jobs() {
+    let rooms = [
+        ("broken", "bots=["),
+        (
+            "led",
+            "bots=['boss','kid']\nmode='orchestrated'\nlead='kid'\n",
+        ),
+        ("pair", "bots=['boss','kid']\n"),
+        ("without", "bots=['boss']\n"),
+    ];
+    let (team, home, (said, is_error), jobs) = retire("retire", &rooms).await;
+    assert!(!is_error, "{said}");
+    assert_eq!(jobs, 0);
+    assert!(!home.join("bots/kid.toml").exists());
+    let config = team.config().unwrap();
+    for name in ["led", "pair", "without"] {
+        let room = config.room(name).unwrap();
+        assert_eq!(room.bots, ["boss"], "{name}");
+        assert!(room.mode == RoomMode::Free && room.lead.is_none());
+    }
+    let broken = std::fs::read_to_string(home.join("rooms/broken.toml")).unwrap();
+    assert_eq!(broken, "bots=[");
+    let lines: Vec<&str> = said.lines().collect();
+    assert_eq!(lines[..2], ["kid retired", "cron jobs deleted: 1"]);
+    assert!(lines[2].contains("room led") && lines[2].contains("`free`"));
+    assert_eq!(lines[3], "removed from room pair");
+    assert!(lines[4].ends_with("left as they are: broken"));
+    assert_eq!(lines.len(), 5);
+}
+
+#[tokio::test]
+async fn a_bot_alone_in_a_room_is_not_retired_by_another() {
+    let rooms = [
+        ("pair", "bots=['boss','kid']\n"),
+        ("solo", "bots=['kid']\n"),
+    ];
+    let (team, home, (said, is_error), jobs) = retire("retire-solo", &rooms).await;
+    assert!(is_error && said.contains("solo") && !said.contains("pair"));
+    assert_eq!(jobs, 1);
+    assert!(home.join("bots/kid.toml").exists());
+    let config = team.config().unwrap();
+    assert_eq!(config.room("solo").unwrap().bots, ["kid"]);
+    assert_eq!(config.room("pair").unwrap().bots, ["boss", "kid"]);
 }
 
 /// A `[[cron]]` table that does not read is left out on load: a change that
