@@ -12,7 +12,10 @@ for (const [name, device] of [["phone", PHONE], ["desktop", DESKTOP]] as const) 
         {},
         `[providers.local]\nkind = "openai"\nbase_url = "${service.url}"\napi_key_env = "LOCAL_API_KEY"\n`,
       );
-      const page = await browsers.paired(device);
+      // Not `paired`: it waits for the navigation, and a phone hides it as soon
+      // as the setup opens.
+      const page = await browsers.open(device);
+      await page.goto(await veloce.openLink());
       await expect(page).toHaveURL(/\/setup$/);
       await page.getByRole("button", { name: /^local/ }).click();
       await page.getByLabel("API key").fill("sk-test");
