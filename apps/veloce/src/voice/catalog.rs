@@ -186,6 +186,32 @@ fn piece(path: &str, url: &str, size: u64, sha256: &str) -> Piece {
     }
 }
 
+/// The program of Pocket TTS: each language has its own, to need no other.
+fn pocket_program() -> Piece {
+    Piece {
+        unpack: Some(vec!["*/LICENSE".into(), "*/pocket-tts".into()]),
+        ..piece(
+            "program.tar.gz",
+            "https://github.com/kyutai-labs/pocket-tts/releases/download/v4.0.1/pocket-tts-3.3.0-x86_64-unknown-linux-gnu.tar.gz",
+            8_641_335,
+            "9abff0aa138a804e44052952d8c3bdaae247fb267ca8f4b83fe178897d1a0559",
+        )
+    }
+}
+
+/// Name of the program of Pocket TTS, in the folder of a language.
+pub const PROGRAM: &str = "pocket-tts";
+
+/// Where the program is for the language installed in `dir`. The first
+/// English packages came without it, and run that of French, beside.
+pub fn program(dir: &Path) -> PathBuf {
+    let own = dir.join(PROGRAM);
+    if own.exists() {
+        return own;
+    }
+    dir.with_file_name(slug(VoicePackage::Pocket)).join(PROGRAM)
+}
+
 pub fn package(id: VoicePackage) -> Package {
     let keep = |members: &[&str]| Some(members.iter().map(|m| (*m).to_owned()).collect());
     match id {
@@ -216,15 +242,7 @@ pub fn package(id: VoicePackage) -> Package {
             ],
         },
         VoicePackage::Pocket => {
-            let mut pieces = vec![Piece {
-                unpack: keep(&["*/LICENSE", "*/pocket-tts"]),
-                ..piece(
-                    "program.tar.gz",
-                    "https://github.com/kyutai-labs/pocket-tts/releases/download/v4.0.1/pocket-tts-3.3.0-x86_64-unknown-linux-gnu.tar.gz",
-                    8_641_335,
-                    "9abff0aa138a804e44052952d8c3bdaae247fb267ca8f4b83fe178897d1a0559",
-                )
-            }];
+            let mut pieces = vec![pocket_program()];
             pieces.extend(language(
                 "french",
                 (
@@ -246,10 +264,9 @@ pub fn package(id: VoicePackage) -> Package {
                 pieces,
             }
         }
-        VoicePackage::PocketEnglish => Package {
-            id,
-            version: "pocket-tts-4.0.1/english".into(),
-            pieces: language(
+        VoicePackage::PocketEnglish => {
+            let mut pieces = vec![pocket_program()];
+            pieces.extend(language(
                 "english",
                 (
                     "a7056f505a4a8ca72d8b5fb1440071d6f1a35739",
@@ -263,8 +280,13 @@ pub fn package(id: VoicePackage) -> Package {
                 ),
                 "a7056f505a4a8ca72d8b5fb1440071d6f1a35739",
                 |v| v.3,
-            ),
-        },
+            ));
+            Package {
+                id,
+                version: "pocket-tts-4.0.1/english".into(),
+                pieces,
+            }
+        }
     }
 }
 
@@ -292,15 +314,13 @@ pub fn launch(id: VoicePackage, dir: &Path) -> io::Result<Launch> {
             ready: "/".into(),
         }),
         VoicePackage::Pocket => pocket(
-            dir.join("pocket-tts"),
+            dir.join(PROGRAM),
             dir,
             "french.yaml",
             include_str!("pocket-french.yaml"),
         ),
-        // The program is that of the French package, installed beside.
         VoicePackage::PocketEnglish => pocket(
-            dir.with_file_name(slug(VoicePackage::Pocket))
-                .join("pocket-tts"),
+            program(dir),
             dir,
             "english.yaml",
             include_str!("pocket-english.yaml"),

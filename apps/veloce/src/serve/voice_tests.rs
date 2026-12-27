@@ -258,7 +258,6 @@ fn install_pocket(server: &Running, ids: &[VoicePackage]) {
         std::fs::create_dir_all(dir.join("voices")).unwrap();
         std::fs::write(dir.join("version"), catalog::package(*id).version).unwrap();
     }
-    let script = root.join("pocket/pocket-tts");
     let test = std::env::current_exe().unwrap();
     let text = format!(
         "#!/bin/sh\n\
@@ -267,8 +266,11 @@ fn install_pocket(server: &Running, ids: &[VoicePackage]) {
          exec '{}' --ignored --nocapture --exact voice::engine::tests::fake_engine\n",
         test.display()
     );
-    std::fs::write(&script, text).unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for id in ids {
+        let script = root.join(catalog::slug(*id)).join(catalog::PROGRAM);
+        std::fs::write(&script, &text).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
 }
 
 /// What the fake engines were asked, in the order of the sound.
@@ -373,4 +375,44 @@ async fn english_is_said_by_its_own_engine_if_installed() {
     assert!(engines.running(VoicePackage::PocketEnglish).await);
     server.server.voice.shutdown().await;
     assert!(!engines.running(VoicePackage::PocketEnglish).await);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn english_alone_says_it_all() {
+    let (server, both) = with_config("voice-english-alone", "").await;
+    install_pocket(&server, &[VoicePackage::PocketEnglish]);
+    let parts = said(
+        &server,
+        &both,
+        json!({"text": "Bonjour. How are you today?"}),
+    )
+    .await;
+    assert_eq!(parts.len(), 1, "{parts:?}");
+    assert_eq!(parts[0].0, "english.yaml");
+    server.server.voice.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_installation_is_given_up_when_removed() {
+    let (server, _) = with_config("voice-cancel", "").await;
+    let (out, mut answers) = tokio::sync::mpsc::channel(8);
+    let mut client = super::super::rpc::Client::new(server.server.clone(), out, None);
+    let voice = &server.server.voice;
+    let id = VoicePackage::PocketEnglish;
+    let state = veloce_proto::VoiceInstall::Installing { received: 5 };
+    voice.installs().insert(id, state);
+    let (held, ended) = tokio::sync::oneshot::channel::<()>();
+    let download = tokio::spawn(async move {
+        let _held = held;
+        std::future::pending::<()>().await;
+    });
+    voice.downloads().insert(id, download);
+    let ask = json!({"jsonrpc": "2.0", "id": 1, "method": "voice.remove",
+        "params": {"package": "pocket_english"}});
+    client.handle(&ask.to_string()).await;
+    assert!(answers.recv().await.is_some());
+    assert!(!voice.installing(id));
+    let gone = timeout(Duration::from_secs(5), ended).await;
+    assert!(gone.unwrap().is_err(), "the download went on");
 }

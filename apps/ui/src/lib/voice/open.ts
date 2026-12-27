@@ -1,4 +1,5 @@
 // The ears and the mouth of the engines chosen in the settings.
+import type { VoicePackage } from "../proto/VoicePackage";
 import type { VoiceSide } from "../proto/VoiceSide";
 import type { VoiceStatus } from "../proto/VoiceStatus";
 import { prefs } from "../stores/prefs.svelte";
@@ -16,8 +17,9 @@ function tag(side: VoiceSide): string {
   return language === "fr" ? "fr-FR" : language === "en" ? "en-US" : language;
 }
 
-function installed(status: VoiceStatus, id: "whisper" | "pocket") {
-  if (status.packages.find((p) => p.package === id)?.install.state !== "installed") {
+/** One of these packages is enough. */
+function installed(status: VoiceStatus, ...ids: VoicePackage[]) {
+  if (!status.packages.some((p) => ids.includes(p.package) && p.install.state === "installed")) {
     throw new CallError("no_engine");
   }
 }
@@ -45,7 +47,7 @@ export function openMouth(status: VoiceStatus, who: Speaking = {}): Mouth {
     if (!canSpeak()) throw new CallError("no_engine");
     return new BrowserMouth(tag(status.output), status.output.voice);
   }
-  if (status.output.engine === "local") installed(status, "pocket");
+  if (status.output.engine === "local") installed(status, "pocket", "pocket_english");
   return new ServerMouth({ player: openPlayer, speak: (text, signal) => speak(text, signal, who) });
 }
 

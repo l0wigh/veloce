@@ -52,6 +52,8 @@ pub struct Voice {
     http: reqwest::Client,
     /// Installations under way, and why the last ones failed.
     installs: Mutex<HashMap<VoicePackage, VoiceInstall>>,
+    /// What does the installations, to give one up.
+    downloads: Mutex<HashMap<VoicePackage, tokio::task::JoinHandle<()>>>,
     /// Held while the settings are written.
     saving: Mutex<()>,
     /// The voice files for Pocket TTS, served once another voice is asked.
@@ -68,6 +70,7 @@ impl Voice {
                 .connect_timeout(CONNECT)
                 .build()?,
             installs: Mutex::default(),
+            downloads: Mutex::default(),
             saving: Mutex::default(),
             files: tokio::sync::Mutex::default(),
         })
@@ -79,11 +82,30 @@ impl Voice {
         self.files.lock().await.take();
     }
 
-    fn installs(&self) -> MutexGuard<'_, HashMap<VoicePackage, VoiceInstall>> {
+    pub(super) fn installs(&self) -> MutexGuard<'_, HashMap<VoicePackage, VoiceInstall>> {
         self.installs.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn installing(&self, id: VoicePackage) -> bool {
+    pub(super) fn downloads(
+        &self,
+    ) -> MutexGuard<'_, HashMap<VoicePackage, tokio::task::JoinHandle<()>>> {
+        self.downloads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Gives up an installation under way.
+    async fn cancel(&self, id: VoicePackage) {
+        let download = self.downloads().remove(&id);
+        if let Some(download) = download {
+            download.abort();
+            // Its end lets go of the folder.
+            let _ = download.await;
+            self.installs().remove(&id);
+        }
+    }
+
+    pub(super) fn installing(&self, id: VoicePackage) -> bool {
         matches!(
             self.installs().get(&id),
             Some(VoiceInstall::Installing { .. })
@@ -164,15 +186,8 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
         }
         "voice.remove" => {
             let id = package()?;
-            if server.voice.installing(id) {
-                return Err(anyhow!(t!("voice.busy")).into());
-            }
+            server.voice.cancel(id).await;
             server.voice.engines.stop(id).await;
-            // English runs the program of the French package.
-            if id == VoicePackage::Pocket {
-                let english = VoicePackage::PocketEnglish;
-                server.voice.engines.stop(english).await;
-            }
             let root = root(server);
             tokio::task::spawn_blocking(move || install::remove(&root, id)).await??;
             server.voice.installs().remove(&id);
@@ -246,6 +261,7 @@ fn begin_install(server: &Arc<Server>, id: VoicePackage) -> Result<()> {
     if !catalog::supported() {
         bail!(t!("voice.unsupported"));
     }
+    let mut downloads = server.voice.downloads();
     {
         let mut installs = server.voice.installs();
         if matches!(installs.get(&id), Some(VoiceInstall::Installing { .. })) {
@@ -254,7 +270,7 @@ fn begin_install(server: &Arc<Server>, id: VoicePackage) -> Result<()> {
         installs.insert(id, VoiceInstall::Installing { received: 0 });
     }
     let server = server.clone();
-    tokio::spawn(async move {
+    let download = tokio::spawn(async move {
         // The version it replaces, if any.
         server.voice.engines.stop(id).await;
         let mut told = Instant::now();
@@ -281,6 +297,7 @@ fn begin_install(server: &Arc<Server>, id: VoicePackage) -> Result<()> {
         };
         let _ = tell(&server);
     });
+    downloads.insert(id, download);
     Ok(())
 }
 
@@ -288,10 +305,13 @@ fn begin_install(server: &Arc<Server>, id: VoicePackage) -> Result<()> {
 /// failure is told when the engine is needed.
 fn warm(server: &Arc<Server>) -> Result<()> {
     let voice = config(server)?;
-    for (id, side) in [
-        (VoicePackage::Whisper, voice.input),
-        (VoicePackage::Pocket, voice.output),
-    ] {
+    let speaks =
+        if !ready(server, VoicePackage::Pocket) && ready(server, VoicePackage::PocketEnglish) {
+            VoicePackage::PocketEnglish
+        } else {
+            VoicePackage::Pocket
+        };
+    for (id, side) in [(VoicePackage::Whisper, voice.input), (speaks, voice.output)] {
         if side.engine == VoiceEngine::Local {
             let server = server.clone();
             tokio::spawn(async move { local(&server, id).await.map(drop) });
@@ -413,23 +433,22 @@ async fn voice_url(
 }
 
 /// What says each part of a text with the local engines, and what holds them.
-/// Without the English package, French says it all.
+/// With one language installed, it says it all.
 async fn local_parts(
     server: &Server,
     text: &str,
     voice: &str,
 ) -> Result<(Vec<(Speaker, String)>, Vec<Lease>), Refused> {
-    let english = ready(server, VoicePackage::PocketEnglish);
-    let texts = if english {
-        tongue::split(text)
-    } else {
-        vec![(Tongue::French, text.to_owned())]
+    let french = ready(server, VoicePackage::Pocket);
+    let texts = match (french, ready(server, VoicePackage::PocketEnglish)) {
+        (true, true) => tongue::split(text),
+        (true, false) => vec![(Tongue::French, text.to_owned())],
+        (false, true) => vec![(Tongue::English, text.to_owned())],
+        (false, false) => {
+            let name = "Pocket TTS";
+            return Err(Refused::Unusable(t!("voice.not_installed", name = name)));
+        }
     };
-    // The French package holds the program of both: nothing without it.
-    if !ready(server, VoicePackage::Pocket) {
-        let name = catalog::name(VoicePackage::Pocket);
-        return Err(Refused::Unusable(t!("voice.not_installed", name = name)));
-    }
     let mut leases = Vec::new();
     let mut parts = Vec::new();
     for (tongue, text) in texts {

@@ -46,7 +46,9 @@ fn staging(root: &Path, id: VoicePackage) -> PathBuf {
 
 /// Whether this version of the package is installed.
 pub fn installed(root: &Path, package: &Package) -> bool {
-    is_version(&folder(root, package.id), package)
+    let folder = folder(root, package.id);
+    is_version(&folder, package)
+        && (package.id != VoicePackage::PocketEnglish || catalog::program(&folder).exists())
 }
 
 fn is_version(dir: &Path, package: &Package) -> bool {
@@ -77,7 +79,7 @@ pub async fn install(
     if installed(root, package) {
         return Ok(());
     }
-    let _lock = lock(root, package.id)?;
+    let lock = lock(root, package.id)?;
     let staging = staging(root, package.id);
     if !is_version(&staging, package) {
         remove_dir(&staging)?;
@@ -103,7 +105,12 @@ pub async fn install(
         progress(before);
     }
     let (package, root) = (package.clone(), root.to_owned());
-    tokio::task::spawn_blocking(move || put_in_place(&root, &staging, &package)).await?
+    tokio::task::spawn_blocking(move || {
+        // Kept to the end, even if who waits for it gives up.
+        let _lock = lock;
+        put_in_place(&root, &staging, &package)
+    })
+    .await?
 }
 
 /// Downloads a piece, unless a former attempt did.
@@ -303,9 +310,25 @@ pub fn remove(root: &Path, id: VoicePackage) -> Result<bool> {
         return Ok(false);
     }
     let _lock = lock(root, id)?;
+    if id == VoicePackage::Pocket {
+        leave_program(root)?;
+    }
     let folder = remove_dir(&folder(root, id))?;
     let staging = remove_dir(&staging(root, id))?;
     Ok(folder || staging)
+}
+
+/// French goes: an English package without the program takes it.
+fn leave_program(root: &Path) -> Result<()> {
+    let french = folder(root, VoicePackage::Pocket);
+    let english = folder(root, VoicePackage::PocketEnglish);
+    let needed = english.join(VERSION).exists() && !english.join(catalog::PROGRAM).exists();
+    for file in ["LICENSE", catalog::PROGRAM] {
+        if needed && french.join(file).exists() {
+            fs::rename(french.join(file), english.join(file))?;
+        }
+    }
+    Ok(())
 }
 
 fn remove_dir(path: &Path) -> Result<bool> {

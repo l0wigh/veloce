@@ -162,3 +162,28 @@ async fn one_at_a_time() {
     drop(held);
     install(&dir.0, &package, |_| {}).await.unwrap();
 }
+
+#[test]
+fn a_language_goes_without_the_other() {
+    let dir = folder_of("languages");
+    let root = &dir.0;
+    let (french, english) = (VoicePackage::Pocket, VoicePackage::PocketEnglish);
+    let has = |id| installed(root, &catalog::package(id));
+    for id in [french, english] {
+        fs::create_dir_all(folder(root, id)).unwrap();
+        fs::write(folder(root, id).join(VERSION), catalog::package(id).version).unwrap();
+    }
+    // As first installed: only French holds the program.
+    assert!(!has(english));
+    fs::write(folder(root, french).join("pocket-tts"), "program").unwrap();
+    assert!(has(french) && has(english));
+    assert!(remove(root, french).unwrap());
+    assert!(!has(french) && has(english));
+    let own = folder(root, english).join("pocket-tts");
+    assert_eq!(catalog::program(&folder(root, english)), own);
+    // And each one downloads it.
+    for id in [french, english] {
+        let pieces = catalog::package(id).pieces;
+        assert_eq!(pieces.iter().filter(|p| p.unpack.is_some()).count(), 1);
+    }
+}

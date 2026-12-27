@@ -1655,7 +1655,7 @@ pub enum VoicePackage {
     Whisper,
     /// Speaks: Pocket TTS of Kyutai, in French.
     Pocket,
-    /// Speaks English, with the program of `Pocket`.
+    /// Speaks: Pocket TTS, in English.
     PocketEnglish,
 }
 

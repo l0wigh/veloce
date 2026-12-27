@@ -9,6 +9,7 @@
   import { openMic } from "../../lib/voice/mic";
   import type { VoiceControl } from "../../lib/voice/types";
   import { loudness } from "../../lib/voice/wav";
+  import Fold from "./Fold.svelte";
   import { t } from "./voiceMessages";
 
   // The voice of the server: what is installed, what listens, what speaks.
@@ -22,6 +23,22 @@
   const engines = $derived(
     (["local", "openai", "browser"] as const).map((value) => ({ value, label: t(`engine_${value}`) })),
   );
+
+  /** Each in its own words; the sentence is how the server knows the language. */
+  const LANGUAGES = [
+    { package: "pocket", code: "fr", name: "Français", sample: "Bonjour, voici la voix que tu entendras pendant nos appels." },
+    { package: "pocket_english", code: "en", name: "English", sample: "Hello, this is the voice you will hear during our calls." },
+  ] as const;
+  /** That of the interface first. */
+  const languages = $derived(
+    [...LANGUAGES].sort((a, b) => Number(b.code === prefs.locale) - Number(a.code === prefs.locale)),
+  );
+  const speaks = $derived(
+    LANGUAGES.some((l) => status?.packages.some((p) => p.package === l.package && p.install.state === "installed")),
+  );
+  /** Unfolded from the start when a side is not that of this server. */
+  let advanced = $state<boolean>();
+  const elsewhere = $derived(!!status && SIDES.some((name) => status[name].engine !== "local"));
 
   /** The other server being filled in, kept here until it can work. */
   type Draft = { url: string; api_key_env: string; model: string };
@@ -141,6 +158,68 @@
     );
 </script>
 
+{#snippet row(p: VoicePackageStatus, code: string, title: string, note: string, sample?: string)}
+  {@const state = p.install.state}
+  <div class="item" data-package={p.package}>
+    <span class="code" class:on={state === "installed"} aria-hidden="true">{code}</span>
+    <div class="what">
+      <strong>{title}</strong>
+      <span class="muted">
+        {#if state === "installed"}<span class="ok">{t("installed")}</span> · {:else if p.install.state === "installing"}{t("installing")}
+          {percent(p, p.install.received)} · {/if}{megabytes(p.size)}{note && ` · ${note}`}
+      </span>
+      {#if state === "unsupported"}<span class="muted">{t("unsupported_here")}</span>{/if}
+    </div>
+    <div class="acts">
+      {#if state === "installed"}
+        {#if sample && status?.output.engine === "local"}
+          <Button
+            small
+            aria-label={t("of", { action: t("play"), name: title })}
+            busy={busy === `play-${p.package}`}
+            onclick={() => run(`play-${p.package}`, () => voice.sample(sample))}
+          >
+            {t("play")}
+          </Button>
+        {/if}
+        <Button
+          small
+          aria-label={t("of", { action: t("remove"), name: title })}
+          busy={busy === p.package}
+          onclick={() => run(p.package, () => voice.remove(p.package))}
+        >
+          {t("remove")}
+        </Button>
+      {:else if state === "installing"}
+        <Button
+          small
+          aria-label={t("of", { action: t("cancel"), name: title })}
+          busy={busy === p.package}
+          onclick={() => run(p.package, () => voice.remove(p.package))}
+        >
+          {t("cancel")}
+        </Button>
+      {:else if state !== "unsupported"}
+        {@const action = t(state === "failed" ? "retry" : "install")}
+        <Button
+          small
+          variant="primary"
+          aria-label={t("of", { action, name: title })}
+          busy={busy === p.package}
+          onclick={() => run(p.package, () => voice.install(p.package))}
+        >
+          {action}
+        </Button>
+      {/if}
+    </div>
+    {#if p.install.state === "installing"}
+      <progress max={p.size} value={p.install.received} aria-label={title}></progress>
+    {:else if p.install.state === "failed"}
+      <div class="wide"><Notice tone="danger" role="alert">{p.install.message}</Notice></div>
+    {/if}
+  </div>
+{/snippet}
+
 {#if voice.failed}
   <Notice tone="danger" role="alert">
     {voice.failed}
@@ -151,131 +230,56 @@
 {#if !status}
   {#if !voice.failed}<p class="muted">{t("loading")}</p>{/if}
 {:else}
-  <Section title={t("engines")}>
-    <p class="muted">{t("engines_help")}</p>
-    {#each status.packages as p (p.package)}
-      <Card data-package={p.package}>
-        <div class="stack">
-          <div class="head">
-            <strong>{p.name}</strong>
-            <span class="muted">{t(`role_${p.package}`)} · {megabytes(p.size)}</span>
-          </div>
-          {#if p.install.state === "installed"}
-            <div class="row">
-              <span class="ok">{t("installed")}</span>
-              <Button small busy={busy === p.package} onclick={() => run(p.package, () => voice.remove(p.package))}>
-                {t("remove")}
-              </Button>
-            </div>
-          {:else if p.install.state === "installing"}
-            <progress max={p.size} value={p.install.received} aria-label={p.name}></progress>
-            <span class="muted">{t("installing")} {percent(p, p.install.received)}</span>
-          {:else if p.install.state === "unsupported"}
-            <span class="muted">{t("unsupported_here")}</span>
-          {:else}
-            {#if p.install.state === "failed"}
-              <Notice tone="danger" role="alert">{p.install.message}</Notice>
-            {/if}
-            <div class="row">
-              {#if p.install.state === "absent"}<span class="muted">{t("absent")}</span>{/if}
-              <Button small busy={busy === p.package} onclick={() => run(p.package, () => voice.install(p.package))}>
-                {p.install.state === "failed" ? t("retry") : t("install")}
-              </Button>
-            </div>
-          {/if}
-        </div>
-      </Card>
-    {/each}
+  <Section title={t("languages")}>
+    <p class="muted">{t("languages_help")}</p>
+    {#if status.output.engine !== "local"}<p class="muted">{t("languages_unused")}</p>{/if}
+    <Card class="rows">
+      {#each languages as l (l.package)}
+        {@const p = status.packages.find((p) => p.package === l.package)}
+        {#if p}{@render row(p, l.code.toUpperCase(), l.name, l.code === prefs.locale ? t("interface_language") : "", l.sample)}{/if}
+      {/each}
+    </Card>
   </Section>
 
-  {#each SIDES as name (name)}
-    {@const side = status[name]}
-    {@const draft = drafts[name] ?? (side.engine === "openai" ? blank(side) : undefined)}
-    <Section title={t(`side_${name}`)}>
-      <Card>
-        <div class="stack">
-          <label class="field">
-            <span>{t("engine")}</span>
-            <select
-              name="{name}-engine"
-              value={drafts[name] ? "openai" : side.engine}
-              disabled={busy === name}
-              onchange={(e) => choose(name, e.currentTarget.value as VoiceEngine)}
-            >
-              {#each engines as option (option.value)}
-                <option value={option.value}>{option.label}</option>
-              {/each}
-            </select>
-          </label>
-
-          {#if draft}
-            {#if name === "input"}<p class="muted">{t("leaves_input")}</p>{:else}<p class="muted">{t("leaves_output")}</p>{/if}
-            <form
-              class="stack"
-              onsubmit={(e) => {
-                e.preventDefault();
-                save(name, draft);
-              }}
-            >
-              <Input
-                name="{name}-url"
-                type="url"
-                label={t("url")}
-                value={draft.url}
-                oninput={(e) => edit(name, { ...draft, url: e.currentTarget.value })}
-                required
-              />
-              <Input
-                name="{name}-api-key-env"
-                label={t("key_env")}
-                hint={t("key_env_help")}
-                value={draft.api_key_env}
-                oninput={(e) => edit(name, { ...draft, api_key_env: e.currentTarget.value })}
-                autocomplete="off"
-                mono
-              />
-              <Input
-                name="{name}-model"
-                label={t("model")}
-                value={draft.model}
-                oninput={(e) => edit(name, { ...draft, model: e.currentTarget.value })}
-              />
-              <div>
-                <Button type="submit" variant="primary" busy={busy === name} disabled={!draft.url.trim()}>
-                  {t("save")}
-                </Button>
-              </div>
-            </form>
-          {:else if side.engine === "browser"}
-            <p class="muted">{t("browser_help")}</p>
+  <Section title={t("general_voice")}>
+    <Card>
+      <div class="stack">
+        {#if status.output.engine === "local" && !speaks}
+          <p class="muted">{t("no_language")}</p>
+        {:else}
+          {#if status.output.engine === "local"}
+            <label class="field">
+              <span>{t("voice_name")}</span>
+              <select
+                name="output-voice"
+                value={status.output.voice ?? status.voices[0] ?? ""}
+                disabled={busy === "voice"}
+                onchange={(e) => chooseVoice(e.currentTarget.value)}
+              >
+                {#each status.voices as v (v)}
+                  <option value={v}>{v}</option>
+                {/each}
+              </select>
+            </label>
+            <p class="muted">{t("general_voice_help")}</p>
           {/if}
+          <div>
+            <Button busy={busy === "sample"} onclick={() => run("sample", () => voice.sample(t("sample")))}>
+              {t("listen")}
+            </Button>
+          </div>
+        {/if}
+      </div>
+    </Card>
+  </Section>
 
-          {#if name === "output"}
-            {#if side.engine === "local" && !drafts.output}
-              <label class="field">
-                <span>{t("voice_name")}</span>
-                <select
-                  name="output-voice"
-                  value={side.voice ?? status.voices[0] ?? ""}
-                  disabled={busy === "voice"}
-                  onchange={(e) => chooseVoice(e.currentTarget.value)}
-                >
-                  {#each status.voices as v (v)}
-                    <option value={v}>{v}</option>
-                  {/each}
-                </select>
-              </label>
-            {/if}
-            <div>
-              <Button busy={busy === "sample"} onclick={() => run("sample", () => voice.sample(t("sample")))}>
-                {t("listen")}
-              </Button>
-            </div>
-          {/if}
-        </div>
-      </Card>
-    </Section>
-  {/each}
+  <Section title={t("understanding")}>
+    <Card class="rows">
+      {#each status.packages.filter((p) => p.package === "whisper") as p (p.package)}
+        {@render row(p, "Aa", t("recognition"), `${p.name} · ${t("all_languages")}`)}
+      {/each}
+    </Card>
+  </Section>
 
   <Section title={t("micro")}>
     <Card>
@@ -333,19 +337,124 @@
     </Card>
   </Section>
 
+  <Fold title={t("advanced")} bind:open={() => advanced ?? elsewhere, (open) => (advanced = open)}>
+    {#each SIDES as name (name)}
+      {@const side = status[name]}
+      {@const draft = drafts[name] ?? (side.engine === "openai" ? blank(side) : undefined)}
+      <Section title={t(`side_${name}`)}>
+        <Card>
+          <div class="stack">
+            <label class="field">
+              <span>{t("engine")}</span>
+              <select
+                name="{name}-engine"
+                value={drafts[name] ? "openai" : side.engine}
+                disabled={busy === name}
+                onchange={(e) => choose(name, e.currentTarget.value as VoiceEngine)}
+              >
+                {#each engines as option (option.value)}
+                  <option value={option.value}>{option.label}</option>
+                {/each}
+              </select>
+            </label>
+
+            {#if draft}
+              {#if name === "input"}<p class="muted">{t("leaves_input")}</p>{:else}<p class="muted">{t("leaves_output")}</p>{/if}
+              <form
+                class="stack"
+                onsubmit={(e) => {
+                  e.preventDefault();
+                  save(name, draft);
+                }}
+              >
+                <Input
+                  name="{name}-url"
+                  type="url"
+                  label={t("url")}
+                  value={draft.url}
+                  oninput={(e) => edit(name, { ...draft, url: e.currentTarget.value })}
+                  required
+                />
+                <Input
+                  name="{name}-api-key-env"
+                  label={t("key_env")}
+                  hint={t("key_env_help")}
+                  value={draft.api_key_env}
+                  oninput={(e) => edit(name, { ...draft, api_key_env: e.currentTarget.value })}
+                  autocomplete="off"
+                  mono
+                />
+                <Input
+                  name="{name}-model"
+                  label={t("model")}
+                  value={draft.model}
+                  oninput={(e) => edit(name, { ...draft, model: e.currentTarget.value })}
+                />
+                <div>
+                  <Button type="submit" variant="primary" busy={busy === name} disabled={!draft.url.trim()}>
+                    {t("save")}
+                  </Button>
+                </div>
+              </form>
+            {:else if side.engine === "browser"}
+              <p class="muted">{t("browser_help")}</p>
+            {/if}
+          </div>
+        </Card>
+      </Section>
+    {/each}
+  </Fold>
+
   <p class="muted credit">{t("credit")}</p>
 {/if}
 
 <style>
-  .head {
+  /* The rows touch the edges of their card. */
+  :global(.card.rows) {
+    padding: 0;
+  }
+  .item {
     display: flex;
     flex-wrap: wrap;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: var(--space-2);
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
+    padding: var(--space-3) var(--space-4);
   }
-  .row {
-    justify-content: space-between;
+  .item + .item {
+    border-top: 1px solid var(--border);
+  }
+  .code {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-hover);
+    color: var(--text-2);
+    font-size: var(--text-xs);
+    font-weight: 650;
+  }
+  .code.on {
+    background: var(--accent-soft);
+    color: var(--accent-text);
+  }
+  .what {
+    flex: 1 1 150px;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .what .muted {
+    font-size: var(--text-xs);
+  }
+  .acts {
+    display: flex;
+    gap: var(--space-2);
+    margin-left: auto;
+  }
+  .wide {
+    flex-basis: 100%;
   }
   .ok {
     color: var(--success-text);

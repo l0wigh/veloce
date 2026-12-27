@@ -214,10 +214,10 @@ voice = "alloy"
 ```
 
 Nothing is installed by default. The local engines are installed by the human with
-`veloce voice install whisper` (Whisper base, 92 MB), `veloce voice install pocket` (Pocket TTS,
-280 MB, French) and, for English, `veloce voice install pocket-english` (271 MB, needs `pocket`),
-on Linux x86-64 only, into `~/.veloce/voice/`. With the English package, each sentence is said in
-its language, French when in doubt. A local engine runs only while a call uses it and is stopped
+`veloce voice install whisper` (Whisper base, 92 MB) and, to speak, one package per language of
+Pocket TTS (280 MB each): `veloce voice install pocket` (French) and `veloce voice install
+pocket-english`, on Linux x86-64 only, into `~/.veloce/voice/`. One language is enough. With both,
+each sentence is said in its language, French when in doubt. A local engine runs only while a call uses it and is stopped
 after 5 minutes without use; the sound is never kept on the server. Credit: Pocket TTS and its
 voices by Kyutai, CC BY 4.0; whisper.cpp and Whisper, MIT.
 

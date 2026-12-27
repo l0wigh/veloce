@@ -39,6 +39,15 @@ describe("the engines chosen", () => {
   });
 });
 
+describe("the languages of the voice", () => {
+  it("speaks with any one of them", () => {
+    const of = status("local");
+    of.packages.push({ package: "pocket_english", name: "", size: 1, install: { state: "installed" } });
+    expect(problem(() => openMouth(of))).toBeUndefined();
+    expect(problem(() => openEars(of))).toBe("no_engine");
+  });
+});
+
 describe("the engine of the browser", () => {
   it("listens", async () => {
     const made: Recognition[] = [];

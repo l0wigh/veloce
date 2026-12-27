@@ -51,13 +51,51 @@ function change(name: string, value: string) {
 }
 
 describe("VoicePanel", () => {
-  it("shows the English package as the others", () => {
-    const of = status({ state: "installed" }, { state: "installed" });
-    of.packages.push({ package: "pocket_english", name: "Pocket TTS English", size: 271_000_000, install: { state: "absent" } });
-    const voice = panel(of);
-    expect(card("pocket_english").textContent).toContain("Parle anglais");
-    button(card("pocket_english"), "Installer")!.click();
-    expect(voice.install.mock.calls).toEqual([["pocket_english"]]);
+  const withEnglish = (french: VoiceInstall, english: VoiceInstall) => {
+    const of = status({ state: "installed" }, french);
+    of.packages.push({ package: "pocket_english", name: "Pocket TTS English", size: 280_000_000, install: english });
+    return of;
+  };
+  const order = () => [...document.querySelectorAll<HTMLElement>("[data-package]")].map((e) => e.dataset.package);
+
+  it("puts the languages on the same footing, that of the interface first", async () => {
+    const voice = panel(withEnglish({ state: "absent" }, { state: "installed" }));
+    expect(order()).toEqual(["pocket", "pocket_english", "whisper"]);
+    button(card("pocket"), "Installer : Français")!.click();
+    await settle();
+    expect(voice.install.mock.calls).toEqual([["pocket"]]);
+    expect(button(card("pocket"), "Écouter : Français")).toBeUndefined();
+    button(card("pocket_english"), "Écouter : English")!.click();
+    await settle();
+    expect((voice.sample.mock.calls as unknown as string[][])[0][0]).toContain("Hello");
+    // English alone is enough to choose a voice.
+    expect(document.querySelector('[name="output-voice"]')).not.toBeNull();
+    prefs.locale = "en";
+    flushSync();
+    expect(order()).toEqual(["pocket_english", "pocket", "whisper"]);
+  });
+
+  it("gives up a download", async () => {
+    const voice = panel(withEnglish({ state: "installed" }, { state: "installing", received: 1 }));
+    button(card("pocket_english"), "Annuler : English")!.click();
+    await settle();
+    expect(voice.remove.mock.calls).toEqual([["pocket_english"]]);
+  });
+
+  it("asks for a language before a voice", () => {
+    panel(withEnglish({ state: "absent" }, { state: "absent" }));
+    expect(document.querySelector('[name="output-voice"]')).toBeNull();
+    expect(document.body.textContent).toContain("Installe une langue");
+  });
+
+  it("folds the engines, unless another one is in use", () => {
+    panel(withEnglish({ state: "installed" }, { state: "absent" }));
+    expect(document.querySelector("details")!.open).toBe(false);
+    void unmount(shown!);
+    document.body.innerHTML = "";
+    panel({ ...withEnglish({ state: "installed" }, { state: "absent" }), output: { engine: "browser" } });
+    expect(document.querySelector("details")!.open).toBe(true);
+    expect(button(document, "Écouter : Français")).toBeUndefined();
   });
 
   it("installs nothing by itself, and says what each engine weighs", async () => {
@@ -67,9 +105,8 @@ describe("VoicePanel", () => {
     expect(card("whisper").textContent).toContain("Whisper base");
     expect(card("whisper").textContent).toMatch(/92\sMo/);
     expect(card("pocket").textContent).toMatch(/280\sMo/);
-    expect(card("whisper").textContent).toContain("Non installé");
     // Each on its own.
-    button(card("pocket"), "Installer")!.click();
+    button(card("pocket"), "Installer : Français")!.click();
     await settle();
     expect(voice.install.mock.calls).toEqual([["pocket"]]);
   });
@@ -79,19 +116,19 @@ describe("VoicePanel", () => {
     const bar = card("whisper").querySelector("progress")!;
     expect(bar.value / bar.max).toBeCloseTo(0.5, 2);
     expect(card("whisper").textContent).toMatch(/50\s%/);
-    expect(button(card("whisper"), "Installer")).toBeUndefined();
+    expect(button(card("whisper"), "Installer : Reconnaissance vocale")).toBeUndefined();
     expect(card("pocket").querySelector('[role="alert"]')!.textContent).toContain("pas de réseau");
-    expect(button(card("pocket"), "Réessayer")).toBeDefined();
+    expect(button(card("pocket"), "Réessayer : Français")).toBeDefined();
     void unmount(shown!);
     document.body.innerHTML = "";
     panel(status({ state: "unsupported" }, { state: "unsupported" }));
     expect(card("whisper").textContent).toContain("Indisponible");
-    expect(button(card("whisper"), "Installer")).toBeUndefined();
+    expect(button(card("whisper"), "Installer : Reconnaissance vocale")).toBeUndefined();
   });
 
   it("removes an engine", async () => {
     const voice = panel(status({ state: "installed" }, { state: "absent" }));
-    button(card("whisper"), "Désinstaller")!.click();
+    button(card("whisper"), "Désinstaller : Reconnaissance vocale")!.click();
     await settle();
     expect(voice.remove.mock.calls).toEqual([["whisper"]]);
   });
