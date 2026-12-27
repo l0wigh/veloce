@@ -61,6 +61,7 @@ describe("VoicePanel", () => {
   it("puts the languages on the same footing, that of the interface first", async () => {
     const voice = panel(withEnglish({ state: "absent" }, { state: "installed" }));
     expect(order()).toEqual(["pocket", "pocket_english", "whisper"]);
+    expect(card("pocket_english").textContent).toMatch(/Installé · 280\sMo/);
     button(card("pocket"), "Installer : Français")!.click();
     await settle();
     expect(voice.install.mock.calls).toEqual([["pocket"]]);

@@ -165,8 +165,8 @@
     <div class="what">
       <strong>{title}</strong>
       <span class="muted">
-        {#if state === "installed"}<span class="ok">{t("installed")}</span> · {:else if p.install.state === "installing"}{t("installing")}
-          {percent(p, p.install.received)} · {/if}{megabytes(p.size)}{note && ` · ${note}`}
+        {#if state === "installed"}<span class="ok">{t("installed")}</span>{" · "}{:else if p.install.state === "installing"}{t("installing")}
+          {percent(p, p.install.received)}{" · "}{/if}{megabytes(p.size)}{note && ` · ${note}`}
       </span>
       {#if state === "unsupported"}<span class="muted">{t("unsupported_here")}</span>{/if}
     </div>
