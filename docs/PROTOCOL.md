@@ -34,7 +34,7 @@ A code is 8 characters shown as `XXXX-XXXX`, case and dash ignored. Five wrong c
 
 ## Methods
 
-Errors: `-32601` unknown method (also a method of this document that this version does not implement yet), `-32000` any other failure, with a message for a person.
+Errors: `-32601` unknown method (also a method of this document that this version does not implement yet), `-32001` changed elsewhere meanwhile, nothing written (`bot.update`, with `data`), `-32000` any other failure, with a message for a person.
 
 | Method | Parameters | Result |
 |---|---|---|
@@ -49,7 +49,7 @@ Errors: `-32601` unknown method (also a method of this document that this versio
 | `bot.broken` | | `{"<bot>": "<why>"}`: the bots left out because their file does not read, absent from `bot.list`; they come back once the file is repaired, without a restart |
 | `bot.get` | `bot` | `BotDetails` `{spec, persona_text?, project}` |
 | `bot.create` | `spec`, `persona_text?` | `BotDetails`; refused if the name exists |
-| `bot.update` | `spec`, `persona_text?` | `BotDetails`; replaces the definition of `spec.name`; an absent `persona_text` leaves the persona file |
+| `bot.update` | `spec`, `persona_text?`, `base?`, `base_persona_text?` | `BotDetails`; replaces the definition of `spec.name`; an absent `persona_text` leaves the persona file. With `base`, only what changed since it is written (see below) |
 | `bot.delete` | `bot`, `data` (bool) | changes to the rooms; `data` also erases conversations and memories |
 | `provider.list` | | `[ProviderInfo]` `{name, kind, builtin, base_url, key_env, has_key}`; never a key |
 | `providers.status` | | `[ProviderStatus]` `{name, kind, state, program?, installed?, version?, key_env?, installing, detail?, bots}`, one per provider of the config (the trial one excepted); `state` is `connected`, `not_connected` (not signed in, or key missing), `program_missing` (`claude` not found) or `broken` (`detail` says why); `program`, `installed`, `version` only for `claude-code` and `mistral-vibe` (`program_missing`: `claude` or `vibe-acp` not found); `allowance?` `{used_percent, resets, pay_as_you_go}` only for a connected `mistral-vibe`, once read (see below); never a key, an account or an e-mail address. Same checks as `veloce doctor` |
@@ -120,6 +120,8 @@ Errors: `-32601` unknown method (also a method of this document that this versio
 | `cron.run` | `id` | `TaskInfo`: the job runs now, as the watcher does (see **Cron jobs**) |
 
 `bot.create` and `bot.update` refuse a `parent` that differs from the stored one (absent keeps it), and `can_create_bots` for a bot that has one. With `persona_text`, the file is `personas/<name>.md`, whatever `spec.persona` says; the text of the current persona sent back unchanged writes nothing. `spec.role` is trimmed and dropped when empty; one line of 40 characters at most, else refused. `spec.tools` is always the list of the tools the bot has, by name: the `all` and `-name` of the bot files never appear in the protocol, and are refused there. `spec.voice` is the voice of the bot during a call with the local engine: a name of `VoiceStatus.voices`, else refused; empty means none. `spec.cron` is read-only: `bot.update` keeps the `[[cron]]` tables of the file whatever it is sent, and `bot.create` refuses any. Cron jobs change through `cron.*` only.
+
+`bot.update` with `base` (the `spec` of `bot.get` as the interface read it) and `base_persona_text` (its `persona_text`) compares three versions: what was read, what is sent and what the file holds now. A setting that the sender did not change keeps its present value; `tools` and `mcp` are merged item by item, so that a right removed elsewhere stays removed. Provider, model, light and judge models and context window are one setting, `model`. If a setting changed on both sides, differently, nothing is written: error `-32001` with `data` `{"fields": [...]}`, among `model`, `persona`, `max_tokens`, `policy`, `can_create_bots`, `reflect_every`, `reasoning`, `role`, `voice`, `appearance`. To impose its own, an interface sends again with, in `base`, the present value of these settings only. Without `base`, the definition is replaced whole.
 
 Deletions ask for no confirmation: that is up to the interface.
 

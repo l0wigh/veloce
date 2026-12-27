@@ -980,6 +980,7 @@ impl Hub {
     /// into the database, so the change survives the sync of the next
     /// startup.
     pub fn add_cron_job(&self, bot: &str, mut spec: CronSpec) -> Result<CronJob, ConfigError> {
+        let _files = crate::config::bot_files();
         let config = self.team.config()?;
         config.bot(bot)?;
         // Everything that can be refused comes before the bot file is
@@ -1055,6 +1056,7 @@ impl Hub {
     /// once. Without a conversation, a job that shared one gets its own at its
     /// next run. A job whose table is gone from the file is refused.
     pub fn update_cron_job(&self, id: &str, mut spec: CronSpec) -> Result<CronJob, ConfigError> {
+        let _files = crate::config::bot_files();
         let store = self.team.store()?;
         let job = store
             .cronjob(id)
@@ -1105,6 +1107,7 @@ impl Hub {
     /// would declare the job again at the next sync. A job whose bot is
     /// gone, or a table the database does not know yet, is removed as well.
     pub fn remove_cron_job(&self, id: &str) -> Result<(), ConfigError> {
+        let _files = crate::config::bot_files();
         let store = self.team.store()?;
         let known = store.cronjob(id).map_err(Self::memory)?.is_some();
         let config = self.team.config()?;
@@ -1139,6 +1142,7 @@ impl Hub {
     /// the change; a job whose table is gone from the file cannot be enabled.
     /// Returns the job as it is now.
     pub fn set_cron_job_enabled(&self, id: &str, enabled: bool) -> Result<CronJob, ConfigError> {
+        let _files = crate::config::bot_files();
         let store = self.team.store()?;
         let mut job = store
             .cronjob(id)

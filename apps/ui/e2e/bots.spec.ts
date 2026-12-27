@@ -74,3 +74,43 @@ for (const [name, device] of [["phone", PHONE], ["desktop", DESKTOP]] as const) 
     service.close();
   });
 }
+
+test("a bot open in two windows keeps what each one changed", async ({ veloce, browsers }) => {
+  await veloce.install({ atlas: bot("atlas", "smart", `["read", "shell"]`) });
+  const read = () => readFileSync(join(veloce.data, "bots/atlas.toml"), "utf8");
+  const [one, two] = [await browsers.paired(DESKTOP), await browsers.paired(PHONE)];
+  for (const page of [one, two]) {
+    await page.goto("/bots/atlas");
+    await expect(page.getByLabel(/^Role/)).toBeVisible();
+  }
+  const save = (page: Page) => page.getByRole("button", { name: "Save", exact: true }).click();
+
+  // The first takes a right away and names the role.
+  await openTab(one, "Rights & MCP");
+  await one.getByRole("checkbox", { name: "Run commands on the computer" }).uncheck();
+  await openTab(one, /^Identity/);
+  await one.getByLabel(/^Role/).fill("Cook");
+  await save(one);
+  await expect(one).toHaveURL(/\/bots$/);
+  expect(read()).not.toContain('"shell"');
+
+  // The second gave another role: it is asked, and what it typed stays.
+  await two.getByLabel(/^Role/).fill("Lead Dev");
+  await openTab(two, /^Caution/);
+  await two.getByLabel(/^Longest answer/).fill("900");
+  await save(two);
+  const question = two.getByRole("dialog", { name: "This bot was also changed elsewhere" });
+  await expect(question).toContainText("Changed on both sides: Role.");
+  await question.getByRole("button", { name: "Cancel" }).click();
+  await expect(two.getByLabel(/^Longest answer/)).toHaveValue("900");
+  expect(read()).toContain('role = "Cook"');
+  expect(read()).not.toContain("900");
+
+  await save(two);
+  await question.getByRole("button", { name: "Keep mine" }).click();
+  await expect(two).toHaveURL(/\/bots$/);
+  expect(read()).toContain('role = "Lead Dev"');
+  expect(read()).toContain("max_tokens = 900");
+  // The right taken away in the other window does not come back.
+  expect(read()).not.toContain('"shell"');
+});

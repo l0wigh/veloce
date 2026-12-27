@@ -5,14 +5,15 @@ use std::time::Duration;
 
 use crate::voice::catalog;
 use anyhow::{Context as _, Result, bail, ensure};
-use serde_json::Value;
+use serde_json::{Value, json};
 use veloce_core::config::{self, built_in_providers};
 use veloce_core::{Config, Team};
 use veloce_i18n::t;
 use veloce_proto::{BotDetails, BotSpec, ProviderInfo};
 
 use super::Notice;
-use super::rpc::{Client, Outcome, Params, reply, unknown};
+use super::bot_merge::{Conflict, merge, pick};
+use super::rpc::{CONFLICT, Client, Outcome, Params, RpcError, reply, unknown};
 use crate::setup;
 
 /// Implemented methods of this module, announced by `server.hello`.
@@ -38,7 +39,18 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
         "bot.broken" => reply(hub.broken_bots()?),
         "bot.get" => reply(details(&team.config()?, team, p.text("bot")?)?),
         "bot.create" => reply(create(team, spec(p.0)?, p.optional_text("persona_text")?)?),
-        "bot.update" => reply(update(team, spec(p.0)?, p.optional_text("persona_text")?)?),
+        "bot.update" => {
+            let text = p.optional_text("persona_text")?;
+            let updated = update(team, spec(p.0)?, text, Base::from(&p)?);
+            reply(updated.map_err(|e| match e.downcast_ref::<Conflict>() {
+                Some(Conflict(fields)) => RpcError {
+                    code: CONFLICT,
+                    message: e.to_string(),
+                    data: Some(json!({"fields": fields})),
+                },
+                None => e.into(),
+            })?)
+        }
         "bot.delete" => {
             let data = p.flag("data")?;
             let ids = || {
@@ -242,7 +254,35 @@ fn create(team: &Team, spec: BotSpec, persona_text: Option<&str>) -> Result<BotD
     details(&team.config()?, team, &name)
 }
 
-fn update(team: &Team, spec: BotSpec, persona_text: Option<&str>) -> Result<BotDetails> {
+/// What the sender had read before changing it: with it, what it did not change
+/// stays as it is now.
+struct Base<'a> {
+    spec: BotSpec,
+    persona_text: Option<&'a str>,
+}
+
+impl<'a> Base<'a> {
+    fn from(p: &Params<'a>) -> Result<Option<Self>> {
+        let persona_text = p.optional_text("base_persona_text")?;
+        Ok(match &p.0["base"] {
+            Value::Null => None,
+            base => Some(Self {
+                spec: serde_json::from_value(base.clone())
+                    .map_err(|e| anyhow::anyhow!(t!("setup.web.bad_spec", error = e)))?,
+                persona_text,
+            }),
+        })
+    }
+}
+
+fn update(
+    team: &Team,
+    spec: BotSpec,
+    mut persona_text: Option<&str>,
+    base: Option<Base>,
+) -> Result<BotDetails> {
+    // From the reading to the writing: another window may be saving too.
+    let _lock = config::bot_files();
     let config = team.config()?;
     let name = spec.name.clone();
     let old = config.bot(&name)?.clone();
@@ -255,23 +295,45 @@ fn update(team: &Team, spec: BotSpec, persona_text: Option<&str>) -> Result<BotD
         spec.parent.is_none() || spec.parent == old.parent,
         t!("setup.web.parent")
     );
+    // Models of the previous provider mean nothing to the new one.
+    let read = base.as_ref().map_or(&old, |base| &base.spec);
+    if spec.provider != read.provider {
+        if spec.light_model == read.light_model {
+            spec.light_model = None;
+        }
+        if spec.judge_model == read.judge_model {
+            spec.judge_model = None;
+        }
+        if spec.context_window == read.context_window {
+            spec.context_window = None;
+        }
+    }
+    if let Some(base) = &base {
+        let (merged, mut conflicts) = merge(&base.spec, &spec, &old);
+        if let Some(text) = persona_text {
+            let now = match old.persona {
+                Some(_) => config.persona(&old).unwrap_or_default(),
+                None => String::new(),
+            };
+            let (read, text) = (base.persona_text.unwrap_or_default().trim(), text.trim());
+            match pick(read, text, now.trim()) {
+                None if !conflicts.contains(&"persona") => conflicts.push("persona"),
+                None => {}
+                // Not touched here: it stays as it is now.
+                Some(_) if text == read => persona_text = None,
+                Some(_) => {}
+            }
+        }
+        if !conflicts.is_empty() {
+            return Err(Conflict(conflicts).into());
+        }
+        spec = check(&config, merged)?;
+    }
     spec.parent = old.parent.clone();
     ensure!(
         spec.parent.is_none() || !spec.can_create_bots,
         t!("setup.web.child", name = name)
     );
-    // Models of the previous provider mean nothing to the new one.
-    if spec.provider != old.provider {
-        if spec.light_model == old.light_model {
-            spec.light_model = None;
-        }
-        if spec.judge_model == old.judge_model {
-            spec.judge_model = None;
-        }
-        if spec.context_window == old.context_window {
-            spec.context_window = None;
-        }
-    }
     // Sent back unchanged, a text is not written: a shared persona stays shared.
     let current = config
         .persona(&spec)
@@ -532,6 +594,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn two_windows_do_not_undo_each_other() {
+        let (mut client, home) = client("windows");
+        let c = &mut client;
+        let mut made = bot("a");
+        made["tools"] = json!(["read", "shell"]);
+        let made = json!({"spec": made, "persona_text": "Kind."});
+        let read = ask(c, "bot.create", made).await.unwrap();
+        let base = &read["spec"];
+        let send = |change: fn(&mut Value)| {
+            let mut spec = base.clone();
+            change(&mut spec);
+            json!({"spec": spec, "base": base, "base_persona_text": "Kind."})
+        };
+        // One takes a right away and changes the personality.
+        let mut first = send(|spec| spec["tools"] = json!(["read"]));
+        first["persona_text"] = json!("Curt.");
+        ask(c, "bot.update", first).await.unwrap();
+        // The other, opened before, only names the role.
+        let mut second = send(|spec| spec["role"] = json!("Dev"));
+        second["persona_text"] = json!("Kind.");
+        let now = ask(c, "bot.update", second).await.unwrap();
+        assert_eq!(now["spec"]["tools"], json!(["read"]));
+        assert_eq!(now["spec"]["role"], "Dev");
+        assert_eq!(now["persona_text"], "Curt.");
+
+        // The same settings, changed another way: refused, nothing written.
+        let files = || {
+            ["bots/a.toml", "personas/a.md"]
+                .map(|file| std::fs::read_to_string(home.join(file)).unwrap())
+        };
+        let before = files();
+        let mut third = send(|spec| {
+            spec["role"] = json!("Cook");
+            spec["policy"] = json!("strict");
+        });
+        third["persona_text"] = json!("Loud.");
+        let params = Params(&third);
+        let Err(refused) = call(c, "bot.update", params).await else {
+            panic!("accepted");
+        };
+        assert_eq!(refused.code, CONFLICT);
+        assert_eq!(refused.data, Some(json!({"fields": ["role", "persona"]})));
+        assert_eq!(files(), before);
+
+        // Without `base`, as an older interface: the definition as sent.
+        let mut whole = send(|spec| spec["role"] = json!("Cook"));
+        whole.as_object_mut().unwrap().remove("base");
+        let now = ask(c, "bot.update", whole).await.unwrap();
+        assert_eq!(now["spec"]["role"], "Cook");
+        assert_eq!(now["spec"]["tools"], json!(["read", "shell"]));
+        assert_eq!(now["persona_text"], "Curt.");
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[tokio::test]
     async fn the_cron_jobs_of_a_bot_change_through_cron_alone() {
         let (mut client, home) = client("cron");
         let c = &mut client;
@@ -720,7 +837,7 @@ mod tests {
         team.project = Some(project);
         let found = details(&team.config().unwrap(), &team, "p").unwrap();
         assert!(found.project);
-        assert!(update(&team, found.spec, None).is_err());
+        assert!(update(&team, found.spec, None, None).is_err());
         std::fs::remove_dir_all(home).unwrap();
     }
 

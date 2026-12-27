@@ -120,7 +120,10 @@ export interface Methods {
   "bot.broken": M<None, Record<string, string>>;
   "bot.get": M<{ bot: string }, BotDetails>;
   "bot.create": M<{ spec: BotSpec; persona_text?: string }, BotDetails>;
-  "bot.update": M<{ spec: BotSpec; persona_text?: string }, BotDetails>;
+  "bot.update": M<
+    { spec: BotSpec; persona_text?: string; base?: BotSpec; base_persona_text?: string },
+    BotDetails
+  >;
   "bot.delete": M<{ bot: string; data: boolean }, unknown>;
   "provider.list": M<None, ProviderInfo[]>;
   "provider.models": M<{ provider: string }, string[]>;

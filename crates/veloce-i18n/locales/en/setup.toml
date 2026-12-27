@@ -71,6 +71,7 @@ done = "Done"
 [setup.web]
 bad_spec = "this bot description is not valid: {error}"
 bad_name = "a bot name has 1 to 64 letters, digits, - or _, and starts with a letter or a digit"
+conflict = "nothing was saved: these settings of the bot were also changed elsewhere ({fields})"
 bad_persona = "a personality file name has only letters, digits, - and _"
 bad_role = "a role is one line of {max} characters at most"
 bad_appearance = "a companion is 12 rows of 12 cells (. 1 2 3) and three #rrggbb colors ({why})"

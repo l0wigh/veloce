@@ -7,7 +7,8 @@ export type Right = Tool | "create_bots";
 
 export interface Api {
   get(bot: string): Promise<BotDetails>;
-  update(spec: BotSpec): Promise<BotDetails>;
+  /** `base`: the bot as it was read just before. */
+  update(spec: BotSpec, base: BotDetails): Promise<BotDetails>;
 }
 
 /** `right` is `null` when the bot could not be read. */
@@ -118,7 +119,7 @@ export class Rights {
         const now = await this.api.get(bot);
         this.keep(bot, now);
         if (has(now.spec, right) !== on) {
-          this.keep(bot, await this.api.update(withRight(now.spec, right, on)));
+          this.keep(bot, await this.api.update(withRight(now.spec, right, on), now));
         }
         this.settle(bot, right);
       } catch (error) {

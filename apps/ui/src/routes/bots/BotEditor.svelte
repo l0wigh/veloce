@@ -1,12 +1,15 @@
 <script lang="ts">
   import { tick } from "svelte";
   import type { BotDetails } from "../../lib/proto/BotDetails";
+  import type { BotSpec } from "../../lib/proto/BotSpec";
   import { router } from "../../lib/router/router.svelte";
   import { bots, session, voice } from "../../lib/stores";
   import {
     Avatar, BotFrame, Button, Card, Checkbox, confirm, EffortSelect, EmptyState, errorText, Input, Loading, Notice, Page, showError, toasts,
   } from "../../lib/ui";
-  import { blankSpec, TOOLS, toForm, toSpec, type Form, type Tool } from "./form";
+  import {
+    blankSpec, conflicts, rebase, TOOLS, toForm, toSpec, type Form, type Tool,
+  } from "./form";
   import { t } from "./messages";
   import { countByTab, problems, tabToFix, type TabId } from "./tabs";
   import AppearanceEditor from "./AppearanceEditor.svelte";
@@ -116,6 +119,29 @@
     form.tools = on ? [...form.tools, tool] : form.tools.filter((x) => x !== tool);
   }
 
+  /** `false`: given up, what was typed is kept. */
+  async function update(spec: BotSpec, persona: string | undefined, read: BotDetails) {
+    // Again if it changes once more while the question is open.
+    for (let base = read; ; ) {
+      try {
+        await bots.update(spec, persona, base);
+        return true;
+      } catch (error) {
+        const settings = conflicts(error);
+        if (!settings) throw error;
+        const names = settings.map((s) => (s === "reasoning" ? t("thinking") : t(s))).join(", ");
+        const mine = await confirm({
+          title: t("conflict_title"),
+          message: t("conflict", { settings: names }),
+          confirmLabel: t("conflict_mine"),
+          danger: true,
+        });
+        if (!mine) return false;
+        base = rebase(base, await bots.get(spec.name), settings);
+      }
+    }
+  }
+
   async function save(event: SubmitEvent) {
     event.preventDefault();
     if (!form || !original || readonly || busy) return;
@@ -140,7 +166,10 @@
       if (editing) {
         // An untouched text is not sent: it may be shared with other bots.
         const changed = form.persona !== (original.persona_text ?? "");
-        await bots.update(spec, changed ? form.persona : undefined);
+        if (!(await update(spec, changed ? form.persona : undefined, original))) {
+          busy = false;
+          return;
+        }
         toasts.show(t("saved"), "ok");
       } else {
         await bots.create({ ...spec, persona: spec.name }, form.persona);

@@ -33,6 +33,15 @@ const MODELS_TTL: Duration = Duration::from_secs(5 * 60);
 type ModelsCache = BTreeMap<String, (Instant, Vec<String>)>;
 static MODELS_CACHE: LazyLock<Mutex<ModelsCache>> = LazyLock::new(Mutex::default);
 
+/// Held from the reading of a bot file to its writing: two changes at once would
+/// lose one. Never taken twice by the same thread, nor across an `await`.
+pub fn bot_files() -> std::sync::MutexGuard<'static, ()> {
+    static BOT_FILES: Mutex<()> = Mutex::new(());
+    BOT_FILES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Held while a program (`claude`, `vibe-acp`) is asked for its models.
 static PROGRAM_LISTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 

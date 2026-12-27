@@ -71,6 +71,7 @@ done = "Terminé"
 [setup.web]
 bad_spec = "cette description de bot n'est pas valide : {error}"
 bad_name = "un nom de bot a 1 à 64 lettres, chiffres, - ou _, et commence par une lettre ou un chiffre"
+conflict = "rien n'a été enregistré : ces réglages du bot ont aussi changé ailleurs ({fields})"
 bad_persona = "un nom de fichier de personnalité n'a que des lettres, chiffres, - et _"
 bad_role = "le rôle tient sur une ligne, en {max} caractères au plus"
 bad_appearance = "un compagnon est 12 lignes de 12 cases (. 1 2 3) et trois couleurs #rrggbb ({why})"

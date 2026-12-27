@@ -8,7 +8,7 @@
   // Kept across screens: a change still being saved stays in line, and its
   // failure is still here on the way back.
   const rights = new Rights(
-    { get: (bot) => bots.get(bot), update: (spec) => bots.update(spec) },
+    { get: (bot) => bots.get(bot), update: (spec, base) => bots.update(spec, undefined, base) },
     ({ error }) => showError(error),
   );
 </script>

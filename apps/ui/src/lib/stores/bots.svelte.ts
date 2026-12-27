@@ -67,8 +67,14 @@ export class BotStore {
     return details;
   }
 
-  async update(spec: BotSpec, personaText?: string) {
-    const details: BotDetails = await this.client.call("bot.update", { spec, persona_text: personaText });
+  /** `base`: the bot as it was read; what is the same in `spec` is not a change. */
+  async update(spec: BotSpec, personaText?: string, base?: BotDetails) {
+    const details: BotDetails = await this.client.call("bot.update", {
+      spec,
+      persona_text: personaText,
+      base: base?.spec,
+      base_persona_text: base?.persona_text,
+    });
     this.#remember(spec.name, details);
     return details;
   }

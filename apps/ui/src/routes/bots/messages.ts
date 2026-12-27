@@ -135,6 +135,11 @@ export const t = messages(
     save: "Save",
     create: "Create the bot",
     saved: "Saved.",
+    thinking: "Thinking",
+    conflict_title: "This bot was also changed elsewhere",
+    conflict:
+      "Nothing is saved yet. Changed on both sides: {settings}. Keep yours, or cancel: what you typed stays here.",
+    conflict_mine: "Keep mine",
     created: "“{name}” is ready.",
     fix: "Some fields need your attention.",
     model_missing: "Choose a model.",
@@ -313,6 +318,11 @@ export const t = messages(
     save: "Enregistrer",
     create: "Créer le bot",
     saved: "Enregistré.",
+    thinking: "Réflexion",
+    conflict_title: "Ce bot a aussi été modifié ailleurs",
+    conflict:
+      "Rien n'est encore enregistré. Modifié des deux côtés : {settings}. Gardez les vôtres, ou annulez : votre saisie reste ici.",
+    conflict_mine: "Garder les miens",
     created: "« {name} » est prêt.",
     fix: "Certains champs sont à corriger.",
     model_missing: "Choisissez un modèle.",

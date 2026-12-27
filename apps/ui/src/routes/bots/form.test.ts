@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { BotSpec } from "../../lib/proto/BotSpec";
 import type { ProviderInfo } from "../../lib/proto/ProviderInfo";
-import { blankSpec, defaultProvider, isCount, nameProblem, needsKey, toForm, toSpec } from "./form";
+import { CONFLICT, RpcError } from "../../lib/rpc/client";
+import {
+  blankSpec, conflicts, defaultProvider, isCount, nameProblem, needsKey, rebase, toForm, toSpec,
+} from "./form";
 
 const full: BotSpec = {
   name: "dev",
@@ -19,6 +22,33 @@ const full: BotSpec = {
   judge_model: "judge",
   reasoning: "high",
 };
+
+describe("a bot changed in two windows", () => {
+  it("names the settings in conflict, and nothing for another error", () => {
+    const refused = (data: unknown, code = CONFLICT) => conflicts(new RpcError(code, "no", data));
+    expect(refused({ fields: ["role", "model"] })).toEqual(["model", "role"]);
+    expect(refused({ fields: ["role"] }, -32000)).toBeNull();
+    expect(refused({ fields: ["later"] })).toBeNull();
+    expect(refused(undefined)).toBeNull();
+    expect(conflicts(new Error("no"))).toBeNull();
+  });
+
+  it("takes the present value of the settings in conflict, and of no other", () => {
+    const read = { spec: full, persona_text: "Kind.", project: false };
+    const now = {
+      spec: { ...full, provider: "p", model: "n", light_model: null, tools: [], persona: "dev", role: "Cook" },
+      persona_text: "Curt.",
+      project: false,
+    };
+    const models = { provider: "p", model: "n", light_model: null };
+    expect(rebase(read, now, ["model"])).toEqual({ ...read, spec: { ...full, ...models } });
+    expect(rebase(read, now, ["persona"])).toEqual({
+      ...read, spec: { ...full, persona: "dev" }, persona_text: "Curt.",
+    });
+    expect(read.spec).toBe(full);
+    expect(full.role).toBeUndefined();
+  });
+});
 
 describe("bot form", () => {
   it("keeps every field of an untouched bot, and the unknown ones", () => {

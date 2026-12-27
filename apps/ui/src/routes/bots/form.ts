@@ -1,9 +1,11 @@
 // What the bot screens know about a bot, apart from how it looks.
 import type { Appearance } from "../../lib/proto/Appearance";
+import type { BotDetails } from "../../lib/proto/BotDetails";
 import type { BotSpec } from "../../lib/proto/BotSpec";
 import type { Effort } from "../../lib/proto/Effort";
 import type { Profile } from "../../lib/proto/Profile";
 import type { ProviderInfo } from "../../lib/proto/ProviderInfo";
+import { CONFLICT, RpcError } from "../../lib/rpc/client";
 
 export const TOOLS = [
   "read", "glob", "grep", "write", "edit", "shell",
@@ -108,6 +110,42 @@ export function toSpec(form: Form, base: BotSpec): BotSpec {
     light_model: form.lightModel.trim() || null,
     judge_model: form.judgeModel.trim() || null,
   };
+}
+
+/** The settings the server names when two windows changed the same ones. */
+export const SETTINGS = [
+  "model", "persona", "max_tokens", "policy", "can_create_bots",
+  "reflect_every", "reasoning", "role", "voice", "appearance",
+] as const;
+export type Setting = (typeof SETTINGS)[number];
+
+/** The settings in conflict, if that is why the server refused to save. */
+export function conflicts(error: unknown): Setting[] | null {
+  if (!(error instanceof RpcError) || error.code !== CONFLICT) return null;
+  const { fields } = (error.data ?? {}) as { fields?: unknown };
+  const named = Array.isArray(fields) ? SETTINGS.filter((s) => fields.includes(s)) : [];
+  return named.length ? named : null;
+}
+
+/**
+ * `read`, with these settings as they are `now`: sent as the base, it makes the
+ * form win for them, and them alone. The rest is still compared with what was
+ * read, so that a right removed elsewhere stays removed.
+ */
+export function rebase(read: BotDetails, now: BotDetails, settings: Setting[]): BotDetails {
+  const base: BotDetails = { ...read, spec: { ...read.spec } };
+  const take = <K extends keyof BotSpec>(key: K) => {
+    base.spec[key] = now.spec[key];
+  };
+  for (const setting of settings) {
+    if (setting === "model") {
+      (["provider", "model", "light_model", "judge_model", "context_window"] as const).forEach(take);
+    } else {
+      take(setting);
+      if (setting === "persona") base.persona_text = now.persona_text;
+    }
+  }
+  return base;
 }
 
 /** Empty, or a whole number of at least `min` that the server can read. */

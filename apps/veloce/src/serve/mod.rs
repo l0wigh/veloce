@@ -7,6 +7,7 @@
 //! One module per domain: `rpc` routes each method to `conv`, `bots`,
 //! `devices` or `system`; `http` is the network transport.
 
+mod bot_merge;
 mod bots;
 mod complete;
 mod connections;

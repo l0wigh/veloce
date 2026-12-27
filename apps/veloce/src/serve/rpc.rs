@@ -58,11 +58,15 @@ mod tests {
 
 const METHOD_NOT_FOUND: i64 = -32601;
 const FAILED: i64 = -32000;
+/// The same thing was changed elsewhere meanwhile.
+pub const CONFLICT: i64 = -32001;
 
 #[derive(Debug)]
 pub struct RpcError {
     pub code: i64,
     pub message: String,
+    /// What an interface needs to answer the error, beside the message.
+    pub data: Option<Value>,
 }
 
 impl<E: Into<anyhow::Error>> From<E> for RpcError {
@@ -70,6 +74,7 @@ impl<E: Into<anyhow::Error>> From<E> for RpcError {
         Self {
             code: FAILED,
             message: e.into().to_string(),
+            data: None,
         }
     }
 }
@@ -94,6 +99,7 @@ pub fn unknown(method: &str) -> Outcome {
     Err(RpcError {
         code: METHOD_NOT_FOUND,
         message: format!("unknown method: {method}"),
+        data: None,
     })
 }
 
@@ -316,7 +322,10 @@ impl Client {
                 r.after,
             ),
             Err(e) => {
-                let error = json!({"code": e.code, "message": e.message});
+                let mut error = json!({"code": e.code, "message": e.message});
+                if let Some(data) = e.data {
+                    error["data"] = data;
+                }
                 (
                     json!({"jsonrpc": "2.0", "id": id, "error": error}),
                     Vec::new(),

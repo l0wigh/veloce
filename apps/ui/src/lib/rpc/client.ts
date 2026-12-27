@@ -4,11 +4,14 @@ import type { MethodName, Methods, Notification } from "./methods";
 
 export const DISCONNECTED = -1;
 export const UNKNOWN_METHOD = -32601;
+/** The same thing was changed elsewhere meanwhile. */
+export const CONFLICT = -32001;
 
 export class RpcError extends Error {
   constructor(
     readonly code: number,
     message: string,
+    readonly data?: unknown,
   ) {
     super(message);
     this.name = "RpcError";
@@ -241,7 +244,7 @@ export class RpcClient {
       method?: unknown;
       params?: unknown;
       result?: unknown;
-      error?: { code: number; message: string };
+      error?: { code: number; message: string; data?: unknown };
     };
     try {
       message = JSON.parse(data);
@@ -255,7 +258,8 @@ export class RpcClient {
     const call = this.pending.get(message.id as number);
     if (!call) return;
     this.pending.delete(message.id as number);
-    if (message.error) call.reject(new RpcError(message.error.code, message.error.message));
+    const { error } = message;
+    if (error) call.reject(new RpcError(error.code, error.message, error.data));
     else call.resolve(message.result);
   }
 }
