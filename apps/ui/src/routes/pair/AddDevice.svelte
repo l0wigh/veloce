@@ -55,10 +55,12 @@
     return () => clearInterval(timer);
   });
 
-  // A code works once: a new device has used it.
+  // A code works once: a new device has used it. And removing a device cancels
+  // the codes that wait: it may have made one.
   $effect(() =>
     client.onNotification((n) => {
       if (n.method === "device_paired") used = true;
+      else if (n.method === "device_revoked") until = 0;
     }),
   );
 </script>

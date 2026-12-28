@@ -46,10 +46,16 @@ test("add a device by QR code, then revoke it", async ({ browsers }) => {
   await expect(desktop.getByText("This code has been used.")).toBeVisible();
   await expect(desktop.getByText("New device: Chrome (Android)")).toBeVisible();
 
+  // Another code waits: removing a device cancels it.
+  await desktop.getByRole("button", { name: "Add another device" }).click();
+  await expect(qr).toBeVisible();
+
   await desktop.getByRole("button", { name: "Revoke", exact: true }).first().click();
   await desktop.getByRole("dialog").getByRole("button", { name: "Revoke" }).click();
   await expect(phone.getByRole("heading", { name: "Connect this device" })).toBeVisible();
   await expect(desktop.getByText("Chrome (Android)", { exact: true })).toBeHidden();
+  await expect(desktop.getByText("This code has expired.")).toBeVisible();
+  await expect(qr).toBeHidden();
   await phone.reload();
   await expect(phone.getByRole("heading", { name: "Connect this device" })).toBeVisible();
 });
