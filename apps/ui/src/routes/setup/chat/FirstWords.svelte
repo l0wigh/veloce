@@ -2,7 +2,7 @@
   // The welcome of the first conversation. Words of the interface, not of the
   // model: nothing is sent nor stored until a suggestion is picked.
   import { chats, session } from "../../../lib/stores";
-  import { Avatar, BotFrame, Button, Notice } from "../../../lib/ui";
+  import { Avatar, BotFrame, Button, errorText, Notice } from "../../../lib/ui";
   import { net } from "../net.svelte";
   import { once } from "./first";
   import { t } from "./messages";
@@ -26,7 +26,7 @@
       if (done) onsent();
     } catch (e) {
       sending = null;
-      problem = t("not_sent", { error: (e as Error).message });
+      problem = t("not_sent", { error: errorText(e) });
     }
   }
 </script>

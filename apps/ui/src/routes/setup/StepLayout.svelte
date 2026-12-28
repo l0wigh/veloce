@@ -3,6 +3,7 @@
   import type { Snippet } from "svelte";
   import { Button, Icon } from "../../lib/ui";
   import { flow, type Step } from "./flow.svelte";
+  import { focused } from "./focus";
   import { t } from "./messages";
   import { net } from "./net.svelte";
 
@@ -33,7 +34,7 @@
 <div class="body">
   <div class="column" class:narrow>
     <div class="head">
-      <h1>{title}</h1>
+      <h1 tabindex="-1" {@attach focused}>{title}</h1>
       {#if lead}<p class="muted">{lead}</p>{/if}
     </div>
     {@render children()}
@@ -45,7 +46,7 @@
     <div class="right">
       <Button onclick={() => flow.leave()}>{t("later")}</Button>
       {#if onnext}
-        <Button variant="primary" {busy} disabled={disabled || !net.ok} onclick={onnext}>
+        <Button variant={disabled ? "standard" : "primary"} {busy} disabled={disabled || !net.ok} onclick={onnext}>
           {nextLabel ?? t("next")}
         </Button>
       {/if}
@@ -79,6 +80,7 @@
   h1 {
     font-size: 24px;
     line-height: 1.25;
+    outline: none;
   }
   footer {
     flex-shrink: 0;
@@ -88,6 +90,7 @@
   }
   .bar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
@@ -96,6 +99,9 @@
   }
   .right {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    margin-left: auto;
     gap: var(--space-2);
   }
   @media (max-width: 799px) {

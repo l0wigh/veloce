@@ -289,6 +289,108 @@ test("the AI is changed when the first message fails", async ({ veloce, browsers
   }
 });
 
+/** With the keyed service: up to the first conversation. */
+async function toChat(veloce: Veloce, browsers: Browsers) {
+  const page = await begin(veloce, browsers, PHONE);
+  await toLocal(page);
+  await giveKey(page, "sk-test-good-key");
+  await press(page, "Continue");
+  await press(page, "Create and start");
+  await expect(page).toHaveURL(/\/c\/\d+$/);
+  return page;
+}
+
+test("once done, neither the back key nor another tab leads to a second bot", async ({ veloce, browsers }) => {
+  const service = await fakeOpenAI("sk-test-good-key");
+  try {
+    await install(veloce, keyed(service.url));
+    const first = await begin(veloce, browsers, PHONE);
+    await press(first, "Get started");
+    const page = await first.context().newPage();
+    await page.goto("/setup/choose");
+    await press(page, "Other providers");
+    await press(page, /^local/);
+    await giveKey(page, "sk-test-good-key");
+    await press(page, "Continue");
+    await press(page, "Create and start");
+    await expect(page).toHaveURL(/\/c\/\d+$/);
+    const chat = page.url();
+    // The tab left at the choice follows.
+    await expect(first).toHaveURL(chat);
+    await page.goBack();
+    await expect(page).toHaveURL(chat);
+    await page.goto("/setup");
+    await expect(page).toHaveURL(chat);
+    await page.goto("/");
+    await expect(page.getByRole("region", { name: "Finish setup" })).toBeVisible();
+  } finally {
+    service.close();
+  }
+});
+
+test("changing the AI can be given up, and leaves nothing behind", async ({ veloce, browsers }) => {
+  const service = await fakeOpenAI("sk-test-good-key", { chat: true });
+  try {
+    await install(veloce, keyed(service.url));
+    const page = await toChat(veloce, browsers);
+    const chat = page.url();
+    await press(page, "Help me organize my week");
+    for (const leave of ["Back", "Later", "Leave the setup"]) {
+      await press(page, "Change AI");
+      await expect(page).toHaveURL(/\/setup\/choose$/);
+      await press(page, leave);
+      await expect(page).toHaveURL(chat);
+    }
+    await press(page, "Change AI");
+    await expect(page).toHaveURL(/\/setup\/choose$/);
+    await page.goBack();
+    await expect(page).toHaveURL(chat);
+    // Everything is deleted: the assistant makes a bot again.
+    await veloce.rpc("conversation.delete", { conversation: Number(chat.split("/").pop()) });
+    await veloce.rpc("bot.delete", { bot: "velo", data: false });
+    await page.goto("/");
+    await press(page, "Resume setup");
+    await toLocal(page);
+    await press(page, "Continue");
+    await expect(page.getByLabel("Name of the bot")).toBeVisible();
+  } finally {
+    service.close();
+  }
+});
+
+test("the keyboard and the screen reader follow each step", async ({ veloce, browsers }) => {
+  const service = await fakeOpenAI("sk-test-good-key");
+  try {
+    await install(veloce, keyed(service.url));
+    const page = await begin(veloce, browsers, DESKTOP);
+    const title = page.getByRole("heading", { level: 1 });
+    await expect(title).toBeFocused();
+    await press(page, "Get started");
+    await expect(title).toBeFocused();
+    await press(page, "Other providers");
+    await press(page, /^local/);
+    await expect(title).toBeFocused();
+    const key = page.getByLabel("API key", { exact: true });
+    await key.fill("sk-test-wrong-key");
+    await key.press("Enter");
+    await expect(page.getByText("The service refused this key.")).toBeVisible();
+    await expect(key).toBeFocused();
+    await key.fill("sk-test-good-key");
+    await key.press("Enter");
+    await expect(page.locator(":focus")).toContainText("Key checked and saved.");
+    await press(page, "Continue");
+    await expect(title).toBeFocused();
+    const radios = page.getByRole("radiogroup", { name: "Personality" }).getByRole("radio");
+    await radios.first().focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(radios.nth(1)).toBeFocused();
+    await expect(radios.nth(1)).toBeChecked();
+    await expect(radios.first()).toHaveAttribute("tabindex", "-1");
+  } finally {
+    service.close();
+  }
+});
+
 test("a lost server is told, and nothing typed is lost", async ({ veloce, browsers }) => {
   await install(veloce);
   const page = await begin(veloce, browsers, PHONE);

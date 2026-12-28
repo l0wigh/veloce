@@ -103,6 +103,14 @@ function read(): string | null {
 export class Flow {
   #saved = $state.raw<Saved>(parse(read()));
 
+  constructor() {
+    if (typeof window === "undefined") return;
+    // Another tab moved on: never written over with what this one remembers.
+    window.addEventListener("storage", (e) => {
+      if (e.key === KEY || e.key === null) this.#saved = parse(read());
+    });
+  }
+
   get saved(): Saved {
     return this.#saved;
   }
@@ -121,7 +129,7 @@ export class Flow {
   }
 
   go(step: Step | "welcome") {
-    if (step === "welcome") return router.navigate("/setup");
+    if (step === "welcome") return this.#saved.changing ? this.back() : router.navigate("/setup");
     // Changing the AI of a bot is not a first run under way.
     this.set(this.#saved.changing ? { step } : { step, status: "started" });
     router.navigate(`/setup/${step}`);

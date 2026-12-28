@@ -1,8 +1,8 @@
 <script lang="ts">
   // The first-run assistant: the frame around the steps.
-  import type { Component } from "svelte";
+  import { type Component, onDestroy } from "svelte";
   import { router } from "../../lib/router/router.svelte";
-  import { session } from "../../lib/stores";
+  import { bots, conversations, session } from "../../lib/stores";
   import { Button, confirm, Icon, Logo, Spinner } from "../../lib/ui";
   import Choose from "./Choose.svelte";
   import Connect from "./connect/Connect.svelte";
@@ -26,8 +26,39 @@
       session.can("conversation.create"),
   );
 
+  // Given up with the back key of the browser: the next setup is a whole one.
+  onDestroy(() => {
+    if (flow.saved.changing && !router.path.startsWith("/setup")) flow.set({ changing: false });
+  });
+
+  // Completed in another tab: the lists do not follow by themselves.
+  let asked = "";
+  $effect(() => {
+    const { status, bot } = flow.saved;
+    if (status !== "done" || !bots.loaded || bots.names.includes(bot) || asked === bot) return;
+    asked = bot;
+    // The conversations first: the known bot is what sends there.
+    void conversations
+      .refresh()
+      .then(() => bots.refresh())
+      .catch(() => {});
+  });
+
   // A link to a step that cannot be shown yet: the address follows.
   $effect(() => {
+    const { status, bot, conversation, changing } = flow.saved;
+    if (!router.path.startsWith("/setup")) return;
+    if (bots.loaded) {
+      const exists = bots.names.includes(bot);
+      if (changing && !exists) return flow.set({ changing: false });
+      if (changing && step === "welcome") return flow.back();
+      // Already completed (back key, other tab): not a second bot by mistake.
+      if (status === "done" && !changing && exists) {
+        const gone = conversations.loaded && !conversations.get(conversation ?? -1);
+        router.navigate(conversation === null || gone ? "/" : `/c/${conversation}`, { replace: true });
+        return;
+      }
+    }
     const path = step === "welcome" ? "/setup" : `/setup/${step}`;
     if (router.path.startsWith("/setup") && router.path !== path) {
       router.navigate(path, { replace: true });
@@ -35,6 +66,8 @@
   });
 
   async function quit() {
+    // Back to the conversation: there is nothing to resume.
+    if (flow.saved.changing) return flow.leave();
     const sure = await confirm({
       title: t("quit_title"),
       message: t("quit_message"),
@@ -49,18 +82,14 @@
     <header>
       <span class="brand"><Logo size={22} /><span>veloce</span></span>
       <ol
-        role="progressbar"
-        aria-valuemin={1}
-        aria-valuemax={STEPS.length}
-        aria-valuenow={index + 1}
-        aria-valuetext={t("progress", {
+        aria-label={t("progress", {
           n: index + 1,
           total: STEPS.length,
           label: t(`step_${STEPS[index]}`),
         })}
       >
         {#each STEPS as name, i (name)}
-          <li class:active={i === index} class:done={i < index}>
+          <li class:active={i === index} class:done={i < index} aria-current={i === index ? "step" : undefined}>
             <span class="num">{#if i < index}<Icon name="check" size={13} />{:else}{i + 1}{/if}</span>
             <span class="label">{t(`step_${name}`)}</span>
           </li>
@@ -99,7 +128,8 @@
     flex: 1;
     flex-direction: column;
     min-height: 0;
-    padding-top: env(safe-area-inset-top, 0px);
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) 0
+      env(safe-area-inset-left, 0px);
   }
   header {
     display: flex;
@@ -201,9 +231,19 @@
       min-height: 54px;
       padding: 8px 12px 8px 16px;
     }
-    .label,
     .brand > span {
       display: none;
+    }
+    /* Still read aloud. */
+    li {
+      position: relative;
+    }
+    .label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
     }
     li + li::before {
       width: 10px;

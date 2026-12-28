@@ -5,6 +5,7 @@
   import { client, session } from "../../../lib/stores";
   import { Button, Icon, Input, Notice, Spinner } from "../../../lib/ui";
   import { flow } from "../flow.svelte";
+  import { focused } from "../focus";
   import Fold from "../Fold.svelte";
   import { net } from "../net.svelte";
   import { KeyForm } from "./key.svelte";
@@ -36,7 +37,9 @@
 </script>
 
 {#if form.phase === "saved"}
-  <Notice tone="ok" role="status">{t(form.verified ? "verified" : "saved")}</Notice>
+  <div tabindex="-1" {@attach focused}>
+    <Notice tone="ok" role="status">{t(form.verified ? "verified" : "saved")}</Notice>
+  </div>
 {:else if connected}
   <Notice tone="ok" role="status">{t("already", { name })}</Notice>
   {#if !replacing}
@@ -68,7 +71,7 @@
         autocorrect="off"
         spellcheck={false}
         mono
-        disabled={form.busy}
+        readonly={form.busy}
         bind:value={() => form.key, (v) => form.edit(String(v))}
       />
       <Button
@@ -82,7 +85,7 @@
       </Button>
     </div>
     {#if form.phase === "refused"}
-      <Notice tone="danger" role="alert">{t("refused")}</Notice>
+      <Notice tone="danger" role="alert">{t("refused")}{connected ? ` ${t("refused_keep")}` : ""}</Notice>
     {:else if form.phase === "unreachable"}
       <Notice tone="danger" role="alert">{t("unreachable")}</Notice>
     {:else if form.phase === "unknown"}
@@ -98,7 +101,10 @@
       </p>
     {/if}
     <div class="row">
-      <Button type="submit" variant="primary" disabled={form.busy || !form.key.trim() || !net.ok}>
+      <Button
+        type="submit"
+        variant={connected && !form.key.trim() ? "standard" : "primary"}
+        disabled={form.busy || !form.key.trim() || !net.ok}>
         {t("check")}
       </Button>
       {#if form.phase === "unknown"}

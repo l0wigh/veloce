@@ -6,6 +6,7 @@
   import { client, session } from "../../../lib/stores";
   import { Button, CopyButton, Input, Notice, Spinner } from "../../../lib/ui";
   import { flow } from "../flow.svelte";
+  import { focused } from "../focus";
   import Fold from "../Fold.svelte";
   import { t as common } from "../messages";
   import { net } from "../net.svelte";
@@ -33,6 +34,7 @@
       new SignInFlow(client, provider.name, {
         done: () => reload(),
         programMissing: () => reload(),
+        over: () => reload(),
       }),
   );
   signin.resume();
@@ -78,7 +80,11 @@
   <Button onclick={() => flow.go("choose")}>{t("other_ai")}</Button>
 {/snippet}
 
-{#if done}
+{#if step?.phase === "done"}
+  <div tabindex="-1" {@attach focused}>
+    <Notice tone="ok" role="status">{t("connected", { name })}</Notice>
+  </div>
+{:else if done}
   <Notice tone="ok" role="status">{t("connected", { name })}</Notice>
 {:else if missing}
   {#if installer.running}
@@ -105,9 +111,11 @@
   <Notice>{status.sign_in ? common("unsupported") : t("no_sign_in")}</Notice>
   <div>{@render other()}</div>
 {:else if failure || signin.over}
+  <div tabindex="-1" {@attach focused}>
   <Notice tone="danger" role="alert">
     {failure ? t(`failed_${failure.reason}`) : t("over")}
   </Notice>
+  </div>
   {#if failure?.detail}{@render detail(failure.detail)}{/if}
   <div class="row">
     <Button variant="primary" disabled={!net.ok || signin.starting} onclick={start}>
@@ -130,9 +138,9 @@
       <p>{t("mistral_open")}</p>
     </div>
   {/if}
-  <div class="stack">
+  <div class="stack" tabindex="-1" {@attach focused}>
     {#if step.wants_code}<h2>{t("step_open")}</h2>{/if}
-    <Button variant="primary" block href={step.url} target="_blank" rel="noopener noreferrer">
+    <Button variant={code.trim() ? "standard" : "primary"} block href={step.url} target="_blank" rel="noopener noreferrer">
       {t("open", { name })}<span class="visually-hidden">{t("opens_tab")}</span>
     </Button>
   </div>
@@ -155,7 +163,7 @@
         bind:value={code}
       />
       <div>
-        <Button type="submit" busy={signin.sending} disabled={!code.trim() || !net.ok}>
+        <Button type="submit" variant={code.trim() ? "primary" : "standard"} busy={signin.sending} disabled={!code.trim() || !net.ok}>
           {t("validate")}
         </Button>
       </div>

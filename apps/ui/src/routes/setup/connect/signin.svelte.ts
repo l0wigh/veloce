@@ -43,7 +43,7 @@ export class SignInFlow {
   constructor(
     private readonly client: Pick<RpcClient, "call">,
     private readonly provider: string,
-    private readonly on: { done?: () => void; programMissing?: () => void } = {},
+    private readonly on: { done?: () => void; programMissing?: () => void; over?: () => void } = {},
     private readonly store: Store | undefined = tabStore(),
   ) {}
 
@@ -167,7 +167,11 @@ export class SignInFlow {
     } else {
       // Found again but gone: as if there had been none.
       if (this.resumed) this.step = null;
-      else this.over = true;
+      else {
+        this.over = true;
+        // Replaced by another page, that may have signed in.
+        this.on.over?.();
+      }
       this.resumed = false;
       this.forget();
     }

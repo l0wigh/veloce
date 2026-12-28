@@ -8,8 +8,12 @@
     selected = false,
     danger = false,
     disabled = false,
-    /** With it, the card is a radio button: put the cards in a `role="radiogroup"`. */
+    /** With it, the card is a radio button: put the cards in a `role="radiogroup"` with `arrows`. */
     radio = false,
+    /** The radio reached by Tab: the selected one, or the first if none is. */
+    tabbable = selected,
+    /** The card opens something below: whether it is open. */
+    expanded,
     onclick,
     leading,
     meta,
@@ -20,6 +24,8 @@
     danger?: boolean;
     disabled?: boolean;
     radio?: boolean;
+    tabbable?: boolean;
+    expanded?: boolean;
     onclick: () => void;
     leading?: Snippet;
     /** Small marks under the text. */
@@ -34,6 +40,9 @@
   {disabled}
   role={radio ? "radio" : undefined}
   aria-checked={radio ? selected : undefined}
+  aria-pressed={radio || expanded !== undefined ? undefined : selected}
+  aria-expanded={expanded}
+  tabindex={radio && !tabbable ? -1 : undefined}
   {onclick}
 >
   {@render leading?.()}

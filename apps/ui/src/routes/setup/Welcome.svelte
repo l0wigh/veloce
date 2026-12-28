@@ -5,6 +5,7 @@
   import { Button, Logo } from "../../lib/ui";
   import { t } from "./bot/messages";
   import { flow, reachable } from "./flow.svelte";
+  import { focused } from "./focus";
   import { t as shared } from "./messages";
   import { net } from "./net.svelte";
 
@@ -51,7 +52,7 @@
 
     <div class="brand"><Logo size={38} /><span>veloce</span></div>
     <div class="head">
-      <h1>{t(resume ? "resume_title" : "welcome_title")}</h1>
+      <h1 tabindex="-1" {@attach focused}>{t(resume ? "resume_title" : "welcome_title")}</h1>
       <p class="muted">{t(resume ? "resume_lead" : "welcome_lead")}</p>
     </div>
     <p class="safety">{t("safety")}</p>
@@ -110,6 +111,7 @@
   h1 {
     font-size: 24px;
     line-height: 1.25;
+    outline: none;
   }
   .safety {
     padding: var(--space-3) var(--space-4);

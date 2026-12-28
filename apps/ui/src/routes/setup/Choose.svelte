@@ -102,6 +102,7 @@
             title={t("other_service")}
             text={t("other_service_text")}
             selected={adding}
+            expanded={adding}
             onclick={() => (adding = !adding)}
           />
         {/if}

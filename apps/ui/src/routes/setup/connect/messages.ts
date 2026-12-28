@@ -58,6 +58,7 @@ export const t = messages(
     checking_key: "Checking the key…",
     saving_key: "Saving the key…",
     refused: "The service refused this key. Check that it is complete and still active.",
+    refused_keep: "The key saved before still serves: empty the field to keep it.",
     unreachable: "The service could not be reached. Nothing was saved. Try again in a moment.",
     unknown: "This key could not be checked.",
     save_anyway: "Save and continue",
@@ -160,6 +161,7 @@ export const t = messages(
     checking_key: "Vérification de la clé…",
     saving_key: "Enregistrement de la clé…",
     refused: "Le service a refusé cette clé. Vérifiez qu’elle est complète et toujours active.",
+    refused_keep: "La clé enregistrée avant sert toujours : videz le champ pour la garder.",
     unreachable:
       "Le service est injoignable. Rien n’a été enregistré. Réessayez dans un instant.",
     unknown: "Cette clé n’a pas pu être vérifiée.",

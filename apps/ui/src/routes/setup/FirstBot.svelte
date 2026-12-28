@@ -19,6 +19,7 @@
   import { PERSONALITIES, PROFILE_IDS, type ProfileId } from "./bot/profiles";
   import ChoiceCard from "./ChoiceCard.svelte";
   import { flow } from "./flow.svelte";
+  import { arrows } from "./focus";
   import StepLayout from "./StepLayout.svelte";
 
   const changing = untrack(() => flow.saved.changing);
@@ -206,13 +207,14 @@
       <Card>
         <div class="stack">
           <span class="label">{t("profile")}</span>
-          <div class="grid" role="radiogroup" aria-label={t("profile")}>
+          <div class="grid" role="radiogroup" aria-label={t("profile")} {@attach arrows}>
             {#each PROFILE_IDS as id (id)}
               <ChoiceCard
                 radio
                 title={PERSONALITIES[prefs.locale][id].label}
                 text={PERSONALITIES[prefs.locale][id].description}
                 selected={profile === id}
+                tabbable={profile ? profile === id : id === PROFILE_IDS[0]}
                 onclick={() => pickProfile(id)}
               />
             {/each}

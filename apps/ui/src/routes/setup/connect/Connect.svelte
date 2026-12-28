@@ -8,6 +8,7 @@
   import { isSubscription } from "../../settings/helpers";
   import ChoiceCard from "../ChoiceCard.svelte";
   import { flow } from "../flow.svelte";
+  import { arrows } from "../focus";
   import { t as common } from "../messages";
   import StepLayout from "../StepLayout.svelte";
   import KeyPanel from "./KeyPanel.svelte";
@@ -114,7 +115,7 @@
     </div>
   {:else if models.length}
     <Notice tone="ok" role="status">{t("local_ready", { name: title(provider) })}</Notice>
-    <div class="stack" role="radiogroup" aria-label={t("local_models")}>
+    <div class="stack" role="radiogroup" aria-label={t("local_models")} {@attach arrows}>
       {#each models as name (name)}
         <ChoiceCard
           title={name}
