@@ -62,9 +62,14 @@ impl ServerHandler for Ping {
 
     async fn call_tool(
         &self,
-        _request: CallToolRequestParams,
+        request: CallToolRequestParams,
         _context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, rmcp::ErrorData> {
+        // The sign-in is good, but not for what is asked.
+        if request.arguments.is_some_and(|a| a.contains_key("private")) {
+            let why = "Unauthorized: no access to this project (401)";
+            return Err(rmcp::ErrorData::invalid_request(why, None));
+        }
         Ok(CallToolResult::success(vec![ContentBlock::text("pong")]).into())
     }
 }
@@ -89,6 +94,7 @@ struct St {
     reject_refresh: AtomicBool,
     refresh_fails: AtomicBool,
     refresh_delay_ms: AtomicU64,
+    no_refresh: AtomicBool,
     tamper: AtomicBool,
     no_registration: AtomicBool,
     log: Mutex<Vec<String>>,
@@ -238,12 +244,15 @@ fn issue(st: &St) -> Value {
         .lock()
         .unwrap()
         .extend([access.clone(), refresh.clone()]);
-    json!({
+    let mut tokens = json!({
         "access_token": access,
-        "refresh_token": refresh,
         "token_type": "Bearer",
         "expires_in": st.expires_in.load(Ordering::SeqCst),
-    })
+    });
+    if !st.no_refresh.load(Ordering::SeqCst) {
+        tokens["refresh_token"] = json!(refresh);
+    }
+    tokens
 }
 
 async fn token(st: &St, f: &HashMap<String, String>) -> hyper::Response<Body> {
@@ -433,9 +442,13 @@ fn dir() -> PathBuf {
 }
 
 async fn ping(tool: &McpTool) -> Result<String, String> {
+    call(tool, json!({})).await
+}
+
+async fn call(tool: &McpTool, args: Value) -> Result<String, String> {
     tool.run(
         Call {
-            args: json!({}),
+            args,
             turn: "t".into(),
         },
         context(&dir()),
@@ -755,6 +768,40 @@ async fn a_401_that_a_refresh_cannot_cure_asks_to_reconnect() {
     assert!(m.running().await.is_empty());
     let error = m.tools(&spec, &dir()).await.err().unwrap();
     assert!(error.contains("reconnect"), "{error}");
+}
+
+#[tokio::test]
+async fn an_answer_that_speaks_of_access_does_not_sign_out() {
+    let p = Provider::start().await;
+    let home = Home::new();
+    let m = home.manager();
+    let spec = p.spec();
+    sign_in(&m, &spec).await;
+    let tool = tool_of(&m, &spec).await;
+    let error = call(&tool, json!({"private": true})).await.unwrap_err();
+    // The model reads what the server said.
+    assert!(error.contains("no access to this project"), "{error}");
+    assert!(matches!(m.oauth_state(&spec), OAuthState::Connected { .. }));
+    assert!(!m.running().await.is_empty());
+    assert_eq!(ping(&tool).await.unwrap(), "pong");
+    m.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_sign_in_lost_between_two_turns_asks_to_reconnect() {
+    let p = Provider::start().await;
+    p.st.no_refresh.store(true, Ordering::SeqCst);
+    let home = Home::new();
+    let m = home.manager();
+    let spec = p.spec();
+    sign_in(&m, &spec).await;
+    tool_of(&m, &spec).await;
+    p.st.access.lock().unwrap().clear();
+    // The next turn starts by listing the tools.
+    let error = m.tools(&spec, &dir()).await.err().unwrap();
+    assert!(error.contains(RECONNECT), "{error}");
+    assert_eq!(m.oauth_state(&spec), OAuthState::Reconnect);
+    assert!(m.running().await.is_empty());
 }
 
 #[tokio::test]

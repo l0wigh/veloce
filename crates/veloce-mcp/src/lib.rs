@@ -141,12 +141,17 @@ fn set(patterns: &[String]) -> Result<globset::GlobSet, String> {
 /// Whether `error`, or a cause of it, is the server refusing the credentials
 /// (HTTP 401). The type of the library is looked for first; the text is the
 /// last resort, and `401` only counts as a word of its own: `:4010` is a port.
+/// What the server answers to a request never counts, whatever its words: it
+/// let the credentials in.
 pub(crate) fn is_refusal(error: &(dyn std::error::Error + 'static)) -> bool {
     use rmcp::transport::auth::AuthError;
     use rmcp::transport::streamable_http_client::StreamableHttpError;
     type Http = StreamableHttpError<reqwest::Error>;
     let mut current = Some(error);
     while let Some(e) = current {
+        if let Some(rmcp::ServiceError::McpError(_)) = e.downcast_ref() {
+            return false;
+        }
         if let Some(http) = e.downcast_ref::<Http>()
             && matches!(
                 http,

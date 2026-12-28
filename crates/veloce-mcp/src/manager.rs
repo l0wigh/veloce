@@ -227,9 +227,18 @@ impl Manager {
             .map_err(|_| {
                 let waited = spec.timeout.as_secs();
                 format!("{}: no list of tools after {waited} s", spec.name)
-            })?
-            .map_err(|e| format!("{}: {e}", spec.name))?;
+            })?;
         drop(guard);
+        let listed = match listed {
+            Ok(listed) => listed,
+            Err(e) => {
+                // As for a call: "to reconnect" until the human signs in again.
+                if spec.oauth.is_some() && crate::is_refusal(&e) {
+                    self.lost_sign_in(spec).await;
+                }
+                return Err(format!("{}: {}", spec.name, crate::http_error(spec, &e)));
+            }
+        };
         let wanted: Vec<&rmcp::model::Tool> = listed
             .iter()
             .filter(|t| spec.lets_through(&filters, &t.name))
