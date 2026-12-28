@@ -37,7 +37,7 @@ pub const METHODS: &[&str] = &[
 pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
     let hub = client.server.hub.clone();
     match method {
-        "server.hello" => reply(hello(&hub)?),
+        "server.hello" => reply(hello(&hub, client.server.public_url.as_deref())?),
         "usage.summary" => reply(summary(&hub, p.0)?),
         "spending.get" => reply(spending(&hub)?),
         "spending.set" => reply(set_spending(&hub, p.0)?),
@@ -58,7 +58,7 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
     }
 }
 
-fn hello(hub: &Hub) -> Result<ServerInfo> {
+fn hello(hub: &Hub, public_url: Option<&str>) -> Result<ServerInfo> {
     let methods = [
         METHODS,
         conv::METHODS,
@@ -83,6 +83,7 @@ fn hello(hub: &Hub) -> Result<ServerInfo> {
         default_folder: default_folder(hub)
             .map(|f| f.display().to_string())
             .unwrap_or_default(),
+        public_address: Some(public_url.is_some_and(|url| url.starts_with("https://"))),
     })
 }
 
@@ -439,7 +440,7 @@ mod tests {
     fn completion_and_skills_come_with_the_right_of_fs_list() {
         let (hub, _, root) = project("rights");
         // The right of a device is the list of methods the server announces.
-        let hello = hello(&hub).unwrap();
+        let hello = hello(&hub, None).unwrap();
         for method in ["fs.list", "fs.complete", "skill.list"] {
             assert!(hello.capabilities.iter().any(|c| c == method), "{method}");
         }

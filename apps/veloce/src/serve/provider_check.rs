@@ -29,7 +29,6 @@ const DETAIL: usize = 200;
 pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
     let config = || client.server.hub.team().config();
     match method {
-        // Lot `cles`.
         "provider.check_key" => {
             let (provider, key) = (p.text("provider")?, p.text("key")?);
             reply(check_key(&config()?, provider, key, KEY_TIMEOUT).await?)
@@ -135,8 +134,7 @@ async fn judge(api: ModelApi, response: reqwest::Response, key: &str) -> KeyChec
             Ok(value) if value["models"].is_array() => verdict(KeyVerdict::Valid, None),
             _ => verdict(KeyVerdict::Unknown, Some(status(code))),
         };
-    } else if code == StatusCode::UNAUTHORIZED
-        || code == StatusCode::FORBIDDEN
+    } else if code == StatusCode::UNAUTHORIZED && !body.contains("Missing scopes")
         || (api == ModelApi::Gemini
             && code == StatusCode::BAD_REQUEST
             && body.contains("API_KEY_INVALID"))
@@ -145,6 +143,8 @@ async fn judge(api: ModelApi, response: reqwest::Response, key: &str) -> KeyChec
     } else if code.is_server_error() {
         KeyVerdict::Unreachable
     } else {
+        // 403 included: a good key may be refused the list alone (restricted
+        // keys of OpenAI) and still call the models.
         KeyVerdict::Unknown
     };
     let said = serde_json::from_str::<Value>(&body)

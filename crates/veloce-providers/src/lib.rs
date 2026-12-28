@@ -17,8 +17,8 @@ mod vibe;
 
 pub use anthropic::Anthropic;
 pub use claude_code::{
-    CLAUDE_HIDDEN_ENV, ClaudeCode, ClaudeError, TOOL_WAIT, list_models as list_claude_models,
-    this_program,
+    CLAUDE_HIDDEN_ENV, ClaudeCode, ClaudeError, TOOL_WAIT, die_with_us,
+    list_models as list_claude_models, this_program,
 };
 pub use gemini::Gemini;
 pub use mock::MockProvider;

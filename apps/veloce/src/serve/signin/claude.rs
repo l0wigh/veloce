@@ -10,7 +10,7 @@ use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::process::Command;
 use tokio::time::{Instant, sleep_until, timeout};
 use veloce_proto::{SignInFailure, SignInStep};
-use veloce_providers::CLAUDE_HIDDEN_ENV;
+use veloce_providers::{CLAUDE_HIDDEN_ENV, die_with_us};
 
 use super::{Attempt, Stopped};
 
@@ -100,6 +100,7 @@ async fn drive(attempt: &mut Attempt, waits: Waits) -> Result<(), Stopped> {
     }
     #[cfg(unix)]
     command.process_group(0);
+    die_with_us(&mut command);
     let broken = |detail: Option<String>| Stopped::new(SignInFailure::Broken, detail);
     let mut child = command.spawn().map_err(|e| broken(Some(e.to_string())))?;
     let mut group = Group(child.id());

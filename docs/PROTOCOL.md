@@ -39,7 +39,7 @@ Errors: `-32601` unknown method (also a method of this document that this versio
 
 | Method | Parameters | Result |
 |---|---|---|
-| `server.hello` | | `ServerInfo` `{version, protocol, capabilities, default_folder}`; `capabilities` are the implemented method names |
+| `server.hello` | | `ServerInfo` `{version, protocol, capabilities, default_folder, public_address?}`; `public_address`: `[web] public_url` is an https address; `capabilities` are the implemented method names |
 | `usage.summary` | `since?` (`"30d"` by default; h, d, w), `bot?`, `room?`, `conversation?`, `caller?`, `by?` (`bot`, `model`, `provider`, `room`, `conv`, `caller`, `day`; bot and model by default) | `{since, groups, total}`, as `veloce usage --json` |
 | `spending.get` | none | `{turn_usd, day_usd, rooms_usd, max_steps, today_usd, date, timezone, uncovered, error}` |
 | `spending.set` | `turn_usd`, `day_usd`: an amount of 0 or more or `null`; `rooms_usd`: `null` or an object of room → amount; `max_steps`: 1 to 1000; all four required | as `spending.get` |

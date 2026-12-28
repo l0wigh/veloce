@@ -7,7 +7,6 @@
   import { flow } from "../flow.svelte";
   import { cardWanted, doneCount, items, nothingLeft, publicLink, type Id } from "./logic";
   import { t } from "./messages";
-  import { publicAddress } from "./probe";
 
   const icons = { phone: "phone", install: "upgrade", push: "bell", voice: "mic" } as const;
 
@@ -30,7 +29,10 @@
     const list = await client.call("device.list");
     const otherDevice = list.some((d) => !d.current);
     if (otherDevice) return { otherDevice };
-    return { otherDevice, publicAddress: await publicAddress() };
+    return {
+      otherDevice,
+      publicAddress: publicLink(location.href) || (session.info?.public_address ?? undefined),
+    };
   }
 
   async function notifications(): Promise<Checks> {

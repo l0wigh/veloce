@@ -1459,6 +1459,11 @@ pub struct ServerInfo {
     /// Names of the methods the server implements.
     pub capabilities: Vec<String>,
     pub default_folder: String,
+    /// Whether `[web] public_url` is an https address: another device can then
+    /// reach this server. Absent from an older server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub public_address: Option<bool>,
 }
 
 /// Result of `bot.get`, parameter of `bot.create` and `bot.update`.
