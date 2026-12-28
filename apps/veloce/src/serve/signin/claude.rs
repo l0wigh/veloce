@@ -32,6 +32,9 @@ const WAITS: Waits = Waits {
 const KEPT: usize = 64 * 1024;
 /// Longest wait for the last output of an ended program.
 const DRAIN: Duration = Duration::from_secs(1);
+/// What the program asks: it may come after the code was given, and tells
+/// nothing of how it went.
+const PROMPT: &str = "Paste code here if prompted >";
 /// Longest `detail`, in characters.
 const DETAIL: usize = 200;
 
@@ -246,7 +249,7 @@ fn allowed(link: &str) -> Option<String> {
 
 /// What the program said, with the link and the code masked.
 fn said(out: &Kept, err: &Kept, link: Option<&str>, code: Option<&str>) -> String {
-    let mut text = format!("{}\n{}", out.text(), err.text());
+    let mut text = format!("{}\n{}", out.text(), err.text()).replace(PROMPT, "");
     let mut secrets: Vec<String> = Vec::new();
     if let Some(code) = code {
         secrets.push(code.to_owned());

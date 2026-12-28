@@ -215,6 +215,25 @@ async fn a_program_stuck_after_the_code_is_broken() {
 }
 
 #[tokio::test]
+async fn a_prompt_that_comes_after_the_code_is_left_out() {
+    let dir = dir("claude-late-prompt");
+    let login = format!(
+        "echo '{LINK}'\nsleep 0.1\nprintf 'Paste code here if prompted > '\n\
+         read code\necho 'Error: invalid configuration'\nexit 1"
+    );
+    claude(&dir, &login);
+    let stopped = alone(&dir, WAITS, Some("late-code")).await.unwrap_err();
+    // Not `CodeRefused`: only the prompt speaks of a code.
+    assert_eq!(
+        stopped,
+        Stopped::new(
+            SignInFailure::Broken,
+            Some("Error: invalid configuration".into())
+        )
+    );
+}
+
+#[tokio::test]
 async fn success_without_being_signed_in_fails() {
     let dir = dir("claude-liar");
     claude(&dir, &format!("{}\nexit 0", prompt(LINK)));

@@ -338,10 +338,14 @@ test("the logo is the mock-up's own V, on every screen that shows it", async ({ 
 
 test("the first run shows the logo", async ({ veloce, browsers }) => {
   await veloce.install({});
-  const page = await browsers.paired(DESKTOP);
+  // Not `paired`: the setup has no navigation to wait for.
+  const page = await browsers.open(DESKTOP);
+  await page.goto(await veloce.openLink());
   await expect(page).toHaveURL(/\/setup$/);
+  await expect(page.getByRole("button", { name: "Get started" })).toBeVisible();
+  await expect(page.locator("nav")).toHaveCount(0);
   const all = await logos(page);
-  expect(all.length).toBeGreaterThanOrEqual(2); // sidebar and page
+  expect(all.length).toBeGreaterThanOrEqual(1);
   expect(all.every((l) => l.same)).toBe(true);
 });
 
@@ -368,8 +372,10 @@ test("pairing, first run and the permission window do not overflow", async ({ ve
   const fresh = await browsers.open(DESKTOP);
   await fresh.goto("/pair");
   await noOverflow(fresh, "pair");
-  const page = await browsers.paired(DESKTOP);
+  const page = await browsers.open(DESKTOP);
+  await page.goto(await veloce.openLink());
   await expect(page).toHaveURL(/\/setup$/);
+  await expect(page.getByRole("button", { name: "Get started" })).toBeVisible();
   await noOverflow(page, "first run");
   await veloce.stop();
   await veloce.install({ careful: bot("careful", "strict") });
