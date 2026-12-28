@@ -23,6 +23,8 @@ const ANTHROPIC_URL: &str = "https://api.anthropic.com";
 const GEMINI_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
 const KEY_TIMEOUT: Duration = Duration::from_secs(15);
 const LOCAL_TIMEOUT: Duration = Duration::from_secs(2);
+/// Longest answer read: the longest known list of models is about 1 MB.
+const MAX_BODY: usize = 8 * 1024 * 1024;
 /// Longest `detail`, in characters.
 const DETAIL: usize = 200;
 
@@ -122,9 +124,21 @@ fn guarded_client(limit: Duration) -> Result<reqwest::Client> {
         .build()?)
 }
 
+/// The body, unless it is cut or longer than `MAX_BODY`.
+async fn read(mut response: reqwest::Response) -> Option<String> {
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if body.len() + chunk.len() > MAX_BODY {
+            return None;
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Some(String::from_utf8_lossy(&body).into_owned())
+}
+
 async fn judge(api: ModelApi, response: reqwest::Response, key: &str) -> KeyCheck {
     let code = response.status();
-    let body = response.text().await.unwrap_or_default();
+    let body = read(response).await.unwrap_or_default();
     let found = if code.is_success() {
         // A page that answers 200 to anything is not a list of models.
         return match serde_json::from_str::<Value>(&body) {
@@ -214,7 +228,8 @@ async fn local_models(base: &str, limit: Duration) -> Option<Vec<String>> {
         .send()
         .await
         .ok()?;
-    let body: Value = response.error_for_status().ok()?.json().await.ok()?;
+    let body = read(response.error_for_status().ok()?).await?;
+    let body: Value = serde_json::from_str(&body).ok()?;
     let mut models: Vec<String> = body["data"]
         .as_array()?
         .iter()
@@ -226,7 +241,8 @@ async fn local_models(base: &str, limit: Duration) -> Option<Vec<String>> {
     // does not say keeps them all.
     let root = base.trim_end_matches('/').trim_end_matches("/v1");
     if let Ok(response) = client.get(format!("{root}/api/tags")).send().await
-        && let Ok(tags) = response.json::<Value>().await
+        && let Some(tags) = read(response).await
+        && let Ok(tags) = serde_json::from_str::<Value>(&tags)
     {
         let mute: Vec<&str> = tags["models"]
             .as_array()

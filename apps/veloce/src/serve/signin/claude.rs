@@ -263,7 +263,14 @@ fn said(out: &Kept, err: &Kept, link: Option<&str>, code: Option<&str>) -> Strin
     text.lines()
         .map(|line| {
             line.split_whitespace()
-                .map(|word| if word.contains("://") { "…" } else { word })
+                .map(|word| {
+                    // A word this long could be a token.
+                    if word.contains("://") || word.len() >= 24 {
+                        "…"
+                    } else {
+                        word
+                    }
+                })
                 .collect::<Vec<_>>()
                 .join(" ")
         })

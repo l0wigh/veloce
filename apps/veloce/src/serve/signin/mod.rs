@@ -115,19 +115,27 @@ pub async fn call(client: &mut Client, method: &str, p: Params<'_>) -> Outcome {
             ensure_code(code)?;
             let slot = server.signins.slot();
             let current = known(&slot, id)?;
-            let wanted = matches!(
-                &*current.step.borrow(),
-                SignInStep::Waiting {
-                    wants_code: true,
-                    ..
-                }
-            );
-            let permit = current.codes.try_reserve().ok().filter(|_| wanted);
-            let Some(permit) = permit else {
+            let Ok(permit) = current.codes.try_reserve() else {
                 return Err(anyhow!(t!("signin.no_code_wanted")).into());
             };
-            // Before the driver reads the code: its own next step comes after.
-            current.step.send_replace(SignInStep::Checking);
+            // In one go, and before the driver reads the code: an end told
+            // meanwhile is never overwritten, and its next step comes after.
+            let wanted = current.step.send_if_modified(|step| {
+                let wanted = matches!(
+                    step,
+                    SignInStep::Waiting {
+                        wants_code: true,
+                        ..
+                    }
+                );
+                if wanted {
+                    *step = SignInStep::Checking;
+                }
+                wanted
+            });
+            if !wanted {
+                return Err(anyhow!(t!("signin.no_code_wanted")).into());
+            }
             permit.send(code.to_owned());
             reply(current.seen())
         }
