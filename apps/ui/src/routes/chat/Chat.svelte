@@ -337,6 +337,8 @@
             {undoable}
             {undoing}
             onundo={undo}
+            {waiting}
+            onsent={toLatest}
           />
         {/if}
       </div>
