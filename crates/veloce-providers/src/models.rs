@@ -47,6 +47,33 @@ pub async fn list_models(
     Ok(list_priced(api, base_url, key).await?.0)
 }
 
+/// The request of the model list, authenticated if there is a key.
+pub fn models_request(
+    client: &reqwest::Client,
+    api: ModelApi,
+    base_url: &str,
+    key: Option<&str>,
+) -> reqwest::RequestBuilder {
+    let base = base_url.trim_end_matches('/');
+    let url = match api {
+        ModelApi::OpenAi => format!("{base}/models"),
+        ModelApi::Anthropic => format!("{base}/v1/models?limit=1000"),
+        ModelApi::Gemini => format!("{base}/models?pageSize=1000"),
+    };
+    let request = client.get(url);
+    // The version header is wanted with or without a key.
+    let request = match api {
+        ModelApi::Anthropic => request.header("anthropic-version", "2023-06-01"),
+        _ => request,
+    };
+    match (key, api) {
+        (None, _) => request,
+        (Some(key), ModelApi::OpenAi) => request.bearer_auth(key),
+        (Some(key), ModelApi::Anthropic) => request.header("x-api-key", key),
+        (Some(key), ModelApi::Gemini) => request.header("x-goog-api-key", key),
+    }
+}
+
 /// The ids, and the `cost` object of the models that publish one (OpenCode),
 /// to be read with [`rates`].
 pub async fn list_priced(
@@ -54,24 +81,8 @@ pub async fn list_priced(
     base_url: &str,
     key: Option<&str>,
 ) -> Result<(Vec<String>, BTreeMap<String, Value>), ProviderError> {
-    let base = base_url.trim_end_matches('/');
-    let url = match api {
-        ModelApi::OpenAi => format!("{base}/models"),
-        ModelApi::Anthropic => format!("{base}/v1/models?limit=1000"),
-        ModelApi::Gemini => format!("{base}/models?pageSize=1000"),
-    };
-    let mut request = http_client()?
-        .get(url)
+    let request = models_request(&http_client()?, api, base_url, key)
         .timeout(std::time::Duration::from_secs(15));
-    if let Some(key) = key {
-        request = match api {
-            ModelApi::OpenAi => request.bearer_auth(key),
-            ModelApi::Anthropic => request
-                .header("x-api-key", key)
-                .header("anthropic-version", "2023-06-01"),
-            ModelApi::Gemini => request.header("x-goog-api-key", key),
-        };
-    }
     let body: Value = check_status(request.send().await?).await?.json().await?;
     Ok((ids(api, &body), costs(&body)))
 }
