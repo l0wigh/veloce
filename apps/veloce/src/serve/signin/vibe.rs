@@ -10,7 +10,7 @@ use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, Buf
 use tokio::process::{ChildStdin, ChildStdout, Command};
 use tokio::time::timeout;
 use veloce_proto::{SignInFailure, SignInStep};
-use veloce_providers::VIBE_HIDDEN_ENV;
+use veloce_providers::{VIBE_HIDDEN_ENV, die_with_us};
 
 use super::{Attempt, Stopped};
 
@@ -39,6 +39,7 @@ pub(super) async fn run(attempt: &mut Attempt) -> Result<(), Stopped> {
     for name in VIBE_HIDDEN_ENV {
         command.env_remove(name);
     }
+    die_with_us(&mut command);
     let mut child = command.spawn().map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => Stopped::new(SignInFailure::ProgramMissing, None),
         _ => broken(&e.to_string()),

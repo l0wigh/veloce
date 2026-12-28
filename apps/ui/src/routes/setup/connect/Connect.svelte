@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Lot `choix-ia`: connects the chosen provider.
+  // Connects the chosen provider.
   import type { LocalProvider } from "../../../lib/proto/LocalProvider";
   import type { ProviderInfo } from "../../../lib/proto/ProviderInfo";
   import type { ProviderStatus } from "../../../lib/proto/ProviderStatus";

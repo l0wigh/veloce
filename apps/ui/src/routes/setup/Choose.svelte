@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Lot `choix-ia`: which AI.
+  // Which AI.
   import type { LocalProvider } from "../../lib/proto/LocalProvider";
   import type { ProviderInfo } from "../../lib/proto/ProviderInfo";
   import type { ProviderStatus } from "../../lib/proto/ProviderStatus";
