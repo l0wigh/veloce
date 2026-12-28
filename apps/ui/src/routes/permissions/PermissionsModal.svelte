@@ -10,6 +10,9 @@
     Avatar, BotFrame, Button, Chip, Modal, showError, toasts, Notice,
   } from "../../lib/ui";
   import { botLabel, describe, title } from "../chat/tools";
+  import { explains } from "../setup/chat/first";
+  import PermissionNote from "../setup/chat/PermissionNote.svelte";
+  import { flow } from "../setup/flow.svelte";
   import { externalName } from "../chat/toolkit";
   import { missing } from "./input";
   import { t } from "./messages";
@@ -108,10 +111,13 @@
   async function answer(allow: boolean, always = false) {
     if (!current || !armed || sending) return;
     sending = true;
+    const { conversation, callId } = current;
     try {
-      if (!(await chats.answer(current.conversation, current.callId, allow, always))) {
+      if (!(await chats.answer(conversation, callId, allow, always))) {
         toasts.show(t("gone"));
       }
+      // The first request was answered: its explanation is done with.
+      if (explains(flow.saved, conversation)) flow.set({ permissionSeen: true });
     } catch (e) {
       showError(e);
     } finally {
@@ -206,6 +212,10 @@
           </p>
         </div>
       {/if}
+      <!-- Below the buttons: it neither delays nor hides them. -->
+      {#if explains(flow.saved, current.conversation)}
+        <div class="first"><PermissionNote bot={current.bot} /></div>
+      {/if}
     {/key}
   </Modal>
   </div>
@@ -274,7 +284,8 @@
     font-size: var(--text-sm);
     font-weight: 600;
   }
-  .always {
+  .always,
+  .first {
     margin-top: var(--space-3);
   }
   .always p {

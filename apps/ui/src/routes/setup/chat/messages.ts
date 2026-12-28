@@ -1,0 +1,38 @@
+import { messages } from "../../../lib/i18n";
+
+export const t = messages(
+  {
+    hello: "Hello! I’m {bot}.",
+    welcome: "I can read your files, draft text or code, and answer your questions. Where should we start?",
+    suggestions: "Suggestions to begin",
+    introduce: "Introduce yourself and tell me what you can do",
+    week: "Help me organize my week",
+    write: "Write a short text with me",
+    folder: "Look at what is in this folder",
+    offline: "You are offline: suggestions come back with the connection.",
+    not_sent: "The message could not be sent: {error}",
+    no_reply: "Your message got no reply.",
+    change: "Change AI",
+    retry: "Try again",
+    permission_title: "First permission request",
+    permission: "{bot} is waiting for your approval before going on. The request shows exactly what it wants to do. Refusing breaks nothing.",
+    understood: "Got it",
+  },
+  {
+    hello: "Bonjour ! Je suis {bot}.",
+    welcome: "Je peux lire vos fichiers, rédiger un texte ou du code et répondre à vos questions. Par quoi voulez-vous commencer ?",
+    suggestions: "Idées pour commencer",
+    introduce: "Présente-toi et dis-moi ce que tu peux faire",
+    week: "Aide-moi à organiser ma semaine",
+    write: "Écris un court texte avec moi",
+    folder: "Regarde ce qu’il y a dans ce dossier",
+    offline: "Vous êtes hors connexion : les idées reviendront avec la connexion.",
+    not_sent: "Le message n’a pas pu être envoyé : {error}",
+    no_reply: "Votre message n’a pas reçu de réponse.",
+    change: "Changer d’IA",
+    retry: "Réessayer",
+    permission_title: "Première demande d’autorisation",
+    permission: "{bot} attend votre accord avant de continuer. La demande montre exactement ce qu’il veut faire. Refuser ne casse rien.",
+    understood: "Compris",
+  },
+);
