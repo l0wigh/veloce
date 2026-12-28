@@ -16,10 +16,14 @@ test("language, theme, usage and provider key", async ({ veloce, browsers }) => 
   await expect(page.getByText("atlas mock")).toBeVisible();
 
   await page.goto("/settings/providers");
-  await page.getByRole("button", { name: "Add key" }).first().click();
+  const card = page.locator(".card", { hasText: "Anthropic" });
+  await expect(card.getByText("Not connected")).toBeVisible();
+  await card.getByRole("button", { name: "Add key" }).click();
   await page.getByRole("dialog").locator("input").fill("sk-test");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText("Key saved.")).toBeVisible();
+  // The badge follows, without leaving the page.
+  await expect(card.getByText("Connected", { exact: true })).toBeVisible();
 
   await page.goto("/settings/appearance");
   await page.getByLabel("Theme").selectOption("daylight");

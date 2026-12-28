@@ -154,7 +154,7 @@
     } finally {
       busy = false;
       // Also after a failure: the provider may have been added without its key.
-      await load();
+      await Promise.all([load(), loadStatus()]);
     }
   }
 
@@ -167,7 +167,7 @@
     });
     if (!ok) return;
     await client.call("provider.remove", { provider: provider.name }).catch(showError);
-    await load();
+    await Promise.all([load(), loadStatus()]);
   }
 </script>
 
