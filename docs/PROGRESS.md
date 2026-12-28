@@ -949,3 +949,7 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 ## 2026-12-27 — Several conversations with one bot
 - **Done:** `ask` takes a `thread`: each name is one more conversation with the bot called, with its own memory, at work beside the others, without limit of number. Shown as "bot · thread" under the calls of the bot that asked. The ticket registry keeps it in `target` (`bot~thread`), so the database does not change.
 - **Fixed:** a new ask to a bot whose ticket from an earlier turn still ran started without its memory, and nothing said so. It now waits for that ticket.
+
+## 2026-12-28 — First-run assistant in the app
+- **Changed:** `/setup` is a new assistant (choice of the AI, connection, first bot, first conversation), without a terminal: API key checked before it is stored, Claude and Mistral subscriptions signed in from the page (`signin.*`, `provider.check_key`, `provider.local`). On a desktop, `install.sh --service` opens the browser the first time.
+- **Decided:** `claude auth login` is run unmodified; the code the human pastes goes through Veloce and is not kept. `[web] claude_sign_in = false` turns it off. Before a public release, Anthropic must be asked in writing.
