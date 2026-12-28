@@ -222,6 +222,10 @@ pub struct WebConfig {
     /// Address behind a reverse proxy, such as `https://veloce.example.org`.
     #[serde(default)]
     pub public_url: Option<String>,
+    /// `false` turns off the sign-in to a Claude subscription from the
+    /// interface (`signin.*`); `veloce login claude` still works.
+    #[serde(default)]
+    pub claude_sign_in: Option<bool>,
 }
 
 /// `[search]`: the engine of `web_search`; global config only.

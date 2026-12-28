@@ -47,6 +47,7 @@ pub(super) async fn start_with(name: &str, public_url: Option<&str>) -> Running 
         push: super::super::push::Push::idle(),
         oauth: Default::default(),
         installs: Default::default(),
+        signins: Default::default(),
         allowances: Default::default(),
         quotas: Default::default(),
         voice: super::super::voice::Voice::new().unwrap(),

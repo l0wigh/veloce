@@ -350,6 +350,7 @@ pub async fn statuses_with(
         let probe = probe_in(config, global, name, vibe_home).await;
         let bots = users.remove(name.as_str()).unwrap_or_default();
         let mut status = status_of(name, &probe, bots);
+        status.sign_in = can_sign_in(config, provider.kind);
         status.installing = installing.is_some() && installing == Program::of_kind(provider.kind);
         if provider.kind == ProviderKind::MistralVibe
             && status.state == ProviderState::Connected
@@ -363,6 +364,15 @@ pub async fn statuses_with(
         all.push(status);
     }
     all
+}
+
+/// Whether the interface may sign in to this kind of provider (`signin.start`).
+pub fn can_sign_in(config: &Config, kind: ProviderKind) -> bool {
+    match Program::of_kind(kind) {
+        Some(Program::Claude) => config.web.claude_sign_in.unwrap_or(true),
+        Some(Program::Vibe) => true,
+        None => false,
+    }
 }
 
 fn status_of(name: &str, probe: &Probe, bots: Vec<String>) -> ProviderStatus {
@@ -390,6 +400,7 @@ fn status_of(name: &str, probe: &Probe, bots: Vec<String>) -> ProviderStatus {
         version: probe.program.as_ref().and_then(|(_, v)| v.clone()),
         key_env: probe.key_env.clone(),
         installing: false,
+        sign_in: false,
         detail,
         bots,
         allowance: None,

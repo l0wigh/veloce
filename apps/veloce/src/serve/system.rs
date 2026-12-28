@@ -70,6 +70,8 @@ fn hello(hub: &Hub) -> Result<ServerInfo> {
         super::cron::METHODS,
         super::mcp::METHODS,
         super::connections::METHODS,
+        super::signin::METHODS,
+        super::provider_check::METHODS,
         super::quotas::METHODS,
         super::voice::METHODS,
     ];

@@ -9,7 +9,7 @@ import Cron from "../../routes/cron/Cron.svelte";
 import Overview from "../../routes/overview/Overview.svelte";
 import Rights from "../../routes/rights/Rights.svelte";
 import Devices from "../../routes/pair/Devices.svelte";
-import FirstRun from "../../routes/settings/FirstRun.svelte";
+import Setup from "../../routes/setup/Setup.svelte";
 import Appearance from "../../routes/settings/Appearance.svelte";
 import Application from "../../routes/settings/Application.svelte";
 import McpServers from "../../routes/settings/McpServers.svelte";
@@ -27,6 +27,8 @@ export interface Route {
   tab: "overview" | "chats" | "bots" | "cron" | "settings";
   /** On a phone, takes the whole screen: no tab bar. */
   full?: boolean;
+  /** Without the navigation, even on a wide screen. */
+  bare?: boolean;
 }
 
 // The first match wins.
@@ -49,7 +51,8 @@ export const routes: Route[] = [
   { pattern: "/settings/limits", component: Spending, tab: "settings" },
   { pattern: "/settings/devices", component: Devices, tab: "settings" },
   { pattern: "/settings/application", component: Application, tab: "settings" },
-  { pattern: "/setup", component: FirstRun, tab: "settings", full: true },
+  { pattern: "/setup", component: Setup, tab: "settings", full: true, bare: true },
+  { pattern: "/setup/:step", component: Setup, tab: "settings", full: true, bare: true },
 ];
 
 export function resolve(path: string): { route: Route; params: Params } | null {

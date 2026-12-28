@@ -5,6 +5,7 @@
   import PermissionsModal from "../../routes/permissions/PermissionsModal.svelte";
   import PermissionToast from "../../routes/permissions/PermissionToast.svelte";
   import { keyOf, pick } from "../../routes/permissions/queue";
+  import { flow } from "../../routes/setup/flow.svelte";
   import Avatar from "../avatar/Avatar.svelte";
   import { defaultLook } from "../avatar/look";
   import { isOne } from "../i18n";
@@ -68,11 +69,13 @@
     ui.islandExtra = (asked || requests) && pillHeight ? pillHeight + 8 : 0;
   });
 
-  // A server without any bot yet: the first-run assistant, once.
+  // A server without any bot yet: the first-run assistant, once. Not after
+  // "Later", nor once it has been completed: the home screen has what it takes.
   let welcomed = false;
   $effect(() => {
     if (welcomed || !bots.loaded || !session.can("bot.create")) return;
     welcomed = true;
+    if (flow.saved.status === "left" || flow.saved.status === "done") return;
     if (bots.names.length === 0 && Object.keys(bots.broken).length === 0 && router.path === "/") {
       router.navigate("/setup", { replace: true });
     }
@@ -93,7 +96,7 @@
 </script>
 
 <div class="shell" class:collapsed={prefs.sidebarCollapsed} class:dock={root} class:full={found?.route.full}>
-  {#if wide.current}
+  {#if wide.current && !found?.route.bare}
     <nav aria-label={t("nav")}>
     <div class="island top">
       <div class="head">

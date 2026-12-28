@@ -10,8 +10,8 @@ use tokio::task::JoinHandle;
 use veloce_proto::{Envelope, Event};
 
 use super::{
-    Notice, Server, bots, connections, conv, cron, devices, mcp, processes, push, quotas, system,
-    updates, voice,
+    Notice, Server, bots, connections, conv, cron, devices, mcp, processes, provider_check, push,
+    quotas, signin, system, updates, voice,
 };
 
 /// The first words of the methods that `conv::call` answers.
@@ -295,9 +295,13 @@ impl Client {
 
     async fn call(&mut self, method: &str, p: &Value) -> Outcome {
         let p = Params(p);
+        if provider_check::METHODS.contains(&method) {
+            return provider_check::call(self, method, p).await;
+        }
         match method.split_once('.').map(|(domain, _)| domain) {
             Some(domain) if CONV_DOMAINS.contains(&domain) => conv::call(self, method, p).await,
             Some("providers") => connections::call(self, method, p).await,
+            Some("signin") => signin::call(self, method, p).await,
             Some("quotas") => quotas::call(self, method, p).await,
             Some("bot" | "provider") => bots::call(self, method, p).await,
             Some("device" | "pairing") => devices::call(self, method, p).await,
