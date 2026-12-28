@@ -701,7 +701,7 @@ pub fn declare_provider(global: &Path, custom: &Custom) -> Result<()> {
     }
     providers.insert(name, Item::Table(table));
     std::fs::create_dir_all(global)?;
-    std::fs::write(&path, document.to_string())?;
+    write_atomic(&path, &document.to_string())?;
     Ok(())
 }
 
@@ -762,7 +762,7 @@ pub fn undeclare_provider(config: &Config, global: &Path, name: &str) -> Result<
         );
     }
     providers.remove(name);
-    std::fs::write(&path, document.to_string())?;
+    write_atomic(&path, &document.to_string())?;
     Ok(())
 }
 
@@ -779,9 +779,12 @@ const MCP_ARGS_MAX: usize = 64;
 const MCP_VALUE_MAX: usize = 4096;
 
 /// Writes `text` to `path` so that nobody reads half of it: a file aside, with
-/// the permissions of the old one (private if there is none), then `rename`.
+/// the permissions of the old one (private if there is none), then `rename`. A
+/// link is followed: it stays one.
 pub(crate) fn write_atomic(path: &Path, text: &str) -> Result<()> {
     use std::io::Write as _;
+    let real = path.canonicalize();
+    let path = real.as_deref().unwrap_or(path);
     let dir = path.parent().context("no folder")?;
     std::fs::create_dir_all(dir)?;
     #[cfg(unix)]
@@ -1124,6 +1127,40 @@ mod tests {
         assert!(waits_for(files(), move || {
             crate::voice::settings::save(&path, &Default::default()).unwrap();
         }));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    /// `config.toml` is replaced whole: written in place, a full disk would
+    /// leave it empty, and an empty one is valid.
+    #[cfg(unix)]
+    #[test]
+    fn a_provider_is_saved_without_emptying_the_file_first() {
+        use std::os::unix::fs::MetadataExt as _;
+        let home = scratch("whole");
+        let real = home.join("real.toml");
+        let path = home.join("config.toml");
+        std::fs::write(&real, "# mine\n").unwrap();
+        // A link to a file kept elsewhere stays a link.
+        std::os::unix::fs::symlink(&real, &path).unwrap();
+        let file = || std::fs::metadata(&path).unwrap().ino();
+        let custom = Custom {
+            name: "local".into(),
+            kind: "openai".into(),
+            url: Some("http://127.0.0.1:1/v1".into()),
+            key_env: None,
+            no_key: true,
+            session_header: None,
+        };
+        let mut before = file();
+        declare_provider(&home, &custom).unwrap();
+        assert_ne!(file(), before);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("# mine") && text.contains("[providers.local]"));
+        before = file();
+        let config = Config::load(&home, None).unwrap();
+        undeclare_provider(&config, &home, "local").unwrap();
+        assert_ne!(file(), before);
+        assert!(path.symlink_metadata().unwrap().is_symlink());
         std::fs::remove_dir_all(home).unwrap();
     }
 
