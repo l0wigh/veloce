@@ -23,7 +23,8 @@ pub use claude_code::{
 pub use gemini::Gemini;
 pub use mock::MockProvider;
 pub use models::{
-    CLAUDE_CODE_MODELS, MISTRAL_VIBE_MODELS, ModelApi, Rates, list_models, list_priced, rates,
+    CLAUDE_CODE_MODELS, MISTRAL_VIBE_MODELS, ModelApi, Rates, list_models, list_priced,
+    models_request, rates,
 };
 pub use openai::OpenAiCompat;
 pub use opencode::OpencodeZen;
