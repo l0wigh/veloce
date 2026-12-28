@@ -1077,6 +1077,11 @@ pub fn delete_mcp(global: &Path, project: Option<&Path>, name: &str) -> Result<V
             .into_iter()
             .filter(|f| f.extension().is_some_and(|e| e == "toml"))
         {
+            // A damaged file is left to the human: once mended, a server it
+            // names that is gone does not keep the bot from loading.
+            if read_config(&file).is_err() {
+                continue;
+            }
             if set_bot_mcp(&file, name, false)? {
                 let bot = file.file_stem().unwrap_or_default().to_string_lossy();
                 cleaned.push(bot.into_owned());
@@ -1127,6 +1132,27 @@ mod tests {
         assert!(waits_for(files(), move || {
             crate::voice::settings::save(&path, &Default::default()).unwrap();
         }));
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_bot_does_not_keep_a_server_from_being_deleted() {
+        let home = scratch("damaged");
+        std::fs::create_dir_all(home.join("bots")).unwrap();
+        let config = "[mcp.one]\ncommand = \"x\"\n";
+        std::fs::write(home.join("config.toml"), config).unwrap();
+        for bot in ["a", "z"] {
+            let text = format!("name = \"{bot}\"\nmcp = [\"one\"]\n");
+            std::fs::write(home.join(format!("bots/{bot}.toml")), text).unwrap();
+        }
+        let damaged = "name = \"m\nmcp = [\"one\"]\n";
+        std::fs::write(home.join("bots/m.toml"), damaged).unwrap();
+        assert_eq!(delete_mcp(&home, None, "one").unwrap(), ["a", "z"]);
+        let left = std::fs::read_to_string(home.join("config.toml")).unwrap();
+        assert!(!left.contains("one"), "{left}");
+        // It is for the human to mend.
+        let kept = std::fs::read_to_string(home.join("bots/m.toml")).unwrap();
+        assert_eq!(kept, damaged);
         std::fs::remove_dir_all(home).unwrap();
     }
 
