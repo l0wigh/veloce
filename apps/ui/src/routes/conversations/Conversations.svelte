@@ -8,6 +8,10 @@
   } from "../../lib/ui";
   import Picker from "../../lib/ui/Picker.svelte";
   import type { Conversation } from "../../lib/proto/Conversation";
+  import { flow } from "../setup/flow.svelte";
+  import FinishCard from "../setup/finish/FinishCard.svelte";
+  import { hasNoBot } from "../setup/finish/logic";
+  import ResumeBanner from "../setup/finish/ResumeBanner.svelte";
   import { botCounts, placeOf } from "./format";
   import { t } from "./messages";
   import Row from "./Row.svelte";
@@ -45,7 +49,7 @@
     },
   ]);
   const canCreate = $derived(session.can("conversation.create"));
-  const noBot = $derived(bots.loaded && bots.names.length === 0);
+  const noBot = $derived(hasNoBot(bots));
 
   // Keeps the relative dates true.
   $effect(() => {
@@ -73,14 +77,19 @@
     {/if}
   {/snippet}
 
+  {#if conversations.loaded}
+    <FinishCard />
+  {/if}
+
   {#if !conversations.loaded}
     <Loading />
   {:else if conversations.list.length === 0}
     {#if noBot && session.can("bot.create")}
       <EmptyState title={t("no_bot_title")} message={t("no_bot_message")}>
-        <Button variant="primary" onclick={() => router.navigate("/bots/new")}>
-          {t("create_bot")}
+        <Button variant="primary" onclick={() => router.navigate("/setup")}>
+          {flow.saved.status === "none" ? t("begin_setup") : t("resume_setup")}
         </Button>
+        <Button onclick={() => router.navigate("/bots/new")}>{t("own_bot")}</Button>
       </EmptyState>
     {:else}
       <EmptyState title={t("empty_title")} message={t("empty_message")}>
@@ -90,6 +99,7 @@
       </EmptyState>
     {/if}
   {:else}
+    <ResumeBanner />
     <div class="tools">
       <label class="search">
         <Icon name="search" size={16} />
