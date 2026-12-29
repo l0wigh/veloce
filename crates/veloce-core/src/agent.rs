@@ -35,13 +35,15 @@ use crate::questions;
 use crate::session::Inbox;
 use crate::skills;
 use crate::tasks::{Active, TaskStore};
-use crate::team::{ASK, Asking, Delegate, Team, line_of};
+use crate::team::{ASK, Asking, Delegate, Memories, Team, line_of, recalled};
 
 pub(crate) mod subagent;
 use crate::images::{SEND_FILE, SHOW_HTML, SHOW_IMAGE};
 use subagent::Crew;
 pub(crate) use subagent::{SUBAGENT, Subagent};
 
+/// Bytes of its input a ticket keeps: `MAX_INPUT` of `veloce-memory`.
+const TICKET_INPUT: usize = 2000;
 const REFLECT_EVERY: u32 = 10;
 const LEARNING: &[&str] = &["skill_write", "memory_save"];
 const REFLECT_PROMPT: &str = "Review the exchange below. Only if it taught something reusable, \
@@ -143,6 +145,10 @@ pub struct Agent {
     pub(crate) history: Vec<Message>,
     /// Present for conversations that are kept.
     pub(crate) archive: Option<Archive>,
+    /// Present if the bot has the `memory` tool.
+    pub(crate) memory: Option<Memories>,
+    /// Memories found for the message of this turn, said with it, not kept.
+    recalled: Option<String>,
     /// Present if the bot can call on others.
     pub(crate) delegate: Option<Delegate>,
     /// Length of `system` before what a room adds, which a copy does not get.
@@ -362,6 +368,8 @@ impl Agent {
             guard: None,
             history: Vec::new(),
             archive: None,
+            memory: None,
+            recalled: None,
             delegate: None,
             own_system: None,
             default_folder: false,
@@ -535,6 +543,7 @@ impl Agent {
             }
         }
         self.state = Turn::default();
+        self.recalled = None;
         self.passed = false;
         self.halt.store(false, Ordering::SeqCst);
         self.tally = Arc::default();
@@ -543,6 +552,21 @@ impl Agent {
             self.turn_spent = Arc::default();
             self.crew = Arc::default();
         }
+    }
+
+    /// Searches the memories for the words of `text`, a message of the human
+    /// that the turn just begun answers. Not for the message of a cron job.
+    pub(crate) fn recall_memories(&mut self, text: &str) {
+        let found = self.memory.as_ref().and_then(|m| recalled(m, text));
+        // A cron job sends its prompt as a message of the human would be: the
+        // tickets tell them apart, read only if there is something to add.
+        // They keep the start of a prompt only, so only that is compared.
+        let kept = &text[..text.floor_char_boundary(TICKET_INPUT)];
+        self.recalled = found.filter(|_| {
+            !self
+                .durable()
+                .is_some_and(|(tasks, conversation)| tasks.scheduled(conversation, kept))
+        });
     }
 
     pub(crate) fn tally(&self) -> std::sync::MutexGuard<'_, Tally> {
@@ -757,6 +781,12 @@ impl Agent {
                 }
             }
             if let Some(text) = processes.clone()
+                && let Some(last) = asked(&mut messages)
+            {
+                last.content.push(ContentPart::Text { text });
+            }
+            // Searched once: each send of the turn gives the same text.
+            if let Some(text) = self.recalled.clone()
                 && let Some(last) = asked(&mut messages)
             {
                 last.content.push(ContentPart::Text { text });

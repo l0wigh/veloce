@@ -349,6 +349,8 @@ impl Session {
             if self.keys == keys && self.agent.same_setup(&fresh) {
                 self.agent.guard = fresh.guard;
                 self.agent.pricing = fresh.pricing;
+                // Same prompt, but its pinned memories may have other ids.
+                self.agent.memory = fresh.memory;
             } else {
                 self.agent.reload(fresh);
                 self.keys = keys;
@@ -441,6 +443,8 @@ impl Session {
                     return;
                 }
             }
+            // What the human wrote; answers to questions are not searched.
+            let written = (by_human && message.replies.is_none()).then(|| message.text.clone());
             self.agent.begin_with(
                 message.text,
                 &message.attachments,
@@ -448,6 +452,9 @@ impl Session {
                 message.nudge,
                 message.spoken,
             );
+            if let Some(text) = written {
+                self.agent.recall_memories(&text);
+            }
             let planning = self.agent.plan.load(Ordering::SeqCst);
             if let (true, Some(slot)) = (by_human && !planning, &self.agent.goal_slot) {
                 goal::heard(slot);
