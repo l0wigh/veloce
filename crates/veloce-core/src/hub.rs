@@ -460,6 +460,9 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
                 Event::Goal { goal } => s.follow_goal(goal.as_ref()),
                 // The session starts a turn by itself.
                 Event::Nudged { .. } => s.turns += 1,
+                // Questions end their turn: this one read a message sent before
+                // they were shown, and they no longer wait.
+                Event::MessageStart { .. } => s.awaiting = false,
                 _ => {}
             }
             // These messages will not have a turn of their own.

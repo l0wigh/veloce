@@ -531,3 +531,29 @@ async fn the_activity_tells_when_questions_wait() {
     over(&mut window).await;
     assert_eq!(next(&mut watch).await, (Idle, false));
 }
+
+/// A message sent while the bot was still to ask: it is read by the next turn,
+/// and nothing waits for the human any more.
+#[tokio::test(start_paused = true)]
+async fn a_message_sent_before_the_questions_leaves_nothing_waiting() {
+    let Setup {
+        f,
+        hub,
+        id,
+        mut window,
+    } = setup("ask-crossed");
+    let held = Arc::new(Semaphore::new(0));
+    let gate = Gate::Held(held.clone());
+    f.script
+        .on("lead", gate, Reply::Calls(vec![ask_user(series())]));
+    f.script.text("lead", "as JSON then");
+    hub.send(id, "export".into(), None).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    hub.send(id, "in JSON".into(), None).await.unwrap();
+    held.add_permits(1);
+    over(&mut window).await;
+    over(&mut window).await;
+    assert_eq!(f.script.requests("lead").len(), 2);
+    assert_eq!(questions::pending(&history(&hub, id)), None);
+    assert!(!awaiting(&hub, id));
+}
