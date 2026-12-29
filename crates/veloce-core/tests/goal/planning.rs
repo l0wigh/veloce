@@ -37,3 +37,37 @@ async fn plan_mode_pauses_the_goal_and_the_plan_can_be_approved() {
     s.hub.resume_goal(s.id).await.unwrap();
     until_phase(&mut s.window, GoalPhase::Reported).await;
 }
+
+/// The goal was stopped before: dropping its plan leaves alone the turn of the
+/// human that runs since.
+#[tokio::test(start_paused = true)]
+async fn dropping_the_plan_of_a_stopped_goal_does_not_cut_a_turn() {
+    let mut s = setup("planning-stopped");
+    proposed(&mut s).await;
+    let plan = plan_of(&s.hub, s.id).unwrap();
+    let held = Arc::new(Semaphore::new(0));
+    s.f.script
+        .on("lead", Gate::Held(held.clone()), Reply::Text("never said"));
+    s.hub
+        .start_goal(s.id, "Run it".into(), TURNS, None, None, Some(plan.version))
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    s.hub.stop_goal(s.id).await.unwrap();
+    one_turn(&mut s.window).await;
+    assert_eq!(reason(&s.hub, s.id).0, GoalPhase::Stopped);
+
+    s.f.script
+        .on("lead", Gate::Held(held.clone()), Reply::Text("the answer"));
+    s.hub.send(s.id, "a question".into(), None).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    s.hub.set_plan(s.id, true).unwrap();
+    assert_eq!(plan_of(&s.hub, s.id), None);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    held.add_permits(2);
+    let seen = one_turn(&mut s.window).await;
+    assert!(
+        matches!(seen.last(), Some(Event::MessageEnd { .. })),
+        "{seen:?}"
+    );
+}

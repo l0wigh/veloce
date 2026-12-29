@@ -1656,6 +1656,8 @@ impl Hub {
         if before.is_some() && store.plan_state(id).map_err(Self::memory)?.is_none() {
             live.iter().for_each(|live| live.tell_plan(None));
             // A goal that carries out the plan has nothing left to carry out.
+            // One already over leaves alone the turn that runs since.
+            let mut ended = false;
             let stopped = store
                 .change_goal_state(id, |state| match state {
                     Some(mut g)
@@ -1665,17 +1667,14 @@ impl Hub {
                         g.phase = GoalPhase::Stopped;
                         g.reason = Some(GoalReason::Stop);
                         g.waiting = false;
+                        ended = true;
                         Ok(Some(g))
                     }
                     other => Ok(other),
                 })
                 .map_err(Self::memory)?;
-            if let (Some(live), Some(g)) = (&live, stopped)
-                && g.phase == GoalPhase::Stopped
-                && g.reason == Some(GoalReason::Stop)
-                && g.from_plan
-            {
-                live.tell_goal(Some(g));
+            if let (Some(live), true) = (&live, ended) {
+                live.tell_goal(stopped);
                 let _ = live.commands.try_send(Command::Cancel);
             }
         }
