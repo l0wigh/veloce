@@ -1306,3 +1306,45 @@ async fn the_prompt_of_a_run_that_failed_is_not_said_again() {
     let read: Vec<String> = last.messages.iter().map(|m| m.plain_text()).collect();
     assert_eq!(read, ["hello"]);
 }
+
+/// What the bot said before its turn failed is not the answer of the run: its
+/// card must say that it failed, and why.
+#[tokio::test(start_paused = true)]
+async fn a_run_whose_turn_fails_after_a_first_word_says_so() {
+    let _alone = ALONE.lock().await;
+    let f = prepared("cron-half", "yolo", &table("audit", "the audit", ""));
+    std::fs::write(f.folder.join("note.txt"), "the numbers").unwrap();
+    let hub = start(&f);
+    let look = Reply::ImitatedThen("let me look", vec![read("note.txt")]);
+    f.script.on("lead", Gate::Open, look);
+    f.script.on("lead", Gate::Open, Reply::Fail);
+    let run = hub.run_cron("lead/audit").await.unwrap();
+    let ended = over(&hub, &run).await;
+    let said = ended.result.unwrap();
+    assert_eq!(ended.is_error, Some(true), "{said}");
+    assert!(said.contains("broken"), "{said}");
+}
+
+/// In a conversation it shares, a run answers for its own turn, not for the one
+/// of the human that fails after it.
+#[tokio::test(start_paused = true)]
+async fn a_run_does_not_answer_for_the_turn_that_fails_after_it() {
+    let _alone = ALONE.lock().await;
+    let tables = table("daily", "the daily report", SHARED);
+    let f = prepared("cron-later-failure", "yolo", &tables);
+    let shared = f.store.create_conversation("lead", None).unwrap().id;
+    f.store.rename(shared, "team log").unwrap();
+    let hub = start(&f);
+    let (held, gate) = held();
+    f.script.on("lead", gate, Reply::Text("the report"));
+    f.script.on("lead", Gate::Open, Reply::Fail);
+    let run = hub.run_cron("lead/daily").await.unwrap();
+    wait_for(|| f.script.requests("lead").pop()).await;
+    // Written while the run goes: it takes the next turn, which fails.
+    hub.send(shared, "hello".into(), None).await.unwrap();
+    held.add_permits(1);
+    let ended = over(&hub, &run).await;
+    assert_eq!(f.script.requests("lead").len(), 2);
+    assert_eq!(ended.result.as_deref(), Some("the report"));
+    assert_eq!(ended.is_error, Some(false));
+}

@@ -520,6 +520,22 @@ fn text_of(message: &Message) -> String {
         .join("")
 }
 
+/// Where the prompt of a cron run is among the messages stored after `mark`, in
+/// order: a turn is stored when it ends. Sent while a turn was running, the
+/// prompt was read by that turn, beside the results of its tools.
+fn prompts_after(saved: &[(i64, Message)], mark: i64, prompt: &str) -> Vec<usize> {
+    let ours = |message: &Message| match message.role {
+        Role::User => text_of(message).trim() == prompt,
+        Role::Tool => text_of(message).contains(prompt),
+        _ => false,
+    };
+    let after = saved.iter().enumerate().filter(|(_, (id, _))| *id > mark);
+    after
+        .filter(|(_, (_, message))| ours(message))
+        .map(|(i, _)| i)
+        .collect()
+}
+
 /// Milliseconds since the epoch.
 fn now_ms() -> u64 {
     std::time::UNIX_EPOCH
@@ -1372,13 +1388,33 @@ impl Hub {
                     // A session runs one turn at a time and every sent message
                     // counts until its turn ends: when none is outstanding any
                     // more, ours has been answered.
+                    //
+                    // The turn that read our prompt is the first to end with
+                    // it in the history. If it failed, what the bot said
+                    // before is not an answer.
+                    let mut read = false;
+                    let mut failed = None;
                     loop {
-                        match received.recv().await {
+                        let event = received.recv().await;
+                        if let Ok(event) = &event
+                            && event.ends_turn()
+                            && !read
+                        {
+                            let (_, saved) = history.load(&chat_key(conversation))?;
+                            read = prompts_after(&saved, mark, &prompt).len() > ahead;
+                            failed = match event {
+                                Event::Error { message } => Some(message.clone()),
+                                _ => None,
+                            };
+                        }
+                        match event {
                             Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {
                                 let Some(live) = watched.upgrade() else {
                                     return Err("the conversation was closed".into());
                                 };
-                                if lock(&live.status).turns == 0 {
+                                // What was sent is read to the end: how the
+                                // turn ended comes last.
+                                if lock(&live.status).turns == 0 && received.is_empty() {
                                     break;
                                 }
                             }
@@ -1387,35 +1423,21 @@ impl Hub {
                             }
                         }
                     }
+                    if let Some(why) = failed {
+                        return Err(why);
+                    }
                     // The answer: the last text the bot wrote after our prompt,
                     // before the next message of the human. Its tool calls come
-                    // as assistant messages too, often without text. Sent while
-                    // a turn was running, the prompt was read by that turn,
-                    // beside the results of its tools.
+                    // as assistant messages too, often without text.
                     let (_, saved) = history.load(&chat_key(conversation))?;
-                    let recent: Vec<&Message> = saved
-                        .iter()
-                        .filter(|(id, _)| *id > mark)
-                        .map(|(_, message)| message)
-                        .collect();
-                    // Ours among the prompts stored since the mark: a turn is
-                    // stored when it ends, so the runs that still went when this
-                    // one started come first, in their order.
-                    let prompts: Vec<usize> = recent
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, message)| match message.role {
-                            Role::User => text_of(message).trim() == prompt,
-                            Role::Tool => text_of(message).contains(&prompt),
-                            _ => false,
-                        })
-                        .map(|(i, _)| i)
-                        .collect();
+                    // The runs that still went when this one started come
+                    // first, in their order.
+                    let prompts = prompts_after(&saved, mark, &prompt);
                     let asked = prompts.get(ahead).or(prompts.last());
                     let answer = asked.and_then(|asked| {
-                        recent[asked + 1..]
+                        saved[asked + 1..]
                             .iter()
-                            .copied()
+                            .map(|(_, message)| message)
                             .take_while(|message| message.role != Role::User)
                             .filter(|message| message.role == Role::Assistant)
                             .map(text_of)
