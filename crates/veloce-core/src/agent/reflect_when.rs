@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use veloce_proto::{ContentPart, Message, Role};
 
-use super::LEARNING;
+use super::reflect::LEARNING;
 
 /// Steps from which a turn is long enough to have taught something.
 const LONG_TURN: usize = 15;
@@ -13,10 +13,14 @@ const FAILURES: u32 = 2;
 /// How the result of a call that did not run, or not to its end, starts.
 const NOT_RUN: &[&str] = &["refused by", "interrupted"];
 
+/// Whether an error says that the call did not run, rather than that it failed.
+pub(super) fn not_run(error: &str) -> bool {
+    NOT_RUN.iter().any(|p| error.starts_with(p))
+}
+
 /// Whether the turn that ends is to be reflected on. `turn` holds its
 /// messages, the last answer included; `messages` is the rank of the message
 /// of the human in the conversation, 0 if unknown.
-#[allow(dead_code)]
 pub(super) fn due(turn: &[Message], messages: u64, every: u64) -> bool {
     if every == 0 {
         return false;
@@ -40,7 +44,7 @@ pub(super) fn due(turn: &[Message], messages: u64, every: u64) -> bool {
                         continue;
                     };
                     // Only errors: what a command prints may start the same way.
-                    if *is_error && NOT_RUN.iter().any(|p| content.starts_with(p)) {
+                    if *is_error && not_run(content) {
                         continue;
                     }
                     let failed: &mut u32 = failures.entry(tool).or_default();

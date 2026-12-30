@@ -129,7 +129,7 @@ export const t = messages(
     max_tokens: "Longest answer (tokens)",
     context_window: "Memory size of the model (tokens)",
     reflect_every: "Take stock every … messages",
-    reflect_hint: "Empty: 10. 0: never.",
+    reflect_hint: "Also after long work or an error overcome. Empty: 10. 0: never.",
     number_bad: "Enter a whole number.",
 
     save: "Save",
@@ -312,7 +312,7 @@ export const t = messages(
     max_tokens: "Réponse la plus longue (tokens)",
     context_window: "Taille de mémoire du modèle (tokens)",
     reflect_every: "Faire le point tous les … messages",
-    reflect_hint: "Vide : 10. 0 : jamais.",
+    reflect_hint: "Aussi après un long travail ou une erreur surmontée. Vide : 10. 0 : jamais.",
     number_bad: "Entrez un nombre entier.",
 
     save: "Enregistrer",

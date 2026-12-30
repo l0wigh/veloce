@@ -953,3 +953,10 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 ## 2026-12-28 — First-run assistant in the app
 - **Changed:** `/setup` is a new assistant (choice of the AI, connection, first bot, first conversation), without a terminal: API key checked before it is stored, Claude and Mistral subscriptions signed in from the page (`signin.*`, `provider.check_key`, `provider.local`). On a desktop, `install.sh --service` opens the browser the first time.
 - **Decided:** `claude auth login` is run unmodified; the code the human pastes goes through Veloce and is not kept. `[web] claude_sign_in = false` turns it off. Before a public release, Anthropic must be asked in writing.
+
+## 2026-12-30 — Reflection after real work
+- **Changed:** a bot takes stock of a turn of 15 steps or more, or where a tool failed twice then worked, besides every `reflect_every` messages. Not if the turn already recorded a skill or a memory. No limit per day (decision of the human); `reflect_every = 0` turns it all off.
+- **Changed:** the model sees how each call ended, never what it returned, and has three steps: it must read a skill before it rewrites it, and writes one at most. Prompt chosen from two dry runs on 20 past turns.
+- **Fixed:** a reflection no longer takes the place of the kept Vibe session of the conversation.
+- **Limits:** it still runs before the end of the turn (about 10 s in the dry runs, 25 at worst). In a room, what other bots said is part of the opening message, so of the transcript.
+- **Not verified:** the loop with the real `claude` and `vibe-acp` programs.
