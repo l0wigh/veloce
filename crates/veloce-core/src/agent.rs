@@ -145,6 +145,8 @@ pub struct Agent {
     /// Skills the bot can load: a message starting with `/name` of one of them
     /// is given a line for the model.
     pub(crate) skills: Vec<String>,
+    /// Where they are, for a bot that may write them.
+    pub(crate) library: Option<skills::Skills>,
     /// Plan mode, read at each step; shared with the hub, and lent to the bots
     /// called on and to the copies, which then follow it too.
     pub(crate) plan: Arc<AtomicBool>,
@@ -348,6 +350,7 @@ impl Agent {
             attachments: None,
             processes: None,
             skills: Vec::new(),
+            library: None,
             plan: Arc::default(),
             plan_slot: None,
             mcp: None,
