@@ -371,6 +371,7 @@ impl Team {
             Some((skills, _)) => skills.index(),
             None => skills::core_index(),
         };
+        agent.library = library.as_ref().map(|(skills, _)| skills.clone());
         agent.skills = visible(library.as_ref().map(|(skills, _)| skills))
             .into_iter()
             .map(|s| s.name)

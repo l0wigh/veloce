@@ -379,3 +379,327 @@ async fn a_reflection_without_a_folder_records_a_memory() {
     let lesson = requests.iter().find(|r| r.model == "light").unwrap();
     assert_eq!(scopes(lesson, "memory_save"), json!(["me", "global"]));
 }
+
+fn lessons(script: &Script, calls: impl IntoIterator<Item = (&'static str, Value)>) {
+    script.lessons.lock().unwrap().extend(calls);
+}
+
+/// The requests of the passes.
+fn passes(script: &Script) -> Vec<Request> {
+    let mut requests = script.requests.lock().unwrap().clone();
+    requests.retain(|r| r.model == "light");
+    requests
+}
+
+/// A team whose bot reflects after each message, with the skill `deploy` in the
+/// folder already.
+fn reviewing(test: &str) -> (Team, Script) {
+    let (team, script) = team(test, "reflect_every=1\n");
+    let store = team.store.clone().unwrap();
+    team.skills()
+        .write(&store, "a", "deploy", "Ship the app", "old steps", false)
+        .unwrap();
+    (team, script)
+}
+
+fn learned(events: &[Event]) -> usize {
+    let learned = |e: &&Event| matches!(e, Event::Learned { .. });
+    events.iter().filter(learned).count()
+}
+
+fn warned(events: &[Event]) -> bool {
+    events.iter().any(|e| matches!(e, Event::Warning { .. }))
+}
+
+#[tokio::test]
+async fn a_reflection_reads_a_skill_then_rewrites_it() {
+    let (team, script) = reviewing("rewrite");
+    lessons(
+        &script,
+        [
+            ("skill_load", json!({"name": "deploy"})),
+            ("skill_write", skill("new steps")),
+        ],
+    );
+    let mut handle = Session::from_team(team.clone(), "a").unwrap().spawn();
+    let events = say(&mut handle, "go").await;
+
+    assert_eq!(learned(&events), 1);
+    assert!(!warned(&events));
+    let shown = |e: &Event| matches!(e, Event::ToolCallRequested { .. });
+    assert!(!events.iter().any(shown));
+    assert!(team.skills().load("deploy").unwrap().contains("new steps"));
+    let passes = passes(&script);
+    assert_eq!(passes.len(), 3);
+    let read = passes[1].messages.iter().flat_map(|m| &m.content).any(
+        |p| matches!(p, ContentPart::ToolResult { content, .. } if content.contains("old steps")),
+    );
+    assert!(read);
+}
+
+#[tokio::test]
+async fn a_reflection_does_not_overwrite_a_skill_it_has_not_read() {
+    let (mut team, script) = reviewing("unread");
+    team.profile = Some(Profile::Strict);
+    lessons(&script, [("skill_write", skill("blind"))]);
+    let mut handle = Session::from_team(team.clone(), "a").unwrap().spawn();
+    let events = say(&mut handle, "go").await;
+
+    let asked = |e: &Event| matches!(e, Event::PermissionAsked { .. });
+    assert!(!events.iter().any(asked));
+    assert!(errors(&passes(&script)[1])[0].contains("read it with skill_load"));
+    assert!(team.skills().load("deploy").unwrap().contains("old steps"));
+}
+
+/// Read gives the project skill: the global one under the same name is unread.
+#[tokio::test]
+async fn a_reflection_does_not_overwrite_a_hidden_global_skill() {
+    let (team, script) = reviewing("hidden");
+    let store = team.store.clone().unwrap();
+    team.skills()
+        .write(&store, "a", "deploy", "d", "global steps", true)
+        .unwrap();
+    let mut global = skill("blind");
+    global["scope"] = json!("global");
+    lessons(
+        &script,
+        [
+            ("skill_load", json!({"name": "deploy"})),
+            ("skill_write", global),
+        ],
+    );
+    let mut handle = Session::from_team(team.clone(), "a").unwrap().spawn();
+    say(&mut handle, "go").await;
+
+    assert!(errors(&passes(&script)[2])[0].contains("hidden"));
+    let file = team.global.join("skills/deploy/SKILL.md");
+    assert!(
+        std::fs::read_to_string(file)
+            .unwrap()
+            .contains("global steps")
+    );
+}
+
+#[tokio::test]
+async fn a_reflection_writes_one_skill_at_most() {
+    let (team, script) = team("one", "reflect_every=1\n");
+    let second = json!({"name": "other", "description": "d", "content": "c"});
+    lessons(
+        &script,
+        [("skill_write", skill("first")), ("skill_write", second)],
+    );
+    let mut handle = Session::from_team(team.clone(), "a").unwrap().spawn();
+    let events = say(&mut handle, "go").await;
+
+    assert_eq!(learned(&events), 1);
+    assert!(team.skills().find("other").is_err());
+    assert!(errors(&passes(&script)[2])[0].contains("one skill"));
+}
+
+#[tokio::test]
+async fn a_reflection_stops_after_three_steps() {
+    let (team, script) = reviewing("steps");
+    lessons(
+        &script,
+        (0..5).map(|_| ("skill_load", json!({"name": "deploy"}))),
+    );
+    let mut handle = Session::from_team(team, "a").unwrap().spawn();
+    say(&mut handle, "go").await;
+    assert_eq!(passes(&script).len(), 3);
+}
+
+#[tokio::test]
+async fn a_reflection_sees_outcomes_and_no_result_of_the_turn() {
+    let (mut team, script) = team("outcomes", "reflect_every=2\n");
+    team.profile = Some(Profile::Strict);
+    let store = team.store.clone().unwrap();
+    team.skills()
+        .write(&store, "a", "deploy", "d", "SECRET-RESULT", false)
+        .unwrap();
+    let mut handle = Session::from_team(team, "a").unwrap().spawn();
+    say(&mut handle, "earlier message").await;
+    script.calls.lock().unwrap().extend([
+        ("skill_load", json!({"name": "deploy"})),
+        ("skill_load", json!({"name": "nope"})),
+        ("skill_write", skill("x")),
+    ]);
+    say(&mut handle, "go").await;
+
+    let passes = passes(&script);
+    let text = passes[0].messages[0].plain_text();
+    assert!(text.starts_with("user: go\n"), "{text}");
+    assert!(
+        text.contains(r#"skill_load {"name":"deploy"} -> ok"#),
+        "{text}"
+    );
+    assert!(
+        text.contains(r#"skill_load {"name":"nope"} -> failed"#),
+        "{text}"
+    );
+    assert!(text.contains("-> refused"), "{text}");
+    let sent = serde_json::to_string(&passes[0].messages).unwrap();
+    assert!(!sent.contains("SECRET-RESULT") && !sent.contains("unknown skill"));
+}
+
+#[tokio::test]
+async fn a_reflection_offers_only_the_tools_of_the_bot() {
+    let (team, script) = team("tools", "");
+    let spec = "name='a'\nprovider='s'\nmodel='m'\nlight_model='light'\ntools=['memory']\n\
+                reflect_every=1\n";
+    std::fs::write(team.global.join("bots/a.toml"), spec).unwrap();
+    lessons(&script, [("skill_write", skill("x"))]);
+    let mut handle = Session::from_team(team.clone(), "a").unwrap().spawn();
+    say(&mut handle, "go").await;
+
+    let passes = passes(&script);
+    let mut offered: Vec<&str> = passes[0].tools.iter().map(|t| &*t.name).collect();
+    offered.sort_unstable();
+    assert_eq!(offered, ["memory_save", "skill_load"]);
+    assert!(errors(&passes[1])[0].contains("not available"));
+    assert!(team.skills().find("deploy").is_err());
+}
+
+/// The calls of a step, each with the fact it saves.
+type Calls = Vec<(&'static str, &'static str)>;
+
+/// A provider that runs a program: it gives its own ids to its calls, and waits
+/// for their results under them.
+#[derive(Clone, Default)]
+struct Program {
+    /// The calls of each step of a pass; `None` makes the step fail.
+    steps: Arc<Mutex<VecDeque<Option<Calls>>>>,
+    requests: Arc<Mutex<Vec<Request>>>,
+    ended: Arc<Mutex<Vec<String>>>,
+}
+
+impl Provider for Program {
+    fn stream(&self, request: Request) -> ChunkStream {
+        let step = if request.model == "light" {
+            self.steps.lock().unwrap().pop_front()
+        } else {
+            None
+        };
+        self.requests.lock().unwrap().push(request);
+        let mut chunks = Vec::new();
+        match step {
+            Some(Some(calls)) => chunks.extend(calls.into_iter().map(|(id, text)| {
+                Ok(Chunk::ToolCall(ToolCall {
+                    id: id.into(),
+                    name: "memory_save".into(),
+                    arguments: json!({"text": text}),
+                }))
+            })),
+            Some(None) => {
+                let lost = veloce_providers::ProviderError::Stream("lost".into());
+                return Box::pin(stream::iter([Err(lost)]));
+            }
+            None => chunks.push(Ok(Chunk::Text("ok".into()))),
+        }
+        chunks.push(Ok(Chunk::Done {
+            usage: Default::default(),
+            stop_reason: None,
+        }));
+        Box::pin(stream::iter(chunks))
+    }
+
+    fn end_turn(&self, call_ids: &[String]) {
+        self.ended.lock().unwrap().extend_from_slice(call_ids);
+    }
+}
+
+fn program(test: &str) -> (Team, Program) {
+    let (mut team, _) = team(test, "");
+    let spec = "name='a'\nprovider='s'\nmodel='m'\nlight_model='light'\ntools=['memory']\n\
+                reflect_every=1\n";
+    std::fs::write(team.global.join("bots/a.toml"), spec).unwrap();
+    let program = Program::default();
+    let shared = program.clone();
+    team.providers = Arc::new(move |_, _| Ok(Arc::new(shared.clone())));
+    (team, program)
+}
+
+/// The ids of the calls and of the results of a request, in order.
+fn answered(request: &Request) -> (Vec<&str>, Vec<&str>) {
+    let parts = || request.messages.iter().flat_map(|m| &m.content);
+    let calls = parts().filter_map(|p| match p {
+        ContentPart::ToolCall(c) => Some(c.id.as_str()),
+        _ => None,
+    });
+    let results = parts().filter_map(|p| match p {
+        ContentPart::ToolResult { call_id, .. } => Some(call_id.as_str()),
+        _ => None,
+    });
+    (calls.collect(), results.collect())
+}
+
+#[tokio::test]
+async fn a_reflection_answers_the_provider_under_its_own_ids() {
+    let (team, program) = program("ids");
+    program.steps.lock().unwrap().extend([
+        Some(vec![("own-1", "one"), ("own-2", "two")]),
+        // Numbered again from the start: told apart.
+        Some(vec![("own-1", "three")]),
+        Some(vec![("own-3", "four")]),
+    ]);
+    let mut handle = Session::from_team(team.clone(), "a").unwrap().spawn();
+    let events = say(&mut handle, "go").await;
+
+    let requests = program.requests.lock().unwrap().clone();
+    let [turn, first, second, third] = requests.as_slice() else {
+        panic!("{} requests", requests.len());
+    };
+    assert!(turn.session.is_some());
+    for pass in [first, second, third] {
+        assert_eq!(pass.session, None);
+        assert_eq!(
+            (&pass.system, &pass.tools),
+            (&first.system, &first.tools),
+            "a kept program would not be resumed"
+        );
+    }
+    let ids = vec!["own-1", "own-2"];
+    assert_eq!(answered(second), (ids.clone(), ids));
+    let ids = vec!["own-1", "own-2", "own-1-2"];
+    assert_eq!(answered(third), (ids.clone(), ids));
+    // Three writes in all: the fourth call is not run.
+    assert_eq!(learned(&events), 3);
+    let saved = team.store.clone().unwrap().list(&team.scopes("a")).unwrap();
+    assert_eq!(saved.len(), 3);
+    let ended = program.ended.lock().unwrap().clone();
+    assert_eq!(ended, ["own-1", "own-2", "own-1", "own-3"]);
+}
+
+#[tokio::test]
+async fn a_reflection_that_fails_releases_its_calls() {
+    let (team, program) = program("lost");
+    let steps = [Some(vec![("own-1", "one")]), None];
+    program.steps.lock().unwrap().extend(steps);
+    let mut handle = Session::from_team(team, "a").unwrap().spawn();
+    let events = say(&mut handle, "go").await;
+    assert!(warned(&events));
+    assert_eq!(*program.ended.lock().unwrap(), ["own-1"]);
+}
+
+#[tokio::test]
+async fn a_stopped_reflection_releases_its_calls() {
+    let (mut team, program) = program("stopped");
+    team.profile = Some(Profile::Strict);
+    let step = Some(vec![("own-1", "one")]);
+    program.steps.lock().unwrap().push_back(step);
+    let mut handle = Session::from_team(team, "a").unwrap().spawn();
+    let command = Command::SendMessage {
+        attachments: Vec::new(),
+        text: "go".into(),
+        reasoning: None,
+    };
+    handle.commands.send(command).await.unwrap();
+    loop {
+        let event = handle.events.recv().await.unwrap();
+        if let Event::PermissionAsked { .. } = event {
+            handle.commands.send(Command::Cancel).await.unwrap();
+        } else if event.ends_turn() {
+            break;
+        }
+    }
+    assert!(program.ended.lock().unwrap().contains(&"own-1".to_owned()));
+}
