@@ -248,7 +248,8 @@ fn body(request: &Request) -> Value {
 
 fn block(part: &ContentPart) -> Option<Value> {
     Some(match part {
-        ContentPart::Text { text } if text.is_empty() => return None,
+        // The API refuses a text without anything but white space.
+        ContentPart::Text { text } if text.trim().is_empty() => return None,
         // For interfaces: the line before it is what the model reads.
         ContentPart::File(_) => return None,
         ContentPart::Text { text } => json!({"type": "text", "text": text}),
@@ -468,6 +469,32 @@ mod image_tests {
         assert_eq!(messages[2]["content"][0]["type"], "tool_result");
         assert_eq!(messages[2]["content"][2], png("REVG"));
         assert_eq!(messages[3]["content"][0]["text"], "[image: a.png]");
+    }
+}
+
+#[cfg(test)]
+mod blank_tests {
+    use veloce_proto::{ContentPart, Message, Role};
+
+    /// The API refuses a text made of white space only.
+    #[test]
+    fn a_blank_text_is_not_sent() {
+        let text = |t: &str| ContentPart::Text { text: t.into() };
+        let request = crate::Request {
+            model: "m".into(),
+            system: String::new(),
+            messages: vec![Message {
+                role: Role::Assistant,
+                content: vec![text("\n\n"), text(" kept ")],
+            }],
+            max_tokens: None,
+            tools: Vec::new(),
+            session: None,
+            reasoning: None,
+        };
+        let content = &super::body(&request)["messages"][0]["content"];
+        assert_eq!(content.as_array().unwrap().len(), 1);
+        assert_eq!(content[0]["text"], " kept ");
     }
 }
 
