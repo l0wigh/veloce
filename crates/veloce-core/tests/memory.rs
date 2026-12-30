@@ -532,6 +532,22 @@ async fn a_pinned_memory_already_shown_is_not_recalled() {
     assert!(!found.contains("Fridays"));
 }
 
+/// The pinned memories already shown do not use up the places of the others.
+#[tokio::test]
+async fn pinned_memories_already_shown_leave_their_places() {
+    let (team, script) = team("recall-places", "tools=['memory']\n");
+    for i in 0..5 {
+        remember(&team, "bot:a", &format!("deploy {i}"), true);
+    }
+    let text = "the blue script is the one that we use to deploy the site";
+    remember(&team, "bot:a", text, false);
+    once(&team, "deploy").await;
+    let requests = script.requests.lock().unwrap().clone();
+    let found = note(&requests[0]).unwrap();
+    assert!(found.contains("blue script"));
+    assert_eq!(found.matches("\n- ").count(), 1);
+}
+
 /// What is left out of the prompt is not "already shown".
 #[tokio::test]
 async fn a_pinned_memory_that_does_not_fit_the_prompt_is_recalled() {

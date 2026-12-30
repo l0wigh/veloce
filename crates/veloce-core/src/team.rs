@@ -623,15 +623,17 @@ pub(crate) fn recalled(memories: &Memories, message: &str) -> Option<String> {
             words.push(word);
         }
     }
+    // Those shown are left out below: they do not use up the places of the others.
+    let hits = RECALL_HITS + memories.shown.len();
     let found = memories
         .store
-        .search(&words.join(" "), &memories.scopes, RECALL_HITS)
+        .search(&words.join(" "), &memories.scopes, hits)
         .ok()?;
     let mut note = RECALL_HEADER.to_owned();
-    for memory in found {
-        if memories.shown.contains(&memory.id) {
-            continue;
-        }
+    let others = found
+        .into_iter()
+        .filter(|m| !memories.shown.contains(&m.id));
+    for memory in others.take(RECALL_HITS) {
         // One line each: a memory does not pass for another part of the message.
         let line = memory.text.split_whitespace().collect::<Vec<_>>().join(" ");
         if note.len() + line.len() + 3 <= MAX_RECALLED {
