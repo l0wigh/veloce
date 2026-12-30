@@ -35,7 +35,9 @@ fn an_older_database_gains_the_reasoning_column() {
     store.set_plan(1, true).unwrap();
     assert!(store.set_plan(2, true).is_err());
     store.set_reasoning(1, Some(Effort::Max)).unwrap();
+    assert!(store.chosen_providers().unwrap().is_empty());
     store.set_model(1, Some(("p", "m"))).unwrap();
+    assert_eq!(store.chosen_providers().unwrap(), ["p"]);
     drop(store);
     let reopened = Store::open(&path).unwrap();
     assert_eq!(
@@ -52,6 +54,7 @@ fn an_older_database_gains_the_reasoning_column() {
     };
     assert_eq!(chosen(&reopened), Some(("p".into(), "m".into())));
     reopened.set_model(1, None).unwrap();
+    assert!(reopened.chosen_providers().unwrap().is_empty());
     assert_eq!(chosen(&reopened), None);
     assert!(reopened.set_model(2, None).is_err());
 }

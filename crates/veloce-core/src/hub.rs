@@ -2281,6 +2281,11 @@ impl Hub {
         Ok(all.into_iter().map(|c| self.stated(c)).collect())
     }
 
+    /// The providers that conversations chose over that of their bot.
+    pub fn chosen_providers(&self) -> Result<Vec<String>, ConfigError> {
+        self.team.store()?.chosen_providers().map_err(Self::memory)
+    }
+
     /// Every recorded model call.
     pub fn usage(&self) -> Result<Vec<UsageRow>, ConfigError> {
         self.team.store()?.usage().map_err(Self::memory)

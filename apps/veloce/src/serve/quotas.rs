@@ -7,7 +7,7 @@ use std::time::Duration;
 use tokio::sync::{Mutex, broadcast};
 use veloce_core::Config;
 use veloce_core::config::ProviderKind;
-use veloce_proto::{Conversation, ConversationState, QuotaProviderKind, QuotaStatus};
+use veloce_proto::{ConversationState, QuotaProviderKind, QuotaStatus};
 
 use super::rpc::{Client, Outcome, Params, reply, unknown};
 use super::{Notice, Server};
@@ -69,9 +69,8 @@ pub async fn call(client: &mut Client, method: &str, _p: Params<'_>) -> Outcome 
 /// built-in declarations are always there: without this, everyone would see
 /// limits of plans they do not have, and a key of OpenCode Zen (the same
 /// variable) would be sent to ask for Go's.
-fn in_use(config: &Config, conversations: Vec<Conversation>) -> BTreeSet<String> {
+fn in_use(config: &Config, chosen: Vec<String>) -> BTreeSet<String> {
     let bots = config.bots.values().map(|bot| bot.provider.clone());
-    let chosen = conversations.into_iter().filter_map(|c| c.provider);
     bots.chain(chosen).collect()
 }
 
@@ -81,7 +80,7 @@ fn snapshot(server: &Server) -> Vec<QuotaStatus> {
     let Ok(config) = server.hub.team().config() else {
         return Vec::new();
     };
-    let used = in_use(&config, server.hub.conversations().unwrap_or_default());
+    let used = in_use(&config, server.hub.chosen_providers().unwrap_or_default());
     config
         .providers
         .iter()
@@ -127,7 +126,7 @@ async fn collect(server: Arc<Server>) {
     let Ok(client) = client else {
         return;
     };
-    let used = in_use(&config, server.hub.conversations().unwrap_or_default());
+    let used = in_use(&config, server.hub.chosen_providers().unwrap_or_default());
     for (name, provider) in &config.providers {
         if !used.contains(name) {
             continue;
@@ -146,7 +145,7 @@ async fn collect_vibe(server: Arc<Server>) {
     let Ok(config) = team.config() else {
         return;
     };
-    let used = in_use(&config, server.hub.conversations().unwrap_or_default());
+    let used = in_use(&config, server.hub.chosen_providers().unwrap_or_default());
     for (name, provider) in &config.providers {
         if !used.contains(name) {
             continue;
@@ -235,18 +234,9 @@ mod tests {
         let config = Config::load(&home, None).unwrap();
         std::fs::remove_dir_all(&home).unwrap();
         assert!(config.providers.contains_key("opencode-go"));
-        let conversation = |more: serde_json::Value| -> Conversation {
-            let mut c = serde_json::json!({"id": 1, "bot": "a", "folder": null, "title": ""});
-            c.as_object_mut()
-                .unwrap()
-                .extend(more.as_object().unwrap().clone());
-            serde_json::from_value(c).unwrap()
-        };
-        let plain = conversation(serde_json::json!({}));
-        let used = in_use(&config, vec![plain]);
+        let used = in_use(&config, Vec::new());
         assert_eq!(used, BTreeSet::from(["claude-code".to_owned()]));
-        let chosen = conversation(serde_json::json!({"provider": "opencode-go", "model": "m"}));
-        assert!(in_use(&config, vec![chosen]).contains("opencode-go"));
+        assert!(in_use(&config, vec!["opencode-go".into()]).contains("opencode-go"));
     }
 
     #[test]

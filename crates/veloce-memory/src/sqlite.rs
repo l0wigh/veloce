@@ -1283,6 +1283,17 @@ impl Store {
         rows.collect::<rusqlite::Result<_>>().map_err(text)
     }
 
+    /// The providers that conversations chose over that of their bot. Reads no
+    /// message: [`Self::conversations`] costs far more.
+    pub fn chosen_providers(&self) -> Result<Vec<String>> {
+        let db = self.lock();
+        let mut statement = db
+            .prepare("SELECT DISTINCT provider FROM conversations WHERE provider IS NOT NULL")
+            .map_err(text)?;
+        let rows = statement.query_map([], |r| r.get(0)).map_err(text)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(text)
+    }
+
     /// Archives a message and returns its id.
     pub fn append(&self, conv: &str, message: &Message) -> Result<i64> {
         let mut db = self.lock();
