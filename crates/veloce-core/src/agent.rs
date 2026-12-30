@@ -37,6 +37,8 @@ use crate::skills;
 use crate::tasks::{Active, TaskStore};
 use crate::team::{ASK, Asking, Delegate, Memories, Team, line_of, recalled};
 
+mod reflect;
+mod reflect_when;
 pub(crate) mod subagent;
 use crate::images::{SEND_FILE, SHOW_HTML, SHOW_IMAGE};
 use subagent::Crew;
