@@ -274,16 +274,20 @@ impl Journal {
     }
 
     /// A turn is over and in the history. Only the messages it did not read
-    /// are left: the first one, and those it absorbed, are its own.
+    /// are left: the first one, unless a goal started the turn by itself, and
+    /// those it absorbed are its own.
     pub fn turn_over(&mut self) {
-        let read: usize = 1 + self
-            .entries
-            .iter()
-            .map(|(event, _)| match event {
-                Event::Absorbed { count, .. } => *count,
-                _ => 0,
-            })
-            .sum::<usize>();
+        let nudged = |(event, _): &(Event, usize)| matches!(event, Event::Nudged { .. });
+        let own = usize::from(!self.entries.iter().any(nudged));
+        let read = own
+            + self
+                .entries
+                .iter()
+                .map(|(event, _)| match event {
+                    Event::Absorbed { count, .. } => *count,
+                    _ => 0,
+                })
+                .sum::<usize>();
         let mut messages = 0;
         self.entries.retain(|(event, _)| {
             matches!(event, Event::UserMessage { .. }) && {
@@ -597,5 +601,23 @@ mod tests {
         assert_eq!(left.events(), [said("waiting")]);
         left.turn_over();
         assert!(left.events().is_empty() && left.size == 0);
+    }
+
+    /// The turn of a goal starts without a message: the first one is not its own.
+    #[test]
+    fn the_end_of_a_goal_turn_leaves_the_message_it_did_not_read() {
+        let nudged = Event::Nudged {
+            nudge: serde_json::from_value(serde_json::json!({
+                "turn": 2, "max_turns": 20, "text": "go on"
+            }))
+            .unwrap(),
+        };
+        let absorbed = Event::Absorbed { id: 1, count: 1 };
+        let mut left = journal(&[nudged.clone(), delta("a"), said("waiting")]);
+        left.turn_over();
+        assert_eq!(left.events(), [said("waiting")]);
+        let mut left = journal(&[nudged, said("read"), absorbed, said("waiting")]);
+        left.turn_over();
+        assert_eq!(left.events(), [said("waiting")]);
     }
 }
