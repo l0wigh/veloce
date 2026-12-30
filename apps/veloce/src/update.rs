@@ -35,6 +35,10 @@ fn newer(comment: &str, current: &str) -> Result<Option<String>> {
     Ok((Some(offered_number) > version(current)).then(|| offered.to_owned()))
 }
 
+/// Longest wait for the signature, a few hundred bytes: the interface waits for
+/// it. The binary has the longer limit of the client.
+const LOOKUP: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 5 } else { 15 });
+
 async fn download(client: &reqwest::Client, url: &str, max: usize) -> Result<Vec<u8>> {
     let mut response = client.get(url).send().await?.error_for_status()?;
     let mut body = Vec::new();
@@ -77,7 +81,11 @@ async fn announced(config: &UpdateConfig, current: &str) -> Result<Option<Announ
         .timeout(std::time::Duration::from_secs(300))
         .build()?;
     let url = format!("{base}/veloce-{}", target());
-    let signature = download(&client, &format!("{url}.minisig"), 4_096).await?;
+    let signature_url = format!("{url}.minisig");
+    let signature = download(&client, &signature_url, 4_096);
+    let signature = tokio::time::timeout(LOOKUP, signature)
+        .await
+        .with_context(|| t!("app.update.silent", url = base))??;
     let signature = Signature::decode(std::str::from_utf8(&signature)?)?;
     let Some(version) = newer(signature.trusted_comment(), current)? else {
         return Ok(None);
@@ -286,6 +294,22 @@ mod tests {
             }
         });
         url
+    }
+
+    /// `update.check` waits for it, and the connection of the interface with it.
+    #[tokio::test]
+    async fn a_silent_source_is_not_waited_for_long() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let config = UpdateConfig {
+            url: format!("http://{}", listener.local_addr().unwrap()),
+            public_key: minisign::KeyPair::generate_unencrypted_keypair()
+                .unwrap()
+                .pk
+                .to_base64(),
+        };
+        let asked = newer_available(&config, "0.1.0");
+        let answer = tokio::time::timeout(std::time::Duration::from_secs(20), asked).await;
+        assert!(answer.expect("still waiting").is_err());
     }
 
     #[tokio::test]
