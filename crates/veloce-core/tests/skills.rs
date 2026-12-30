@@ -14,6 +14,8 @@ struct Script {
     /// Calls of the bot, then those of the light model during reflection.
     calls: Arc<Mutex<VecDeque<(&'static str, Value)>>>,
     lessons: Arc<Mutex<VecDeque<(&'static str, Value)>>>,
+    /// The light model makes all its calls in one answer.
+    together: bool,
     requests: Arc<Mutex<Vec<Request>>>,
 }
 
@@ -24,20 +26,29 @@ impl Provider for Script {
         } else {
             &self.calls
         };
-        let chunk = match queue.lock().unwrap().pop_front() {
-            Some((name, arguments)) => Chunk::ToolCall(ToolCall {
-                id: "c".into(),
-                name: name.into(),
-                arguments,
-            }),
-            None => Chunk::Text("ok".into()),
-        };
+        let mut queue = queue.lock().unwrap();
+        let all = self.together && request.model == "light";
+        let count = if all { queue.len() } else { queue.len().min(1) };
+        let mut chunks: Vec<_> = queue
+            .drain(..count)
+            .map(|(name, arguments)| {
+                Ok(Chunk::ToolCall(ToolCall {
+                    id: "c".into(),
+                    name: name.into(),
+                    arguments,
+                }))
+            })
+            .collect();
+        if chunks.is_empty() {
+            chunks.push(Ok(Chunk::Text("ok".into())));
+        }
         self.requests.lock().unwrap().push(request);
         let done = Chunk::Done {
             usage: Default::default(),
             stop_reason: None,
         };
-        Box::pin(stream::iter([Ok(chunk), Ok(done)]))
+        chunks.push(Ok(done));
+        Box::pin(stream::iter(chunks))
     }
 }
 
@@ -447,6 +458,22 @@ async fn a_reflection_does_not_overwrite_a_skill_it_has_not_read() {
 
     let asked = |e: &Event| matches!(e, Event::PermissionAsked { .. });
     assert!(!events.iter().any(asked));
+    assert!(errors(&passes(&script)[1])[0].contains("read it with skill_load"));
+    assert!(team.skills().load("deploy").unwrap().contains("old steps"));
+}
+
+/// Both calls in one answer: the text was written before the skill was seen.
+#[tokio::test]
+async fn a_skill_read_in_the_same_answer_is_not_read_yet() {
+    let (mut team, mut script) = reviewing("same");
+    script.together = true;
+    let shared = script.clone();
+    team.providers = Arc::new(move |_, _| Ok(Arc::new(shared.clone())));
+    let load = ("skill_load", json!({"name": "deploy"}));
+    lessons(&script, [load, ("skill_write", skill("blind"))]);
+    let mut handle = Session::from_team(team.clone(), "a").unwrap().spawn();
+    say(&mut handle, "go").await;
+
     assert!(errors(&passes(&script)[1])[0].contains("read it with skill_load"));
     assert!(team.skills().load("deploy").unwrap().contains("old steps"));
 }

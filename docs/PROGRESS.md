@@ -956,7 +956,7 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 
 ## 2026-12-30 — Reflection after real work
 - **Changed:** a bot takes stock of a turn of 15 steps or more, or where a tool failed twice then worked, besides every `reflect_every` messages. Not if the turn already recorded a skill or a memory. No limit per day (decision of the human); `reflect_every = 0` turns it all off.
-- **Changed:** the model sees how each call ended, never what it returned, and has three steps: it must read a skill before it rewrites it, and writes one at most. Prompt chosen from two dry runs on 20 past turns.
+- **Changed:** the model sees how each call ended, not what it returned (the bot may still quote some of it, under its own name), and has three steps: it must read a skill before it rewrites it, and writes one at most. Prompt chosen from two dry runs on 20 past turns.
 - **Fixed:** a reflection no longer takes the place of the kept Vibe session of the conversation.
-- **Limits:** it still runs before the end of the turn (about 10 s in the dry runs, 25 at worst). In a room, what other bots said is part of the opening message, so of the transcript.
+- **Limits:** it still runs before the end of the turn (about 10 s in the dry runs, 25 at worst). Never in a room, as before. Steps before a question to the human (`ask_user`, `present_plan`) are not counted.
 - **Not verified:** the loop with the real `claude` and `vibe-acp` programs.

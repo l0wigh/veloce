@@ -651,3 +651,19 @@ async fn a_bot_asked_gets_nothing_that_is_cut_for_the_caller() {
         assert!(!tools.contains(&cut), "{tools:?}");
     }
 }
+
+/// Its opening message holds what other bots said: they must not dictate a skill.
+#[tokio::test]
+async fn a_bot_does_not_reflect_in_a_room() {
+    let learner = "tools=['memory']\nlight_model='light'\nreflect_every=1\n";
+    let (mut team, script, _) = team("reflect", &[("a", ""), ("b", learner)]);
+    team.open_store().unwrap();
+    script.plan("a", [Step::Say("said by a"), pass(), pass()]);
+    script.plan("b", [Step::Say("answer of b"), pass(), pass()]);
+    let mut handle = room(team, &["a", "b"], RoomMode::RoundRobin, None);
+    send(&handle, "go").await;
+    until_idle(&mut handle).await;
+
+    assert!(!script.requests("b").is_empty());
+    assert!(script.requests("light").is_empty());
+}

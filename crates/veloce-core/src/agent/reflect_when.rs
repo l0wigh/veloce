@@ -11,11 +11,16 @@ const LONG_TURN: usize = 15;
 /// Failures in a row of a tool that make its next success an error overcome.
 const FAILURES: u32 = 2;
 /// How the result of a call that did not run, or not to its end, starts.
-const NOT_RUN: &[&str] = &["refused by", "interrupted"];
+const NOT_RUN: &[&str] = &[
+    "refused by",
+    "interrupted",
+    "no answer to the permission request",
+];
 
 /// Whether an error says that the call did not run, rather than that it failed.
 pub(super) fn not_run(error: &str) -> bool {
     NOT_RUN.iter().any(|p| error.starts_with(p))
+        || error.ends_with(" is not available in plan mode")
 }
 
 /// Whether the turn that ends is to be reflected on. `turn` holds its
