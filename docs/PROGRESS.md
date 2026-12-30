@@ -967,3 +967,4 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 
 ## 2026-12-30 — 0.16.0: version
 - Version 0.16.0: first-run assistant, automatic recall, reflection after real work, several conversations with one bot, fixes of the night audits.
+- **Decided (human):** the Claude sign-in from the app stays on by default in this version. The human signs in on the page of Anthropic, then pastes the code in Veloce, which hands it to the unmodified `claude auth login` and does not keep it.
