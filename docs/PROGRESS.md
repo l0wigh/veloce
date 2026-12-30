@@ -960,3 +960,10 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 - **Fixed:** a reflection no longer takes the place of the kept Vibe session of the conversation.
 - **Limits:** it still runs before the end of the turn (about 10 s in the dry runs, 25 at worst). Never in a room, as before. Steps before a question to the human (`ask_user`, `present_plan`) are not counted.
 - **Not verified:** the loop with the real `claude` and `vibe-acp` programs.
+
+## 2026-12-30 — Automatic recall of memories
+- **Done:** each message of the human in a main conversation searches the saved memories by keywords (FTS5, no embedding, no extra model call): 5 at most, 600 bytes, without the pinned ones already shown. The note is given as data, not as instructions, and is never archived. Not for scheduled jobs.
+- **Limits:** replayed on 36 real messages, 32 got memories and about 5 of them were really useful: vague messages bring noise. No relevance threshold yet.
+
+## 2026-12-30 — 0.16.0: version
+- Version 0.16.0: first-run assistant, automatic recall, reflection after real work, several conversations with one bot, fixes of the night audits.
