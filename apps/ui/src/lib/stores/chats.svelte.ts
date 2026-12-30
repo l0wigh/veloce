@@ -41,7 +41,8 @@ export class ChatStore {
     client.onNotification((n) => this.hear(n));
     client.onReady(() => {
       this.loading.clear();
-      for (const view of Object.values(this.views)) void this.load(view.id);
+      // One may have been deleted meanwhile.
+      for (const view of Object.values(this.views)) void this.reopen(view.id);
     });
   }
 

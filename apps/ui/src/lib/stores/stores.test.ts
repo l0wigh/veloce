@@ -48,6 +48,29 @@ describe("ChatStore", () => {
     expect(chats.pending).toEqual([]);
   });
 
+  it("asks nothing more for a conversation deleted while disconnected", async () => {
+    const { chats, client, socket } = setup();
+    chats.open(4);
+    socket().reply("conversation.open", opened);
+    await settle();
+    socket().notify("event", {
+      conversation: 4,
+      type: "tool_call_requested",
+      id: 1,
+      call: { id: "a", name: "shell", arguments: {} },
+    });
+    socket().notify("event", asked);
+    expect(chats.pending).toHaveLength(1);
+    socket().drop();
+    client.wake();
+    socket().accept();
+    socket().fail("conversation.open", "no such conversation");
+    await settle();
+    expect(chats.views[4].error).toBeTruthy();
+    expect(chats.pending).toEqual([]);
+    client.stop();
+  });
+
   it("drops what came before the answer, and applies what follows it", async () => {
     const { chats, socket } = setup();
     chats.open(4);
