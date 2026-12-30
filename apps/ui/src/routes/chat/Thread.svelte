@@ -5,6 +5,11 @@
   import type { Awaited } from "../../lib/stores/transcript";
   import { Avatar, BotFrame, Button, EmptyState, ImageViewer, Markdown, Spinner } from "../../lib/ui";
   import { visible } from "../permissions/visible";
+  import FailedStart from "../setup/chat/FailedStart.svelte";
+  import { explains, failure, untouched } from "../setup/chat/first";
+  import FirstWords from "../setup/chat/FirstWords.svelte";
+  import PermissionNote from "../setup/chat/PermissionNote.svelte";
+  import { flow } from "../setup/flow.svelte";
   import { t } from "./messages";
   import AnswerCard from "./AnswerCard.svelte";
   import GoalCard from "./GoalCard.svelte";
@@ -29,6 +34,8 @@
     undoable,
     undoing,
     onundo,
+    waiting,
+    onsent,
   }: {
     view: ChatView;
     bot: string;
@@ -38,7 +45,14 @@
     undoable: boolean;
     undoing: boolean;
     onundo: () => void;
+    /** A request of this conversation waits for the user. */
+    waiting: boolean;
+    onsent: () => void;
   } = $props();
+
+  // The first conversation of the assistant; any other pays this comparison only.
+  const first = $derived(view.id === flow.saved.conversation);
+  const failed = $derived(first ? failure(view) : null);
 
   const planned = $derived({
     id: view.id,
@@ -107,10 +121,20 @@
     {#if goal && index === cardIndex}{@render end(goal)}{/if}
   </div>
 {:else}
-  <EmptyState title={t("ready")} message={t("ready_folder", { bot, folder })}>
-    <BotFrame size="xl" {bot}><Avatar {bot} size={36} /></BotFrame>
-  </EmptyState>
+  {#if first && untouched(view)}
+    <FirstWords id={view.id} {bot} {onsent} />
+  {:else}
+    <EmptyState title={t("ready")} message={t("ready_folder", { bot, folder })}>
+      <BotFrame size="xl" {bot}><Avatar {bot} size={36} /></BotFrame>
+    </EmptyState>
+  {/if}
 {/each}
+{#if failed}
+  <FailedStart id={view.id} {bot} model={view.conversation?.model ?? undefined} {failed} {onsent} />
+{/if}
+{#if waiting && explains(flow.saved, view.id)}
+  <PermissionNote {bot} />
+{/if}
 {#if viewing}
   <ImageViewer
     {images}

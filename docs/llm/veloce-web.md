@@ -29,7 +29,13 @@ running after logout.
   `veloce-mcp.md`. An OAuth sign-in comes back to `<public_url>/api/mcp/oauth/callback`.
 - A paired device can do all that the interface does: approve tool calls, create bots, store API
   keys. Treat it like a login to the machine.
-- With no bot, the interface starts a first-run assistant (provider, key, model, bot).
+- With no bot, the interface starts a first-run assistant (`/setup`): choice of the AI, connection
+  (API key checked before it is stored; Claude or Mistral subscription, signed in from the page;
+  Ollama if it already runs with a model), first bot, first conversation. "Later" leaves it; the
+  conversations page offers to resume.
+- The sign-in to a subscription runs the provider's own program on the server: `claude auth login`
+  (the human pastes the code that Claude shows) or `vibe-acp` (a code to confirm on Mistral's
+  page). `[web] claude_sign_in = false` turns off the one of Claude; `veloce login claude` stays.
   `install.sh --service` without `--provider` or `--model` creates no example bot.
 - The interface installs on a home screen ("Add to Home screen"); it needs HTTPS, except on
   this computer.

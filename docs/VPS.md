@@ -58,8 +58,8 @@ veloce pair
 Scannez le QR code avec l'appareil photo du téléphone. Pas d'appareil photo ? Ouvrez
 `https://monnom.duckdns.org` et tapez le code affiché. Il sert une seule fois, pendant 5 minutes.
 
-Au premier passage, un assistant vous demande un fournisseur d'IA, sa clé, un modèle, puis le nom
-de votre premier bot.
+Au premier passage, un assistant vous aide à choisir votre IA, à la connecter (abonnement ou clé
+API), puis à créer votre premier bot. Tout se passe dans l'app.
 
 Autre appareil : sur un appareil déjà connecté, **Réglages → Appareils → Ajouter un appareil**.
 
@@ -95,7 +95,7 @@ code, un lien ou un code d'appairage.
 3. `veloce web caddy --domain yourname.duckdns.org`, then follow what it prints (Caddy gets the
    certificate by itself; `veloce web nginx` if you use nginx). Check with `veloce doctor`.
 4. `veloce pair`, then scan the QR code (or type the code on the site). Single use, 5 minutes.
-   The first time, an assistant helps you set up a provider and your first bot. Further devices:
+   The first time, an assistant helps you connect your AI and make your first bot. Further devices:
    **Settings → Devices → Add a device**.
 5. Home screen: Android, browser menu → "Add to Home screen"; iPhone, Share → "Add to Home
    Screen".

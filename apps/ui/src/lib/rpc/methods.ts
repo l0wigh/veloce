@@ -17,11 +17,14 @@ import type { Pulse } from "../proto/Pulse";
 import type { Question } from "../proto/Question";
 import type { Reply } from "../proto/Reply";
 import type { InstallProgress } from "../proto/InstallProgress";
+import type { KeyCheck } from "../proto/KeyCheck";
+import type { LocalProvider } from "../proto/LocalProvider";
 import type { ProviderInfo } from "../proto/ProviderInfo";
 import type { ProviderStatus } from "../proto/ProviderStatus";
 import type { QuotaStatus } from "../proto/QuotaStatus";
 import type { ProcessInfo } from "../proto/ProcessInfo";
 import type { ServerInfo } from "../proto/ServerInfo";
+import type { SignIn } from "../proto/SignIn";
 import type { SkillInfo } from "../proto/SkillInfo";
 import type { TaskInfo } from "../proto/TaskInfo";
 import type { Trace } from "../proto/Trace";
@@ -127,6 +130,15 @@ export interface Methods {
   "bot.delete": M<{ bot: string; data: boolean }, unknown>;
   "provider.list": M<None, ProviderInfo[]>;
   "provider.models": M<{ provider: string }, string[]>;
+  /** Says whether a key is good; stores nothing. */
+  "provider.check_key": M<{ provider: string; key: string }, KeyCheck>;
+  /** The local providers that run, with at least one model. */
+  "provider.local": M<None, LocalProvider[]>;
+  /** Signs in to a subscription; ends the sign-in before. Then ask `signin.get`. */
+  "signin.start": M<{ provider: string }, SignIn>;
+  "signin.get": M<{ id: string }, SignIn>;
+  "signin.code": M<{ id: string; code: string }, SignIn>;
+  "signin.cancel": M<{ id: string }, null>;
   "provider.set_key": M<{ provider: string; key: string }, null>;
   "provider.add": M<{ name: string; kind: string; base_url: string; key_env?: string }, ProviderInfo>;
   "provider.remove": M<{ provider: string }, null>;

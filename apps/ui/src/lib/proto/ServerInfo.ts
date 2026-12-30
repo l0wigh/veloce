@@ -15,4 +15,9 @@ protocol: number,
 /**
  * Names of the methods the server implements.
  */
-capabilities: Array<string>, default_folder: string, };
+capabilities: Array<string>, default_folder: string, 
+/**
+ * Whether `[web] public_url` is an https address: another device can then
+ * reach this server. Absent from an older server.
+ */
+public_address?: boolean, };

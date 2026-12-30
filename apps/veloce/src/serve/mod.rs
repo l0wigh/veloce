@@ -20,9 +20,11 @@ mod mcp_servers;
 #[cfg(test)]
 mod mcp_servers_tests;
 mod processes;
+mod provider_check;
 mod push;
 mod quotas;
 mod rpc;
+mod signin;
 mod system;
 mod updates;
 mod voice;
@@ -89,6 +91,8 @@ pub struct Server {
     pub oauth: mcp::StateStore,
     /// What `providers.install` runs, and the one installation at a time.
     pub installs: crate::install::Installs,
+    /// The sign-in to a subscription under way (`signin.*`).
+    pub signins: signin::SignIns,
     /// What was last read of the Vibe subscriptions (`providers.status`).
     pub allowances: Arc<crate::providers::Allowances>,
     /// Coalesces OpenCode Go readings at requests and turn ends.
@@ -119,6 +123,7 @@ impl Server {
         Ok(Arc::new(Self {
             oauth: mcp::StateStore::default(),
             installs: Default::default(),
+            signins: Default::default(),
             allowances: Default::default(),
             quotas: Default::default(),
             voice: voice::Voice::new()?,

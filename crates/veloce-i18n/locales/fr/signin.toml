@@ -1,0 +1,5 @@
+[signin]
+unsupported = "ce fournisseur n'a pas de connexion depuis ici"
+over = "cette connexion est terminée : recommencez"
+no_code_wanted = "aucun code n'est attendu maintenant"
+bad_code = "ce code semble incorrect : copiez-le à nouveau"

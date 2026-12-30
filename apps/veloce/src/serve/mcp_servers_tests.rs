@@ -67,6 +67,7 @@ impl Fixture {
             push: super::push::Push::idle(),
             oauth: Default::default(),
             installs: Default::default(),
+            signins: Default::default(),
             allowances: Default::default(),
             quotas: Default::default(),
             voice: crate::serve::voice::Voice::new().unwrap(),

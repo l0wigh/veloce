@@ -14,7 +14,6 @@ export const t = messages(
     push_denied: "Notifications are blocked for this site: allow them in the settings of the browser.",
     push_unpaired: "Notifications are only for a paired device.",
     title: "Settings",
-    setup_title: "Welcome",
     nav: "Settings categories",
     chart_title: "Cost per day",
     chart_max: "Highest: {cost}",
@@ -29,22 +28,8 @@ export const t = messages(
     unsupported: "Your version of Veloce cannot do this yet.",
     retry: "Try again",
 
-    // First run.
-    setup_intro:
-      "Veloce gives you bots: AI assistants that work on the computer where Veloce runs. Each one needs a model, the “brain” that writes the answers. Four short steps and you can chat.",
-    step: "Step {n} of {total}",
-    step_provider: "Who provides the AI?",
-    step_provider_help:
-      "A subscription or a key is what lets you use the service. A key is a long secret code that the provider gives you in your account.",
-    step_key: "Give access",
-    step_model: "Pick a model",
-    step_model_help: "If you are not sure, keep the one already selected.",
-    step_bot: "Name your first bot",
-    previous: "Back",
-    next: "Continue",
-    skip: "Skip for now",
-    start: "Start chatting",
-
+    bot_name_hint: "Saved as “{name}”.",
+    bot_name_rule: "Letters, digits, - and _.",
     provider_anthropic: "Claude models. Needs an API key from console.anthropic.com, paid per use.",
     "provider_claude-code": "Uses your Claude subscription. No key, but one sign-in in a terminal.",
     provider_mistral: "Mistral models through the API. Needs an API key from console.mistral.ai, paid per use.",
@@ -64,26 +49,11 @@ export const t = messages(
     ollama_note:
       "No key needed. Install Ollama (ollama.com) on the computer where Veloce runs, then download a model there, for example:",
     no_key_needed: "No key needed.",
-    key_saved_already: "A key is already saved. Leave the field empty to keep it.",
     key_label: "API key",
     key_hint: "Paste it here. It is stored by Veloce and never shown again.",
 
-    loading_models: "Looking for the models…",
-    models_failed: "The list of models could not be read. Check the key or the service, or type the model name.",
-    no_models: "No model was found. Type the model name.",
     model: "Model",
-    model_name: "Model name",
-    model_search: "Search",
-    model_other: "Another one (type its name)",
 
-    bot_name: "Name",
-    bot_name_hint: "Saved as “{name}”.",
-    bot_name_rule: "Letters, digits, - and _.",
-    bot_name_taken: "A bot already has this name.",
-    bot_persona: "Personality (optional)",
-    bot_persona_default: "Direct, concise and friendly. Answer in the user's language.",
-    bot_powers:
-      "This bot can read and change files and run commands on the computer where Veloce runs. It asks you before anything risky.",
 
     // Settings.
     appearance: "Appearance",
@@ -235,7 +205,6 @@ export const t = messages(
     push_denied: "Les notifications sont bloquées pour ce site : autorisez-les dans les réglages du navigateur.",
     push_unpaired: "Les notifications sont réservées à un appareil appairé.",
     title: "Réglages",
-    setup_title: "Bienvenue",
     nav: "Catégories des réglages",
     chart_title: "Dépense journalière",
     chart_max: "Maximum : {cost}",
@@ -250,21 +219,9 @@ export const t = messages(
     unsupported: "Votre version de Veloce ne sait pas encore faire cela.",
     retry: "Réessayer",
 
-    setup_intro:
-      "Veloce vous donne des bots : des assistants IA qui travaillent sur l'ordinateur où Veloce est installé. Chacun a besoin d'un modèle, le « cerveau » qui rédige les réponses. Quatre petites étapes et vous pouvez discuter.",
-    step: "Étape {n} sur {total}",
-    step_provider: "Qui fournit l'IA ?",
-    step_provider_help:
-      "Un abonnement ou une clé vous donne le droit d'utiliser le service. Une clé est un long code secret que le fournisseur vous donne dans votre compte.",
-    step_key: "Donner l'accès",
-    step_model: "Choisir un modèle",
-    step_model_help: "Dans le doute, gardez celui qui est déjà sélectionné.",
-    step_bot: "Nommer votre premier bot",
-    previous: "Retour",
-    next: "Continuer",
-    skip: "Passer pour l'instant",
-    start: "Commencer à discuter",
 
+    bot_name_hint: "Enregistré sous « {name} ».",
+    bot_name_rule: "Lettres, chiffres, - et _.",
     provider_anthropic: "Modèles Claude. Il faut une clé API de console.anthropic.com, payée à l'usage.",
     "provider_claude-code": "Utilise votre abonnement Claude. Pas de clé, mais une connexion dans un terminal.",
     provider_mistral: "Modèles Mistral par l'API. Il faut une clé API de console.mistral.ai, payée à l'usage.",
@@ -284,26 +241,11 @@ export const t = messages(
     ollama_note:
       "Pas de clé. Installez Ollama (ollama.com) sur l'ordinateur où tourne Veloce, puis téléchargez-y un modèle, par exemple :",
     no_key_needed: "Aucune clé n'est nécessaire.",
-    key_saved_already: "Une clé est déjà enregistrée. Laissez le champ vide pour la garder.",
     key_label: "Clé API",
     key_hint: "Collez-la ici. Veloce la conserve et ne l'affiche plus jamais.",
 
-    loading_models: "Recherche des modèles…",
-    models_failed: "Impossible de lire la liste des modèles. Vérifiez la clé ou le service, ou saisissez le nom du modèle.",
-    no_models: "Aucun modèle trouvé. Saisissez le nom du modèle.",
     model: "Modèle",
-    model_name: "Nom du modèle",
-    model_search: "Rechercher",
-    model_other: "Un autre (saisir son nom)",
 
-    bot_name: "Nom",
-    bot_name_hint: "Enregistré sous « {name} ».",
-    bot_name_rule: "Lettres, chiffres, - et _.",
-    bot_name_taken: "Un bot porte déjà ce nom.",
-    bot_persona: "Personnalité (facultatif)",
-    bot_persona_default: "Direct, concis et aimable. Répond dans la langue de l'utilisateur.",
-    bot_powers:
-      "Ce bot peut lire et modifier des fichiers et lancer des commandes sur l'ordinateur où tourne Veloce. Il vous demande avant tout geste risqué.",
 
     appearance: "Apparence",
     appearance_help: "Langue, thème, animations et aperçus.",

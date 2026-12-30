@@ -32,6 +32,11 @@ key_env: string | null,
  */
 installing: boolean, 
 /**
+ * `signin.start` accepts it: a subscription, not turned off by
+ * `[web] claude_sign_in`.
+ */
+sign_in: boolean, 
+/**
  * Short reason when `state` is `broken`; never an account.
  */
 detail: string | null, 

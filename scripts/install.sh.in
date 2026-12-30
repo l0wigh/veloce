@@ -229,6 +229,8 @@ main() {
     fi
 
     # stdin is this script when piped: no command may read it or prompt.
+    fresh=
+    [ -e "${VELOCE_HOME:-$HOME/.veloce}/config.toml" ] || fresh=1
     # With the web interface and no bot asked for, create none: its first-run
     # assistant then helps to choose a provider and make one. A release
     # installed with --version may not know the option.
@@ -252,7 +254,10 @@ main() {
     # Without the service there is nothing for the browser to reach.
     if [ -n "$service" ]; then
         desktop_shortcut
-        next_step
+        # The first time, the browser opens by itself on the first-run assistant.
+        if [ -z "$fresh" ] || ! on_a_desktop || ! "$prefix/veloce" open </dev/null; then
+            next_step
+        fi
     fi
 }
 

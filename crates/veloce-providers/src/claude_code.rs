@@ -356,7 +356,7 @@ fn entries(message: &Message) -> Vec<Value> {
 /// `kill_on_drop` does nothing if veloce is killed or aborts. A program waiting
 /// for a tool would then see it fail and ask the model once more.
 #[cfg(target_os = "linux")]
-pub(crate) fn die_with_us(command: &mut Command) {
+pub fn die_with_us(command: &mut Command) {
     // SAFETY: `prctl` is async-signal-safe and touches nothing of ours. The
     // signal follows the spawning thread, a runtime thread that lives as long
     // as the runtime.
@@ -369,7 +369,7 @@ pub(crate) fn die_with_us(command: &mut Command) {
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(crate) fn die_with_us(_: &mut Command) {}
+pub fn die_with_us(_: &mut Command) {}
 
 /// How a reasoning level is given to the program.
 #[derive(Debug, Default, Clone)]

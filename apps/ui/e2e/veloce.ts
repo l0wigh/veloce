@@ -75,6 +75,9 @@ export class Veloce {
       XDG_CACHE_HOME: join(this.root, "cache"),
       LANG: "C.UTF-8",
       NO_COLOR: "1",
+      // Never the real installers: a test that installs gives its own script.
+      VELOCE_TEST_CLAUDE_INSTALLER_FILE: join(this.root, "no-installer"),
+      VELOCE_TEST_VIBE_INSTALLER_FILE: join(this.root, "no-installer"),
       ...this.extraEnv,
     };
   }

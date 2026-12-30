@@ -1,0 +1,5 @@
+[signin]
+unsupported = "this provider has no sign-in from here"
+over = "this sign-in is over: start again"
+no_code_wanted = "no code is expected now"
+bad_code = "this code does not look right: copy it again"

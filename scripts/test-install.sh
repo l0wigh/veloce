@@ -27,6 +27,7 @@ case $1 in
         case " $* " in *" --help "*) echo "      --no-bots"; exit 0 ;; esac
         mkdir -p "$HOME/.veloce"
         [ -f "$HOME/.veloce/config.toml" ] || echo "# $*" >"$HOME/.veloce/config.toml" ;;
+    open) [ -z "${FAKE_OPEN_FAILS:-}" ] || exit 1 ;;
     uninstall)
         rm -f "$0"
         case " $* " in *" --purge "*) rm -rf "$HOME/.veloce" ;; esac ;;
@@ -218,6 +219,7 @@ run FAKE_NO_LINGER=1 -- --service || fail "install without linger"
 grep -q 'sudo loginctl enable-linger' "$work/out" || fail "no linger instructions"
 : >"$FAKE_LOG"
 run DISPLAY=:0 -- --service || fail "desktop install"
+! grep -q '^veloce open' "$FAKE_LOG" || fail "browser opened again on a known install"
 ! grep -q loginctl "$FAKE_LOG" || fail "linger on a desktop"
 rm "$work/home/.local/share/applications/veloce.desktop"
 ok "web install: no example bots, linger"
@@ -228,6 +230,19 @@ run DISPLAY=:0 -- --service || fail "install on a desktop"
 grep -q 'veloce open$' "$work/out" || fail "no next step on a desktop"
 grep -q "^Exec=\"$bin\" open\$" "$shortcut" || fail "no shortcut"
 rm "$shortcut"
+# The first time on a desktop: the browser opens, nothing is left to type.
+rm -r "$data"
+: >"$FAKE_LOG"
+run DISPLAY=:0 -- --service || fail "first install on a desktop"
+grep -q '^veloce open$' "$FAKE_LOG" || fail "browser not opened"
+! grep -q 'next step' "$work/out" || fail "next step although the browser opened"
+rm -r "$data" "$shortcut"
+run DISPLAY=:0 FAKE_OPEN_FAILS=1 -- --service || fail "install when the browser does not open"
+grep -q 'veloce open$' "$work/out" || fail "no next step when the browser does not open"
+rm -r "$data" "$shortcut"
+: >"$FAKE_LOG"
+run -- --service || fail "first install on a server"
+! grep -q '^veloce open' "$FAKE_LOG" || fail "browser opened on a server"
 run WAYLAND_DISPLAY=w -- || fail "install without service"
 ! grep -q 'next step' "$work/out" && [ ! -e "$shortcut" ] || fail "web hints without the service"
 ok "next step and desktop shortcut"

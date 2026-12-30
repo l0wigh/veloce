@@ -1459,6 +1459,11 @@ pub struct ServerInfo {
     /// Names of the methods the server implements.
     pub capabilities: Vec<String>,
     pub default_folder: String,
+    /// Whether `[web] public_url` is an https address: another device can then
+    /// reach this server. Absent from an older server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub public_address: Option<bool>,
 }
 
 /// Result of `bot.get`, parameter of `bot.create` and `bot.update`.
@@ -1523,6 +1528,9 @@ pub struct ProviderStatus {
     pub key_env: Option<String>,
     /// An installation of its program is running.
     pub installing: bool,
+    /// `signin.start` accepts it: a subscription, not turned off by
+    /// `[web] claude_sign_in`.
+    pub sign_in: bool,
     /// Short reason when `state` is `broken`; never an account.
     pub detail: Option<String>,
     /// The bots that use it.
@@ -1592,6 +1600,91 @@ pub struct QuotaStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional, type = "number"))]
     pub updated_at: Option<i64>,
+}
+
+/// Answer of `signin.start`, `signin.code` and `signin.get`: where the sign-in to
+/// a subscription stands. Only the client that started it knows its `id`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SignIn {
+    pub id: String,
+    /// Name in `config.toml`.
+    pub provider: String,
+    pub step: SignInStep,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(tag = "phase", rename_all = "snake_case")]
+pub enum SignInStep {
+    /// The program is starting: no link yet.
+    Starting,
+    /// The human signs in at `url`, an https page of the provider.
+    Waiting {
+        url: String,
+        /// The code to type or to compare on that page (Mistral).
+        user_code: Option<String>,
+        /// The page gives a code that `signin.code` must bring back (Claude).
+        wants_code: bool,
+        /// Unix time in seconds after which the link is worth nothing.
+        #[cfg_attr(test, ts(type = "number | null"))]
+        expires_at: Option<i64>,
+    },
+    /// The code was given, or the page was validated: being checked.
+    Checking,
+    /// Signed in: the provider can be used.
+    Done,
+    Failed {
+        reason: SignInFailure,
+        /// What the program said, without any link nor code.
+        detail: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum SignInFailure {
+    /// The program is not installed: see `providers.install`.
+    ProgramMissing,
+    /// The code was refused: a new link is needed.
+    CodeRefused,
+    Expired,
+    /// Given up, or replaced by a newer sign-in.
+    Cancelled,
+    /// The provider could not be reached.
+    Unreachable,
+    /// Anything else: see `detail`.
+    Broken,
+}
+
+/// What `provider.check_key` found. The key is neither stored nor sent back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct KeyCheck {
+    pub verdict: KeyVerdict,
+    /// Short reason, without the key.
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum KeyVerdict {
+    Valid,
+    Refused,
+    Unreachable,
+    /// The provider answered, without telling whether the key is good.
+    Unknown,
+}
+
+/// One entry of `provider.local`: a local provider that runs, with its models.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct LocalProvider {
+    pub provider: String,
+    /// Never empty.
+    pub models: Vec<String>,
 }
 
 /// Where an installation stands, sent by the `providers.install` notification.
@@ -1898,6 +1991,12 @@ mod bindings {
             QuotaWindowKind,
             QuotaWindow,
             QuotaStatus,
+            SignIn,
+            SignInStep,
+            SignInFailure,
+            KeyCheck,
+            KeyVerdict,
+            LocalProvider,
             InstallProgress,
             VoiceEngine,
             VoiceSide,

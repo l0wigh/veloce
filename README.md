@@ -14,8 +14,8 @@ curl -fsSL https://github.com/L0Wigh/veloce/releases/latest/download/install.sh 
 
 `--service` keeps the web interface running in the background. Then:
 
-- **On this computer:** `veloce open`. The browser opens, and an assistant helps you choose an
-  AI provider and create your first bot.
+- **On this computer:** the browser opens by itself (later: `veloce open`), and an assistant helps
+  you connect your AI and create your first bot.
 - **On a server (VPS), to use it from your phone or computer:**
 
   ```sh
