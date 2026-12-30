@@ -677,6 +677,58 @@ async fn notes_added_to_the_last_message_do_not_end_the_session() {
     assert_eq!(fake.starts(), 2);
 }
 
+/// The note is on the message of the human, which the calls of the turn follow.
+#[tokio::test]
+async fn notes_of_a_turn_with_tools_do_not_end_the_session() {
+    let fake = Fake::new(
+        "notes-turn",
+        json!([
+            [{"tool": "mcp_veloce.read", "args": {"path": "a.txt"}}, {"text": "one"}],
+            [{"text": "two"}],
+        ]),
+    );
+    let provider = fake.provider();
+    let mut asked = request(vec![with_notes("q1", &["[memories]"])]);
+    asked.tools = vec![read_tool()];
+    let chunks = ok(&provider, asked.clone()).await;
+    let Some(Chunk::ToolCall(call)) = chunks.iter().find(|c| matches!(c, Chunk::ToolCall(_)))
+    else {
+        panic!("no call: {chunks:?}");
+    };
+    let called = Message {
+        role: Role::Assistant,
+        content: vec![ContentPart::ToolCall(call.clone())],
+    };
+    let result = |content: &str| Message {
+        role: Role::Tool,
+        content: vec![ContentPart::ToolResult {
+            call_id: call.id.clone(),
+            content: content.into(),
+            is_error: false,
+        }],
+    };
+    let mut step = asked.clone();
+    step.messages.extend([called.clone(), result("hello")]);
+    assert_eq!(text_of(&ok(&provider, step).await), "one");
+
+    let mut next = asked.clone();
+    next.messages = vec![
+        user("q1"),
+        called.clone(),
+        result("hello"),
+        assistant("one"),
+        with_notes("q2", &["[memories]"]),
+    ];
+    // What the tools said is compared as before.
+    let mut other = next.clone();
+    other.messages[2] = result("changed");
+    assert_eq!(text_of(&ok(&provider, next).await), "two");
+    assert_eq!(fake.starts(), 1);
+    other.messages.extend([assistant("two"), user("q3")]);
+    run(&provider, other).await;
+    assert_eq!(fake.starts(), 2);
+}
+
 #[tokio::test]
 async fn tool_results_still_resume_a_program_asked_with_notes() {
     let fake = Fake::new(

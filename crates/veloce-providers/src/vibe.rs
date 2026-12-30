@@ -969,6 +969,14 @@ fn said(message: &Message) -> String {
         .collect()
 }
 
+/// [`same_history`] once the turn is over: the message its notes were added to
+/// may be followed by the calls of the turn and their results.
+fn same_turns(old: &[Message], new: &[Message]) -> bool {
+    let asked = old.iter().rposition(|m| m.role == Role::User);
+    let end = asked.map_or(0, |i| i + 1);
+    old.len() == new.len() && same_history(&old[..end], &new[..end]) && old[end..] == new[end..]
+}
+
 /// Where the new messages of `request` start, if it goes on from the one a
 /// program answered: same setup, the history it was given, its reply, then
 /// something new.
@@ -980,7 +988,7 @@ fn extension(live: &Live, request: &Request) -> Option<usize> {
         || old.system != request.system
         || old.tools != request.tools
         || request.messages.len() <= seen + 1
-        || !same_history(&old.messages, &request.messages[..seen])
+        || !same_turns(&old.messages, &request.messages[..seen])
         || reply.role != Role::Assistant
         || reply
             .content
