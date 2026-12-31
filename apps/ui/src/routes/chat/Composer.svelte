@@ -387,18 +387,6 @@
     add(found);
   }
 
-  /** From the label above the field, which leaves with the mode: the focus goes on to the field. */
-  function leaveCopilot() {
-    conversations
-      .setCopilot(id, false)
-      .then(async () => {
-        await tick();
-        // On a phone, the focus would raise the keyboard.
-        if (!touch) area?.focus();
-      })
-      .catch(showError);
-  }
-
   function stop() {
     stopping = true;
     chats.cancel(id).catch((e) => {
@@ -439,22 +427,6 @@
     void send();
   }}
 >
-  {#if copilot}
-    <div class="modes">
-      <button
-        type="button"
-        class="mode-label"
-        aria-label={t("copilot_off")}
-        title={t("copilot_off")}
-        disabled={!connected || !canCopilot}
-        onclick={leaveCopilot}
-      >
-        <Icon name="copilot" size={13} />
-        {t("copilot_label")}
-        <Icon name="close" size={12} />
-      </button>
-    </div>
-  {/if}
   {#if files.length}
     <div class="prompt-attachments files"><AttachmentList {id} {files} {sending} /></div>
   {/if}
@@ -662,44 +634,6 @@
     border-color: var(--copilot);
   }
   /* Above the field, so that the whole tap area of the label answers. */
-  .modes {
-    position: relative;
-    z-index: 1;
-    display: flex;
-    padding: var(--space-2) 10px 0;
-  }
-  .mode-label {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 24px;
-    padding: 0 var(--space-2);
-    border: 1px solid var(--copilot-border);
-    border-radius: var(--radius-pill);
-    background: var(--copilot-soft);
-    color: var(--copilot-text);
-    font-size: var(--text-xs);
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .mode-label::after {
-    content: "";
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    width: max(100%, var(--touch-target));
-    height: var(--touch-target);
-    transform: translate(-50%, -50%);
-  }
-  .mode-label:focus-visible {
-    outline: var(--focus-width) solid var(--copilot);
-    outline-offset: var(--focus-offset);
-  }
-  .mode-label:disabled {
-    opacity: 0.6;
-    cursor: default;
-  }
   /* A call: the frame says who has the floor; a mode, then trouble, come first. */
   .prompt-shell.in-call[data-call] {
     border-color: var(--accent);

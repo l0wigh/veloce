@@ -314,8 +314,6 @@
   --plan-fill: #7c3aed;
   /* Pink: copilot mode. */
   --copilot: #f472b6;
-  --copilot-text: #f9a8d4;
-  --copilot-soft: rgb(244 114 182 / 0.13);
   --copilot-border: rgb(244 114 182 / 0.55);
 
   --float-shadow: 0 12px 32px rgb(0 0 0 / 0.45), 0 2px 6px rgb(0 0 0 / 0.3);
@@ -409,8 +407,6 @@
   --plan-fill: #6d28d9;
   /* Pink: copilot mode. */
   --copilot: #a8196e;
-  --copilot-text: #a8196e;
-  --copilot-soft: #fdf2f8;
   --copilot-border: #e273b8;
 
   --float-shadow: 0 8px 24px rgb(17 19 21 / 0.08), 0 2px 6px rgb(17 19 21 / 0.04);
