@@ -33,6 +33,11 @@ reasoning?: Effort,
  */
 plan?: boolean, 
 /**
+ * Copilot mode: the human directs, the bot does what is asked and nothing
+ * more. Never on together with `plan`.
+ */
+copilot?: boolean, 
+/**
  * The plan proposed, then carried out, until the human closes it.
  */
 plan_state?: PlanState, 

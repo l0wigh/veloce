@@ -29,7 +29,8 @@ CREATE TABLE IF NOT EXISTS conversations(
     -- Milliseconds: when the human last read the conversation, and when the
     -- last turn of the bot ended. NULL: never. Unread if the turn is later.
     read_at INTEGER,
-    turn_ended_at INTEGER);
+    turn_ended_at INTEGER,
+    copilot INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS messages(
     id INTEGER PRIMARY KEY,
     conv TEXT NOT NULL,
@@ -226,7 +227,8 @@ const SELECT: &str = "SELECT c.id, c.bot, c.folder, c.title, c.updated, c.reason
                      AND json_extract(q.value, '$.call_id') = json_extract(p.value, '$.id')
                      AND NOT json_extract(q.value, '$.is_error'))),
     c.goal_state,
-    COALESCE(c.turn_ended_at, 0) > COALESCE(c.read_at, 0)
+    COALESCE(c.turn_ended_at, 0) > COALESCE(c.read_at, 0),
+    c.copilot
     FROM conversations c";
 
 /// On one line.
@@ -265,6 +267,7 @@ fn conversation(row: &Row) -> rusqlite::Result<Conversation> {
             .get::<_, Option<String>>(12)?
             .and_then(|s| serde_json::from_str(&s).ok()),
         unread: row.get(13)?,
+        copilot: row.get(14)?,
     })
 }
 
@@ -286,6 +289,7 @@ fn upgrade(db: &Connection) -> rusqlite::Result<()> {
         ("goal_state", "TEXT"),
         ("read_at", "INTEGER"),
         ("turn_ended_at", "INTEGER"),
+        ("copilot", "INTEGER NOT NULL DEFAULT 0"),
     ] {
         let present = || {
             db.query_row(
@@ -702,6 +706,15 @@ impl Store {
                  plan = ?1
              WHERE id = ?2",
             params![plan, id],
+            id,
+        )
+    }
+
+    /// Copilot mode of the next steps. The caller sees to plan mode and the goal.
+    pub fn set_copilot(&self, id: i64, copilot: bool) -> Result<()> {
+        self.update_conversation(
+            "UPDATE conversations SET copilot = ?1 WHERE id = ?2",
+            params![copilot, id],
             id,
         )
     }

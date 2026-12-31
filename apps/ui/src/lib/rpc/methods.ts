@@ -158,6 +158,7 @@ export interface Methods {
     Conversation
   >;
   "conversation.set_plan": M<{ conversation: number; plan: boolean }, Conversation>;
+  "conversation.set_copilot": M<{ conversation: number; copilot: boolean }, Conversation>;
   "plan.approve": M<{ conversation: number; version: number }, Conversation>;
   "plan.finish": M<{ conversation: number }, Conversation>;
   /**

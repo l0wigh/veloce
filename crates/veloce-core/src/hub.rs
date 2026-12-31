@@ -1649,6 +1649,13 @@ impl Hub {
         self.conversation(id)
     }
 
+    /// Copilot mode of the next steps, even of a turn under way.
+    pub fn set_copilot(&self, id: i64, copilot: bool) -> Result<Conversation, ConfigError> {
+        let store = self.team.store()?;
+        store.set_copilot(id, copilot).map_err(Self::memory)?;
+        self.conversation(id)
+    }
+
     /// Plan mode of the next steps, even of a turn under way. Turning it on
     /// again erases the plan under way, and pauses a goal that runs.
     pub fn set_plan(&self, id: i64, plan: bool) -> Result<Conversation, ConfigError> {

@@ -730,6 +730,8 @@ pub enum GoalReason {
     Waiting,
     /// Paused: the human turned plan mode on.
     Plan,
+    /// Paused: the human turned copilot mode on.
+    Copilot,
 }
 
 /// The goal of a conversation: what was asked, the limits and the count so far.
@@ -857,6 +859,11 @@ pub struct Conversation {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(test, ts(optional, as = "Option<bool>"))]
     pub plan: bool,
+    /// Copilot mode: the human directs, the bot does what is asked and nothing
+    /// more. Never on together with `plan`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, ts(optional, as = "Option<bool>"))]
+    pub copilot: bool,
     /// The plan proposed, then carried out, until the human closes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
