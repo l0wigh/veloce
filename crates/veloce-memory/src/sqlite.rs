@@ -698,22 +698,25 @@ impl Store {
     }
 
     /// Plan mode of the next steps. Turning it on again erases a plan under
-    /// way; setting it on when it is on changes nothing.
+    /// way; setting it on when it is on changes nothing. On, it turns copilot
+    /// mode off in the same step.
     pub fn set_plan(&self, id: i64, plan: bool) -> Result<()> {
         self.update_conversation(
             "UPDATE conversations
              SET plan_state = CASE WHEN ?1 AND NOT plan THEN NULL ELSE plan_state END,
-                 plan = ?1
+                 plan = ?1,
+                 copilot = copilot AND NOT ?1
              WHERE id = ?2",
             params![plan, id],
             id,
         )
     }
 
-    /// Copilot mode of the next steps. The caller sees to plan mode and the goal.
+    /// Copilot mode of the next steps. On, it turns plan mode off in the same
+    /// step and keeps the plan. The caller sees to the goal.
     pub fn set_copilot(&self, id: i64, copilot: bool) -> Result<()> {
         self.update_conversation(
-            "UPDATE conversations SET copilot = ?1 WHERE id = ?2",
+            "UPDATE conversations SET copilot = ?1, plan = plan AND NOT ?1 WHERE id = ?2",
             params![copilot, id],
             id,
         )

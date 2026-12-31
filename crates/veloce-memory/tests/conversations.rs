@@ -585,3 +585,54 @@ fn a_conversation_is_unread_after_a_turn_until_it_is_read() {
     assert!(store.mark_read(99).is_err());
     assert!(store.turn_ended(99).is_err());
 }
+
+#[test]
+fn copilot_mode_is_kept_excludes_plan_mode_and_is_exported() {
+    let dir = scratch("copilot");
+    let path = dir.join("veloce.db");
+    // A database from before the mode: it gains the column, off.
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE conversations(id INTEGER PRIMARY KEY, bot TEXT NOT NULL, folder TEXT,
+                 title TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL DEFAULT 0);
+             INSERT INTO conversations(bot, title) VALUES ('a', 'old');",
+        )
+        .unwrap();
+    let store = Store::open(&path).unwrap();
+    assert!(!store.conversation(1).unwrap().unwrap().copilot);
+    assert!(store.set_copilot(9, true).is_err());
+    store.set_plan(1, true).unwrap();
+    store.set_copilot(1, true).unwrap();
+    let c = store.conversation(1).unwrap().unwrap();
+    assert!(c.copilot && !c.plan);
+    store.set_plan(1, true).unwrap();
+    let c = store.conversation(1).unwrap().unwrap();
+    assert!(c.plan && !c.copilot);
+    store.set_plan(1, false).unwrap();
+    store.set_copilot(1, true).unwrap();
+    store.create_conversation("b", None).unwrap();
+
+    let reopened = Store::open(&path).unwrap();
+    assert!(reopened.conversation(1).unwrap().unwrap().copilot);
+    assert!(!reopened.conversation(2).unwrap().unwrap().copilot);
+
+    let dump = reopened.dump().unwrap();
+    assert_eq!(dump.copilot, [1]);
+    let json = serde_json::to_string(&dump).unwrap();
+    let dump: veloce_memory::Dump = serde_json::from_str(&json).unwrap();
+    let restored = Store::open(&dir.join("restored.db")).unwrap();
+    restored.restore(&dump).unwrap();
+    assert!(restored.conversation(1).unwrap().unwrap().copilot);
+    assert!(!restored.conversation(2).unwrap().unwrap().copilot);
+    let merged = Store::open(&dir.join("merged.db")).unwrap();
+    merged.create_conversation("z", None).unwrap();
+    merged.merge(&dump).unwrap();
+    assert!(!merged.conversation(1).unwrap().unwrap().copilot);
+    assert!(merged.conversation(2).unwrap().unwrap().copilot);
+    // An older export has no `copilot`.
+    let mut old: serde_json::Value = serde_json::from_str(&json).unwrap();
+    old.as_object_mut().unwrap().remove("copilot");
+    let old: veloce_memory::Dump = serde_json::from_value(old).unwrap();
+    assert!(old.copilot.is_empty());
+}

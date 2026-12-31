@@ -23,6 +23,7 @@ use crate::changes::{FileWatch, Watch};
 use crate::pricing::{self, Pricing};
 
 use crate::context::{self, Archive, Lightening, RECALL, recall_def, session_of};
+use crate::copilot;
 use crate::cron_tool::CronTool;
 use crate::goal;
 use crate::goal_check;
@@ -150,6 +151,8 @@ pub struct Agent {
     /// Plan mode, read at each step; shared with the hub, and lent to the bots
     /// called on and to the copies, which then follow it too.
     pub(crate) plan: Arc<AtomicBool>,
+    /// Copilot mode, shared and lent as `plan`. Never on together with it.
+    pub(crate) copilot: Arc<AtomicBool>,
     /// Where the plan of the conversation is kept: only the bot of a
     /// conversation has it, not the bots called on nor the copies.
     pub(crate) plan_slot: Option<plan::Slot>,
@@ -352,6 +355,7 @@ impl Agent {
             skills: Vec::new(),
             library: None,
             plan: Arc::default(),
+            copilot: Arc::default(),
             plan_slot: None,
             mcp: None,
             warnings: Vec::new(),
@@ -433,12 +437,14 @@ impl Agent {
         let origin = std::mem::take(&mut self.origin);
         let attachments = self.attachments.take();
         let plan = self.plan.clone();
+        let copilot = self.copilot.clone();
         let slot = self.plan_slot.take();
         let goal_slot = self.goal_slot.take();
         let left = self.left.clone();
         *self = fresh;
         self.left = left;
         self.plan = plan;
+        self.copilot = copilot;
         self.plan_slot = slot;
         self.goal_slot = goal_slot;
         self.attachments = attachments;
@@ -761,6 +767,13 @@ impl Agent {
             if plan && let Some(last) = asked(&mut messages) {
                 last.content.push(ContentPart::Text {
                     text: plan::NOTE.into(),
+                });
+            }
+            if self.copilot.load(Ordering::SeqCst)
+                && let Some(last) = asked(&mut messages)
+            {
+                last.content.push(ContentPart::Text {
+                    text: copilot::NOTE.into(),
                 });
             }
             // The plan under way, read at each step: the human may close it.

@@ -267,6 +267,7 @@ impl Session {
         let mut agent = team.agent_on(&name, model.as_ref())?;
         agent.attachments = Some(team.attachments.clone());
         agent.plan.store(conversation.plan, Ordering::SeqCst);
+        agent.copilot.store(conversation.copilot, Ordering::SeqCst);
         if let Some(store) = &team.store {
             agent.plan_slot = Some(crate::plan::Slot::new(store.clone(), conversation.id));
             agent.goal_slot = Some(goal::Slot::new(store.clone(), conversation.id));
@@ -293,6 +294,11 @@ impl Session {
     /// Plan mode of the agent, for the hub to change between two steps.
     pub(crate) fn plan(&self) -> Arc<AtomicBool> {
         self.agent.plan.clone()
+    }
+
+    /// Copilot mode of the agent, for the same.
+    pub(crate) fn copilot(&self) -> Arc<AtomicBool> {
+        self.agent.copilot.clone()
     }
 
     /// The line of the turn that resumes a goal, if one runs.
@@ -455,8 +461,10 @@ impl Session {
             if let Some(text) = written {
                 self.agent.recall_memories(&text);
             }
-            let planning = self.agent.plan.load(Ordering::SeqCst);
-            if let (true, Some(slot)) = (by_human && !planning, &self.agent.goal_slot) {
+            // A goal does not run in plan mode, nor in copilot mode.
+            let held_back =
+                self.agent.plan.load(Ordering::SeqCst) || self.agent.copilot.load(Ordering::SeqCst);
+            if let (true, Some(slot)) = (by_human && !held_back, &self.agent.goal_slot) {
                 goal::heard(slot);
             }
             // A turn under a goal counts, and spends from the goal's cap.

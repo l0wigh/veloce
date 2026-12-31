@@ -139,6 +139,8 @@ impl Agent {
         // plan itself (`plan_slot`) is not lent: only the bot of the
         // conversation proposes, reports, or is told of it.
         other.plan = self.plan.clone();
+        // Copilot mode is lent the same way.
+        other.copilot = self.copilot.clone();
         other.origin = Origin {
             caller: Some(self.bot.name.clone()),
             ..self.origin.clone()

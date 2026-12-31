@@ -81,6 +81,8 @@ struct Live {
     marks: Marks,
     /// Plan mode, the one the agent reads at each step.
     plan: Arc<AtomicBool>,
+    /// Copilot mode, the same.
+    copilot: Arc<AtomicBool>,
     /// A plan, a report or questions were announced during the turn under way.
     plan_told: AtomicBool,
     /// The end, the report or the pause of a goal was announced: the end of
@@ -939,6 +941,7 @@ impl Hub {
             ..Origin::default()
         };
         caller.plan.store(stored.plan, Ordering::SeqCst);
+        caller.copilot.store(stored.copilot, Ordering::SeqCst);
         // Work for the goal that runs: in its cap, as when the bot asks.
         caller.goal_meter = (stored.goal_state.as_ref())
             .filter(|g| g.phase == GoalPhase::Running)
@@ -1649,21 +1652,55 @@ impl Hub {
         self.conversation(id)
     }
 
-    /// Copilot mode of the next steps, even of a turn under way.
+    /// Copilot mode of the next steps, even of a turn under way. Turning it on
+    /// turns plan mode off, without erasing the plan, and pauses a goal that
+    /// runs.
     pub fn set_copilot(&self, id: i64, copilot: bool) -> Result<Conversation, ConfigError> {
         let store = self.team.store()?;
         store.set_copilot(id, copilot).map_err(Self::memory)?;
+        let live = lock(&self.open).get(&id).cloned();
+        if let Some(live) = &live {
+            // Off first: the agent never reads both modes on.
+            if copilot {
+                live.plan.store(false, Ordering::SeqCst);
+            }
+            live.copilot.store(copilot, Ordering::SeqCst);
+        }
+        if copilot {
+            Self::pause_goal(store, live.as_deref(), id, GoalReason::Copilot);
+        }
         self.conversation(id)
     }
 
+    /// Pauses the goal of `id` if one runs: a mode that excludes it was turned
+    /// on. The turn under way ends by itself.
+    fn pause_goal(store: &veloce_memory::Store, live: Option<&Live>, id: i64, reason: GoalReason) {
+        let paused = store.change_goal_state(id, |state| match state {
+            Some(mut g) if g.phase == GoalPhase::Running => {
+                g.phase = GoalPhase::Paused;
+                g.reason = Some(reason);
+                g.waiting = false;
+                Ok(Some(g))
+            }
+            _ => Err("no goal runs".into()),
+        });
+        if let (Some(live), Ok(goal)) = (live, paused) {
+            live.tell_goal(goal);
+        }
+    }
+
     /// Plan mode of the next steps, even of a turn under way. Turning it on
-    /// again erases the plan under way, and pauses a goal that runs.
+    /// turns copilot mode off; turning it on again erases the plan under way,
+    /// and pauses a goal that runs.
     pub fn set_plan(&self, id: i64, plan: bool) -> Result<Conversation, ConfigError> {
         let store = self.team.store()?;
         let before = store.plan_state(id).map_err(Self::memory)?;
         store.set_plan(id, plan).map_err(Self::memory)?;
         let live = lock(&self.open).get(&id).cloned();
         if let Some(live) = &live {
+            if plan {
+                live.copilot.store(false, Ordering::SeqCst);
+            }
             live.plan.store(plan, Ordering::SeqCst);
         }
         if before.is_some() && store.plan_state(id).map_err(Self::memory)?.is_none() {
@@ -1693,19 +1730,8 @@ impl Hub {
         }
         if plan {
             // Another goal waits: its loop would go on instead of leaving the
-            // plan to the human. The turn under way ends by itself.
-            let paused = store.change_goal_state(id, |state| match state {
-                Some(mut g) if g.phase == GoalPhase::Running => {
-                    g.phase = GoalPhase::Paused;
-                    g.reason = Some(GoalReason::Plan);
-                    g.waiting = false;
-                    Ok(Some(g))
-                }
-                _ => Err("no goal runs".into()),
-            });
-            if let (Some(live), Ok(goal)) = (&live, paused) {
-                live.tell_goal(goal);
-            }
+            // plan to the human.
+            Self::pause_goal(store, live.as_deref(), id, GoalReason::Plan);
         }
         self.conversation(id)
     }
@@ -1719,6 +1745,9 @@ impl Hub {
             return Err(Self::memory(veloce_i18n::t!("core.hub.plan_busy")));
         }
         let store = self.team.store()?;
+        // Copilot mode stays on through an approval: plan mode is then off, and
+        // must not come back if nothing starts.
+        let copilot = self.conversation(id)?.copilot;
         let approved = store
             .change_plan_state(id, |state| match state {
                 Some(p) if p.phase == PlanPhase::Proposed && p.version == version => {
@@ -1746,9 +1775,11 @@ impl Hub {
                 ..approved
             };
             // The mode first: turning it on erases the plan.
-            let _ = store.set_plan(id, true);
+            if !copilot {
+                let _ = store.set_plan(id, true);
+                live.plan.store(true, Ordering::SeqCst);
+            }
             let _ = store.change_plan_state(id, |_| Ok(Some(back.clone())));
-            live.plan.store(true, Ordering::SeqCst);
             live.tell_plan(Some(back));
             return Err(e);
         }
@@ -1859,6 +1890,9 @@ impl Hub {
             ));
         }
         let (live, conversation) = self.live(id)?;
+        if conversation.copilot {
+            return refuse(veloce_i18n::t!("core.hub.goal_copilot"));
+        }
         match plan_version {
             Some(version) => match &conversation.plan_state {
                 Some(p) if p.phase == PlanPhase::Proposed && p.version == version => {}
@@ -2035,6 +2069,9 @@ impl Hub {
         }
         let conversation = self.conversation(id)?;
         let proposed = |p: &PlanState| p.phase == PlanPhase::Proposed;
+        if conversation.copilot {
+            return refuse(veloce_i18n::t!("core.hub.goal_copilot"));
+        }
         if conversation.plan || conversation.plan_state.as_ref().is_some_and(proposed) {
             return refuse(veloce_i18n::t!("core.hub.goal_plan"));
         }
@@ -2334,6 +2371,7 @@ impl Hub {
         let session = Session::resume(team, &conversation)?;
         let marks = session.marks();
         let plan = session.plan();
+        let copilot = session.copilot();
         let goal = conversation.goal_state.as_ref().map(|g| g.phase);
         let Handle { commands, events } = session.spawn();
         let live = Arc::new(Live {
@@ -2355,6 +2393,7 @@ impl Hub {
             }),
             marks,
             plan,
+            copilot,
             plan_told: AtomicBool::new(false),
             goal_told: AtomicBool::new(false),
             activity: self.activity.clone(),
@@ -2567,8 +2606,11 @@ impl Hub {
         }
         // What the goal waited for may be in this message: it is back under way.
         // Not once its cap is reached, where no model call could start.
-        // Nor in plan mode, where a goal does not run.
-        if !conversation.plan && conversation.goal_state.as_ref().is_some_and(goal::held) {
+        // Nor in plan or copilot mode, where a goal does not run.
+        if !conversation.plan
+            && !conversation.copilot
+            && conversation.goal_state.as_ref().is_some_and(goal::held)
+        {
             let store = self.team.store()?;
             let back = store.change_goal_state(id, |state| {
                 Ok(state.map(|mut g| {

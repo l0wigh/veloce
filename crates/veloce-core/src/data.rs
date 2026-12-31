@@ -71,6 +71,7 @@ fn owned_by(mut data: Dump, bots: &BTreeSet<String>, level: Level) -> Dump {
     data.reasoning.retain(|r| kept.contains(&chat_key(r.0)));
     data.models.retain(|m| kept.contains(&chat_key(m.0)));
     data.plans.retain(|p| kept.contains(&chat_key(p.0)));
+    data.copilot.retain(|id| kept.contains(&chat_key(*id)));
     let inside = |key: &str| kept.contains(key.split('/').next().unwrap_or(key));
     data.messages.retain(|m| inside(&m.1));
     data.summaries.retain(|s| inside(&s.0));

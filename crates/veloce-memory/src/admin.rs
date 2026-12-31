@@ -38,6 +38,9 @@ pub struct Dump {
     /// Absent from older exports.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plans: Vec<(i64, bool, Option<String>)>,
+    /// Conversations in copilot mode. Absent from older exports.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub copilot: Vec<i64>,
     /// (conversation key, call id, trace, date). Absent from older exports.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub traces: Vec<(String, String, String, i64)>,
@@ -182,6 +185,12 @@ fn put_plan(db: &Connection, id: i64, mode: bool, state: &Option<String>) -> Res
     )
     .map(drop)
     .map_err(text)
+}
+
+fn put_copilot(db: &Connection, id: i64) -> Result<()> {
+    db.execute("UPDATE conversations SET copilot = 1 WHERE id = ?1", [id])
+        .map(drop)
+        .map_err(text)
 }
 
 /// The figures outlive the conversation; its number may be given again.
@@ -453,6 +462,11 @@ impl Store {
                  WHERE plan OR plan_state IS NOT NULL ORDER BY id",
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?,
+            copilot: all(
+                &tx,
+                "SELECT id FROM conversations WHERE copilot ORDER BY id",
+                |r| r.get(0),
+            )?,
             traces: all(
                 &tx,
                 "SELECT conv, call_id, body, created FROM traces ORDER BY id",
@@ -533,6 +547,9 @@ impl Store {
             }
             if let Some((_, mode, state)) = dump.plans.iter().find(|p| p.0 == *old) {
                 put_plan(&tx, new, *mode, state)?;
+            }
+            if dump.copilot.contains(old) {
+                put_copilot(&tx, new)?;
             }
         }
         let moved = |key: &str| {
@@ -630,6 +647,9 @@ impl Store {
         }
         for (id, mode, state) in &dump.plans {
             put_plan(&tx, *id, *mode, state)?;
+        }
+        for id in &dump.copilot {
+            put_copilot(&tx, *id)?;
         }
         for (id, read, ended) in &dump.reads {
             tx.execute(

@@ -5,6 +5,7 @@ pub mod attachments;
 mod changes;
 pub mod config;
 mod context;
+mod copilot;
 pub mod cron;
 mod cron_tool;
 pub mod data;
