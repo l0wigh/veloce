@@ -468,14 +468,14 @@ impl Team {
     }
 }
 
-/// The bounds of `shell`: the configured one, and for a command waited for,
-/// what the bridge of a `claude-code` bot can hold, with room for a permission
-/// waited for 10 minutes and more.
 /// What a bot can load: everything with the `skills` tool, else the built-ins.
 fn visible(library: Option<&Skills>) -> Vec<skills::Skill> {
     library.map_or_else(skills::core_list, Skills::list)
 }
 
+/// The bounds of `shell`: the configured one, and for a command waited for,
+/// what the bridge of a `claude-code` bot can hold, with room for a permission
+/// waited for 10 minutes and more.
 fn limits(configured: Option<u64>) -> Limits {
     let held = veloce_providers::TOOL_WAIT.saturating_sub(Duration::from_secs(900));
     let longest = configured.map_or(Limits::default().background, Duration::from_secs);
