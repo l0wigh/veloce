@@ -232,6 +232,7 @@ describe("the bar", () => {
     expect(standing(goal({ phase: "paused", reason: "restart" }), false)).toBe("restart");
     expect(standing(goal({ phase: "paused", reason: "waiting" }), false)).toBe("waiting");
     expect(standing(goal({ phase: "paused", reason: "plan" }), false)).toBe("plan");
+    expect(standing(goal({ phase: "paused", reason: "copilot" }), false)).toBe("copilot");
   });
   it("waits for work in the background, without counting the time", () => {
     expect(standing(goal({ waiting: true }), false)).toBe("work");

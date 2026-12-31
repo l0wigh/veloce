@@ -24,9 +24,10 @@
     ondelete?: () => void;
   } = $props();
 
-  const WHY: Record<string, "goal_why_waiting" | "goal_why_plan" | "goal_why_subscription" | "goal_why_restart" | undefined> = {
+  const WHY: Record<string, "goal_why_waiting" | "goal_why_plan" | "goal_why_copilot" | "goal_why_subscription" | "goal_why_restart" | undefined> = {
     waiting: "goal_why_waiting",
     plan: "goal_why_plan",
+    copilot: "goal_why_copilot",
     subscription: "goal_why_subscription",
     restart: "goal_why_restart",
   };

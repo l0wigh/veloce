@@ -74,6 +74,11 @@ export class ConversationStore {
     this.replace(await this.client.call("conversation.set_plan", { conversation: id, plan }));
   }
 
+  /** The server also turns plan mode off and pauses a goal. */
+  async setCopilot(id: number, copilot: boolean) {
+    this.replace(await this.client.call("conversation.set_copilot", { conversation: id, copilot }));
+  }
+
   /** The human approves the proposal of this version: the server turns the mode off and tells the bot. */
   async approvePlan(id: number, version: number) {
     this.replace(await this.client.call("plan.approve", { conversation: id, version }));

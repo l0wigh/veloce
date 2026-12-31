@@ -33,13 +33,15 @@
     commandEntries,
     goalEntries,
     fileEntries,
-    planCommand,
+    modeCommand,
+    MODES,
     insert,
     Latest,
     listKey,
     skillEntries,
     trigger,
     type Entry,
+    type Mode,
   } from "./mentions";
   import { t } from "./messages";
   import PromptCapsule from "./PromptCapsule.svelte";
@@ -55,6 +57,7 @@
     reasoning,
     model,
     plan = false,
+    copilot = false,
     goal,
     onsent,
   }: {
@@ -64,6 +67,8 @@
     reasoning?: Effort;
     /** Plan mode is on for this conversation. */
     plan?: boolean;
+    /** Copilot mode is on for this conversation. */
+    copilot?: boolean;
     /** A goal is under way (running or paused): another cannot start. */
     goal?: boolean;
     /** The conversation's own; without it, the bot's. */
@@ -94,6 +99,12 @@
   let expanded = $state(false);
   const connected = $derived(session.status === "open");
   const canPlan = $derived(session.can("conversation.set_plan"));
+  const canCopilot = $derived(session.can("conversation.set_copilot"));
+  /** The modes this server can switch. */
+  const modes = $derived(MODES.filter((m) => (m === "plan" ? canPlan : canCopilot)));
+  const modeOn = (mode: Mode) => (mode === "plan" ? plan : copilot);
+  const setMode = (mode: Mode, on: boolean) =>
+    mode === "plan" ? conversations.setPlan(id, on) : conversations.setCopilot(id, on);
   const canGoal = $derived(session.can("goal.start"));
   /** The start window is open, with what was typed after `/goal`. */
   let goalWindow = $state<string | null>(null);
@@ -146,11 +157,14 @@
     if (!at) return [];
     if (at.kind === "slash") {
       return [
-        ...(canPlan ? commandEntries(at.query, t("plan_command")) : []),
+        ...commandEntries(
+          at.query,
+          modes.map((name) => ({ name, detail: t(`${name}_command`) })),
+        ),
         ...(canGoal ? goalEntries(at.query, t("goal_command")) : []),
         ...(session.can("skill.list")
           ? skillEntries(
-              skills.filter((s) => (!canPlan || s.name !== "plan") && (!canGoal || s.name !== "goal")),
+              skills.filter((s) => !modes.some((m) => m === s.name) && (!canGoal || s.name !== "goal")),
               at.query,
             )
           : []),
@@ -253,11 +267,12 @@
         goalWindow = goalAsked.rest;
         return;
       }
-      // `/plan`: the mode first, then what follows it, if anything.
-      const command = canPlan ? planCommand(body) : null;
+      // `/plan`, `/copilot`: the mode first, then what follows it, if anything.
+      const command = modeCommand(body, modes);
       if (command) {
         // Alone, the command switches; with a text, it turns the mode on.
-        await conversations.setPlan(id, command.rest === "" && sent.length === 0 ? !plan : true);
+        const alone = command.rest === "" && sent.length === 0;
+        await setMode(command.mode, alone ? !modeOn(command.mode) : true);
         body = command.rest;
       }
       if (body === "" && sent.length === 0) {
@@ -372,6 +387,18 @@
     add(found);
   }
 
+  /** From the label above the field, which leaves with the mode: the focus goes on to the field. */
+  function leaveCopilot() {
+    conversations
+      .setCopilot(id, false)
+      .then(async () => {
+        await tick();
+        // On a phone, the focus would raise the keyboard.
+        if (!touch) area?.focus();
+      })
+      .catch(showError);
+  }
+
   function stop() {
     stopping = true;
     chats.cancel(id).catch((e) => {
@@ -406,11 +433,28 @@
   data-call={call?.state}
   class:is-expanded={expanded}
   class:is-plan={plan}
+  class:is-copilot={copilot}
   onsubmit={(e) => {
     e.preventDefault();
     void send();
   }}
 >
+  {#if copilot}
+    <div class="modes">
+      <button
+        type="button"
+        class="mode-label"
+        aria-label={t("copilot_off")}
+        title={t("copilot_off")}
+        disabled={!connected || !canCopilot}
+        onclick={leaveCopilot}
+      >
+        <Icon name="copilot" size={13} />
+        {t("copilot_label")}
+        <Icon name="close" size={12} />
+      </button>
+    </div>
+  {/if}
   {#if files.length}
     <div class="prompt-attachments files"><AttachmentList {id} {files} {sending} /></div>
   {/if}
@@ -440,7 +484,7 @@
       aria-label={t("reply", { bot })}
       aria-controls={open ? listId : undefined}
       aria-activedescendant={open ? `${listId}-${current}` : undefined}
-      placeholder={t("reply_hint")}
+      placeholder={copilot ? t("copilot_hint") : t("reply_hint")}
       enterkeyhint={touch ? "enter" : "send"}
       oninput={track}
       onkeyup={track}
@@ -548,6 +592,7 @@
   {#if menu === "add"}
     <AddMenu
       plan={canPlan ? plan : undefined}
+      copilot={canCopilot ? copilot : undefined}
       goal={canGoal ? !goal : undefined}
       ongoal={() => {
         menu = null;
@@ -556,6 +601,10 @@
       ontoggleplan={() => {
         menu = null;
         conversations.setPlan(id, !plan).catch(showError);
+      }}
+      ontogglecopilot={() => {
+        menu = null;
+        conversations.setCopilot(id, !copilot).catch(showError);
       }}
       onclose={() => (menu = null)}
       onattach={() => {
@@ -605,7 +654,53 @@
   .prompt-shell.is-plan:focus-within {
     border-color: var(--plan-border-focus);
   }
-  /* A call: the frame says who has the floor; plan mode, then trouble, come first. */
+  .prompt-shell.is-copilot,
+  .prompt-shell.is-copilot:focus-within {
+    border-color: var(--copilot-border);
+  }
+  .prompt-shell.is-copilot:focus-within {
+    border-color: var(--copilot);
+  }
+  /* Above the field, so that the whole tap area of the label answers. */
+  .modes {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    padding: var(--space-2) 10px 0;
+  }
+  .mode-label {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 24px;
+    padding: 0 var(--space-2);
+    border: 1px solid var(--copilot-border);
+    border-radius: var(--radius-pill);
+    background: var(--copilot-soft);
+    color: var(--copilot-text);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .mode-label::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, var(--touch-target));
+    height: var(--touch-target);
+    transform: translate(-50%, -50%);
+  }
+  .mode-label:focus-visible {
+    outline: var(--focus-width) solid var(--copilot);
+    outline-offset: var(--focus-offset);
+  }
+  .mode-label:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+  /* A call: the frame says who has the floor; a mode, then trouble, come first. */
   .prompt-shell.in-call[data-call] {
     border-color: var(--accent);
   }
@@ -619,12 +714,17 @@
   .prompt-shell.in-call.is-plan[data-call] {
     border-color: var(--plan);
   }
+  .prompt-shell.in-call.is-copilot[data-call] {
+    border-color: var(--copilot);
+  }
   .prompt-shell.in-call[data-call="tool"],
-  .prompt-shell.in-call.is-plan[data-call="tool"] {
+  .prompt-shell.in-call.is-plan[data-call="tool"],
+  .prompt-shell.in-call.is-copilot[data-call="tool"] {
     border-color: var(--accent-warn);
   }
   .prompt-shell.in-call[data-call="error"],
-  .prompt-shell.in-call.is-plan[data-call="error"] {
+  .prompt-shell.in-call.is-plan[data-call="error"],
+  .prompt-shell.in-call.is-copilot[data-call="error"] {
     border-color: var(--danger);
   }
   .written {

@@ -3,7 +3,8 @@ import {
   botEntries,
   commandEntries,
   fileEntries,
-  planCommand,
+  modeCommand,
+  MODES,
   insert,
   Latest,
   listKey,
@@ -20,22 +21,39 @@ const key = (k: string, more: object = {}) => ({
   ...more,
 });
 
-describe("the /plan command", () => {
-  it("is listed first for the slash, by prefix", () => {
-    expect(commandEntries("", "d")).toEqual([{ kind: "skill", insert: "/plan", label: "plan", detail: "d" }]);
-    expect(commandEntries("pl", "d")).toHaveLength(1);
-    expect(commandEntries("PL", "d")).toHaveLength(1);
-    expect(commandEntries("x", "d")).toEqual([]);
+describe("the mode commands", () => {
+  const both = [
+    { name: "plan", detail: "p" },
+    { name: "copilot", detail: "c" },
+  ] as const;
+  const listed = (query: string) => commandEntries(query, [...both]).map((e) => e.insert);
+
+  it("are listed first for the slash, by prefix", () => {
+    expect(commandEntries("", [...both])).toEqual([
+      { kind: "skill", insert: "/plan", label: "plan", detail: "p" },
+      { kind: "skill", insert: "/copilot", label: "copilot", detail: "c" },
+    ]);
+    expect(listed("pl")).toEqual(["/plan"]);
+    expect(listed("CO")).toEqual(["/copilot"]);
+    expect(listed("x")).toEqual([]);
+    expect(commandEntries("", [])).toEqual([]);
   });
 
-  it("is told apart from a word that merely starts like it", () => {
-    expect(planCommand("/plan")).toEqual({ rest: "" });
-    expect(planCommand("/plan  ")).toEqual({ rest: "" });
-    expect(planCommand("/plan add a CSV export")).toEqual({ rest: "add a CSV export" });
-    expect(planCommand("/plan\nline one\nline two")).toEqual({ rest: "line one\nline two" });
-    expect(planCommand("/planning now")).toBeNull();
-    expect(planCommand("please /plan")).toBeNull();
-    expect(planCommand("plan")).toBeNull();
+  it.each(MODES)("/%s is told apart from a word that merely starts like it", (mode) => {
+    const read = (text: string) => modeCommand(text, MODES);
+    expect(read(`/${mode}`)).toEqual({ mode, rest: "" });
+    expect(read(`/${mode}  `)).toEqual({ mode, rest: "" });
+    expect(read(`/${mode} add a CSV export`)).toEqual({ mode, rest: "add a CSV export" });
+    expect(read(`/${mode}\nline one\nline two`)).toEqual({ mode, rest: "line one\nline two" });
+    expect(read(`/${mode}ning now`)).toBeNull();
+    expect(read(`please /${mode}`)).toBeNull();
+    expect(read(mode)).toBeNull();
+  });
+
+  it("are plain text when the server cannot switch the mode", () => {
+    expect(modeCommand("/copilot", ["plan"])).toBeNull();
+    expect(modeCommand("/plan x", [])).toBeNull();
+    expect(modeCommand("/other", MODES)).toBeNull();
   });
 });
 

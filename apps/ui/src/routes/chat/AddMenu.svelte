@@ -9,6 +9,8 @@
     onclose,
     plan,
     ontoggleplan,
+    copilot,
+    ontogglecopilot,
     goal,
     ongoal,
   }: {
@@ -17,6 +19,9 @@
     /** Plan mode on or off; `undefined` when this server cannot switch it. */
     plan?: boolean;
     ontoggleplan: () => void;
+    /** Copilot mode, likewise. */
+    copilot?: boolean;
+    ontogglecopilot: () => void;
     /** Can start a goal now; `undefined` when this server has none. */
     goal?: boolean;
     ongoal: () => void;
@@ -40,6 +45,19 @@
         <span class="glyph"><Icon name="plan" /></span>
         {t("plan_menu")}
         {#if plan}<span class="tick" aria-hidden="true"><Icon name="check" /></span>{/if}
+      </button>
+    {/if}
+    {#if copilot !== undefined}
+      <button
+        type="button"
+        class="item"
+        role="menuitemcheckbox"
+        aria-checked={copilot}
+        onclick={ontogglecopilot}
+      >
+        <span class="glyph"><Icon name="copilot" /></span>
+        {t("copilot_menu")}
+        {#if copilot}<span class="tick" aria-hidden="true"><Icon name="check" /></span>{/if}
       </button>
     {/if}
     {#if goal !== undefined}
