@@ -17,7 +17,11 @@ import { promisify } from "node:util";
 
 export { expect };
 
-const BINARY = resolve(import.meta.dirname, "../../../target/debug/veloce");
+/** Where cargo builds: `E2E_TARGET`, or the `target` of the repository. */
+export const TARGET = process.env.E2E_TARGET ?? resolve(import.meta.dirname, "../../../target");
+export const BINARY = join(TARGET, "debug/veloce");
+/** The MCP server of the tests, built with it. */
+export const MCP_SERVER = join(TARGET, "debug/examples/mcp-test-server");
 const RESERVED = 7878;
 
 export const PHONE: BrowserContextOptions = {
@@ -106,7 +110,9 @@ export class Veloce {
     child.stderr!.on("data", (d) => (this.log += d));
     this.child = child;
     await expect
-      .poll(() => fetch(`${this.url}/health`).then((r) => r.status).catch(() => 0))
+      .poll(() => fetch(`${this.url}/health`).then((r) => r.status).catch(() => 0), {
+        intervals: [20, 30, 50, 50, 100],
+      })
       .toBe(200);
     if (child.exitCode !== null) throw new Error(`veloce serve stopped: ${this.log}`);
   }

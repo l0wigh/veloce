@@ -4,12 +4,12 @@
 import type { Page } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { look, newConversation, say } from "./helpers";
-import { bot, DESKTOP, expect, MOCK, PHONE, test } from "./veloce";
+import { bot, DESKTOP, expect, MCP_SERVER, MOCK, PHONE, test } from "./veloce";
 
 /** An MCP server over stdio, built by `build.ts`. */
-const SERVER = resolve(import.meta.dirname, "../../../target/debug/examples/mcp-test-server");
+const SERVER = MCP_SERVER;
 
 const read = (path: string) => {
   try {

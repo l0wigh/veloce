@@ -1,8 +1,10 @@
 // The chat screen against the mock-up (specs/0.6.0-design/veloce_maquette_compl_te.html).
 // Every number below is measured in the mock-up itself, desktop 1280×800 and phone
 // 390×780, dark and light, then asserted here on our own page.
+import { writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { newConversation, say, write } from "./helpers";
 import { box, boxes, openSteps, px, tappable, token } from "./mockup";
@@ -42,7 +44,10 @@ function uniform(b: NonNullable<Awaited<ReturnType<typeof box>>>, width: number)
 
 // -------------------------------------------------------------- the model service
 
-async function service() {
+/** With `gate`, the commands of `right` and `mid` end once this file exists. */
+async function service(gate?: string) {
+  const wait = (seconds: number) =>
+    gate ? `for i in $(seq 300); do [ -f "${gate}" ] && break; sleep 0.2; done` : `sleep ${seconds}`;
   const server = createServer((request, response) => {
     if (request.url === "/v1/models") {
       response.writeHead(200, { "Content-Type": "application/json" });
@@ -61,7 +66,7 @@ async function service() {
       else if (model === "lead") {
         calls = ["left", "right", "mid"].map((b) => ["ask", { bot: b, question: `do your part, ${b}` }]);
       } else if (model === "left") calls = [["write", { path: "left.txt", content: "left" }]];
-      else calls = [["shell", { command: model === "right" ? "sleep 25" : "sleep 20" }]];
+      else calls = [["shell", { command: wait(model === "right" ? 25 : 20) }]];
       const delta = text
         ? { content: text }
         : {
@@ -397,7 +402,8 @@ const BAR = `[role="region"][aria-label="Calls to other bots under way"]`;
 for (const [device, options] of [["desktop", DESKTOP], ["phone", PHONE]] as const) {
   test(`${device}: the calls bar, its card and the folded exchanges`, async ({ veloce, browsers }) => {
     test.setTimeout(120_000);
-    const fake = await service();
+    const gate = join(veloce.root, "calls-may-end");
+    const fake = await service(gate);
     try {
       await veloce.install(BOTS, withService(fake.url));
       const page = await browsers.paired(options);
@@ -523,6 +529,7 @@ for (const [device, options] of [["desktop", DESKTOP], ["phone", PHONE]] as cons
       await permission.getByRole("button", { name: "Allow" }).click();
       await expect(permission).toBeHidden();
       await page.keyboard.press("Escape");
+      writeFileSync(gate, "");
       await expect(page.getByText("Done · archived in the thread")).toBeVisible({ timeout: 45_000 });
       const done = (await box(page, BAR))!;
       near(done.h, 34);

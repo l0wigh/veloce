@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { bot, DESKTOP, expect, PHONE, test } from "./veloce";
+import { join } from "node:path";
+import { bot, DESKTOP, expect, MCP_SERVER, PHONE, test } from "./veloce";
 
 /** An MCP server over stdio, built by `build.ts`. */
-const SERVER = resolve(import.meta.dirname, "../../../target/debug/examples/mcp-test-server");
+const SERVER = MCP_SERVER;
 const SECRET = "sekret-value-1";
 
 const read = (path: string) => {

@@ -7,10 +7,16 @@ export default defineConfig({
   testDir: "e2e",
   testMatch: "*.spec.ts",
   globalSetup: "./e2e/build.ts",
-  // Each test has its own server; the machine is small.
-  workers: 2,
+  // Each test has its own server and its own ports: they share nothing.
+  fullyParallel: true,
+  // Four on the six cores of the machine, which also runs the real service.
+  workers: 4,
   timeout: 60_000,
   expect: { timeout: 10_000 },
   reporter: "list",
-  use: { locale: "en-US", trace: "retain-on-failure" },
+  use: {
+    locale: "en-US",
+    // Without the film of the page, which cost a third of the processor. The snapshots stay.
+    trace: { mode: "retain-on-failure", screenshots: false, snapshots: true, sources: true },
+  },
 });

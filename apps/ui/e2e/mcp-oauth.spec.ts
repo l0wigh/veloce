@@ -3,10 +3,10 @@
 // sent back at once, as if the human had agreed.
 import { spawn, type ChildProcess } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { bot, DESKTOP, expect, test as base, PHONE } from "./veloce";
+import { join } from "node:path";
+import { bot, DESKTOP, expect, MCP_SERVER, test as base, PHONE } from "./veloce";
 
-const SERVER = resolve(import.meta.dirname, "../../../target/debug/examples/mcp-test-server");
+const SERVER = MCP_SERVER;
 
 /** The provider and the MCP server behind its token, on a free port. */
 async function provider(): Promise<{ url: string; stop: () => void }> {
