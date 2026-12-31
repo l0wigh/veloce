@@ -4,7 +4,7 @@ use std::fs;
 use std::io::{self, Write as _};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -61,6 +61,13 @@ fn now_nanos() -> u128 {
 /// Turn identifier, increasing over time.
 pub fn turn_id() -> String {
     format!("{:024}", now_nanos())
+}
+
+/// Held while a file is written and recorded. The bots of a turn record under the
+/// same one: never two entries with the same number.
+fn recording() -> MutexGuard<'static, ()> {
+    static RECORDING: Mutex<()> = Mutex::new(());
+    RECORDING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn private_dir(path: &Path) -> io::Result<()> {
@@ -170,8 +177,9 @@ impl Checkpoints {
 
     /// Removes the turns of `dir` beyond `MAX_TURNS` and those older than
     /// `MAX_AGE_NANOS`. The newest one always stays, so that `undo` still has
-    /// something to revert.
-    fn purge(dir: &Path) -> io::Result<()> {
+    /// something to revert, and so does `current`, about to be written: a long
+    /// turn may be older than all of them.
+    fn purge(dir: &Path, current: &str) -> io::Result<()> {
         let mut turns: Vec<(u128, PathBuf)> = fs::read_dir(dir)?
             .filter_map(Result::ok)
             .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
@@ -189,7 +197,7 @@ impl Checkpoints {
             }
             let too_many = len - i > MAX_TURNS;
             let too_old = now.saturating_sub(*nanos) > MAX_AGE_NANOS;
-            if too_many || too_old {
+            if (too_many || too_old) && !path.ends_with(current) {
                 fs::remove_dir_all(path)?;
             }
         }
@@ -198,17 +206,36 @@ impl Checkpoints {
 
     /// Writes `content` after keeping the previous state.
     pub fn write(&self, turn: &str, path: &Path, content: &[u8]) -> io::Result<()> {
-        // The bots of a turn record under the same one: never two entries with
-        // the same number.
-        static RECORDING: Mutex<()> = Mutex::new(());
-        let _recording = RECORDING.lock().unwrap_or_else(PoisonError::into_inner);
+        self.write_alone(&recording(), turn, path, content)
+    }
+
+    /// Writes what `next` makes of the file. No other write comes between what
+    /// it reads and what is written, which would be lost.
+    pub fn change(
+        &self,
+        turn: &str,
+        path: &Path,
+        next: impl FnOnce() -> Result<String, String>,
+    ) -> Result<(), String> {
+        let alone = recording();
+        self.write_alone(&alone, turn, path, next()?.as_bytes())
+            .map_err(|e| e.to_string())
+    }
+
+    fn write_alone(
+        &self,
+        _alone: &MutexGuard<'static, ()>,
+        turn: &str,
+        path: &Path,
+        content: &[u8],
+    ) -> io::Result<()> {
         let dir = self.dir.join(turn);
         let new_turn = !dir.exists();
         private_dir(&dir)?;
         if new_turn {
             // Best effort: a failed purge must never fail the write.
-            let _ = Self::purge(&self.dir);
-            let _ = Self::purge(&self.kept);
+            let _ = Self::purge(&self.dir, turn);
+            let _ = Self::purge(&self.kept, turn);
         }
         let n = fs::read_dir(&dir)?
             .filter_map(Result::ok)
@@ -385,6 +412,20 @@ mod tests {
         assert_eq!(kept.len(), MAX_TURNS);
         assert_eq!(kept[0], turn_at(base + 10));
         assert_eq!(kept.last().unwrap(), &turn_at(base + total as u128 - 1));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_long_turn_still_writes_after_many_newer_ones() {
+        let (root, cp) = setup("long");
+        let file = root.join("f.txt");
+        let base = now_nanos();
+        for i in 1..=MAX_TURNS {
+            cp.write(&turn_at(base + i as u128), &file, b"x").unwrap();
+        }
+        cp.write(&turn_at(base), &file, b"late").unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"late");
+        assert!(turns(&cp).contains(&turn_at(base)));
         fs::remove_dir_all(&root).unwrap();
     }
 

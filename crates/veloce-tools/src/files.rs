@@ -189,19 +189,18 @@ impl Tool for Edit {
         async move {
             let path = target(&call.args, &context)?;
             let (old, new) = (arg(&call.args, "old")?, arg(&call.args, "new")?);
-            let text = read_text(&path)?;
-            let count = if old.is_empty() {
-                0
-            } else {
-                text.matches(old).count()
-            };
-            if count != 1 {
-                return Err(format!("`old` found {count} times, expected exactly 1"));
-            }
-            context
-                .checkpoints
-                .write(&call.turn, &path, text.replacen(old, new, 1).as_bytes())
-                .map_err(|e| e.to_string())?;
+            context.checkpoints.change(&call.turn, &path, || {
+                let text = read_text(&path)?;
+                let count = if old.is_empty() {
+                    0
+                } else {
+                    text.matches(old).count()
+                };
+                if count != 1 {
+                    return Err(format!("`old` found {count} times, expected exactly 1"));
+                }
+                Ok(text.replacen(old, new, 1))
+            })?;
             Ok("edited".into())
         }
         .boxed()
@@ -326,6 +325,48 @@ mod tests {
         let mut glob = Glob.run(call("last.*"), context);
         assert!(futures::poll!(&mut glob).is_pending());
         assert_eq!(glob.await.unwrap(), "last.txt");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Two bots at work in a folder: neither edit takes back the other.
+    #[test]
+    fn edits_of_a_file_at_the_same_time_are_all_kept() {
+        const EACH: usize = 40;
+        let root = std::env::temp_dir().join(format!("veloce-edits-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let lines = |word: &str| -> String {
+            let line = |i| format!("{word} {i:03}\n");
+            (0..2 * EACH).map(line).collect()
+        };
+        std::fs::write(root.join("f"), lines("old")).unwrap();
+        let context = Context {
+            checkpoints: Checkpoints::new(&root.join("private"), &root),
+            private: root.join("private"),
+            workspace: root.clone(),
+            limits: Limits::default(),
+        };
+        let start = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            for bot in 0..2 {
+                let (context, start) = (&context, &start);
+                scope.spawn(move || {
+                    start.wait();
+                    for i in bot * EACH..(bot + 1) * EACH {
+                        let (old, new) = (format!("old {i:03}"), format!("new {i:03}"));
+                        let call = Call {
+                            args: json!({"path": "f", "old": old, "new": new}),
+                            turn: "t".into(),
+                        };
+                        let edited = Edit.run(call, context.clone());
+                        let runtime = tokio::runtime::Builder::new_current_thread().build();
+                        runtime.unwrap().block_on(edited).unwrap();
+                    }
+                });
+            }
+        });
+        let now = std::fs::read_to_string(root.join("f")).unwrap();
+        assert_eq!(now, lines("new"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
