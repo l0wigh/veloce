@@ -1167,6 +1167,11 @@ impl Tool for BotTool {
     }
 }
 
+/// An optional text argument; a blank one, as some models fill it in, is absent.
+fn filled<'a>(args: &'a Value, name: &str) -> Option<&'a str> {
+    args[name].as_str().filter(|text| !text.trim().is_empty())
+}
+
 /// Requested tools, all owned by the parent.
 fn granted(parent: &BotSpec, args: &Value) -> Result<Option<Vec<String>>, String> {
     let Some(list) = args["tools"].as_array() else {
@@ -1193,7 +1198,7 @@ fn configure(config: &Config, parent: &BotSpec, args: &Value) -> Result<String, 
     if let Some(tools) = granted(parent, args)? {
         bot.tools = tools;
     }
-    if let Some(model) = args["model"].as_str() {
+    if let Some(model) = filled(args, "model") {
         bot.model = model.to_owned();
     }
     if let Some(provider) = chosen_provider(config, &bot.provider, args)? {
@@ -1212,7 +1217,7 @@ fn configure(config: &Config, parent: &BotSpec, args: &Value) -> Result<String, 
 /// The `provider` argument, if it names another one than `current`. A model of
 /// that provider must come with it.
 fn chosen_provider(config: &Config, current: &str, args: &Value) -> Result<Option<String>, String> {
-    let Some(name) = args["provider"].as_str().filter(|name| *name != current) else {
+    let Some(name) = filled(args, "provider").filter(|name| *name != current) else {
         return Ok(None);
     };
     if !config.providers.contains_key(name) {
@@ -1222,7 +1227,7 @@ fn chosen_provider(config: &Config, current: &str, args: &Value) -> Result<Optio
             known.join(", ")
         ));
     }
-    if args["model"].as_str().is_none() {
+    if filled(args, "model").is_none() {
         return Err(format!("give the model of {name} to use"));
     }
     Ok(Some(name.to_owned()))
@@ -1235,7 +1240,7 @@ fn create(team: &Team, config: &Config, parent: &BotSpec, args: &Value) -> Resul
     let mut bot = BotSpec {
         name: name.clone(),
         provider: parent.provider.clone(),
-        model: args["model"].as_str().unwrap_or(&parent.model).to_owned(),
+        model: filled(args, "model").unwrap_or(&parent.model).to_owned(),
         persona: Some(name.clone()),
         max_tokens: parent.max_tokens,
         tools,

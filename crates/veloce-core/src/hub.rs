@@ -445,7 +445,10 @@ async fn forward(live: Weak<Live>, mut events: mpsc::Receiver<Event>) {
         // Kept and sent under one lock: a window arriving gets it either way,
         // never both.
         // Streaming text says nothing to the overview.
-        let streaming = matches!(event, Event::Delta { .. } | Event::ReasoningDelta { .. });
+        let streaming = matches!(
+            peeled(&event),
+            Event::Delta { .. } | Event::ReasoningDelta { .. }
+        );
         live.update_as(!streaming, |s| {
             if !streaming {
                 s.pulse.apply(&event, now_ms());
@@ -1344,11 +1347,8 @@ impl Hub {
         let (live, _) = self.live(conversation)?;
         let mut received = live.events.subscribe();
         let mark = store
-            .load(&chat_key(conversation))
-            .map_err(Self::memory)?
-            .1
-            .last()
-            .map_or(0, |(id, _)| *id);
+            .last_id(&chat_key(conversation))
+            .map_err(Self::memory)?;
         let created = tasks
             .insert(conversation, &job.bot, &job.bot, cron::KIND, &job.prompt)
             .map_err(Self::memory)?;
@@ -1393,8 +1393,8 @@ impl Hub {
                     // more, ours has been answered.
                     //
                     // The turn that read our prompt is the first to end with
-                    // it in the history. If it failed, what the bot said
-                    // before is not an answer.
+                    // it in the history. If it failed or was stopped, what
+                    // the bot said before is not an answer.
                     let mut read = false;
                     let mut failed = None;
                     loop {
@@ -1407,6 +1407,7 @@ impl Hub {
                             read = prompts_after(&saved, mark, &prompt).len() > ahead;
                             failed = match event {
                                 Event::Error { message } => Some(message.clone()),
+                                Event::Cancelled { .. } => Some("stopped on request".into()),
                                 _ => None,
                             };
                         }
@@ -1477,6 +1478,11 @@ impl Hub {
     /// server watcher on each tick; a job that fails is logged and waits for
     /// its next occurrence.
     pub async fn run_due_crons(&self) -> Result<usize, ConfigError> {
+        // An update is being put in place: what is due is left to the server
+        // that comes next, which runs what may be caught up.
+        if *lock(&self.folders) {
+            return Ok(0);
+        }
         let store = self.team.store()?;
         let jobs = store.cronjobs().map_err(Self::memory)?;
         let mut ran = 0;

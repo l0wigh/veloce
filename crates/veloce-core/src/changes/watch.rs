@@ -127,8 +127,24 @@ impl Drop for Watch {
 /// The one file `write` or `edit` is about to write. It always says what it
 /// wrote, even nothing: the arguments of the call are then not counted.
 pub(crate) struct FileWatch {
-    file: Option<(Arc<Tracker>, String, Option<Before>)>,
+    file: Option<Writing>,
     told: Told,
+}
+
+/// A file marked as being written, until dropped.
+struct Writing {
+    tracker: Arc<Tracker>,
+    name: String,
+    before: Option<Before>,
+    done: bool,
+}
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        if !self.done {
+            self.tracker.end_file(&self.name, None);
+        }
+    }
 }
 
 impl FileWatch {
@@ -147,11 +163,17 @@ impl FileWatch {
         };
         let (private, root) = (context.private.clone(), context.workspace.clone());
         let path = path.to_owned();
+        // Given up meanwhile, the `Writing` is dropped with the result.
         let file = tokio::task::spawn_blocking(move || {
             let tracker = tracker(&private, &root);
             let name = tracker.name(&path)?;
-            let before = tracker.begin_file(&name);
-            Some((tracker, name, Some(before)))
+            let before = Some(tracker.begin_file(&name));
+            Some(Writing {
+                tracker,
+                name,
+                before,
+                done: false,
+            })
         })
         .await
         .ok()
@@ -161,21 +183,17 @@ impl FileWatch {
 
     /// `written`: the tool succeeded.
     pub(crate) async fn finish(mut self, written: bool) {
-        let Some((tracker, name, before)) = self.file.take() else {
+        let Some(mut file) = self.file.take() else {
             return;
         };
-        let before = before.filter(|_| written);
-        let found = tokio::task::spawn_blocking(move || tracker.end_file(&name, before)).await;
+        let found = tokio::task::spawn_blocking(move || {
+            file.done = true;
+            let before = file.before.take().filter(|_| written);
+            file.tracker.end_file(&file.name, before)
+        })
+        .await;
         if let Ok(Some(changes)) = found {
             let _ = self.told.events.send(self.told.event(changes)).await;
-        }
-    }
-}
-
-impl Drop for FileWatch {
-    fn drop(&mut self) {
-        if let Some((tracker, name, _)) = self.file.take() {
-            tracker.end_file(&name, None);
         }
     }
 }

@@ -1348,3 +1348,38 @@ async fn a_run_does_not_answer_for_the_turn_that_fails_after_it() {
     assert_eq!(ended.result.as_deref(), Some("the report"));
     assert_eq!(ended.is_error, Some(false));
 }
+
+/// Likewise when the human stops it: a first word is not the answer.
+#[tokio::test(start_paused = true)]
+async fn a_run_stopped_after_a_first_word_says_so() {
+    let _alone = ALONE.lock().await;
+    let f = prepared("cron-stopped", "yolo", &table("audit", "the audit", ""));
+    std::fs::write(f.folder.join("note.txt"), "the numbers").unwrap();
+    let hub = start(&f);
+    let look = Reply::ImitatedThen("let me look", vec![read("note.txt")]);
+    f.script.on("lead", Gate::Open, look);
+    let (_held, gate) = held();
+    f.script.on("lead", gate, Reply::Text("the report"));
+    let run = hub.run_cron("lead/audit").await.unwrap();
+    wait_for(|| f.script.requests("lead").get(1).cloned()).await;
+    let conversation = job(&hub, "lead/audit").conversation.unwrap();
+    hub.cancel(conversation).await.unwrap();
+    let ended = over(&hub, &run).await;
+    assert_eq!(ended.is_error, Some(true), "{ended:?}");
+}
+
+/// What comes due while an update is put in place is left to the next server.
+#[tokio::test(start_paused = true)]
+async fn a_job_due_during_an_update_is_not_used_up() {
+    let _alone = ALONE.lock().await;
+    let f = prepared("cron-update", "yolo", &table("audit", "the audit", ""));
+    let hub = start(&f);
+    let due = now() - 60;
+    f.store
+        .set_cronjob_next_run("lead/audit", Some(due))
+        .unwrap();
+    let _updating = hub.close().unwrap();
+    assert_eq!(hub.run_due_crons().await.unwrap(), 0);
+    let kept = job(&hub, "lead/audit");
+    assert_eq!((kept.next_run, kept.missed_run), (Some(due), None));
+}

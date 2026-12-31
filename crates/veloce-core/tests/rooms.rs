@@ -447,6 +447,8 @@ async fn bot_configure_is_limited_to_children_and_own_rights() {
             configure(json!({"name": "other", "model": "x"})),
             configure(json!({"name": "kid", "tools": ["shell"]})),
             configure(json!({"name": "kid", "persona": "updated", "tools": ["read"]})),
+            // As a model fills in what it does not want to change.
+            configure(json!({"name": "kid", "model": "", "provider": " ", "persona": "updated"})),
             Step::Say("ok"),
         ],
     );
@@ -459,9 +461,10 @@ async fn bot_configure_is_limited_to_children_and_own_rights() {
         .iter()
         .map(|r| r.1)
         .collect();
-    assert_eq!(errors, [true, true, false]);
+    assert_eq!(errors, [true, true, false, false]);
     let config = team.config().unwrap();
     let kid = config.bot("kid").unwrap();
+    assert_eq!(kid.model, "kid");
     assert_eq!(kid.tools, ["read"]);
     assert_eq!(config.persona(kid).unwrap(), "updated");
 

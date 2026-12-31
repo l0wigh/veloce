@@ -343,3 +343,41 @@ fn old_contents_go_and_what_an_earlier_run_kept_is_removed() {
         assert_eq!(mode(&blob.path()), 0o600);
     }
 }
+
+/// A `write` stopped while it waits for its turn to look at the file.
+#[tokio::test]
+async fn a_write_given_up_before_it_starts_does_not_hide_the_file() {
+    let folder = Folder::new("given-up");
+    folder.write("a", "one\n");
+    let private = folder.base.join("private");
+    let context = veloce_tools::Context {
+        checkpoints: veloce_policy::Checkpoints::new(&private, &folder.root),
+        private: private.clone(),
+        workspace: folder.root.clone(),
+        limits: veloce_tools::Limits::default(),
+    };
+    let (events, _received) = tokio::sync::mpsc::channel(8);
+    let tracker = tracker(&private, &folder.root);
+    {
+        let path = folder.root.join("a");
+        let mut start = Box::pin(FileWatch::start(&context, &path, &events, 1, "c"));
+        let busy = tracker.state();
+        let mut nobody = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(start.as_mut().poll(&mut nobody).is_pending());
+        // Under way, and held by the lock.
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        drop(start);
+        drop(busy);
+    }
+    for _ in 0..200 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        if Arc::strong_count(&tracker) <= 2 && tracker.state().writing.is_empty() {
+            break;
+        }
+    }
+    assert!(tracker.state().writing.is_empty());
+    assert_eq!(
+        said(&folder.run(&tracker, "echo two > a")),
+        ["a Modified +1 -1"]
+    );
+}
