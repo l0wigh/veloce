@@ -17,3 +17,11 @@ export function follows(was: boolean, lastTop: number, box: Box): boolean {
   if (box.scrollHeight - box.clientHeight - box.scrollTop < NEAR) return true;
   return box.scrollTop < lastTop ? false : was;
 }
+
+/**
+ * Whether the thread went up by a screen or more: too far for a prompt that
+ * shrinks, so somebody asked for it.
+ */
+export function jumped(lastTop: number, box: Box): boolean {
+  return lastTop - box.scrollTop >= box.clientHeight;
+}

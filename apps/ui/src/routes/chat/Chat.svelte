@@ -31,7 +31,7 @@
   import { floating } from "./floating.svelte";
   import InfoCard from "./InfoCard.svelte";
   import { t } from "./messages";
-  import { follows } from "./scroll";
+  import { follows, jumped } from "./scroll";
   import { sideCount } from "./side/derive";
   import SidePanel from "./side/SidePanel.svelte";
   import { provideSide } from "./sideLink";
@@ -187,11 +187,27 @@
   let scroller: HTMLElement | undefined;
 
   const bottom = () => {
-    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    if (!scroller) return;
+    scroller.scrollTop = scroller.scrollHeight;
+    // Moved by us: the scroll event that follows is not the human going up.
+    lastTop = scroller.scrollTop;
   };
   function toLatest() {
     pinned = true;
     bottom();
+  }
+
+  /**
+   * After a send, the prompt shrinks while the message appears: the browser may
+   * move the thread up by itself. It stays at the bottom meanwhile, unless the
+   * human takes hold of it or it goes further than that.
+   */
+  const HOLD = 1000;
+  let heldUntil = 0;
+  const release = () => (heldUntil = 0);
+  function afterSend() {
+    heldUntil = performance.now() + HOLD;
+    toLatest();
   }
 
   // A toast pushes the top of the thread down: what is read midway does not move.
@@ -301,9 +317,14 @@
     <div
       class="scroll"
       {@attach autoscroll}
+      onwheel={release}
+      ontouchmove={release}
+      onpointerdown={release}
+      onkeydown={release}
       onscroll={(e) => {
         const box = e.currentTarget;
-        pinned = follows(pinned, lastTop, box);
+        if (jumped(lastTop, box)) release();
+        pinned = performance.now() < heldUntil || follows(pinned, lastTop, box);
         lastTop = box.scrollTop;
       }}
       onclick={(e) => {
@@ -338,7 +359,7 @@
             {undoing}
             onundo={undo}
             {waiting}
-            onsent={toLatest}
+            onsent={afterSend}
           />
         {/if}
       </div>
@@ -375,7 +396,7 @@
               model={chosen(conversation)}
               plan={conversation.plan ?? false}
               goal={!goalFree(conversation.goal_state)}
-              onsent={toLatest}
+              onsent={afterSend}
             />
           {/if}
         </div>
