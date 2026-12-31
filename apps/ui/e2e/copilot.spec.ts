@@ -193,12 +193,16 @@ test("on a phone: the words and the menu fit, during a call too", async ({ veloc
     await theme(page, value);
     await page.screenshot({ path: `${SHOTS}/copilot-phone-${name}-call.png` });
   }
-  // The menu is not there during a call: hang up, then turn the mode off.
-  await page.getByRole("button", { name: "Leave the call", exact: true }).click();
-  await expect(field(page)).toBeVisible();
+  // The keyboard key gives the written prompt, and its menu, without hanging up.
+  await page.getByRole("button", { name: "Keyboard" }).click();
   await mode(page, true);
   await choose(page, "Copilot mode");
   await mode(page, false);
+  await expect(call).toBeVisible();
+  await choose(page, "Copilot mode");
+  await mode(page, true);
+  await fits();
+  await expect(call).toBeVisible();
   voice.close();
 });
 

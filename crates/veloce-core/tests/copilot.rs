@@ -177,6 +177,21 @@ async fn the_note_comes_at_each_step_is_not_kept_and_the_tools_are_the_same() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_message_said_out_loud_comes_with_the_note_too() {
+    let mut s = setup("copilot-spoken");
+    s.hub.set_copilot(s.id, true).unwrap();
+    s.hub
+        .say(s.id, "go".into(), None, Vec::new())
+        .await
+        .unwrap();
+    over(&mut s.window).await;
+    let request = s.f.script.requests("lead").pop().unwrap();
+    assert!(says(&request, NOTE));
+    let mut parts = request.messages.iter().flat_map(|m| &m.content);
+    assert!(parts.any(|p| *p == ContentPart::Spoken));
+}
+
+#[tokio::test(start_paused = true)]
 async fn bots_called_on_and_copies_are_in_copilot_mode_too() {
     let mut s = setup("copilot-lent");
     s.hub.set_copilot(s.id, true).unwrap();
