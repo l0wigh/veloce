@@ -76,7 +76,7 @@ async fn installs_what_is_asked_then_removes_it() {
         "1",
         vec![
             Piece {
-                unpack: Some(vec!["*/tool".into(), "*/lib.so*".into()]),
+                unpack: Some(Unpack::Members(vec!["*/tool".into(), "*/lib.so*".into()])),
                 ..piece(&program, "program.tgz", &kit)
             },
             piece(&hub, "voices/a.bin", &model),
@@ -186,4 +186,53 @@ fn a_language_goes_without_the_other() {
         let pieces = catalog::package(id).pieces;
         assert_eq!(pieces.iter().filter(|p| p.unpack.is_some()).count(), 1);
     }
+}
+
+#[tokio::test]
+async fn a_file_alone_is_decompressed() {
+    let dir = folder_of("gzip");
+    let made = dir.0.join("made");
+    fs::create_dir_all(&made).unwrap();
+    fs::write(made.join("model"), "good").unwrap();
+    let gzip = Command::new("gzip").arg(made.join("model")).status();
+    assert!(gzip.unwrap().success());
+    let packed = fs::read(made.join("model.gz")).unwrap();
+    for (name, bytes, works) in [("good", packed, true), ("bad", b"not gzip".to_vec(), false)] {
+        let fake = serves("200 OK", vec![bytes.clone()], bytes.len()).await;
+        let one = Piece {
+            unpack: Some(Unpack::Gzip),
+            ..piece(&fake, "model.gz", &bytes)
+        };
+        let (root, package) = (dir.0.join(name), package("1", vec![one]));
+        assert_eq!(
+            install(&root, &package, |_| {}).await.is_ok(),
+            works,
+            "{name}"
+        );
+        assert_eq!(installed(&root, &package), works, "{name}");
+        let home = folder(&root, package.id);
+        assert_eq!(
+            fs::read(home.join("model")).ok(),
+            works.then(|| b"good".to_vec())
+        );
+        assert!(!home.join("model.gz").exists());
+    }
+}
+
+#[test]
+fn who_listens() {
+    use VoicePackage::{Pocket, TinyAsr, Whisper};
+    let of = |chosen, language, ready: &[VoicePackage]| {
+        catalog::listener(chosen, language, |id| ready.contains(&id))
+    };
+    let both = [TinyAsr, Whisper, Pocket];
+    assert_eq!(of(None, "fr", &both), Some(TinyAsr));
+    assert_eq!(of(Some(Whisper), "fr", &both), Some(Whisper));
+    // As before TinyASR.
+    assert_eq!(of(None, "fr", &[Whisper]), Some(Whisper));
+    // The one chosen is gone, or does not hear this language.
+    assert_eq!(of(Some(Whisper), "fr", &[TinyAsr]), Some(TinyAsr));
+    assert_eq!(of(Some(TinyAsr), "nl", &both), Some(Whisper));
+    assert_eq!(of(None, "nl", &[TinyAsr]), None);
+    assert_eq!(of(Some(Pocket), "fr", &[Pocket]), None);
 }

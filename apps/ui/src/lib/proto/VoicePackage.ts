@@ -3,4 +3,4 @@
 /**
  * A local engine that Veloce knows how to install.
  */
-export type VoicePackage = "whisper" | "pocket" | "pocket_english";
+export type VoicePackage = "tinyasr" | "whisper" | "pocket" | "pocket_english";

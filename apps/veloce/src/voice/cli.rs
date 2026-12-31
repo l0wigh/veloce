@@ -64,6 +64,9 @@ fn side(side: &VoiceSide) -> String {
             parts.push(format!("{label}={value}"));
         }
     }
+    if let Some(id) = side.package {
+        parts.push(format!("package={}", catalog::slug(id)));
+    }
     parts.join(" ")
 }
 
@@ -80,7 +83,7 @@ pub fn status() -> Result<()> {
     Ok(())
 }
 
-/// `package`: `whisper` or `pocket`.
+/// `package`: a slug of the catalog.
 pub fn install(package: &str) -> Result<()> {
     let id = package_id(package)?;
     anyhow::ensure!(catalog::supported(), t!("voice.unsupported"));

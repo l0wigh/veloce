@@ -27,6 +27,7 @@ toml_edit.workspace = true
 include_dir.workspace = true
 serde.workspace = true
 qrcode.workspace = true
+tinyasr.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
 http-body-util.workspace = true

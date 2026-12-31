@@ -195,6 +195,14 @@ enum Cmd {
     // binary.
     #[command(hide = true)]
     ApplyUpdate(apply::Job),
+    // Started by `veloce serve`, as the other local engines of the voice.
+    #[command(hide = true, name = "tinyasr")]
+    TinyAsr {
+        #[arg(long)]
+        dir: std::path::PathBuf,
+        #[arg(long)]
+        port: u16,
+    },
     // Started by `claude`, for the bots of the `claude-code` provider.
     #[command(hide = true)]
     McpBridge {
@@ -280,14 +288,14 @@ enum ProviderCmd {
 enum VoiceCmd {
     /// Shows what listens and speaks, and the local engines.
     Status,
-    /// Downloads and installs a local engine: `whisper`, `pocket` or `pocket-english`.
+    /// Downloads and installs a local engine: `tinyasr`, `whisper`, `pocket` or `pocket-english`.
     Install {
-        /// `whisper` (listens), `pocket` (speaks) or `pocket-english`.
+        /// `tinyasr` or `whisper` (listen), `pocket` or `pocket-english` (speak).
         package: String,
     },
-    /// Removes a local engine: `whisper`, `pocket` or `pocket-english`.
+    /// Removes a local engine: `tinyasr`, `whisper`, `pocket` or `pocket-english`.
     Remove {
-        /// `whisper` (listens), `pocket` (speaks) or `pocket-english`.
+        /// `tinyasr` or `whisper` (listen), `pocket` or `pocket-english` (speak).
         package: String,
     },
 }
@@ -1230,6 +1238,7 @@ fn main() -> Result<()> {
         }
         Cmd::Lang(command) => lang(command),
         Cmd::McpBridge { socket, .. } => mcp_bridge::run(&socket),
+        Cmd::TinyAsr { dir, port } => voice::tinyasr::run(&dir, port),
         Cmd::ApplyUpdate(job) => {
             apply::apply(&job, &mut apply::Systemd::new(job.listen));
             Ok(())

@@ -65,12 +65,30 @@ pub async fn transcribe(
     if let Some(key) = &to.key {
         request = request.bearer_auth(key);
     }
+    text_of(request, to.key.as_deref()).await
+}
+
+/// Likewise, by TinyASR (`tinyasr.rs`) at `url`.
+pub async fn transcribe_tinyasr(
+    http: &reqwest::Client,
+    url: &str,
+    wav: Vec<u8>,
+    language: &str,
+) -> Result<String> {
+    let request = http
+        .post(format!("{url}/transcribe?language={language}"))
+        .timeout(LIMIT)
+        .body(wav);
+    text_of(request, None).await
+}
+
+async fn text_of(request: reqwest::RequestBuilder, key: Option<&str>) -> Result<String> {
     let answer = request
         .send()
         .await
         .map_err(|e| unreachable_error(&anyhow::Error::from(e.without_url())))?;
     if !answer.status().is_success() {
-        return Err(refusal(answer, to.key.as_deref()).await);
+        return Err(refusal(answer, key).await);
     }
     let bytes = answer
         .bytes()

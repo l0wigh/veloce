@@ -47,6 +47,7 @@ const PROBE_EVERY: Duration = Duration::from_millis(50);
 pub struct Engines {
     idle: Duration,
     /// One lock per engine: the start of one does not hold back the other.
+    tinyasr: Slot,
     whisper: Slot,
     pocket: Slot,
     pocket_english: Slot,
@@ -127,6 +128,7 @@ impl Engines {
     pub fn new(idle: Duration) -> Arc<Self> {
         Arc::new(Self {
             idle,
+            tinyasr: Slot::default(),
             whisper: Slot::default(),
             pocket: Slot::default(),
             pocket_english: Slot::default(),
@@ -135,6 +137,7 @@ impl Engines {
 
     fn slot(&self, package: VoicePackage) -> &Slot {
         match package {
+            VoicePackage::TinyAsr => &self.tinyasr,
             VoicePackage::Whisper => &self.whisper,
             VoicePackage::Pocket => &self.pocket,
             VoicePackage::PocketEnglish => &self.pocket_english,
@@ -178,6 +181,7 @@ impl Engines {
     /// Stops them all: the server ends.
     pub async fn shutdown(&self) {
         tokio::join!(
+            self.stop(VoicePackage::TinyAsr),
             self.stop(VoicePackage::Whisper),
             self.stop(VoicePackage::Pocket),
             self.stop(VoicePackage::PocketEnglish)

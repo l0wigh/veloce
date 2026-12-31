@@ -17,7 +17,7 @@ use reqwest::{StatusCode, header};
 use veloce_i18n::t;
 use veloce_proto::VoicePackage;
 
-use super::catalog::{self, Package, Piece};
+use super::catalog::{self, Package, Piece, Unpack};
 
 /// File of an installed package that says which version it is.
 const VERSION: &str = "version";
@@ -259,23 +259,33 @@ fn sha256(path: &Path) -> std::io::Result<String> {
 /// Unpacks the archives, then gives the folder its name.
 fn put_in_place(root: &Path, staging: &Path, package: &Package) -> Result<()> {
     for piece in &package.pieces {
-        if let Some(members) = &piece.unpack {
-            unpack(&staging.join(&piece.path), staging, members)
+        if let Some(how) = &piece.unpack {
+            unpack(&staging.join(&piece.path), staging, how)
                 .map_err(|e| t!("voice.unpack_failed", file = piece.path, error = e))
                 .map_err(anyhow::Error::msg)?;
         }
-    }
-    for piece in package.pieces.iter().filter(|p| p.unpack.is_some()) {
-        fs::remove_file(staging.join(&piece.path))?;
     }
     let folder = folder(root, package.id);
     remove_dir(&folder)?;
     fs::rename(staging, &folder).with_context(|| folder.display().to_string())
 }
 
-/// With the `tar` of the system. The archive has been checked already.
-fn unpack(archive: &Path, into: &Path, members: &[String]) -> Result<(), String> {
-    let output = Command::new("tar")
+/// With the `tar` or the `gzip` of the system. The archive has been checked
+/// already, and is removed.
+fn unpack(archive: &Path, into: &Path, how: &Unpack) -> Result<(), String> {
+    match how {
+        Unpack::Members(members) => {
+            untar(archive, into, members)?;
+            fs::remove_file(archive).map_err(|e| e.to_string())
+        }
+        Unpack::Gzip => ran(Command::new("gzip")
+            .args(["--decompress", "--force", "--"])
+            .arg(archive)),
+    }
+}
+
+fn untar(archive: &Path, into: &Path, members: &[String]) -> Result<(), String> {
+    ran(Command::new("tar")
         .args(["--extract", "--gzip", "--strip-components=1"])
         .args(["--no-same-owner", "--no-same-permissions", "--wildcards"])
         .arg("--file")
@@ -283,15 +293,20 @@ fn unpack(archive: &Path, into: &Path, members: &[String]) -> Result<(), String>
         .arg("--directory")
         .arg(into)
         .arg("--")
-        .args(members)
+        .args(members))
+}
+
+fn ran(command: &mut Command) -> Result<(), String> {
+    let name = command.get_program().to_string_lossy().into_owned();
+    let output = command
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| format!("tar: {e}"))?;
+        .map_err(|e| format!("{name}: {e}"))?;
     if output.status.success() {
         return Ok(());
     }
     let error = String::from_utf8_lossy(&output.stderr);
-    Err(error.lines().next().unwrap_or("tar").to_owned())
+    Err(error.lines().next().unwrap_or(&name).to_owned())
 }
 
 /// Bytes free where `path` is, if `df` can tell.

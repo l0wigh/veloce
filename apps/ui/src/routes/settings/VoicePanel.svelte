@@ -2,6 +2,7 @@
   import { onDestroy, onMount } from "svelte";
   import { prefs, VOICE_SILENCE, VOICE_THRESHOLD } from "../../lib/stores/prefs.svelte";
   import type { VoiceEngine } from "../../lib/proto/VoiceEngine";
+  import type { VoicePackage } from "../../lib/proto/VoicePackage";
   import type { VoicePackageStatus } from "../../lib/proto/VoicePackageStatus";
   import type { VoiceSide } from "../../lib/proto/VoiceSide";
   import { Button, Card, Input, Notice, Section, showError } from "../../lib/ui";
@@ -29,6 +30,16 @@
     { package: "pocket", code: "fr", name: "Français", sample: "Bonjour, voici la voix que tu entendras pendant nos appels." },
     { package: "pocket_english", code: "en", name: "English", sample: "Hello, this is the voice you will hear during our calls." },
   ] as const;
+  /** Those that listen, and the languages they hear. */
+  const LISTENERS = [
+    { package: "tinyasr", hears: ["fr", "en", "de", "es", "it", "pt"] },
+    { package: "whisper", hears: null },
+  ] as const;
+  const hears = (codes: readonly string[] | null) => {
+    if (!codes) return t("all_languages");
+    const names = new Intl.DisplayNames([prefs.locale], { type: "language" });
+    return codes.map((code) => names.of(code)).join(", ");
+  };
   /** That of the interface first. */
   const languages = $derived(
     [...LANGUAGES].sort((a, b) => Number(b.code === prefs.locale) - Number(a.code === prefs.locale)),
@@ -87,6 +98,10 @@
       // The form goes once the server says it uses what was typed.
       if (voice.status?.[name].engine === "openai") delete drafts[name];
     });
+  }
+
+  function listenWith(id: VoicePackage) {
+    void run(`use-${id}`, () => voice.set({ input: { ...status!.input, package: id } }));
   }
 
   function chooseVoice(name: string) {
@@ -158,20 +173,31 @@
     );
 </script>
 
-{#snippet row(p: VoicePackageStatus, code: string, title: string, note: string, sample?: string)}
+{#snippet row(p: VoicePackageStatus, code: string, title: string, note: string, sample?: string, listens = false)}
   {@const state = p.install.state}
+  {@const used = listens && status?.input.engine === "local" && status.listens === p.package}
   <div class="item" data-package={p.package}>
     <span class="code" class:on={state === "installed"} aria-hidden="true">{code}</span>
     <div class="what">
       <strong>{title}</strong>
       <span class="muted">
-        {#if state === "installed"}<span class="ok">{t("installed")}</span>{" · "}{:else if p.install.state === "installing"}{t("installing")}
+        {#if state === "installed"}<span class="ok">{t(used ? "used" : "installed")}</span>{" · "}{:else if p.install.state === "installing"}{t("installing")}
           {percent(p, p.install.received)}{" · "}{/if}{megabytes(p.size)}{note && ` · ${note}`}
       </span>
       {#if state === "unsupported"}<span class="muted">{t("unsupported_here")}</span>{/if}
     </div>
     <div class="acts">
       {#if state === "installed"}
+        {#if listens && !used && status?.input.engine === "local"}
+          <Button
+            small
+            aria-label={t("of", { action: t("use"), name: title })}
+            busy={busy === `use-${p.package}`}
+            onclick={() => listenWith(p.package)}
+          >
+            {t("use")}
+          </Button>
+        {/if}
         {#if sample && status?.output.engine === "local"}
           <Button
             small
@@ -274,9 +300,12 @@
   </Section>
 
   <Section title={t("understanding")}>
+    <p class="muted">{t("understanding_help")}</p>
+    {#if status.input.engine !== "local"}<p class="muted">{t("understanding_unused")}</p>{/if}
     <Card class="rows">
-      {#each status.packages.filter((p) => p.package === "whisper") as p (p.package)}
-        {@render row(p, "Aa", t("recognition"), `${p.name} · ${t("all_languages")}`)}
+      {#each LISTENERS as l (l.package)}
+        {@const p = status.packages.find((p) => p.package === l.package)}
+        {#if p}{@render row(p, "Aa", p.name, hears(l.hears), undefined, true)}{/if}
       {/each}
     </Card>
   </Section>

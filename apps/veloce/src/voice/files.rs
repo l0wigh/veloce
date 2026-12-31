@@ -75,7 +75,7 @@ impl Drop for VoiceFiles {
 /// The package and the voice of a path, both of the catalog.
 fn resolve(path: &str) -> Option<(VoicePackage, &'static str)> {
     let (slug, file) = path.strip_prefix('/')?.split_once('/')?;
-    let package = catalog::from_slug(slug).filter(|id| *id != VoicePackage::Whisper)?;
+    let package = catalog::from_slug(slug).filter(|id| !catalog::LISTENERS.contains(id))?;
     let voice = catalog::voice(file.strip_suffix(".safetensors")?)?;
     Some((package, voice))
 }

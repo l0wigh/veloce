@@ -424,7 +424,7 @@
         keyboard = !keyboard;
         menu = null;
       }}
-      input={engineName(voice.status?.input, "whisper")}
+      input={engineName(voice.status?.input, voice.status?.listens ?? "tinyasr")}
       output={engineName(voice.status?.output, "pocket")}
     />
   {/if}

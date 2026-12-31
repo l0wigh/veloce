@@ -151,7 +151,10 @@ fn status(server: &Server) -> Result<VoiceStatus> {
             install: state,
         }
     });
+    let language = spoken(&voice.input, None);
+    let listens = catalog::listener(voice.input.package, &language, |id| ready(server, id));
     Ok(VoiceStatus {
+        listens,
         input: voice.input,
         output: voice.output,
         packages: packages.into(),
@@ -213,9 +216,17 @@ fn set(server: &Server, input: Option<VoiceSide>, output: Option<VoiceSide>) -> 
     let mut voice = config(server)?;
     if let Some(side) = input {
         voice.input = checked(side)?;
+        if voice
+            .input
+            .package
+            .is_some_and(|id| !catalog::LISTENERS.contains(&id))
+        {
+            bail!("`package` does not listen");
+        }
     }
     if let Some(side) = output {
         voice.output = checked(side)?;
+        voice.output.package = None;
     }
     settings::save(&server.hub.team().global.join("config.toml"), &voice)
 }
@@ -311,13 +322,44 @@ fn warm(server: &Arc<Server>) -> Result<()> {
         } else {
             VoicePackage::Pocket
         };
-    for (id, side) in [(VoicePackage::Whisper, voice.input), (speaks, voice.output)] {
-        if side.engine == VoiceEngine::Local {
-            let server = server.clone();
-            tokio::spawn(async move { local(&server, id).await.map(drop) });
-        }
+    if voice.output.engine == VoiceEngine::Local {
+        let server = server.clone();
+        tokio::spawn(async move { local(&server, speaks).await.map(drop) });
+    }
+    if voice.input.engine == VoiceEngine::Local {
+        let server = server.clone();
+        tokio::spawn(async move {
+            let language = spoken(&voice.input, None);
+            let id = listener(&server, &voice.input, &language);
+            let lease = local(&server, id).await?;
+            if id == VoicePackage::TinyAsr {
+                // It reads the model of a language when it is first asked.
+                let url = format!("{}/load?language={language}", lease.url);
+                let _ = server.voice.http.post(url).send().await;
+            }
+            Ok::<_, Refused>(())
+        });
     }
     Ok(())
+}
+
+/// The language that is spoken: that of the settings, that of the interface,
+/// that of Veloce.
+fn spoken(side: &VoiceSide, interface: Option<String>) -> String {
+    code(side.language.clone().or(interface)).unwrap_or_else(|| veloce_i18n::language().to_owned())
+}
+
+/// A language as the engines take it: `fr`.
+fn code(language: Option<String>) -> Option<String> {
+    language.filter(|l| (2..=3).contains(&l.len()) && l.bytes().all(|b| b.is_ascii_lowercase()))
+}
+
+/// The local engine that listens. If none can, the one whose absence is told.
+fn listener(server: &Server, side: &VoiceSide, language: &str) -> VoicePackage {
+    let ready = |id| ready(server, id);
+    catalog::listener(side.package, language, ready)
+        .or(side.package)
+        .unwrap_or(catalog::LISTENERS[0])
 }
 
 /// Whether a local engine may be run now.
@@ -372,7 +414,14 @@ pub async fn hear(
         VoiceEngine::Browser => return Err(Refused::Unusable(t!("voice.in_browser"))),
         VoiceEngine::Openai => (remote(&side)?, None),
         VoiceEngine::Local => {
-            let lease = local(server, VoicePackage::Whisper).await?;
+            let spoken = spoken(&side, language.clone());
+            let id = listener(server, &side, &spoken);
+            let lease = local(server, id).await?;
+            if id == VoicePackage::TinyAsr {
+                return input::transcribe_tinyasr(&server.voice.http, &lease.url, wav, &spoken)
+                    .await
+                    .map_err(|e| Refused::Broken(format!("{e:#}")));
+            }
             let to = Remote {
                 url: format!("{}/v1", lease.url),
                 key: None,
@@ -381,10 +430,7 @@ pub async fn hear(
             (to, Some(lease))
         }
     };
-    let language = side
-        .language
-        .or(language)
-        .filter(|l| (2..=3).contains(&l.len()) && l.bytes().all(|b| b.is_ascii_lowercase()));
+    let language = code(side.language.or(language));
     let is_local = side.engine == VoiceEngine::Local;
     input::transcribe(&server.voice.http, &to, wav, language.as_deref(), is_local)
         .await

@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "apps/veloce"]
+# Not our code: neither formatted nor linted.
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.16.0"
@@ -15,6 +17,7 @@ veloce-policy = { path = "crates/veloce-policy" }
 veloce-tools = { path = "crates/veloce-tools" }
 veloce-mcp = { path = "crates/veloce-mcp" }
 veloce-memory = { path = "crates/veloce-memory" }
+tinyasr = { path = "vendor/tinyasr" }
 anyhow = "1"
 getrandom = "0.3"
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
@@ -50,6 +53,10 @@ hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 ts-rs = { version = "12", features = ["serde-json-impl"] }
+
+# Hears in seconds, not in minutes, when it is tried in development.
+[profile.dev.package.tinyasr]
+opt-level = 3
 
 [profile.release]
 lto = "fat"

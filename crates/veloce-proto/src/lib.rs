@@ -1725,6 +1725,11 @@ pub struct VoiceSide {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub language: Option<String>,
+    /// `local`, `input` only: who listens, of those installed. Without it, or if
+    /// it cannot, TinyASR, then Whisper.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub package: Option<VoicePackage>,
     /// Name of the voice (`output` only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
@@ -1748,6 +1753,9 @@ pub struct VoiceSide {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum VoicePackage {
+    /// Listens: TinyASR of Telegram, in six languages.
+    #[serde(rename = "tinyasr")]
+    TinyAsr,
     /// Listens: whisper.cpp with the `base` model.
     Whisper,
     /// Speaks: Pocket TTS of Kyutai, in French.
@@ -1794,8 +1802,12 @@ pub struct VoicePackageStatus {
 pub struct VoiceStatus {
     pub input: VoiceSide,
     pub output: VoiceSide,
-    /// Whisper, Pocket TTS, then its English.
+    /// What listens, then what speaks.
     pub packages: Vec<VoicePackageStatus>,
+    /// The local engine that listens when `input` is `local`, if one can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub listens: Option<VoicePackage>,
     /// The voices of Pocket TTS, the default one first.
     pub voices: Vec<String>,
 }

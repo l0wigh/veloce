@@ -1,9 +1,9 @@
 //! The voice: what listens (`[voice.input]`) and what speaks
 //! (`[voice.output]`) during a call, each chosen without the other.
 //!
-//! Veloce holds no speech engine. The local ones are programs that the human
-//! asks to install (`install`, `catalog`), run only while a call needs them
-//! (`engine`). Another server, or the browser, may take their place; nothing
+//! The local engines are programs that the human asks to install (`install`,
+//! `catalog`), run only while a call needs them (`engine`). Of TinyASR, the
+//! program is Veloce itself (`tinyasr`): only its models are downloaded. Another server, or the browser, may take their place; nothing
 //! ever falls back from one to another: the voice of the human must not leave
 //! for a third party without a word.
 
@@ -17,6 +17,7 @@ pub mod input;
 pub mod install;
 pub mod output;
 pub mod settings;
+pub mod tinyasr;
 pub mod tongue;
 
 /// A server that speaks the audio API of OpenAI: a local engine or another.

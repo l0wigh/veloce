@@ -1,7 +1,8 @@
 //! The local engines that Veloce knows: frozen versions, with the size and the
 //! SHA-256 of each file. Nothing of it comes from a client.
 //!
-//! Whisper: whisper.cpp (MIT) and the `base` model of OpenAI (MIT). Pocket TTS:
+//! TinyASR: models of Telegram (Apache 2.0), and Silero VAD (MIT); its program
+//! is in Veloce. Whisper: whisper.cpp (MIT) and the `base` model of OpenAI (MIT). Pocket TTS:
 //! program (MIT), model and voices (CC BY 4.0) of Kyutai.
 
 use std::ffi::OsString;
@@ -21,9 +22,17 @@ pub struct Piece {
     /// Relative to the folder of the package. Of an archive: only its name
     /// while it is downloaded.
     pub path: String,
+    /// The archive itself is then removed.
+    pub unpack: Option<Unpack>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unpack {
     /// A `.tar.gz` to unpack in the folder, without its first directory:
-    /// patterns of the members to keep. The archive itself is then removed.
-    pub unpack: Option<Vec<String>>,
+    /// patterns of the members to keep.
+    Members(Vec<String>),
+    /// A single file, `<name>.gz`, which becomes `<name>`.
+    Gzip,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,7 +49,26 @@ impl Package {
     }
 }
 
-pub const ALL: [VoicePackage; 3] = [
+/// Those that listen, the best one first.
+pub const LISTENERS: [VoicePackage; 2] = [VoicePackage::TinyAsr, VoicePackage::Whisper];
+
+/// Who listens to `language`: `chosen`, or else the first of those that are
+/// `ready` and hear it. All are on this machine: no voice leaves for another.
+pub fn listener(
+    chosen: Option<VoicePackage>,
+    language: &str,
+    ready: impl Fn(VoicePackage) -> bool,
+) -> Option<VoicePackage> {
+    let hears = |id: &VoicePackage| match id {
+        VoicePackage::TinyAsr => super::tinyasr::hears(language),
+        id => LISTENERS.contains(id),
+    };
+    let mut candidates = chosen.into_iter().chain(LISTENERS);
+    candidates.find(|id| hears(id) && ready(*id))
+}
+
+pub const ALL: [VoicePackage; 4] = [
+    VoicePackage::TinyAsr,
     VoicePackage::Whisper,
     VoicePackage::Pocket,
     VoicePackage::PocketEnglish,
@@ -49,6 +77,7 @@ pub const ALL: [VoicePackage; 3] = [
 /// For a human.
 pub fn name(id: VoicePackage) -> &'static str {
     match id {
+        VoicePackage::TinyAsr => "TinyASR",
         VoicePackage::Whisper => "Whisper base",
         VoicePackage::Pocket => "Pocket TTS",
         VoicePackage::PocketEnglish => "Pocket TTS English",
@@ -58,13 +87,14 @@ pub fn name(id: VoicePackage) -> &'static str {
 /// Name of its folder, and what `veloce voice install` takes.
 pub fn slug(id: VoicePackage) -> &'static str {
     match id {
+        VoicePackage::TinyAsr => "tinyasr",
         VoicePackage::Whisper => "whisper",
         VoicePackage::Pocket => "pocket",
         VoicePackage::PocketEnglish => "pocket-english",
     }
 }
 
-/// `whisper`, `pocket` or `pocket-english`.
+/// `tinyasr`, `whisper`, `pocket` or `pocket-english`.
 pub fn from_slug(text: &str) -> Option<VoicePackage> {
     ALL.into_iter().find(|id| slug(*id) == text)
 }
@@ -148,6 +178,8 @@ pub fn voice_file(name: &str) -> String {
 /// Home of Pocket TTS, in the folder of its package: only its cache is there.
 pub const CACHE_HOME: &str = "cache";
 
+/// The models of TinyASR, at a commit.
+const TINYASR: &str = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239";
 const HUB: &str = "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve";
 /// Commit, then size and SHA-256 of a file of a language.
 type Frozen = (&'static str, u64, &'static str);
@@ -189,7 +221,10 @@ fn piece(path: &str, url: &str, size: u64, sha256: &str) -> Piece {
 /// The program of Pocket TTS: each language has its own, to need no other.
 fn pocket_program() -> Piece {
     Piece {
-        unpack: Some(vec!["*/LICENSE".into(), "*/pocket-tts".into()]),
+        unpack: Some(Unpack::Members(vec![
+            "*/LICENSE".into(),
+            "*/pocket-tts".into(),
+        ])),
         ..piece(
             "program.tar.gz",
             "https://github.com/kyutai-labs/pocket-tts/releases/download/v4.0.1/pocket-tts-3.3.0-x86_64-unknown-linux-gnu.tar.gz",
@@ -213,8 +248,48 @@ pub fn program(dir: &Path) -> PathBuf {
 }
 
 pub fn package(id: VoicePackage) -> Package {
-    let keep = |members: &[&str]| Some(members.iter().map(|m| (*m).to_owned()).collect());
+    let keep = |members: &[&str]| {
+        Some(Unpack::Members(
+            members.iter().map(|m| (*m).to_owned()).collect(),
+        ))
+    };
     match id {
+        VoicePackage::TinyAsr => {
+            let from = |file: &str, size, sha256: &str| {
+                let url = format!("{TINYASR}/{file}");
+                piece(file.rsplit('/').next().unwrap_or(file), &url, size, sha256)
+            };
+            let model = |file: &str, size, sha256: &str| Piece {
+                unpack: Some(Unpack::Gzip),
+                ..from(file, size, sha256)
+            };
+            Package {
+                id,
+                version: "tinyasr-0b8ad96c/fr-de+en-es-it-pt".into(),
+                pieces: vec![
+                    from(
+                        "LICENSE",
+                        11_357,
+                        "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd",
+                    ),
+                    model(
+                        "models/silero_vad.onnx.gz",
+                        1_936_861,
+                        "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+                    ),
+                    model(
+                        "models/fr-de.tzf.gz",
+                        32_274_593,
+                        "bad824503ae2250abab9004e36e863746e540209e01200a2294314e185a6b226",
+                    ),
+                    model(
+                        "models/en-es-it-pt.tzf.gz",
+                        32_201_841,
+                        "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20",
+                    ),
+                ],
+            }
+        }
         VoicePackage::Whisper => Package {
             id,
             version: "whisper.cpp-b5907/base-q8_0".into(),
@@ -296,6 +371,18 @@ pub fn package(id: VoicePackage) -> Package {
 pub fn launch(id: VoicePackage, dir: &Path) -> io::Result<Launch> {
     let arg = |text: &str| OsString::from(text);
     match id {
+        VoicePackage::TinyAsr => Ok(Launch {
+            program: veloce_providers::this_program()?,
+            args: vec![
+                arg("tinyasr"),
+                arg("--dir"),
+                dir.into(),
+                arg("--port"),
+                arg("{port}"),
+            ],
+            env: Vec::new(),
+            ready: "/".into(),
+        }),
         VoicePackage::Whisper => Ok(Launch {
             program: dir.join("whisper-server"),
             args: vec![

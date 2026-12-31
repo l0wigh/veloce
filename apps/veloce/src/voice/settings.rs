@@ -53,6 +53,7 @@ fn write(table: &mut dyn TableLike, side: &VoiceSide) {
         ("voice", side.voice.as_deref()),
         ("url", side.url.as_deref()),
         ("api_key_env", side.api_key_env.as_deref()),
+        ("package", side.package.map(super::catalog::slug)),
         ("model", side.model.as_deref()),
     ] {
         match (text, table.get_mut(key)) {

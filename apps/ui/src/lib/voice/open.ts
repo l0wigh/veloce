@@ -30,7 +30,7 @@ export function openEars(status: VoiceStatus): Ears {
     if (!canListen()) throw new CallError("no_engine");
     return new BrowserEars(tag(status.input));
   }
-  if (status.input.engine === "local") installed(status, "whisper");
+  if (status.input.engine === "local") installed(status, "tinyasr", "whisper");
   const language = tag(status.input).split("-")[0];
   // Read at the start of each call: the settings apply from the next one.
   const threshold = prefs.voiceThreshold;

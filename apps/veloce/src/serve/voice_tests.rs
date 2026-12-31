@@ -152,6 +152,10 @@ async fn what_is_missing_and_what_is_broken_differ() {
     assert!(error(&body).contains("Pocket TTS"));
     let (code, _, body) = post(&server, HEAR, &both, b"wav").await;
     assert_eq!(code, 409);
+    assert!(error(&body).contains("TinyASR"));
+    // The one chosen is the one named.
+    set("[voice.input]\npackage = \"whisper\"\n");
+    let (_, _, body) = post(&server, HEAR, &both, b"wav").await;
     assert!(error(&body).contains("Whisper"));
     set("[voice.output]\nengine = \"browser\"\n");
     assert_eq!(post(&server, SAY, &both, say).await.0, 409);
@@ -192,9 +196,10 @@ async fn settings_are_kept_and_told_to_everyone() {
     one.send(ask(1, "voice.status", json!({}))).await.unwrap();
     let now = json_of(&mut one).await["result"].clone();
     assert_eq!(now["input"], json!({"engine": "local"}));
-    assert_eq!(now["packages"][0]["package"], "whisper");
-    assert_eq!(now["packages"][1]["package"], "pocket");
-    assert_eq!(now["packages"][2]["package"], "pocket_english");
+    let packages = now["packages"].as_array().unwrap();
+    let slugs: Vec<_> = packages.iter().map(|p| &p["package"]).collect();
+    assert_eq!(slugs, ["tinyasr", "whisper", "pocket", "pocket_english"]);
+    assert!(now["listens"].is_null(), "nothing is installed");
     let side = json!({"engine": "openai", "url": " https://a.example/v1 ", "model": ""});
     one.send(ask(2, "voice.set", json!({"input": side})))
         .await
@@ -206,6 +211,18 @@ async fn settings_are_kept_and_told_to_everyone() {
     assert_eq!(told["params"]["output"], json!({"engine": "local"}));
     let text = std::fs::read_to_string(server.folder.join("config.toml")).unwrap();
     assert!(text.starts_with("# mine\nlanguage = \"fr\"\n"), "{text}");
+    // What speaks cannot listen.
+    let side = json!({"engine": "local", "package": "pocket"});
+    one.send(ask(9, "voice.set", json!({"input": side})))
+        .await
+        .unwrap();
+    loop {
+        let answer = json_of(&mut one).await;
+        if answer["id"] == 9 {
+            assert!(answer["error"].is_object(), "{answer}");
+            break;
+        }
+    }
     // Refused, and nothing changes.
     for (id, url) in [(3, "ftp://a.example"), (4, "a.example/v1"), (5, "")] {
         let side = json!({"engine": "openai", "url": url});

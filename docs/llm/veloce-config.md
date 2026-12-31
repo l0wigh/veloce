@@ -213,13 +213,16 @@ model = "tts-1"
 voice = "alloy"
 ```
 
-Nothing is installed by default. The local engines are installed by the human with
-`veloce voice install whisper` (Whisper base, 92 MB) and, to speak, one package per language of
+Nothing is installed by default. The local engines are installed by the human. To listen, one is
+enough: `veloce voice install tinyasr` (TinyASR, 66 MB: French, English, German, Spanish, Italian,
+Portuguese) or `veloce voice install whisper` (Whisper base, 92 MB, slower and less accurate, but
+nearly every language). With both, TinyASR listens to its languages and Whisper to the others,
+unless `package = "whisper"` in `[voice.input]` says otherwise. To speak, one package per language of
 Pocket TTS (280 MB each): `veloce voice install pocket` (French) and `veloce voice install
 pocket-english`, on Linux x86-64 only, into `~/.veloce/voice/`. One language is enough. With both,
 each sentence is said in its language, French when in doubt. A local engine runs only while a call uses it and is stopped
 after 5 minutes without use; the sound is never kept on the server. Credit: Pocket TTS and its
-voices by Kyutai, CC BY 4.0; whisper.cpp and Whisper, MIT.
+voices by Kyutai, CC BY 4.0; TinyASR by Telegram, Apache 2.0; Silero VAD, whisper.cpp and Whisper, MIT.
 
 ### Spending limits
 Set by the human in the web interface (Settings, "Spending limits"), kept in `spending.json` in the
