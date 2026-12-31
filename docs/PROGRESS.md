@@ -968,3 +968,15 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 ## 2026-12-30 — 0.16.0: version
 - Version 0.16.0: first-run assistant, automatic recall, reflection after real work, several conversations with one bot, fixes of the night audits.
 - **Decided (human):** the Claude sign-in from the app stays on by default in this version. The human signs in on the page of Anthropic, then pastes the code in Veloce, which hands it to the unmodified `claude auth login` and does not keep it.
+
+## 2026-12-31 — Fixes of the night audit
+- **Fixed:** two bots editing the same file at the same time both keep their change; a very long turn can still write after 50 newer ones; a `write` stopped before it starts no longer hides the file from the list of changes; a blank model or provider given to `bot_create` or `bot_configure` is ignored.
+- **Fixed:** a scheduled run that the human stops is shown as failed, not done; nothing is started while an update is put in place, so a `catch_up` job is not lost.
+- **Fixed:** after a message is sent, the thread goes to the bottom and stays there while the prompt shrinks. Not reproduced on screen, no test of its own.
+
+## 2026-12-31 — Shorter full test pass
+- **Changed:** end-to-end tests run on 4 workers, without the film of the page in the traces, and wait on a signal instead of `sleep` in the two tests of the calls bar. With `E2E_NO_BUILD=1`, they use what `E2E_TARGET` already holds. `bun run e2e` alone still builds everything.
+- **Decided (human):** published versions keep `lto = "fat"` and one codegen unit; only local builds are light, through environment variables.
+
+## 2026-12-31 — 0.16.1: version
+- Version 0.16.1: TinyASR for voice calls, fixes of the night audit, shorter test pass.
