@@ -769,7 +769,10 @@ impl Agent {
                     text: plan::NOTE.into(),
                 });
             }
-            if self.copilot.load(Ordering::SeqCst)
+            // Not with plan mode, read just above: a switch from one to the
+            // other between the two reads never sends both notes.
+            if !plan
+                && self.copilot.load(Ordering::SeqCst)
                 && let Some(last) = asked(&mut messages)
             {
                 last.content.push(ContentPart::Text {
