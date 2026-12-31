@@ -395,6 +395,7 @@
               reasoning={conversation.reasoning}
               model={chosen(conversation)}
               plan={conversation.plan ?? false}
+              copilot={conversation.copilot ?? false}
               goal={!goalFree(conversation.goal_state)}
               onsent={afterSend}
             />

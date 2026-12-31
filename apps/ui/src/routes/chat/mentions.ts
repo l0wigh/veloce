@@ -79,13 +79,20 @@ export function skillEntries(
   }));
 }
 
+/** The modes of a conversation that the message field switches with a command of the same name. */
+export const MODES = ["plan", "copilot"] as const;
+export type Mode = (typeof MODES)[number];
+
 /**
- * `/plan` first, drawn as a skill: it is the command of the message field, not
- * a skill of the bot, so a skill of that name is not listed twice.
+ * `/plan` and `/copilot` first, drawn as skills: they are commands of the
+ * message field, not skills of the bot, so a skill of that name is not listed
+ * twice.
  */
-export function commandEntries(query: string, detail: string): Entry[] {
+export function commandEntries(query: string, commands: { name: Mode; detail: string }[]): Entry[] {
   const q = plain(query);
-  return "plan".startsWith(q) ? [{ kind: "skill", insert: "/plan", label: "plan", detail }] : [];
+  return commands
+    .filter((c) => c.name.startsWith(q))
+    .map((c) => ({ kind: "skill", insert: `/${c.name}`, label: c.name, detail: c.detail }));
 }
 
 /** `/goal`, likewise: the command of the message field, which opens the start window. */
@@ -95,12 +102,13 @@ export function goalEntries(query: string, detail: string): Entry[] {
 }
 
 /**
- * `/plan` and what follows, if the message starts with the command: the mode is
- * turned on, then the rest (maybe nothing) is what is sent.
+ * A mode command and what follows, if the message starts with one of `modes`:
+ * the mode is turned on, then the rest (maybe nothing) is what is sent.
  */
-export function planCommand(text: string): { rest: string } | null {
-  const found = /^\/plan(?:\s+([\s\S]*))?$/.exec(text.trim());
-  return found ? { rest: (found[1] ?? "").trim() } : null;
+export function modeCommand(text: string, modes: readonly Mode[]): { mode: Mode; rest: string } | null {
+  const found = /^\/([a-z]+)(?:\s+([\s\S]*))?$/.exec(text.trim());
+  const mode = found && modes.find((m) => m === found[1]);
+  return mode ? { mode, rest: (found[2] ?? "").trim() } : null;
 }
 
 export type Move = { to: number } | "pick" | "close";
