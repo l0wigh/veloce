@@ -983,3 +983,17 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 
 ## 2027-01-01 — An open conversation follows the list of bots
 - **Fixed:** the first conversation of a new installation opens while its bot is alone, so without `ask`, and never got it once other bots were made, until the server restarted. The tools are now compared at each message, in rooms too: a bot added, removed or described otherwise is known at the next one.
+
+## 2026-12-31 — Copilot mode
+- **Done:** `/copilot` or the + menu, per conversation, by the human only. Each message then comes with an instruction (`crates/veloce-core/src/copilot.md`): do what was asked, one piece at a time, and ask rather than choose. The bots consulted and the subagents get it too. It turns plan mode off and pauses a running goal; turning plan mode on turns it off.
+- **Limits:** an instruction, not a lock: tools and permissions are unchanged.
+- **Database:** new column `copilot` of `conversations`, added at startup.
+
+## 2027-01-01 — Fixes of the night audit
+- **Fixed:** an MCP server that no longer lists its tools is stopped and marked as failed, unless it works for another bot; each message used to wait for the whole delay again.
+- **Fixed:** in a voice call, the answer is no longer read in pieces of words while a bot called on waits for the human; Reconnect reconnects at once.
+- **Fixed:** a skill description with Windows line ends is read, and a line break no longer joins two words.
+- **Tests:** the revocation of a device no longer fails at random.
+
+## 2027-01-01 — 0.16.2: version
+- Version 0.16.2: copilot mode, `ask` in a conversation opened before the other bots, fixes of the night audit.
