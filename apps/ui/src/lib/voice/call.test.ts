@@ -10,7 +10,7 @@ const settle = async () => {
   for (let i = 0; i < 10; i++) await Promise.resolve();
 };
 
-async function setup(started = true, more: { ptt?: boolean; pttChanged?: (on: boolean) => void } = {}) {
+async function setup(started = true, more: { ptt?: boolean; pttChanged?: (on: boolean) => void; reconnect?: () => void } = {}) {
   let hear!: EarsEvents;
   let voice!: MouthEvents;
   const ears = {
@@ -177,6 +177,26 @@ describe("VoiceCall", () => {
     expect(said.at(-1)).toBe("J'ai une question.");
     call.follow(turn("t", "Je lance.\n\nC'est fait.", true));
     expect(said.at(-1)).toBe("C'est fait.");
+  });
+
+  it("says whole sentences while a bot called on waits for the human", async () => {
+    const { call, said } = await setup();
+    const waiting: Seen["waiting"] = { id: "c1", kind: "permission" };
+    call.follow({ ...turn("t", "Je continue pen"), waiting });
+    call.follow({ ...turn("t", "Je continue pendant ce te"), waiting });
+    call.follow({ ...turn("t", "Je continue pendant ce temps. Voi"), waiting });
+    expect(said).toEqual(["J'attends ton accord.", "Je continue pendant ce temps."]);
+  });
+
+  it("reconnects at once when asked, and only without a connection", async () => {
+    const reconnect = vi.fn();
+    const { call } = await setup(true, { reconnect });
+    call.retry();
+    expect(reconnect).not.toHaveBeenCalled();
+    call.follow({ ...quiet, connected: false });
+    expect(call.problem).toBe("disconnected");
+    call.retry();
+    expect(reconnect).toHaveBeenCalledTimes(1);
   });
 
   it("lets the human cut in", async () => {

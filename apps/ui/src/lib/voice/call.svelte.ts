@@ -29,6 +29,8 @@ export interface CallDeps {
   /** "Hold to talk", as it was left at the last call. */
   ptt?: boolean;
   pttChanged?(on: boolean): void;
+  /** "Reconnect" was asked: now, without waiting for the next try. */
+  reconnect?(): void;
   /** After `end`, once. */
   ended?(): void;
 }
@@ -183,6 +185,7 @@ export class VoiceCall implements CallView {
 
   retry(): void {
     if (this.#ended) return;
+    if (!this.#connected) this.deps.reconnect?.();
     if (!this.#ready || this.#trouble?.problem === "mic_denied") {
       if (this.#ready) this.deps.ears.stop();
       this.#ready = false;
@@ -332,8 +335,9 @@ export class VoiceCall implements CallView {
           }, PAUSED);
         }
       }
-      // The text stops here for a while: what is left is said now.
-      if ((turn.done && !reply.done) || (!old && this.#tool)) {
+      // The text stops here for a while: what is left is said now. Not when only
+      // a bot called on waits for the human: this one still writes.
+      if ((turn.done && !reply.done) || (!old && seen.tool)) {
         const rest = reply.cutter.end();
         if (!old) this.#say(reply, rest);
       }

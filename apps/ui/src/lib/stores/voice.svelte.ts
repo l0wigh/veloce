@@ -100,6 +100,7 @@ export class VoiceStore implements VoiceControl {
         words: this.say.words(),
         ptt: prefs.voicePtt,
         pttChanged: (on) => void (prefs.voicePtt = on),
+        reconnect: () => this.client.wake(),
         ended: () => this.over(call),
       });
     } catch (e) {
