@@ -633,7 +633,6 @@
   .prompt-shell.is-copilot:focus-within {
     border-color: var(--copilot);
   }
-  /* Above the field, so that the whole tap area of the label answers. */
   /* A call: the frame says who has the floor; a mode, then trouble, come first. */
   .prompt-shell.in-call[data-call] {
     border-color: var(--accent);
