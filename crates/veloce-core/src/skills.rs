@@ -41,16 +41,24 @@ fn description(text: &str) -> String {
     cut(&field(text, "description").unwrap_or_default())
 }
 
+/// On one line: a line break becomes a space, and does not join two words.
+fn one_line(description: &str) -> String {
+    let words = description.split(|c: char| c.is_whitespace() || c.is_control());
+    words
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// A description as it is kept: one line, of bounded length.
 fn cut(description: &str) -> String {
-    let kept = description.chars().filter(|c| !c.is_control());
-    kept.take(MAX_DESCRIPTION).collect()
+    let line = one_line(description);
+    line.chars().take(MAX_DESCRIPTION).collect()
 }
 
 /// Whether [`cut`] loses the end of this description.
 pub(crate) fn is_cut(description: &str) -> bool {
-    let kept = description.chars().filter(|c| !c.is_control());
-    kept.count() > MAX_DESCRIPTION
+    one_line(description).chars().count() > MAX_DESCRIPTION
 }
 
 fn core_text(name: &str) -> Option<&'static str> {
@@ -122,7 +130,10 @@ fn valid_name(name: &str) -> bool {
 
 /// Value of a key of the `---` header.
 fn field(text: &str, key: &str) -> Option<String> {
-    let header = text.strip_prefix("---\n")?.split("\n---").next()?;
+    // A file written on Windows ends its lines with `\r\n`.
+    let text = text.strip_prefix("---")?;
+    let text = text.strip_prefix('\r').unwrap_or(text);
+    let header = text.strip_prefix('\n')?.split("\n---").next()?;
     header.lines().find_map(|line| {
         let value = line.strip_prefix(key)?.strip_prefix(':')?;
         Some(value.trim().trim_matches('"').to_owned())
@@ -362,6 +373,19 @@ mod tests {
     fn flat(name: &str) -> String {
         let text = load_core(name).unwrap();
         text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn a_description_is_read_whatever_the_line_ends() {
+        for text in [
+            "---\nname: a\ndescription: Ship it\n---\nSteps",
+            "---\r\nname: a\r\ndescription: Ship it\r\n---\r\nSteps",
+        ] {
+            assert_eq!(description(text), "Ship it", "{text:?}");
+        }
+        assert_eq!(cut("Ship\nthe app\r\n now"), "Ship the app now");
+        assert!(!is_cut(&format!("{}\n", "a".repeat(MAX_DESCRIPTION))));
+        assert!(is_cut(&"a".repeat(MAX_DESCRIPTION + 1)));
     }
 
     /// The figures the built-in skills give follow the code.
