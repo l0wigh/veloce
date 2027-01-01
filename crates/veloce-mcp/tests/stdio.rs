@@ -335,11 +335,59 @@ async fn a_server_that_never_lists_its_tools_is_given_up() {
     let d = dir();
     let m = manager();
     let mut s = spec();
-    s.env.insert("SILENT_LIST".into(), "1".into());
+    s.env.insert("SILENT_LIST".into(), "/".into());
     s.timeout = Duration::from_millis(300);
     let listed = tokio::time::timeout(Duration::from_secs(20), m.tools(&s, d.path()));
     let error = listed.await.expect("still waiting").err().unwrap();
     assert!(error.starts_with("srv: no list of tools"), "{error}");
+    m.shutdown().await;
+}
+
+/// Once frozen, it is stopped: the next turns do not wait for it again, and it
+/// is started anew later. Busy for somebody else, it is left alone.
+#[tokio::test]
+async fn a_frozen_server_is_stopped_unless_it_works_for_somebody() {
+    let d = dir();
+    let options = Options {
+        retry_after: Duration::from_secs(2),
+        ..Options::default()
+    };
+    let m = Manager::new(options, |_| None);
+    let frozen = d.path().join("frozen");
+    let mut s = spec();
+    let path = frozen.display().to_string();
+    s.env.insert("SILENT_LIST".into(), path);
+    s.timeout = Duration::from_secs(1);
+    let l = m.tools(&s, d.path()).await.unwrap();
+    let pid = m.pids().await[0];
+    std::fs::write(&frozen, "").unwrap();
+
+    // The call outlasts the wait for the list.
+    let sleep = find(&l.tools, "mcp__srv__sleep");
+    let (called, listed) = tokio::join!(call(sleep, d.path(), json!({"ms": 800})), async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let busy = call(sleep, d.path(), json!({"ms": 900}));
+        let late = async {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            call(sleep, d.path(), json!({"ms": 900})).await
+        };
+        tokio::join!(m.tools(&s, d.path()), busy, late)
+    });
+    assert!(called.is_ok(), "{called:?}");
+    assert!(listed.0.is_err());
+    assert!(listed.2.is_ok(), "{:?}", listed.2);
+    assert_eq!(m.pids().await, [pid], "stopped under a call");
+
+    let error = m.tools(&s, d.path()).await.err().unwrap();
+    assert!(m.pids().await.is_empty(), "still there");
+    let asked = std::time::Instant::now();
+    assert_eq!(m.tools(&s, d.path()).await.err().unwrap(), error);
+    assert!(asked.elapsed() < Duration::from_millis(500), "waited again");
+    assert!(gone(pid).await);
+
+    std::fs::remove_file(&frozen).unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(m.tools(&s, d.path()).await.is_ok());
     m.shutdown().await;
 }
 

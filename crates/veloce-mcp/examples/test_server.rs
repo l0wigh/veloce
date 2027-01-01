@@ -56,7 +56,8 @@ impl ServerHandler for Server {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        if std::env::var_os("SILENT_LIST").is_some() {
+        // Silent while this file exists.
+        if std::env::var_os("SILENT_LIST").is_some_and(|f| std::path::Path::new(&f).exists()) {
             std::future::pending::<()>().await;
         }
         let long = "z".repeat(90);

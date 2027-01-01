@@ -222,12 +222,15 @@ impl Manager {
             Some((server.name.clone(), server.version.clone()))
         });
         // Read at the start of every turn: a server that never answers would hold them all.
-        let listed = tokio::time::timeout(spec.timeout, guard.peer().list_all_tools())
-            .await
-            .map_err(|_| {
-                let waited = spec.timeout.as_secs();
-                format!("{}: no list of tools after {waited} s", spec.name)
-            })?;
+        let listed = tokio::time::timeout(spec.timeout, guard.peer().list_all_tools()).await;
+        let Ok(listed) = listed else {
+            let waited = spec.timeout.as_secs();
+            let error = format!("{}: no list of tools after {waited} s", spec.name);
+            let conn = guard.0.clone();
+            drop(guard);
+            self.give_up(spec, dir, &conn, &error).await;
+            return Err(error);
+        };
         drop(guard);
         let listed = match listed {
             Ok(listed) => listed,
@@ -290,23 +293,40 @@ impl Manager {
         Ok(listing)
     }
 
-    /// The server of `(spec, dir)`, started if needed, marked as in use.
-    pub(crate) async fn begin(&self, spec: &ServerSpec, dir: &Path) -> Result<InFlight, String> {
-        // One client per HTTP server, whatever the folder.
+    /// Stops `conn`, which no longer answers: kept, every turn would wait for
+    /// it again. As after a failed start, it is not tried again at once. Left
+    /// alone if it works for somebody else: it may only be busy.
+    async fn give_up(&self, spec: &ServerSpec, dir: &Path, conn: &Arc<Conn>, error: &str) {
+        let slot = self.slot(spec, dir);
+        let mut state = slot.state.lock().await;
+        let current = state.conn.as_ref().is_some_and(|c| Arc::ptr_eq(c, conn));
+        if !current || conn.in_flight.load(Ordering::SeqCst) > 0 {
+            return;
+        }
+        state.conn = None;
+        state.failed = Some((Instant::now(), error.to_string()));
+        drop(state);
+        // It may take its time to stop: nobody waits for it.
+        let conn = conn.clone();
+        tokio::spawn(async move { conn.close().await });
+        self.changed(&spec.name);
+    }
+
+    /// The slot of `(spec, dir)`: one client per HTTP server, whatever the folder.
+    fn slot(&self, spec: &ServerSpec, dir: &Path) -> Arc<Slot> {
         let dir = if spec.url.is_some() {
             Path::new("")
         } else {
             dir
         };
         let key = (spec.name.clone(), dir.to_path_buf());
-        let slot = self
-            .inner
-            .slots
-            .lock()
-            .unwrap()
-            .entry(key)
-            .or_default()
-            .clone();
+        let mut slots = self.inner.slots.lock().unwrap();
+        slots.entry(key).or_default().clone()
+    }
+
+    /// The server of `(spec, dir)`, started if needed, marked as in use.
+    pub(crate) async fn begin(&self, spec: &ServerSpec, dir: &Path) -> Result<InFlight, String> {
+        let slot = self.slot(spec, dir);
         // The lock is held during the start: concurrent callers share one process.
         let mut state = slot.state.lock().await;
         if let Some(conn) = &state.conn {
