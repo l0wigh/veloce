@@ -980,3 +980,6 @@ Plan: `.veloce/plans/2026-12-19-veloce-0-8-0-questions-des-bots-l-humain-puis-mo
 
 ## 2026-12-31 — 0.16.1: version
 - Version 0.16.1: TinyASR for voice calls, fixes of the night audit, shorter test pass.
+
+## 2027-01-01 — An open conversation follows the list of bots
+- **Fixed:** the first conversation of a new installation opens while its bot is alone, so without `ask`, and never got it once other bots were made, until the server restarted. The tools are now compared at each message, in rooms too: a bot added, removed or described otherwise is known at the next one.

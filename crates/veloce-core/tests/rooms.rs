@@ -413,6 +413,54 @@ async fn persona_is_reloaded_without_losing_history() {
     assert_eq!(requests[1].messages.len(), 3);
 }
 
+/// On a new installation the first conversation opens while its bot is alone:
+/// it gets `ask` with the next bot, and loses it with the last one.
+#[tokio::test]
+async fn an_open_conversation_follows_the_list_of_bots() {
+    async fn turn(handle: &mut Handle) {
+        send(handle, "@a go").await;
+        while !handle.events.recv().await.unwrap().ends_turn() {}
+    }
+    let all = "tools=['all']\n";
+    for in_room in [false, true] {
+        let (team, script, home) = team(&format!("alone-{in_room}"), &[("a", all)]);
+        let mut handle = if in_room {
+            room(team, &["a"], RoomMode::Mention, None)
+        } else {
+            Session::from_team(team, "a").unwrap().spawn()
+        };
+        turn(&mut handle).await;
+        for name in ["b", "c"] {
+            let spec = format!("name='{name}'\nprovider='s'\nmodel='{name}'\n");
+            std::fs::write(home.join(format!("bots/{name}.toml")), spec).unwrap();
+            turn(&mut handle).await;
+        }
+        for name in ["b", "c"] {
+            std::fs::remove_file(home.join(format!("bots/{name}.toml"))).unwrap();
+        }
+        turn(&mut handle).await;
+
+        let requests = script.requests("a");
+        let callable: Vec<Option<Vec<&str>>> = (requests.iter())
+            .map(|r| {
+                let ask = r.tools.iter().find(|t| t.name == "ask")?;
+                let (_, bots) = ask.description.split_once("Bots:\n")?;
+                Some(bots.lines().collect())
+            })
+            .collect();
+        let expected = [
+            None,
+            Some(vec!["- b: "]),
+            Some(vec!["- b: ", "- c: "]),
+            None,
+        ];
+        assert_eq!(callable, expected, "in a room: {in_room}");
+        // Nothing of the conversation is lost on the way.
+        let lengths: Vec<usize> = requests.iter().map(|r| r.messages.len()).collect();
+        assert_eq!(lengths, [1, 3, 5, 7], "in a room: {in_room}");
+    }
+}
+
 #[tokio::test]
 async fn a_written_pass_does_not_wake_the_others() {
     let (team, script, _) = team("written", &[("a", ""), ("b", "")]);

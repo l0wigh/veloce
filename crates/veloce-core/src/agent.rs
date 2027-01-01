@@ -453,8 +453,14 @@ impl Agent {
         self.archive = archive;
     }
 
+    /// Its own tools count too: `ask` comes, goes and changes with the other bots.
     pub(crate) fn same_setup(&self, other: &Agent) -> bool {
-        self.bot == other.bot && self.system == other.system
+        // Those of the MCP servers are read again at each turn.
+        let own = |agent: &Agent| -> Vec<_> {
+            let tools = agent.tools.iter().filter(|t| !t.external());
+            tools.map(|t| t.def()).collect()
+        };
+        self.bot == other.bot && self.system == other.system && own(self) == own(other)
     }
 
     /// Adds the message that `respond` will answer.
