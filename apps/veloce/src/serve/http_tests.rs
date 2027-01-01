@@ -347,9 +347,21 @@ async fn revocation_closes_the_connection_of_the_device() {
     let task = tokio::spawn(websocket(near, shared.clone(), device, notices, ()));
     let hello = json!({"jsonrpc": "2.0", "id": 1, "method": "server.hello"});
     far.send(Frame::text(hello.to_string())).await.unwrap();
-    assert_eq!(json_of(&mut far).await["id"], 1);
-    // The server pings as soon as it starts: send the pong now, while it still
-    // reads, or the next read writes it to a closed pipe (`BrokenPipe`).
+    // The server pings as soon as it starts, before or after this answer: read
+    // both and send the pong now, while it still reads, or a later read writes
+    // it to a closed pipe (`BrokenPipe`).
+    let (mut answered, mut pinged) = (false, false);
+    while !(answered && pinged) {
+        let frame = timeout(Duration::from_secs(5), far.next()).await;
+        match frame.unwrap().expect("socket closed").unwrap() {
+            Frame::Ping(_) => pinged = true,
+            frame => {
+                let answer: Value = serde_json::from_str(frame.to_text().unwrap()).unwrap();
+                assert_eq!(answer["id"], 1);
+                answered = true;
+            }
+        }
+    }
     far.flush().await.unwrap();
     shared
         .notices
